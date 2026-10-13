@@ -1,5 +1,5 @@
 schema_version: 1
-updated_utc: '2026-10-13T18:16:37.054128+00:00'
+updated_utc: '2026-10-13T18:43:03.938402+00:00'
 active_checkpoint:
   implementation_commit: 0bc5a758b82f30d3a13b96d3e638cf33d81920d6
   implementation_tree: 33050d8d66f32d8f1735d258e7a5ed577bd78604
@@ -10,17 +10,28 @@ active_checkpoint:
   documentation_revision: Git history of this register identifies its documentation commit; exact commit/tree
     and dirty-to-committed source evidence are recorded in /home/ubuntu/novcheck-governance-application-20261013/REPORT.md.
     The underlying implementation identity above is distinct.
+  design_branch: aws-development/phase9-architectural-design-20261013
+  design_governance_baseline:
+    commit: 2d65ef7113cec03cd2efe0f948a439ccf46f2055
+    tree: 8ab984ca58faf3bcb61e32fb5889012365b8bb24
+    source_manifest: /home/ubuntu/novcheck-governance-application-20261013/backup/source-manifest.json
+    draft_identity: Git history identifies the design/status documentation checkpoint; exact artifact
+      and source digests are recorded in /home/ubuntu/novcheck-phase9-design-evidence-20261013/REPORT.md.
 workflow:
-  phase: 8
-  stage: GOVERNANCE_ALIGNMENT_APPLICATION
-  authorization_reference: docs/architecture/decisions/ADR-044-implementation-first-acceptance-scheduling.md#approval-provenance
-  authorization_scope: Revision 2 governance application, preservation, documentation validation and documentation
-    commit only.
-  phase9_design_authorized: false
+  phase: 9
+  stage: PHASE9_ARCHITECTURAL_DESIGN_DRAFT
+  authorization_reference: docs/superpowers/specs/2026-10-13-phase-9-robustness-security-design.md#1-authorisation-and-method
+  authorization_request_sha256: 928d79c72d627a35c8cb80f665f26523c17cce7094acf0024487d6c8c8de72e1
+  authorization_scope: Architectural design draft, source/requirement inspection, maintained status update
+    and author consistency review only; independent design review/user approval before implementation
+    planning.
+  phase9_design_authorized: true
   phase9_planning_authorized: false
   phase9_execution_authorized: false
-  next_stage: Separately authorised Phase 9 architectural design, followed by independent review/approval
-    before implementation planning.
+  design_artifact: docs/superpowers/specs/2026-10-13-phase-9-robustness-security-design.md
+  design_review: PENDING_INDEPENDENT_ARCHITECTURAL_REVIEW_AND_USER_APPROVAL
+  next_stage: Independent architectural review and user approval of the draft; only then separately authorised
+    implementation planning.
 dependency_readiness:
   phase8:
     status: OPEN_UNKNOWN
@@ -36,6 +47,10 @@ implementation_review:
     review_evidence: []
     closure_requirement: All development-assigned obligations and whole-phase implementation review under
       ADR-044; focused portability results are not whole-phase review.
+  phase9:
+    status: NOT_IMPLEMENTED
+    design_review: PENDING_INDEPENDENT_REVIEW
+    review_evidence: []
 formal_acceptance:
   phase8:
     status: OPEN_DEFERRED
@@ -46,6 +61,10 @@ formal_acceptance:
     required: Full repository, stipulated native/adversarial/golden/cross-phase gates, new exact clean
       detached verification, source/evidence reconciliation, retained Phase 8 independent acceptance review,
       final independent system review and approved acceptance record.
+  phase9:
+    status: OPEN_DEFERRED
+    required: Full master Phase 9 requirements, attack inventory and comprehensive final obligations under
+      ADR-044; design draft supplies no acceptance evidence.
 blockers:
 - id: phase8-dependency-readiness
   status: OPEN_UNASSESSED
@@ -83,6 +102,7 @@ evidence_references:
   phase2: /home/ubuntu/novcheck-aws-phase2-evidence/PHASE2-REPORT.md
   candidate_backup: /home/ubuntu/novcheck-aws-backups/phase3a-0bc5a75-20261013
   candidate_bundle_sha256: a2d793332d1fec3c97f2f5a367413296ee81cdc540915df81190c59716414f0b
+  phase9_design: /home/ubuntu/novcheck-phase9-design-evidence-20261013
 maintenance: Update source/stage/authorisation/milestones at authorised checkpoint transitions with exact
   evidence and review references. Status does not create authority; explicit current user instructions
   prevail over stale status. Keep implementation identity separate from documentation-only handoff identity.
