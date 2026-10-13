@@ -17,6 +17,8 @@ If code conflicts with the master spec, surface the conflict. Do not silently pr
 
 ## 2. Phase-gated development
 
+Follow ADR-044's staged design → independent architectural review and approval → plan → independent plan review and approval → explicitly authorised Superpowers executing-plans. Author/implementer Codex self-review does not replace independent review. Approval of one stage does not authorise later stages. Assess dependency readiness before dependent feature code; do not require comprehensive formal acceptance for that development decision.
+
 - Implement **only the phase explicitly approved by the user/task**.
 - Do not infer approval for a later phase because earlier code exists.
 - Do not implement the whole master spec in one pass.
@@ -102,24 +104,11 @@ Unless a later approved ADR changes it:
 - Keep extraction, search strategy, evidence verification, adversarial roles, adjudication, and report compilation separate when the spec requires separation.
 - If a model response cannot be validated, record an explicit failure state; do not coerce it into a plausible result.
 
-## 9. Required verification before claiming a task/phase complete
+## 9. Development verification and formal acceptance
 
-Run the repository verification command when present:
+During development use exact test-first RED/GREEN, complete affected owners, necessary native/integration/cross-phase regressions and applicable Ruff lint/format/configured strict Pyright after the final relevant change. Mixed original criteria use their explicit development/formal allocation. Relevant native correctness tests remain required even when costly. Documentation-only tasks verify wording, links, scope, traceability and whitespace.
 
-```bash
-uv run python scripts/verify.py
-```
-
-The underlying checks must include at minimum:
-
-```bash
-uv run ruff check .
-uv run ruff format --check .
-uv run pyright
-uv run pytest
-```
-
-Do not claim success from stale output. Run the checks after the final change.
+After planned implementation completion, formal acceptance retains `uv run python scripts/verify.py`, including Ruff lint, Ruff formatting, strict Pyright and the complete required pytest suite, all required native/adversarial/golden/cross-phase gates, new clean detached verification, source/evidence reconciliation and independent acceptance reviews. No independently required gate/review consolidation is authorised. Preserve locked dependencies, explicit plugins/offline/socket policy, finite sequential supervision, cleanup and source-bound actual phase/exit accounting under ADR-042, with no memory caps or vetoes. Investigate and validate the unresolved Phase 3A runner before heavyweight reuse; do not restart its historical campaign.
 
 ## 10. Completion report
 
@@ -132,7 +121,7 @@ When completing an implementation task, report:
 - known limitations or deferred work;
 - any ADRs added or decisions requiring user review.
 
-Do not claim a phase is complete unless its documented exit criteria pass.
+Report exact source/commands/results and the distinct dependency-readiness, implementation-review and formal-acceptance outcomes. Read maintained `docs/development/status.yaml` for active source, stage, authorisation, blockers and evidence. Historical plan pointers/checkpoint records are context, not current-stage authority; surface stale status against explicit current user instruction. Never label a partial development receipt formal acceptance.
 
 ## 11. Current planning artifact
 
@@ -141,3 +130,5 @@ The initial Phase 0 plan is expected at:
 `docs/superpowers/plans/2026-09-26-phase-0-repository-governance-contracts.md`
 
 The presence of that file does **not** itself authorize implementation; the current task/user instruction must approve execution.
+
+Current operating references: [ADR-044](docs/architecture/decisions/ADR-044-implementation-first-acceptance-scheduling.md), [Phase 8 milestone allocation](docs/governance/phase8-milestone-allocation.md) and [maintained development status](docs/development/status.yaml).

@@ -29,8 +29,8 @@ Recommended workflow:
 2. Create a repository-root `AGENTS.md` after the repository exists.
 3. Put build/test commands, non-obvious architecture constraints, coding conventions, and mandatory verification rules in `AGENTS.md`.
 4. Implement one numbered phase from Section 60 at a time.
-5. Before each phase, create a small implementation plan with files, interfaces, tests, migrations, and acceptance criteria.
-6. Finish the phase only when its exit criteria pass.
+5. Before implementation, follow ADR-044's staged architecture design, independent review/approval, implementation planning, independent review/approval and separately authorised Superpowers executing-plans with task-gated TDD. Evaluate implementation-reviewed status against explicitly allocated development obligations. Original technical criteria remain intact; any criterion combining development behavior with comprehensive acceptance execution must have a reviewed sub-obligation/milestone allocation. Comprehensive formal acceptance follows planned implementation completion and the approved Phase 11 scope.
+6. Report dependency readiness, implementation review and formal acceptance as separate milestones under ADR-044.
 7. Update this specification only when the intended behavior changes; do not silently change system semantics in code.
 8. Keep implementation history, prompts, and conversational context subordinate to this specification.
 
@@ -2502,20 +2502,24 @@ This phase MUST NOT redefine core novelty semantics.
 
 ## 61. Required workflow for every implementation phase
 
+Scheduling authority: [ADR-044](../architecture/decisions/ADR-044-implementation-first-acceptance-scheduling.md); [Phase 8 milestone allocation](../governance/phase8-milestone-allocation.md); [maintained status](../development/status.yaml).
+
 For each phase:
 
 1. Read this master specification and the previous phase outputs.
-2. Create a phase plan with exact files/interfaces/migrations/tests.
+2. Complete the independently reviewed and user-approved architectural design and detailed implementation plan before explicitly authorised execution under ADR-044.
 3. Identify requirements implemented by ID.
 4. Write failing tests where behavior is deterministic and testable.
 5. Implement the smallest coherent set of changes.
 6. Run focused tests continuously.
-7. Run full applicable lint/type/test suite before completion.
-8. Perform a review against the phase exit criteria.
+7. Run meaningful RED/GREEN, complete affected owners, necessary native/integration and cross-phase regressions, and applicable static checks after the final relevant change. Broaden affected scope for shared architecture. Comprehensive full repository and required clean detached acceptance execution follow planned implementation completion.
+8. Review every development-assigned requirement and documented limitation. For mixed criteria use the approved explicit milestone allocation; do not treat deferred acceptance execution as a prerequisite to development readiness, or as already satisfied.
 9. Update architecture decision records for material deviations.
-10. Do not start the next phase until the current phase is accepted.
+10. Before dependent feature implementation, establish reviewed, source-bound readiness of its named dependency contracts and resolve blocking defects. Whole-phase implementation-reviewed status additionally requires all development-assigned phase obligations. Separately authorised later architectural design may proceed while dependency assessment is open. Neither readiness nor design/plan existence grants implementation authority or formal acceptance.
 
 ### Definition of phase completion
+
+Retain all original behavior, test, traceability, limitation and documentation requirements. Distinguish dependency readiness (specified contracts/features), implementation reviewed (whole-phase development obligations) and formally accepted (all comprehensive acceptance obligations approved). For mixed original exit criteria, explicit D/F allocation governs scheduling. Report all deferred obligations OPEN/DEFERRED; do not claim that the original full acceptance criterion passes from a development subset.
 
 A phase is not complete because code exists. It is complete only when:
 
@@ -2812,6 +2816,8 @@ The master architecture is considered implemented only when:
 ---
 
 # Appendix D — Instructions for the coding agent consuming this document
+
+Apply these instructions through ADR-044 and the explicit development/formal sub-obligation allocations. Dependent feature work requires reviewed readiness of consumed contracts and separate execution authority; whole-phase implementation review requires all development obligations. Comprehensive formal acceptance is a later distinct milestone. Unqualified historical completion/exit wording must not reintroduce deferred final execution as a development prerequisite. No technical behavior or test is waived.
 
 1. Do not implement the entire document at once.
 2. Determine the current approved phase.

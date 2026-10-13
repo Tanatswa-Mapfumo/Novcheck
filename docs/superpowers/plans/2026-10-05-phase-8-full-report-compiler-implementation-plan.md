@@ -10,6 +10,14 @@
 
 **Spec:** `docs/superpowers/specs/2026-10-05-phase-8-full-report-compiler-design.md`, explicitly approved at `64fcc933aa778cf4965aae79c0e7ba859e2dd718`. Accepted Phase 7 baseline: `d36f3b12b12ff8f0f13afd64ec09382d9e8ca066`; frozen Phase 6 baseline: `e4dd4e09699f755dd0fe7b7bc3dd8be4e11f7ee1`.
 
+## Prospective scheduling authority
+
+ADR-044 and the Phase 8 milestone allocation supersede scheduling/progression portions of this plan, including its final-gate and acceptance-before-Phase-9 wording. Keep every named task case, technical assertion, variant, native proof and final independent execution/review obligation. During development run exact checks, complete affected owners and necessary cross-phase/native integration for reviewed dependency scope; whole-phase implementation review accounts for all development-assigned requirements. Defer complete ordered final acceptance groups, full repository, clean detached, consolidated reconciliation/handoff and final independent acceptance review until planned implementation completion. Separately authorised Phase 9 architecture may proceed while readiness is assessed; dependent code requires a source-bound bounded readiness decision without blocking defects. Author self-review does not replace independent design/plan reviews. No final gate/review consolidation is authorised. Current stage/checkpoint authority is maintained in `docs/development/status.yaml`, not historical rulings in this plan.
+
+Use locked dependencies and documented explicit offline/plugin restrictions in the execution environment. Historical Mac path/cache examples are not AWS prescriptions.
+
+Scheduling references: [ADR-044](../../architecture/decisions/ADR-044-implementation-first-acceptance-scheduling.md) and [Phase 8 milestone allocation](../../governance/phase8-milestone-allocation.md). Current stage and source: [maintained development status](../../development/status.yaml).
+
 ## Global Constraints
 
 - **Deterministic where authority matters; generative where explanation benefits.** Phase 6 is sole verified prior-art authority; Phase 7 is sole verdict/Gate/permission authority. Phase 8 has substantial analytical freedom and no adjudicative authority.

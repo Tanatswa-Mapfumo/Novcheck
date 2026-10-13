@@ -1,0 +1,88 @@
+schema_version: 1
+updated_utc: '2026-10-13T18:16:37.054128+00:00'
+active_checkpoint:
+  implementation_commit: 0bc5a758b82f30d3a13b96d3e638cf33d81920d6
+  implementation_tree: 33050d8d66f32d8f1735d258e7a5ed577bd78604
+  source_manifest: /home/ubuntu/novcheck-aws-backups/phase3a-0bc5a75-20261013/source-manifest.json
+  source_manifest_sha256: 9535816775f5010f1052d3134d587108854a66e6a6f2defcd0c796091875b1b9
+  source_file_mode_sha256: f1106f30c6f9e16adc5bd240028d66a416a7e46e137191eeccc547c6a3f74109
+  governance_branch: aws-development/governance-phase9-planning-20261013
+  documentation_revision: Git history of this register identifies its documentation commit; exact commit/tree
+    and dirty-to-committed source evidence are recorded in /home/ubuntu/novcheck-governance-application-20261013/REPORT.md.
+    The underlying implementation identity above is distinct.
+workflow:
+  phase: 8
+  stage: GOVERNANCE_ALIGNMENT_APPLICATION
+  authorization_reference: docs/architecture/decisions/ADR-044-implementation-first-acceptance-scheduling.md#approval-provenance
+  authorization_scope: Revision 2 governance application, preservation, documentation validation and documentation
+    commit only.
+  phase9_design_authorized: false
+  phase9_planning_authorized: false
+  phase9_execution_authorized: false
+  next_stage: Separately authorised Phase 9 architectural design, followed by independent review/approval
+    before implementation planning.
+dependency_readiness:
+  phase8:
+    status: OPEN_UNKNOWN
+    verified_scopes: []
+    source_commit: 0bc5a758b82f30d3a13b96d3e638cf33d81920d6
+    required_allocation: docs/governance/phase8-milestone-allocation.md
+    evidence: []
+    review: No bounded Phase 8-to-Phase 9 dependency-readiness assessment has been established.
+implementation_review:
+  phase8:
+    status: OPEN
+    source_commit: 0bc5a758b82f30d3a13b96d3e638cf33d81920d6
+    review_evidence: []
+    closure_requirement: All development-assigned obligations and whole-phase implementation review under
+      ADR-044; focused portability results are not whole-phase review.
+formal_acceptance:
+  phase8:
+    status: OPEN_DEFERRED
+    obligation_inventory: docs/traceability/phase-8.yaml#final_gates
+  whole_system:
+    status: OPEN_DEFERRED
+    schedule: After all planned implementation phases and explicitly approved Phase 11 scope are complete.
+    required: Full repository, stipulated native/adversarial/golden/cross-phase gates, new exact clean
+      detached verification, source/evidence reconciliation, retained Phase 8 independent acceptance review,
+      final independent system review and approved acceptance record.
+blockers:
+- id: phase8-dependency-readiness
+  status: OPEN_UNASSESSED
+  scope: Dependent Phase 9 feature implementation
+  requirement: Declare and verify bounded contracts/owner/native/cross-phase scope and implementation
+    review; fix any blocking defects before dependent code. Architectural design need not wait.
+  evidence: docs/governance/phase8-milestone-allocation.md
+- id: phase3a-runner
+  status: OPEN
+  scope: Future heavyweight reuse of the Phase 3A runner
+  requirement: Investigate and validate supervision/cleanup/accounting; do not restart the historical
+    cancelled campaign.
+  evidence: /home/ubuntu/novcheck-aws-phase3a-evidence/status.json
+  observed_outcome: ABORTED / CLEANUP_INCOMPLETE; no reliable pytest exit recorded
+- id: mac-reconciliation
+  status: UNKNOWN
+  scope: Final authoritative source/acceptance reconciliation
+  requirement: Stable owner-supplied Mac source/evidence handoff; unknown Mac-local changes do not block
+    isolated authorised AWS development.
+- id: historical-provenance
+  status: OPEN_UNPROVED
+  scope: Final historical evidence/provenance reconciliation
+  requirement: Original recovered-tree equivalence and regenerated-golden provenance remain explicit obligations.
+  evidence: docs/recovery/2026-10-08-phase8-focused-readiness.md
+- id: phase11-scope
+  status: NOT_SELECTED
+  scope: Optional Phase 11 distribution features
+  requirement: Select optional scope explicitly without reducing approved architecture.
+evidence_references:
+  revision2_package: /home/ubuntu/novcheck-governance-alignment-revision2-20261013
+  revision2_manifest_sha256: c854b4ae266e3e85ffdb066824ff08ec2809886e7d03a8fc11155f09e369afbd
+  application_evidence: /home/ubuntu/novcheck-governance-application-20261013
+  preserved_interrupted_drafts: /home/ubuntu/novcheck-governance-alignment-proposal-20261013/interrupted-files
+  phase1: /home/ubuntu/novcheck-aws-phase1-evidence/PHASE1-REPORT.md
+  phase2: /home/ubuntu/novcheck-aws-phase2-evidence/PHASE2-REPORT.md
+  candidate_backup: /home/ubuntu/novcheck-aws-backups/phase3a-0bc5a75-20261013
+  candidate_bundle_sha256: a2d793332d1fec3c97f2f5a367413296ee81cdc540915df81190c59716414f0b
+maintenance: Update source/stage/authorisation/milestones at authorised checkpoint transitions with exact
+  evidence and review references. Status does not create authority; explicit current user instructions
+  prevail over stale status. Keep implementation identity separate from documentation-only handoff identity.

@@ -3,6 +3,10 @@
 A phase-gated, evidence-grounded novelty assessment project.
 
 The authoritative behavior is in [the master specification](docs/specs/master-design-spec.md).
+Development follows ADR-044's independently reviewed architectural-design and implementation-plan stages, explicitly authorised task-gated execution and focused verification. Dependency readiness, whole-phase implementation review and formal acceptance are distinct. Comprehensive acceptance follows planned implementation completion; all original scientific, security, provenance and correctness requirements remain. Consult `docs/development/status.yaml` for the active checkpoint, authorised workflow stage, actual milestones and blockers; historical phase sections retain their recorded identities.
+
+Governance references: [ADR-044](docs/architecture/decisions/ADR-044-implementation-first-acceptance-scheduling.md), [development status](docs/development/status.yaml) and [Phase 8 allocation](docs/governance/phase8-milestone-allocation.md).
+
 Implementation follows [the Phase 0 plan](docs/superpowers/plans/2026-09-26-phase-0-repository-governance-contracts.md)
 [the Phase 1 plan](docs/superpowers/plans/2026-09-26-phase-1-deterministic-thin-vertical-slice-implementation-plan.md)
 and [the Phase 2 plan](docs/superpowers/plans/2026-09-26-phase-2-intake-sufficiency-robust-mcu-engine-implementation-plan.md),
@@ -16,10 +20,10 @@ pure audited lifecycle transitions, credential-free settings with unset budget
 limits, six abstract async provider ports, deterministic test fixtures, canonical
 hashing, append-only JSONL traces with secret-key redaction, and JSON logging.
 
-Python 3.12+ and uv are required. Install and verify:
+Python 3.12+ and uv are required. Synchronise locked dependencies using `uv sync --dev --locked`. Use AGENTS §9 for development checks. `uv run python scripts/verify.py` remains the comprehensive final repository acceptance command.
 
 ```bash
-uv sync --dev
+uv sync --dev --locked
 uv run python scripts/verify.py
 ```
 

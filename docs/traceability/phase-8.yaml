@@ -1,5 +1,9 @@
 # Task 24 source traceability. Pending gates are explicit; this is not acceptance evidence.
+# This file records source-bound requirement/evidence mapping. Historical source/node/outcome labels retain their identity and confer no current-stage authority. Consult current_development_status for current source, dependency readiness, implementation review and authorisation; final_gates remains the formal obligation inventory under milestone_allocation.
 phase: 8
+scheduling_decision: "docs/architecture/decisions/ADR-044-implementation-first-acceptance-scheduling.md"
+milestone_allocation: "docs/governance/phase8-milestone-allocation.md"
+current_development_status: "docs/development/status.yaml"
 acceptance: "OPEN_REQUIRED_VERIFICATION_AND_INDEPENDENT_REVIEW"
 status: "IMPLEMENTED_SOURCE_MAPPING_WITH_PENDING_INTEGRATED_COVERAGE"
 source_checkpoint: "043d60d00eaf61d5456ec6a04688875d64be7e88"
@@ -591,4 +595,5 @@ final_gates:
   completion_handoff: "OPEN_CREATE_COMPLETION_REPORT_AND_UPDATE_README_AFTER_REQUIRED_GATES"
   master_exit_criterion: "Report content is fully traceable to frozen findings and contains no unsupported new factual claims in golden tests."
   original_recovered_tree_equivalence: "UNPROVED_DISCLOSE_AT_FINAL_ACCEPTANCE"
+  # Historical authorisation at the recorded source_checkpoint; current authority is in current_development_status.
   phase_9_authorization: "NOT_GRANTED"
