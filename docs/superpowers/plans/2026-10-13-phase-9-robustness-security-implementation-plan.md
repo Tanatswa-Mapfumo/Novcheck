@@ -16,6 +16,8 @@ The user approved this exact architecture on 13 October 2026, reports independen
 
 Underlying implementation: `0bc5a758b82f30d3a13b96d3e638cf33d81920d6`, tree `33050d8d66f32d8f1735d258e7a5ed577bd78604`. Governance ancestor: `2d65ef7113cec03cd2efe0f948a439ccf46f2055`. Planning branch: `aws-development/phase9-implementation-planning-20261013`, created at the approved design checkpoint in `/home/ubuntu/Novcheck-AWS-Development`. Design/recovery/Phase 2 branches remain pinned. Source identity after any future implementation task must come from that task's actual Git/source manifest, never from these historical values.
 
+**Focused Revision 2:** the independent implementation-plan review of checkpoint `203a79aed055e5aa98662ba1ddc5b57992df697d` required P9-PL01–P9-PL06 corrections before execution approval. This revision preserves all 35 tasks and the approved design; author dispositions await independent re-review. Current revision authority is documentation-only. Its exact new checkpoint and findings matrix are recorded in `/home/ubuntu/novcheck-phase9-plan-revision2-evidence-20261013/REPORT.md`; the maintained register identifies the revision branch. The reviewed planning branch remains pinned at its original checkpoint.
+
 This draft neither implements controls nor establishes dependency readiness. Phase 8 readiness is OPEN/UNKNOWN; Phase 8 implementation review remains OPEN; formal acceptance is OPEN/DEFERRED. No cancelled Phase 3A campaign restarts. Never access the Mac. Unknown Mac-local changes block final authoritative reconciliation, not isolated authorised AWS development. Preserve original checkouts, receipts and backups; bundle backups on the same EC2 disk are not off-instance disaster recovery.
 
 ## 2. Global constraints and milestone meanings
@@ -32,8 +34,24 @@ This draft neither implements controls nor establishes dependency readiness. Pha
 - ADR-041 preserves exact v1 bytes and deterministic v2 identities; ADR-043 preserves lossless inline/segmented storage, native rejection, rollback and legacy migration. No intrinsic SQLite limit change.
 - ADR-042: sequential common-Git execution lock, finite functional timeouts, failure/interrupt handling, descendants cleanup, source-bound inventory/phase/exit accounting. No memory cap/headroom/pressure/swap/paging veto, memory-triggered stop or V8 heap cap.
 - ADR-044: **dependency readiness** proves only explicitly named contracts for a feature; **implementation reviewed** requires every development-assigned obligation and meaningful whole-phase implementation review; **formally accepted** requires the entire retained comprehensive final campaign and approved acceptance record. A subset never closes the larger milestone.
-- M1's positive assessed-value/differentiation/maturity counterpart remains an unfulfilled AT-14/15 completeness dependency. No Phase 9 task implements, waives or fabricates it. Task 34 seeks a separate architecture/scope decision; no automatic closure.
+- M1's positive assessed-value/differentiation/maturity counterpart remains an unfulfilled AT-14/15 completeness dependency. No Phase 9 task implements, waives or fabricates it. Task 01 raises the separate architecture/scope decision; Task 34 consolidates its actual disposition/proof; no automatic closure.
 - Phase 9's complete mandatory adversarial development inventory is required. Phase 10 empirical targets/evaluation/domain qualification and explicitly selected Phase 11 scope remain unchanged. No independently required run/review consolidation is authorised.
+
+### 2.1 Development closure, evidence holds and bounded progression
+
+The following are tracking aliases for unchanged design obligations, not new product requirements or permission to defer mandatory functionality to formal acceptance. Tasks 27/33/34/35 must use this allocation; a mechanism-only checkpoint is never a fully operational production qualification.
+
+| Development obligation | Available implementation/proof and separate hold | Whole-phase / later work consequence |
+| --- | --- | --- |
+| P9-DEV-MECHANISMS | Native candidate, registry/admission machinery, E1/structural E2, guarded paths, recovery and honest NOT_YET behavior need their complete development owner/native/cross-phase/static evidence and bounded implementation review. | A satisfied named subset can be documented as a scoped implementation review. It is neither whole-phase implementation-reviewed nor actual production qualification. |
+| P9-DEV-E3-POSITIVE | T25/27 keep genuine production qualification-positive native proof OPEN_EVIDENCE_REQUIRED until actual accepted matching E3, separately authorised actual E2 and native eligible admission exist. Reference envelopes/DTOs establish machinery only. | Required positive proof is an **OPEN development obligation**, not merely a deployment note or final acceptance item. The affected qualifying path is BLOCKED from an operational/certified claim; whole-phase implementation-reviewed status cannot close while this obligation is unmet. No invented profile or activation. |
+| P9-DEV-M1-POSITIVE | Real assessed differentiation/value/maturity-positive AT14/15 counterpart is unfulfilled. Raise its separate product/scope/architecture decision in T01 and record BLOCKED_SCOPE_DECISION_REQUIRED, before value-dependent implementation/planning claims; T34 reassesses its actual disposition and evidence. | Existing separation/attribution tests may pass, but never close this functionality. A known scientific limitation may restrict actual claims under the original phase exit rule; it does not waive or fulfil this positive subcase. Whole-phase implementation-reviewed remains OPEN/BLOCKED until its required closure is actually established. |
+| P9-DEV-OTHER / readiness | Every other approved development obligation and each consumed dependency packet needs actual complete source-bound evidence/review; blocking defects stop affected code. | No unchecked/incomplete/security-waived obligation is a PASS. A narrower verified contract never implies the whole phase is complete. |
+| Formal acceptance | Full repository, independent native/adversarial/golden/cross-phase gates, clean detached verification, source/evidence reconciliation and retained independent formal reviews stay OPEN/DEFERRED under ADR-044. | These remain final obligations; they are not prerequisites for a scoped development-readiness decision and do not replace missing development proof/functionality. |
+
+T35 may prepare and independently review an **incomplete implementation handoff**, recording each OPEN/BLOCKED obligation and exact satisfied scope. It must not record the whole-phase implementation-reviewed milestone until every required development obligation is present, evidenced and reviewed. Finishing a documentation handoff or T34 decision record closes only that document task, not the underlying obligation. No generic “conditional implementation reviewed” label bypasses this rule.
+
+Separately authorised later-phase **design** may proceed with these obligations visible. Later-phase **implementation** may use only a named source-bound dependency-ready subset after its own independently reviewed/approved design and plan and explicit execution authority (ADR-044 §§2/3.1/3.2). Its scope must exclude functionality/proof blocked by E3, M1 or other defects. For example, separately approved benchmark tooling could consume verified unqualified locators and honest modes; it cannot assume certified production qualification or assessed-value labels. Any need to consume a blocked contract stops that dependent task. All whole-phase closure work remains OPEN and must be completed before all planned implementation is considered finished. This plan grants no later-phase authority.
 
 ## 3. Existing owners and file/responsibility map
 
@@ -60,13 +78,13 @@ Names below are planned additions, not existing APIs. Each producing task owns i
 
 **Task 04 contract additions:** `AttackCaseDefinition`, `RobustnessRun`, `RobustnessCaseResult`, `RobustnessReviewFinding`, `QualificationValidationRecord`, `ResumeCheckpoint` use design §7 fields, never collapse results to a boolean. `ScopeBinding` carries assessment/attempt/context/snapshot/ordered target IDs and dependency digest. `EvidenceClass` is E1/E2/E3; `ExecutionMode` has the three exact mode labels. `CaseDisposition` is PASS/FAIL/INCONCLUSIVE/NOT_APPLICABLE; interrupted/unexecuted inventory is recorded separately. `SecurityBoundaryError(ValueError)` exposes only `reason_code: str`, `boundary_id: str`; unsafe raw payload is excluded from its message.
 
-**Task 05 native schema version:** additive v10→v11 on the approved baseline; if another authorised change advances the schema first, stop for a reviewed version allocation. Preserve all existing tables/documents/IDs/defaults. Use existing `Base`, `ensure_schema`, FK enforcement and explicit `BEGIN IMMEDIATE`; unsafe old migrations stay blocked. New rows have canonical document+digest, native assessment/run/context FKs and immutable logical keys; projections use generation/state CAS, immutable event history remains authoritative.
+**Task 05 native schema version:** additive v10→v11 on the approved baseline; if another authorised change advances the schema first, stop for a reviewed version allocation. Preserve all existing tables/documents/IDs/defaults. Use existing `Base`, `ensure_schema`, FK enforcement and explicit `BEGIN IMMEDIATE`; unsafe old migrations stay blocked. T08 produces separate CumulativeUsage known_observed/known_lower_bounds/complete_dimensions/unknown_exposure/unknown_call_ids and BudgetAdmission known_remaining/dispatchable_remaining/allowed/reasons. CallObservation contains immutable observation_id/physical_call_id/trusted_revision/known_usage/complete_dimensions/actual execution reference/aware observed_at; native admission derives trust and deduplication. Derived CallExposure(physical_call_id: str, remaining: ExposureBound) represents each unresolved call after removing already confirmed cost; it is not observed usage. New rows have canonical document+digest, native assessment/run/context FKs and immutable logical keys; projections use generation/state CAS, immutable event history remains authoritative.
 
 | Table group (Task 05) | Keys, uniqueness and exact native references |
 | --- | --- |
 | `phase9_execution_attempts`, `phase9_attempt_events` | attempt_id PK; nullable parent_attempt_id FK; assessment_id/request locator/source/profile; unique (attempt_id, event_sequence); parent terminal state unchanged; events carry previous/next legal lifecycle state. |
 | `phase9_operations`, `phase9_operation_events`, `phase9_operation_leases` | operation_id canonical intent PK; unique assessment/attempt/stage/task/input signature/output slot; artifact/dependency locators and digest; lease unique operation_id + monotonically increasing generation; CAS state/generation; append-only events. |
-| `phase9_call_reservations`, `phase9_call_observations` | physical_call_id PK bound to operation/generation/provider/projection; requested maxima, known/unknown status; observation_id PK and unique observed physical-call identity; do not double-charge repeated observation. |
+| `phase9_call_reservations`, `phase9_call_observations` | physical_call_id PK bound to operation/generation/provider/projection; requested maxima, known/unknown status; observation_id PK, physical-call FK and unique (physical_call_id, trusted_revision); append-only trusted cumulative observations are monotonic, repeated identical ID/content is idempotent and conflicting ID/content rejects; latest facts per physical call are deduplicated across parent/child lineage. |
 | `phase9_outbox`, `phase9_delivery_acknowledgements` | delivery_id canonical operation/destination/kind PK; operation FK, payload/artifact/projection digest; unique delivery_id ack exact content/destination; events/current delivery state fenced separately. |
 | `phase9_issuer_registrations`, `phase9_method_profiles`, `phase9_empirical_profiles`, `phase9_profile_events` | registered application manifest digest/version PK, exact method+owner approval/code/config/prompt/model/language bindings; E3 actual corpus/oracle/outcome references and acceptance; append-only revocation. A copied row is not local registry installation. |
 | `phase9_preliminary_candidates`, `phase9_candidate_dependencies`, `phase9_candidate_events` | candidate_id PK, native Phase7 run/context/Phase6 snapshot and target scope; ordered dependencies unique (candidate_id, ordinal); pinned v2/v3 profile; supersession recorded, no future qualification/finding ID. |
@@ -87,8 +105,8 @@ Task 02 produces this CLI, used for every task selection:
 ```text
 uv run --no-sync --offline python -B -m scripts.recovery.phase9_tasks \
   --root /home/ubuntu/novcheck-phase9-task-evidence/T04/red \
-  --timeout 120 --expect-red tests/unit/robustness/test_models.py::test_result_requires_scope_and_control \
-  -- tests/unit/robustness/test_models.py::test_result_requires_scope_and_control
+  --timeout 120 --expect-red tests/unit/robustness/test_models.py::test_scope_rejects_duplicate_targets_after_valid_control \
+  -- tests/unit/robustness/test_models.py::test_scope_rejects_duplicate_targets_after_valid_control
 ```
 
 The planned CLI flags are exact: `--root Path` (must not exist), `--timeout float>0`, `--collect-only` boolean, optional `--expect-red NODE` (one exact intended call-phase failure), then `--` followed by nonempty unique repository `tests/` node/file selectors. It uses `local_batches.execution_identity`/source identity and the existing structured child, **not pytest subprocess convenience or plugin autoload**. Require source manifest before/after, sealed job/log/event/guard/accounting paths, positive cleanup, and immutable output directory. Collection produces explicit selected nodes/network-marked exclusions; any unmarked/non-network exclusion fails. Do not assume 2,845 or another stale count.
@@ -117,57 +135,88 @@ receipt = run_guarded(command, cwd=repository_root,
 
 GREEN accounting independently reopens exact files: collected selection matches precollected node/parameter inventory; each node has exactly setup/call/teardown PASS, including passing subtests; final session exit 0; supervisor return 0/PASSED/cleanup true; command/job/source/environment hashes match. `batch_evidence.verify_guard` and `inspect_events` retain their strict GREEN behavior. RED is a **distinct** receipt: expected exact node's call fails for the intended missing contract/invariant, setup and teardown pass, session exit 1, supervisor actual FAILED/return1/cleanup true; all other phases inventoried. Capture assertion traceback; ImportError, plugin/setup/network/FK mismatch, unrelated immutable conflict or supervisor failure is not the intended RED. Do not relabel RED as PASS or call `verify_guard` on it expecting GREEN. Collect-only has no execution phases and cannot supply development correctness.
 
+**Actual async execution (P9-PL04):** current `pyproject.toml` sets `asyncio_mode="auto"` and `asyncio_default_fixture_loop_scope="function"`. The locked plugin's `_resolve_asyncio_marker` adds asyncio in AUTO; with explicit `-p pytest_asyncio.plugin`, the original unmarked async functions were supported, not inherently skipped. This revision nevertheless explicitly adds `@pytest.mark.asyncio` to every representative asynchronous test for clear execution intent; async test fixtures use `pytest_asyncio.fixture` with function loop scope. Preserve auto mode and explicit plugin policy. At future collection require the actual coroutine items to be handled by pytest-asyncio (public `pytest_asyncio.is_async_test`), confirm each requested parameter has a real call phase, and reject skip/xfail/unhandled-coroutine warnings or missing call/teardown. Collection alone supplies no execution proof; future GREEN requires all expected phases and intended awaited native/port effects. No application tests are run by this planning revision.
+
+**Honest baseline and intended RED (P9-PL04):** every `--expect-red` command below is conditional on a genuinely absent invariant. First run the exact fully collectable representative in a distinct bounded `baseline` job **without** `--expect-red`, preserving actual logs/phases/exit even when nonzero. Independently inspect it: an already-correct assertion is BASELINE_PASS (complete phases/cleanup), not an expected failure to manufacture. A valid call-phase failure for the documented invariant supplies source-bound RED evidence through `account_task(baseline_root, expect_red=node)`/separate immutable disposition referencing original receipts; never rewrite its actual outcome or rerun just to change a label. If a different legitimate new invariant needs implementation, preregister its paired valid/invalid contract and exact selector within the same task, obtain real RED and GREEN, and record why it supplies the requirement. Native fixture/model validation errors, missing methods needed only to prepare a fixture, imports, plugin errors or unrelated failures are not that invariant's RED. Establish fixture/positive preconditions from existing completed owners; any genuinely new fixture-producing behavior gets its own incremental test-first sub-gate **inside the same task** before claiming the representative native security RED. No deliberately disabled guard, mutated correct production behavior or altered expectation to create a failure. Existing behavior's baseline PASS is retained and code changed only for an actual missing requirement/defect.
+
 New-module TDD may introduce signature/type-only, nonbehavioural importable surfaces with the test so collection succeeds; do not implement safeguards before their meaningful RED. Tests below are concrete representative RED cases; each task's explicitly listed variants and complete owners are equally mandatory. Existing selectors stay unchanged. A task's representative GREEN is not sufficient when its owner/variants fail.
 
 Default finite functional ceilings: exact unit/node 120s; pure owner selection 900s; native/migration/adversarial owner selection 14,400s; strict Pyright 600s; lint/format 120s. These are ceiling choices, not predicted AWS durations. If a required owner exceeds its approved ceiling, preserve timeout/incomplete/cleanup evidence and inspect measured workload before separately choosing a justified longer finite ceiling; never split/deselect difficult tests to get green. Heavy owners remain sequential under the common-Git lock. No memory gate.
 
-For every task, collect → exact RED → minimal coherent implementation → exact GREEN → listed variants/complete owners/necessary cross-phase groups → static checks → fresh source-bound accounting → focused review → explicit-file commit → bundle/checksum checkpoint. Commit only after required gates pass; keep precommit HEAD+diff manifests and separately prove their bytes equal committed source. Tests/doc receipts retain actual identities. Backups use `git bundle create <new-evidence>/checkpoint.bundle HEAD`; verify/import into an independent bare repository, compare commit/tree and `git fsck`, seal source/evidence manifest. Never reset/clean/push/merge or overwrite earlier backup/log directories.
+For each genuinely new invariant/defect, collect and inspect baseline → meaningful exact RED when the invariant is absent → minimal coherent implementation → exact GREEN → listed variants/complete owners/necessary cross-phase groups; already-correct behavior retains an honest BASELINE_PASS and its fresh affected-owner coverage; then static checks → fresh source-bound accounting → focused review → explicit-file commit → bundle/checksum checkpoint. Commit a task's complete deliverable only after its required gates pass. A separately held development proof may leave that task OPEN: a narrowly named reviewed subdeliverable may receive a reproducible source checkpoint only after all its applicable gates pass, with held checks uncompleted and no whole-task/whole-phase pass; continuation may consume only that explicitly ready subset. Documentation of an OPEN decision is not approval of that decision; keep precommit HEAD+diff manifests and separately prove their bytes equal committed source. Tests/doc receipts retain actual identities. Backups use `git bundle create <new-evidence>/checkpoint.bundle HEAD`; verify/import into an independent bare repository, compare commit/tree and `git fsck`, seal source/evidence manifest. Never reset/clean/push/merge or overwrite earlier backup/log directories.
 
 All code tasks use sequential `uv run --no-sync --offline ruff check .`, `ruff format --check .`, configured strict `pyright` under the same finite guard. No full pytest or `scripts/verify.py` in normal task execution. Documentation tasks perform link/wording/traceability/whitespace/scope validation, not artificial RED/GREEN. A reviewer may reject a task; remediation stays scoped, preserves all receipts and reruns affected fresh checks only.
 
+### 5.1 Intermediate dispatch safety and complete-path admission
+
+Tasks 12–15 are partial integrations, not eligible secure production external dispatch. At each intermediate checkpoint the **new Phase9 external path is disabled/fails closed** with DISPATCH_CONTROLS_INCOMPLETE before wire side effects; only isolated scripted/recorded test-wire adapters may exercise the new fragments, honestly labelled and unable to activate a provider. No production insecure window or opt-in security bypass is allowed.
+
+Task16's trusted composition root may issue a `ValidatedDispatchBinding` only after the whole operational path is present and its source/configuration-bound validation covers **all** disclosure/projection, canonical destination/DNS, literal-IP/actual-peer/TLS transport, every retry/redirect/resolver/hydration/translation path, physical-call intent/observation/cumulative exposure ledger, and finite functional cleanup. That binding is a locally registered capability, not JSON/boolean `supports_security`, existence of a class, a fixture flag or the historical legacy client. Each missing/changed/revoked control invalidates it and blocks dispatch without fallback. `validate_external_dispatch_binding(binding: RegisteredTransportBinding, *, registry: ApprovedRuntimeRegistry, controls: DispatchControlEvidence)->ValidatedDispatchBinding` is implemented/validated in T16; incomplete test adapters never receive production binding. Actual destination/provider/disclosure activation still requires separate explicit owner authority. Secure dispatch eligibility is distinct from E3 qualification/certification.
+
+Legacy unconfigured HTTP/semantic adapters retain their genuine historical behavior only under their explicit legacy scope; they never silently inherit Phase9 security guarantees or satisfy new-profile external dispatch/qualification. Selecting the new path with an unguarded or partially installed legacy adapter raises DISPATCH_CONTROLS_INCOMPLETE/EGRESS_ENFORCEMENT_UNAVAILABLE before wire. No catch-and-fallback to the legacy path. Do not retroactively attest old receipts.
+
 ## 6. Bounded Phase 8 readiness packets and dependency ordering
 
-Task 03 produces source-bound readiness records; none exists yet. Each packet uses actual D allocation from [Phase 8 milestone allocation](../../governance/phase8-milestone-allocation.md), precollected exact selected node IDs/parameters, complete affected owners, native positive/negative controls, environment/source/exit/phase/cleanup manifests, static checks and a bounded implementation review. Excluded D items have explicit feature-relative rationale, not PASS labels. Revalidate consumed source after changes; readiness at an ancestor is invalid if a relevant contract/dependency changed. An owner with an unresolved blocking defect stops dependent implementation; fix it only under appropriate scoped authority.
+Task 03 establishes and reviews all five complete finite source-bound manifests; correctness execution is **demand-driven at each first actual consuming task**, not an automatic up-front campaign. No packet has passing execution evidence yet. Each packet uses actual D allocation from [Phase 8 milestone allocation](../../governance/phase8-milestone-allocation.md), precollected exact selected node IDs/parameters, complete affected owners, native positive/negative controls, environment/source/exit/phase/cleanup manifests, static checks and a bounded implementation review. Excluded D items have explicit feature-relative rationale, not PASS labels. Revalidate consumed source after changes; readiness at an ancestor is invalid if a relevant contract/dependency changed. An owner with an unresolved blocking defect stops dependent implementation; fix it only under appropriate scoped authority.
 
-| Packet | Consuming tasks | D allocation | Explicit existing owner selection (paths under `tests/`) |
+| Packet | First consumption / subsequent consuming tasks | D allocation | Explicit existing owner selection (paths under `tests/`) |
 | --- | --- | --- | --- |
-| G-CONTEXT | 18, 23, 27, 29–33 | D1/D3/D4/D9/D10b/c | `unit/reporting/test_execution.py`, `test_firewall.py`, `test_verification.py`, `test_compiled_revalidation.py`; `unit/adjudication/test_execution_provenance.py`, `test_context.py`; `adversarial/test_phase8_authority_semantics.py` fake/stale invocation and missing verification nodes; native `unit/evidence/graph/test_report_artifact_loading.py`. |
-| G-TEXT | 19–23, 29, 31–35 | D1–D9/D10b/c | Complete reporting `test_obligations.py`, `test_wording.py`, `test_value.py`, `test_recommendations.py`, `test_uncertainty.py`, `test_citations.py`, `test_citation_revalidation.py`, `test_rendering_parity.py`, `test_fallback.py`; `integration/test_phase8_compiler.py`; `golden/test_phase8_reports.py`; relevant complete Phase 6 support/equivalence/Phase 7 permission owners. |
-| G-FREEZE | 24–33 | D1/D3/D5/D6/D9/D10a–c; D2/4/7/8 via G-TEXT for rendering | Complete `unit/evidence/graph/test_phase7_store.py`, `unit/adjudication/test_policy.py`, `test_frozen.py`, current qualification rejection controls reside in `test_phase7_store.py`/`adversarial/test_phase7_authority_semantics.py`. Complete `integration/test_phase7_slice.py`; current native report input/load positive/negative owners. |
-| G-REPLAY | 10–13, 30–33 | D1/D4/D8/D9/D10a–c; ADR-041/043 | Complete `unit/evidence/graph/test_report_store.py`, `test_report_document.py`, `test_report_segments_schema.py`, `test_report_segment_authority.py`, `test_report_validation_lifetime.py`; complete `unit/reporting/test_bundle_identity.py`, `test_bundle_policy.py`, `test_record_projection_policy.py`; `integration/test_phase8_slice.py` export retry/corrupt authority/report separation nodes. |
-| G-AUDIT | 17, 30–35 | D1/D10b plus D7/D8 for rendered output | Complete `unit/test_phase8_tracing.py`, `unit/test_phase8_export_tracing.py`, `unit/test_tracing.py`; native success-trace-after-commit test and report dependency rows; G-TEXT where audit/export displays public text. |
+| G-CONTEXT | First T17; then T18/22–24/26–33 when consumed | D1/D3/D4/D9/D10b/c | `unit/reporting/test_execution.py`, `test_firewall.py`, `test_verification.py`, `test_compiled_revalidation.py`; `unit/adjudication/test_execution_provenance.py`, `test_context.py`; `adversarial/test_phase8_authority_semantics.py` fake/stale invocation and missing verification nodes; native `unit/evidence/graph/test_report_artifact_loading.py`. |
+| G-TEXT | First actual report consumer in T19–20 (normally T20); then T21–23/26/29–35 when consumed | D1–D9/D10b/c | Complete reporting `test_obligations.py`, `test_wording.py`, `test_value.py`, `test_recommendations.py`, `test_uncertainty.py`, `test_citations.py`, `test_citation_revalidation.py`, `test_rendering_parity.py`, `test_fallback.py`; `integration/test_phase8_compiler.py`; `golden/test_phase8_reports.py`; relevant complete Phase 6 support/equivalence/Phase 7 permission owners. |
+| G-FREEZE | First explicit T21; earlier T20 if its native consumer uses this closure; then T22–33 | D1/D3/D5/D6/D9/D10a–c; D2/4/7/8 via G-TEXT for rendering | Complete `unit/evidence/graph/test_phase7_store.py`, `unit/adjudication/test_policy.py`, `test_frozen.py`, current qualification rejection controls reside in `test_phase7_store.py`/`adversarial/test_phase7_authority_semantics.py`. Complete `integration/test_phase7_slice.py`; current native report input/load positive/negative owners. |
+| G-REPLAY | First T05 before schema mutation; then T09–11/30–33; T12–13 only if the concrete path consumes report replay | D1/D4/D8/D9/D10a–c; ADR-041/043 | Complete `unit/evidence/graph/test_report_store.py`, `test_report_document.py`, `test_report_segments_schema.py`, `test_report_segment_authority.py`, `test_report_validation_lifetime.py`; complete `unit/reporting/test_bundle_identity.py`, `test_bundle_policy.py`, `test_record_projection_policy.py`; `integration/test_phase8_slice.py` export retry/corrupt authority/report separation nodes. |
+| G-AUDIT | First T10; then T17/30–35; G-TEXT also if rendered report output is consumed | D1/D10b plus D7/D8 for rendered output | Complete `unit/test_phase8_tracing.py`, `unit/test_phase8_export_tracing.py`, `unit/test_tracing.py`; native success-trace-after-commit test and report dependency rows; G-TEXT where audit/export displays public text. |
+
+A packet starts MANIFEST_REVIEWED_EXECUTION_PENDING after T03, never READY from its mapping or collection. Immediately **before** its first consuming implementation step, execute its full declared owners/native controls/static checks and obtain the bounded dependency review; only complete valid phase/exit/cleanup evidence permits READY. Subsequent consumers first compare relevant owner/interface/schema/policy/dependency hashes with that exact receipt. A relevant upstream contract change requires fresh inventory, execution and review for the complete affected scope **before** dependent code; preserve old receipts at their actual identities. Expand/review a manifest before any newly discovered consumed boundary. Unrelated source changes may use the documented exact applicability comparison under ADR-044, without relabelling or repeating a valid unchanged development run. These timing rules remove no owner, native assertion or technical requirement.
 
 Packet commands enumerate full paths in manifests; grouped shorthand in this table is expanded by Task 03 and validated before collection. Known exact native anchors include `tests/unit/reporting/test_bundle_identity.py::test_real_native_bundle_digest_is_stable_across_process_hash_seeds`, `tests/unit/reporting/test_bundle_policy.py::test_native_v1_and_v2_preserve_full_projection_and_original_v1_algorithm`, `tests/integration/test_phase8_slice.py::test_export_retry_uses_accepted_report_without_semantic_calls`, and `tests/adversarial/test_phase8_authority_semantics.py::test_second_repair_or_fake_execution_cannot_accept`. Select every parameterisation via fresh collection. These anchors supplement complete affected owners; no tiny proxy replaces native authority/migration.
 
 Common controls from the same source may be referenced by multiple packet reviews when source, environment, selection and complete original phase/cleanup evidence match. This is reuse of development prerequisite evidence, **not consolidation of separately required independent acceptance runs/reviews**. Do not run the entire Phase 6/7/8 final ordered acceptance groups just to acquire readiness.
 
-Dependency graph (all edges are prerequisites; numeric order below is the default sequential execution order):
+Dependency graph (solid edges are implementation prerequisites; dashed edges schedule reviewed packet execution immediately before its first actual consumed boundary. Earlier conditional report/native consumers must activate their packet before that code. Numeric order is the default sequential order, not an up-front packet campaign):
 
 ```mermaid
 flowchart TD
-  A[T01 compatibility ADR approval] --> B[T02 runner diagnosis and evidence recipe]
-  B --> C[T03 bounded readiness packets]
+  A[T01 compatibility decisions and early M1 request] --> B[T02 runner validation]
+  B --> C[T03 review five finite manifests only]
   A --> D[T04 contracts and native fixtures]
+  C -. before first native schema consumer .-> GR[G-REPLAY execute and review]
   D --> E[T05 additive native schema]
-  E --> F[T06-T12 operations leases calls outbox recovery]
-  D --> H[T13-T18 policy transport audit language]
-  H --> I[T19-T23 catalogue and E1 owner protections]
+  GR --> E
+  E --> F1[T06-T09 operations leases calls atomic outbox]
+  F1 --> D10[T10 file and trace receivers]
+  D10 --> F[T11-T12 recovery and dispatch ledger]
+  C -. before T10 audit receiver .-> GA[G-AUDIT execute and review]
+  GA --> D10
+  D --> H[T13-T16 disclosure destination transport retry resolver]
+  F --> H
+  H --> SD[Complete validated dispatch binding; deployment approval separate]
+  C -. before T17 model boundary .-> GC[G-CONTEXT execute and review]
+  GC --> SI[T17-T18 isolation audit multilingual]
+  SD --> SI
+  C -. before first actual report control consumer .-> GT[G-TEXT execute and review]
+  I0[T19 catalogue and applicability] --> I1[T20 owner retrieval attacks]
+  GT --> I1
+  SI --> I0
+  I1 --> I[T21-T23 evidence disagreement and protected outcomes]
+  C -. before first native freeze consumer .-> GF[G-FREEZE execute and review]
+  GF --> I
+  GF -. if T20 native freeze closure is consumed .-> I1
   E --> J[T24 native Phase7 candidate]
-  I --> K[T25 registered methods and E3 admission]
-  J --> L[T26 actual E2 review]
-  K --> L
+  I --> J
+  J --> K[T25 registered methods and E3 admission machinery]
+  K --> L[T26 actual E2 review]
   F --> L
-  L --> M[T27 native qualification validation]
-  M --> N[T28 Phase7 policy reassessment and freeze]
+  L --> M[T27 native qualification and OPEN actual E3 positive proof]
+  M -- reviewed noncertifying machinery only; positive gate stays OPEN --> N[T28 Phase7 reassessment and freeze]
   N --> O[T29 Phase8 handoff]
-  F --> P[T30 delivery/recovery integration]
-  O --> P
-  P --> Q[T31-T33 integrated attacks and crash regressions]
-  Q --> R[T34 M1 completeness decision record]
-  R --> S[T35 whole-phase development review handoff]
-  C --> O
-  C --> L
+  O --> P[T30 publication and recovery]
+  F --> P
+  P --> Q[T31-T33 native attacks crash and complete E1 accounting]
+  Q --> R[T34 reconcile early M1 decision; missing positive stays OPEN]
+  R --> S[T35 scoped handoff; whole-phase review blocked by unmet development obligations]
 ```
+
 
 Upstream-only pure contracts/security policy may proceed without unrelated Phase 8 packet success; every task explicitly names its consuming packet. Task 05's preserved report migration needs G-REPLAY before mutation. Task 24 onwards need G-FREEZE; no graph edge implies source authority or design/plan execution approval.
 
@@ -210,7 +259,7 @@ Test helpers live in `tests/fixtures/phase9.py` unless otherwise named. Each hel
 | Task | Exact helper signature / result and observation source |
 | --- | --- |
 | 02 | `write_red_receipt(path: Path)->Path` in `tests/unit/test_phase9_task_evidence.py`: format fixture built from real dataclass keys; separate actual guarded tiny child supplies end-to-end proof. `account_task(root: Path, *, expect_red: str|None)->dict[str,object]`. |
-| 04 | `native_case(path: Path)->Iterator[NativeCase]`; `legacy_rows(repository)->dict[str,tuple[tuple[object,...],...]]`; `controlled_ports(case)->Phase7Ports`, described in §4. |
+| 04 | `native_case(path: Path)->Iterator[NativeCase]` (T07 adds trusted optional `lease_clock: Callable[[],datetime]|None=None`); `legacy_rows(repository)->dict[str,tuple[tuple[object,...],...]]`; `controlled_ports(case)->Phase7Ports`, described in §4. |
 | 05 | `v10_database(path: Path)->Iterator[SqlAlchemyEvidenceGraphRepository]` is isolated native baseline schema; `fail_schema_update(engine: Engine)->Iterator[None]` injects metadata-update RuntimeError. No historical DB is edited. |
 | 06–09 | `operation_intent(case, *, output_slot: str)->OperationIntent`; `claimed_operation(case)->OperationLease` real native register+claim; `artifact_intent(case)->NativeArtifactIntent`; `delivery_intent(case)->DeliveryIntent`; `fail_outbox_insert(engine)->Iterator[None]` targets a required actual delivery insert. `OperationConflict`, `StaleLease`, `DeliveryConflict` subclass `SecurityBoundaryError`. |
 | 11 | `failed_attempt(case)->ExecutionAttempt` uses legal native transitions; `recovery_configuration(case)->RecoveryConfiguration` carries request/source/profile/projection/limits/operator retry policy. No parent mutation. |
@@ -240,7 +289,7 @@ Representative implementation kernels below are focused fragments inside the nam
 
 **Governing requirements:** Design §§9/12–14/17; ADR-039/041–044.
 
-**Files / scope:** Create docs/architecture/decisions/ADR-045-phase9-native-qualification-compatibility.md; ADR-046-phase9-committed-operations-outbox.md; ADR-047-phase9-guarded-disclosure-transport-language.md (all in the same directory). Preserve existing ADRs.
+**Files / scope:** Create docs/architecture/decisions/ADR-045-phase9-native-qualification-compatibility.md; ADR-046-phase9-committed-operations-outbox.md; ADR-047-phase9-guarded-disclosure-transport-language.md (all in the same directory). Preserve existing ADRs; initialise docs/development/phase9-m1-completeness.md as an OPEN decision register, not a value implementation plan.
 
 **Interfaces:** Produces separately approved immutable compatibility decisions: v2/v3 Phase7 profile/legacy coexistence; additive v11/recovery native transactions; guarded connection implementation and disclosure/language registration. ADR IDs are reserved by this plan only; verify no later collision before writing.
 
@@ -262,6 +311,13 @@ Check every P9-R01–05 disposition, all legacy/new method labels and non-waivab
 
 - [ ] **Step 4 — account evidence, focused review and reproducible checkpoint.** Record requirement/node/variant mapping, exact source/dirty diff/environment, actual phase/exit/cleanup and reviewer disposition, then stage only this task's explicit reviewed files and commit `docs: record approved phase9 compatibility contracts`. Inspect `git diff --cached --name-only` and `git diff --cached --check` before commit. Create and independently verify the new bundle/source/checksum backup (§5). Record new commit/tree; never reuse a stale receipt after relevant changes. For approval/decision tasks, an unresolved required approval is a stop, not a passing task. Do not push/merge or mark formal acceptance.
 
+**Early M1 decision checkpoint (P9-PL01):** initialise P9-DEV-M1-POSITIVE here, with actual baseline empty value arrays, missing positive assessed-value/maturity subcase, required separate scope/architecture decision and affected dependent contracts. Ask for that product decision before work assumes assessed-value authority; no approval or implementation is inferred. Code-independent safety/mechanism tasks may continue only under their own approved scope. T34 consolidates the actual decision/evidence history and cannot be its first discovery or close it merely by documentation. Record the genuine production E3-positive proof hold as P9-DEV-E3-POSITIVE at the same time. Neither open obligation delays drafting the three approved compatibility decisions.
+
+**Locked interface feasibility review before ADR acceptance (P9-PL05):** inspect the actual project's installed locked httpcore 1.0.9/httpx 0.28.1, SQLAlchemy and Python sqlite3 versions/source hashes; the planning inspection is read-only source evidence, not runtime feasibility proof. ADR-047 must record a concrete public `httpcore.AsyncConnectionPool(network_backend=..., http1=True, http2=False, retries=0, proxy=None, uds=None)` bridge behind HTTPX `AsyncBaseTransport`; HTTPX `AsyncHTTPTransport` itself exposes no `network_backend` constructor argument. Public `AsyncNetworkBackend`, `AsyncNetworkStream` and conditional `AnyIOBackend` are exported in the lock. A typed connector may delegate to the installed public backend with a validated **literal IP**, then require observable `server_addr` before HTTP bytes and after TLS. Do not use unchecked automatic backend resolution. Actual backend connect/TLS calls must forward finite timeout/local-address/socket options correctly or reject unsupported ones. No provider-supplied request extension may override SNI/origin, pool ownership or timeout/ledger policy.
+
+httpcore connects raw TCP then invokes `stream.start_tls` itself for HTTPS: require **one** handshake, original approved origin hostname/certificate check and post-wrap peer visibility. Default stream `get_extra_info` returns None, so conformance alone is insufficient. The approved wrapper must expose/recheck actual peer, reject unverifiable streams and enforce current policy before every request and reused stream write. Keep pool keyed to exact approved origin/registration/policy/projection scope; revoke/close incompatible pooled streams and revalidate even when no new `connect_tcp` occurs. Keep internal pool connection retries 0 so every retry is owned/guarded/ledger-accounted by HTTPRuntime; if later permitted each physical attempt must be accounted. Disable client automatic redirects/environment proxy discovery, implement per-hop disclosure/destination/credential checks and stream close. Review bridge byte streams, errors and cancellation/close behavior; fail closed if the public interface cannot preserve any invariant. T15/16 tests prove this feasibility later under explicit execution authority; no probe runs in planning.
+
+ADR-046 must review existing `_sqlite_engine`, `ensure_schema` and `SqlAlchemyEvidenceGraphRepository` initialization against the locked Python sqlite3/SQLAlchemy pair: constructor immediately calls ensure_schema, connect event sets FK ON, pysqlite DDL needs explicit BEGIN IMMEDIATE and the current supported additive range stops before v10. T05 must deliberately include v10→v11 without removing unsafe-old/newer-version guards. Use a file-backed isolated fixture DB and caller-owned Connection, prove real DDL/metadata/semantic/outbox all-or-none, reopen and compare legacy native bytes/IDs. Configure/check WAL/FULL/FK only for the new durable runtime at the appropriate connection/transaction boundary (journal mode changes outside an active migration; observe per-connection settings). Test fresh schema/idempotence, metadata-update/DDL failure, second-connection visibility and stale worker concurrency. Existing v9→v10 rollback is a baseline control, not proof of new v11. If public transport or SQLite driver behavior cannot implement the approved protocol, stop before dependent code for a **narrow compatibility decision** preserving guarantees; no weaker DNS preflight, silent extra commit, private monkeypatch, invented bypass or schema reinterpretation.
 
 ### Task 02: Diagnose supervisor cleanup and build bounded task evidence recipe
 
@@ -269,7 +325,7 @@ Check every P9-R01–05 disposition, all legacy/new method labels and non-waivab
 
 **Governing requirements:** ADR-042/044; design §§18/19/24.
 
-**Files / scope:** Modify scripts/recovery/resource_guard.py only for a reproduced scoped defect; create scripts/recovery/phase9_tasks.py; modify scripts/recovery/batch_evidence.py only if a distinct RED-accounting API is needed; tests/unit/test_recovery_resource_guard.py, tests/unit/test_recovery_sequential_accounting.py; create tests/unit/test_phase9_task_evidence.py.
+**Files / scope:** Modify scripts/recovery/resource_guard.py only for a reproduced scoped defect; create scripts/recovery/phase9_tasks.py; modify scripts/recovery/batch_evidence.py only if a distinct RED-accounting API is needed; add only asyncio-mode/item-handling metadata to the existing configured/collection events in scripts/recovery/pytest_child.py; tests/unit/test_recovery_resource_guard.py, tests/unit/test_recovery_sequential_accounting.py; create tests/unit/test_phase9_task_evidence.py.
 
 **Interfaces:** Existing run_guarded(command, *, cwd, limits, output, collector=None, lock_path=None) -> RunReceipt remains policy-v3. New phase9_tasks.main() -> int implements §5 CLI; RED is recorded as expected failure evidence, never a passing verification. No weakening verify_guard/inspect_events.
 
@@ -357,8 +413,9 @@ env -u PYTEST_ADDOPTS -u PYTEST_PLUGINS -u PYTHONPATH -u PYTEST_CURRENT_TEST PYT
 
 - [ ] **Step 5 — account evidence, focused review and reproducible checkpoint.** Record requirement/node/variant mapping, exact source/dirty diff/environment, actual phase/exit/cleanup and reviewer disposition, then stage only this task's explicit reviewed files and commit `fix: validate bounded phase9 supervision and task accounting`. Inspect `git diff --cached --name-only` and `git diff --cached --check` before commit. Create and independently verify the new bundle/source/checksum backup (§5). Record new commit/tree; never reuse a stale receipt after relevant changes. For approval/decision tasks, an unresolved required approval is a stop, not a passing task. Do not push/merge or mark formal acceptance.
 
+**Accounting additions (P9-PL04):** keep existing evidence event kinds and required policy intact; the structured child may add actual asyncio_mode to configured and public is_async_test(item) handling metadata for requested coroutine items to collection. The current reader allows additive fields within those events; the task accountant must verify them, never weaken GREEN phase/exit checks or reinterpret old receipts. preregister/inspect each async collected item with the explicit plugin and actual auto mode, using public pytest_asyncio.is_async_test. Validate complete requested call phases and awaited effects; missing plugin/coroutine skip/unhandled warning cannot become GREEN. Add accounting tests for honest BASELINE_PASS, intended RED, already-green representative unexpectedly passed under --expect-red, fixture/setup/import failure, native incidental error and coroutine not executed. --expect-red remains strict; a baseline PASS is recorded separately and never relabelled EXPECTED_RED. `account_task` may account an existing actual baseline failure without rerunning it, but retains original job/log/source/actual exit and records a separate intended-failure disposition.
 
-### Task 03: Establish the finite Phase8 dependency-readiness records
+### Task 03: Establish and review five finite demand-driven Phase8 readiness manifests
 
 **Prerequisites / gates:** T02 validated; current implementation source clean; authorisation to run bounded readiness.
 
@@ -366,9 +423,9 @@ env -u PYTEST_ADDOPTS -u PYTEST_PLUGINS -u PYTHONPATH -u PYTEST_CURRENT_TEST PYT
 
 **Files / scope:** Create docs/development/phase9-dependency-readiness.md and task evidence manifests outside the repository; update docs/development/status.yaml with actual scoped results only.
 
-**Interfaces:** Produces G-CONTEXT/G-TEXT/G-FREEZE/G-REPLAY/G-AUDIT records with exact source+environment+node/parameter inventory+review references. No status field grants execution authority.
+**Interfaces:** Produces all five complete reviewed G-CONTEXT/G-TEXT/G-FREEZE/G-REPLAY/G-AUDIT manifests and first-consumer/refresh rules. Later execution records bind actual source/environment/node/parameter inventory/review references. No status field grants execution authority.
 
-**Acceptance criteria:** Only fully evidenced scopes may be READY. Whole Phase8 implementation review and formal acceptance remain OPEN. Upstream-independent Phase9 tasks may continue if their gates do not consume a blocked contract.
+**Acceptance criteria:** All five finite manifests are reviewed; pending execution is MANIFEST_REVIEWED_EXECUTION_PENDING. Only a later fully evidenced scope may be READY. Whole Phase8 implementation review and formal acceptance remain OPEN. Upstream-independent Phase9 tasks may continue if their gates do not consume a blocked contract.
 
 **Risks and failure modes:** A count-only or synthetic proxy can hide authority defects; current readiness is unknown. Whole Phase8 may remain incomplete without vetoing unrelated Phase9 work.
 
@@ -376,13 +433,13 @@ env -u PYTEST_ADDOPTS -u PYTEST_PLUGINS -u PYTHONPATH -u PYTEST_CURRENT_TEST PYT
 
 - [ ] **Step 2 — prepare the concrete scoped artifact or evidence assessment.**
 
-Expand §6 selectors to actual existing paths and every collected parameter. Prepare each packet manifest before execution, explain unrelated exclusions and include complete affected owners. Run finite sequential collect/execution via T02 recipe, bind pre/post source, inspect every setup/call/teardown/subtest/exit/cleanup. Review native positive and fake/stale/foreign/corrupt/migration/replay negatives for each consumed boundary. One bounded implementation review per scope records defects and pass/block decision. Failures retain receipts and stop relevant dependent work; no automatic correction permission or full rerun. A changed relevant owner/contract invalidates the packet until refreshed. Documentation-only source changes do not force costly repetition: retain the original receipt identity, compare the consumed owner/dependency file hashes and record the bounded review of continued applicability at the new source; never relabel the original run.
+Expand and review every §6 finite selector/complete-owner/native-control manifest against the current source, including actual parameters, consumed interfaces/D allocations, positive/negative assertions, known defects, first consumer and hash-based refresh triggers. Bounded collection-only may resolve the current inventory; it is not correctness execution or READY. Do not run all five packets here. At each first actual consumer, refresh collection as needed, then run its entire declared finite correctness scope sequentially through T02, inspect all phases/exit/cleanup and obtain a bounded dependency implementation review before dependent code. Keep pending packets visible with their actual source and MANIFEST_REVIEWED_EXECUTION_PENDING status. Failures retain receipts and stop relevant dependent work; no automatic correction permission or full rerun. A changed relevant owner/contract invalidates the packet until refreshed. Documentation-only source changes do not force costly repetition: retain the original receipt identity, compare the consumed owner/dependency file hashes and record the bounded review of continued applicability at the new source; never relabel the original run.
 
 - [ ] **Step 3 — validate all required controls and obtain the scoped disposition.**
 
-Require actual native v1/v2 equality, legacy segmented migration/rollback, full fallback versus authority failure and frozen permission controls where consumed. Zero memory samples mean unobserved consumption, never zero.
+Manifest review must include actual native v1/v2 equality, legacy segmented migration/rollback, full fallback versus authority failure and frozen permission controls where consumed. These are required execution gates at consumption, not accomplished by this document review. Zero memory samples mean unobserved consumption, never zero.
 
-**Required verification:** Exactly §6 packets and their expanded owning modules; no scripts/verify.py, entire repository pytest, detached gate or final independent review.
+**Required verification:** Review exactly all five §6 finite manifests and their complete owner/native controls; execute a packet only before its first actual consumer, refresh after relevant changes; no scripts/verify.py, entire repository pytest, detached gate or final independent review.
 
 - [ ] **Step 4 — account evidence, focused review and reproducible checkpoint.** Record requirement/node/variant mapping, exact source/dirty diff/environment, actual phase/exit/cleanup and reviewer disposition, then stage only this task's explicit reviewed files and commit `docs: record bounded phase9 dependency readiness`. Inspect `git diff --cached --name-only` and `git diff --cached --check` before commit. Create and independently verify the new bundle/source/checksum backup (§5). Record new commit/tree; never reuse a stale receipt after relevant changes. For approval/decision tasks, an unresolved required approval is a stop, not a passing task. Do not push/merge or mark formal acceptance.
 
@@ -404,25 +461,26 @@ Require actual native v1/v2 equality, legacy segmented migration/rollback, full 
 - [ ] **Step 1 — write the intended failing contract test and its paired positive control.** Add this representative test to `tests/unit/robustness/test_models.py` and introduce only any required importable nonbehavioural surface. Add the exact mandatory variants listed below with the owning change.
 
 ```python
-def test_result_requires_scope_and_control():
+def test_scope_rejects_duplicate_targets_after_valid_control():
     import pytest
     from pydantic import ValidationError
-    from novelty_harness.robustness.models import RobustnessCaseResult
-    with pytest.raises(ValidationError):
-        RobustnessCaseResult.model_validate({
-            "contract_kind": "phase9-case-result-v1", "case_id": "AT-10/control",
-            "disposition": "PASS", "qualified": True,
-        })
+    from novelty_harness.robustness.models import ScopeBinding
+    fields = dict(assessment_id="a1", attempt_id="attempt1", context_id="context1",
+                  snapshot_id="snapshot1", dependency_digest="a" * 64)
+    valid = ScopeBinding(**fields, target_ids=("target1", "target2"))
+    assert valid.target_ids == ("target1", "target2")
+    with pytest.raises(ValidationError, match="exact unique target scope required"):
+        ScopeBinding(**fields, target_ids=("target1", "target1"))
 ```
 
 - [ ] **Step 2 — collect and run exact RED, preserving its actual failure.**
 
 ```text
-uv run --no-sync --offline python -B -m scripts.recovery.phase9_tasks --root /home/ubuntu/novcheck-phase9-task-evidence/T04/collect-red --timeout 120 --collect-only -- tests/unit/robustness/test_models.py::test_result_requires_scope_and_control
-uv run --no-sync --offline python -B -m scripts.recovery.phase9_tasks --root /home/ubuntu/novcheck-phase9-task-evidence/T04/red --timeout 120 --expect-red tests/unit/robustness/test_models.py::test_result_requires_scope_and_control -- tests/unit/robustness/test_models.py::test_result_requires_scope_and_control
+uv run --no-sync --offline python -B -m scripts.recovery.phase9_tasks --root /home/ubuntu/novcheck-phase9-task-evidence/T04/collect-red --timeout 120 --collect-only -- tests/unit/robustness/test_models.py::test_scope_rejects_duplicate_targets_after_valid_control
+uv run --no-sync --offline python -B -m scripts.recovery.phase9_tasks --root /home/ubuntu/novcheck-phase9-task-evidence/T04/red --timeout 120 --expect-red tests/unit/robustness/test_models.py::test_scope_rejects_duplicate_targets_after_valid_control -- tests/unit/robustness/test_models.py::test_scope_rejects_duplicate_targets_after_valid_control
 ```
 
-**Expected intended RED:** Invalid incomplete/caller-authority result accepted; do not count a missing import as RED. Verify setup/teardown/cleanup and exact call failure; stop if the actual RED is unrelated.
+**Expected intended RED:** After a valid complete scope succeeds, a duplicate target scope is accepted instead of the exact intended invariant rejection. Extra-field/missing-field rejection or import failure is not this RED; if already correct record BASELINE_PASS. Verify setup/teardown/cleanup and exact call failure; stop if the actual RED is unrelated.
 
 - [ ] **Step 3 — implement the coherent owner contract with this core safeguard.**
 
@@ -449,7 +507,7 @@ class ScopeBinding(ContractModel):
 - [ ] **Step 4 — exact GREEN, variants and complete affected owner/cross-phase/static gates.**
 
 ```text
-uv run --no-sync --offline python -B -m scripts.recovery.phase9_tasks --root /home/ubuntu/novcheck-phase9-task-evidence/T04/green --timeout 120 -- tests/unit/robustness/test_models.py::test_result_requires_scope_and_control
+uv run --no-sync --offline python -B -m scripts.recovery.phase9_tasks --root /home/ubuntu/novcheck-phase9-task-evidence/T04/green --timeout 120 -- tests/unit/robustness/test_models.py::test_scope_rejects_duplicate_targets_after_valid_control
 uv run --no-sync --offline python -B -m scripts.recovery.phase9_tasks --root /home/ubuntu/novcheck-phase9-task-evidence/T04/owner --timeout 14400 -- tests/unit/robustness/test_models.py
 ```
 
@@ -461,6 +519,7 @@ uv run --no-sync --offline python -B -m scripts.recovery.phase9_tasks --root /ho
 
 - [ ] **Step 5 — account evidence, focused review and reproducible checkpoint.** Record requirement/node/variant mapping, exact source/dirty diff/environment, actual phase/exit/cleanup and reviewer disposition, then stage only this task's explicit reviewed files and commit `feat: define strict phase9 security robustness and recovery contracts`. Inspect `git diff --cached --name-only` and `git diff --cached --check` before commit. Create and independently verify the new bundle/source/checksum backup (§5). Record new commit/tree; never reuse a stale receipt after relevant changes. For approval/decision tasks, an unresolved required approval is a stop, not a passing task. Do not push/merge or mark formal acceptance.
 
+**Paired contract controls (P9-PL04):** retain separate valid complete RobustnessCaseResult/control/scope acceptance and omission/foreign-control rejection cases. Do not use `qualified=True` extra-field rejection as proof that required scope/control was validated. Basic strict-schema behavior may already pass; preserve that baseline and obtain RED only for a genuinely missing cross-field/native invariant.
 
 ### Task 05: Add the atomic v11 native schema and preserved legacy migration
 
@@ -531,6 +590,7 @@ uv run --no-sync --offline python -B -m scripts.recovery.phase9_tasks --root /ho
 
 - [ ] **Step 5 — account evidence, focused review and reproducible checkpoint.** Record requirement/node/variant mapping, exact source/dirty diff/environment, actual phase/exit/cleanup and reviewer disposition, then stage only this task's explicit reviewed files and commit `feat: add atomic phase9 native schema with legacy preservation`. Inspect `git diff --cached --name-only` and `git diff --cached --check` before commit. Create and independently verify the new bundle/source/checksum backup (§5). Record new commit/tree; never reuse a stale receipt after relevant changes. For approval/decision tasks, an unresolved required approval is a stop, not a passing task. Do not push/merge or mark formal acceptance.
 
+**Native compatibility proof prerequisite (P9-PL05):** `v10_database` must establish and snapshot actual committed schema10 and legacy rows **before** the candidate migration; do not construct a repository that already auto-migrates to11 and pretend to test10→11. Use an isolated baseline-created file DB plus a controlled engine/Connection or narrowly reviewed test attachment that defers candidate initialization, with FK ON. Pair positive ensure_schema→11/idempotent reopen with fault at DDL and metadata advance. A baseline no-op ensure_schema10 (no update, no injected fault) is an honest baseline result, not the intended rollback RED. Verify intended statements/fault actually reached and no candidate tables/metadata/semantic rows survive rollback. Prove actual WAL/FULL/FK settings and transactional hooks for new runtime. No production migration during planning; failure of feasibility returns to T01's narrow decision, not weakened compatibility.
 
 ### Task 06: Register immutable attempts and logical operations
 
@@ -620,10 +680,12 @@ def test_stale_generation_cannot_commit(tmp_path):
     from tests.fixtures.phase9 import native_case, operation_intent
     from novelty_harness.runtime.recovery.models import StaleLease
     import pytest
-    with native_case(tmp_path) as case:
+    t = datetime(2026, 10, 13, tzinfo=UTC)
+    clock = [t]
+    with native_case(tmp_path, lease_clock=lambda: clock[0]) as case:
         key = case.repository.register_operation(operation_intent(case, output_slot="probe/1"))
-        t = datetime(2026, 10, 13, tzinfo=UTC)
         first = case.repository.claim_operation(key, owner_id="A", now=t, lease_seconds=1)
+        clock[0] = t + timedelta(seconds=2)
         second = case.repository.claim_operation(key, owner_id="B", now=t+timedelta(seconds=2),
                                                  lease_seconds=1)
         with pytest.raises(StaleLease):
@@ -666,6 +728,7 @@ uv run --no-sync --offline python -B -m scripts.recovery.phase9_tasks --root /ho
 
 - [ ] **Step 5 — account evidence, focused review and reproducible checkpoint.** Record requirement/node/variant mapping, exact source/dirty diff/environment, actual phase/exit/cleanup and reviewer disposition, then stage only this task's explicit reviewed files and commit `feat: fence native recovery ownership and lifecycle transitions`. Inspect `git diff --cached --name-only` and `git diff --cached --check` before commit. Create and independently verify the new bundle/source/checksum backup (§5). Record new commit/tree; never reuse a stale receipt after relevant changes. For approval/decision tasks, an unresolved required approval is a stop, not a passing task. Do not push/merge or mark formal acceptance.
 
+**Meaningful fencing RED (P9-PL04):** use one trusted injected `lease_clock: Callable[[],datetime]` in the test-owned native repository for claim/expiry/commit checks. The fixed historical UTC timestamp is never compared with the host's current wall clock; model/request content cannot set that trusted clock. Add the optional clock to `native_case` with this task; wire it through trusted recovery construction, not a caller lease JSON field. First prove two valid actual native claims and the current-generation positive control; a missing fixture/claim API or expired second lease is not fencing RED. New basic claim preparation uses its own incremental RED/GREEN in T07 before the stale-generation assertion. Native commit/ACK variants repeat generation validation inside the actual committing transaction, not just assert_current_lease in isolation.
 
 ### Task 08: Account every physical call and cumulative uncertainty
 
@@ -673,9 +736,9 @@ uv run --no-sync --offline python -B -m scripts.recovery.phase9_tasks --root /ho
 
 **Governing requirements:** Design §13.3; FR-OBS-001/002; P9-09.
 
-**Files / scope:** Create runtime/recovery/calls.py; extend recovery_store; modify runtime/budgets/controller.py only for shared accounting; tests/unit/recovery/test_calls.py; tests/integration/test_phase9_call_budget.py.
+**Files / scope:** Create runtime/recovery/calls.py; extend runtime/recovery/models.py with CumulativeUsage/ExposureBound/BudgetAdmission/CallObservation, and recovery_store; modify runtime/budgets/controller.py only for shared known-observation accounting; tests/unit/recovery/test_calls.py; tests/integration/test_phase9_call_budget.py.
 
-**Interfaces:** reserve_call(lease: OperationLease, *, physical_call_id: str, projection_digest: str, limits: BudgetLimits, requested_input_tokens: int, requested_output_tokens: int)->CallReservation; observe_call(reservation_id: str, observation: CallObservation)->None; cumulative_usage(attempt_id: str)->CumulativeUsage. UNKNOWN is distinct from zero.
+**Interfaces:** reserve_call(lease: OperationLease, *, physical_call_id: str, projection_digest: str, limits: BudgetLimits, requested_input_tokens: int, requested_output_tokens: int)->CallReservation; observe_call(reservation_id: str, observation: CallObservation)->None; cumulative_usage(attempt_id: str)->CumulativeUsage. UNKNOWN is distinct from measured zero. ExposureBound has optional nonnegative fields corresponding to BudgetUsage dimensions; None denotes unbounded/unverifiable potential exposure. dispatch_admission(usage: CumulativeUsage, *, limits: BudgetLimits, requested: ExposureBound)->BudgetAdmission computes conservative remaining eligibility, without changing factual usage; reserve_call atomically applies it plus current lease/operation/policy gates.
 
 **Acceptance criteria:** Actual unknown/known calls and reservations observable across reopen; bounded safety and permitted unbounded mode preserved.
 
@@ -694,9 +757,12 @@ def test_unknown_call_retains_full_reservation(tmp_path):
             requested_input_tokens=100, requested_output_tokens=50)
         case.repository.mark_call_uncertain(reservation.reservation_id)
         usage = case.repository.cumulative_usage(lease.attempt_id)
-        assert usage.provider_calls_reserved == 1
+        assert usage.known_observed.provider_calls == 0
+        assert usage.known_observed.llm_input_tokens == 0
+        assert usage.known_lower_bounds.llm_input_tokens == 0
         assert usage.unknown_call_ids == ("physical-1",)
-        assert usage.input_tokens_reserved == 100
+        assert usage.unknown_exposure.llm_input_tokens == 100
+        assert "llm_input_tokens" not in usage.complete_dimensions
 ```
 
 - [ ] **Step 2 — collect and run exact RED, preserving its actual failure.**
@@ -710,14 +776,31 @@ uv run --no-sync --offline python -B -m scripts.recovery.phase9_tasks --root /ho
 
 - [ ] **Step 3 — implement the coherent owner contract with this core safeguard.**
 
-Add claimed_operation(case)->OperationLease via real register+claim; include attempt_id in lease. CallReservation binds physical ID/generation/provider/projection/requested maxima before wire; mark_call_uncertain(reservation_id)->None cannot forge success. CumulativeUsage records unique observed usage, unknown reservations and max(prior cumulative lower bound, summed unique observed usage + unknown reserved allowance), not double-counting already observed calls. Finite exhausted/incomparable allowance blocks redispatch; unbounded retains unknown. Provider-specific idempotency/status only through explicitly registered proven capability; absent capability requires operator-approved retry/new reservation, never exactly once.
+Add claimed_operation(case)->OperationLease via real register+claim; include attempt_id in lease. CallReservation binds physical ID/generation/provider/projection/requested maxima and whether each exposure bound is demonstrably enforced before wire; mark_call_uncertain(reservation_id)->None cannot forge success. `CumulativeUsage.known_observed: BudgetUsage` contains only deduplicated trusted actual observations across the whole parent/child lineage; `known_lower_bounds: BudgetUsage` is max(trusted prior **known** factual bound, unique known observed total) per dimension, never plus reservations. `complete_dimensions: frozenset[str]` identifies fully observed dimensions; a partial known 0 is not total usage 0. `unknown_exposure: ExposureBound` separately describes pending/unresolved potential cost, per dimension finite nonnegative bound or None for unbounded/unverifiable exposure; `unknown_call_ids` remain explicit. `BudgetAdmission` separates `known_remaining` from `dispatchable_remaining`, reasons and allowed status. Unknown reservations are not measured usage or a factual lower bound. Finite exhausted/unverifiable potential exposure blocks budget admission; explicit unbounded limits retain uncertainty. Budget permission is necessary but never permission to retry an uncertain operation automatically. Provider-specific idempotency/status only through explicitly registered proven capability; absent capability requires operator-approved retry/new reservation, never exactly once.
 
 ```python
-unknown_ids = tuple(sorted(item.physical_call_id for item in reservations
-                           if item.physical_call_id not in observed_ids))
-unknown_input = sum(item.requested_input_tokens for item in reservations
-                    if item.physical_call_id in unknown_ids)
-input_lower_bound = max(prior_input_lower_bound, unique_observed_input + unknown_input)
+# All lineage observations are deduplicated by physical call and trusted revision.
+known_observed_input = sum(item.known_usage.llm_input_tokens
+                           for item in latest_trusted_observations)
+known_input_lower_bound = max(prior_known_input_lower_bound, known_observed_input)
+# Pending exposure bounds exclude already observed cost; None means unverifiable/unbounded.
+remaining_bounds = [item.remaining.llm_input_tokens for item in unresolved_calls]
+unknown_input_exposure = (
+    None if any(bound is None for bound in remaining_bounds)
+    else sum(bound for bound in remaining_bounds if bound is not None)
+)
+known_remaining = None if input_limit is None else max(0, input_limit - known_input_lower_bound)
+if input_limit is None:
+    dispatchable_remaining = None  # authorised unbounded dimension; uncertainty still recorded
+    input_budget_allows = True
+elif unknown_input_exposure is None or next_input_bound is None:
+    dispatchable_remaining = 0
+    input_budget_allows = False
+else:
+    dispatchable_remaining = max(0, input_limit - known_input_lower_bound - unknown_input_exposure)
+    input_budget_allows = next_input_bound <= dispatchable_remaining
+# Apply every bounded dimension and existing exhaustion rules atomically before reserving;
+# operation/lease/disclosure/retry gates remain independently mandatory.
 ```
 
 - [ ] **Step 4 — exact GREEN, variants and complete affected owner/cross-phase/static gates.**
@@ -735,6 +818,42 @@ uv run --no-sync --offline python -B -m scripts.recovery.phase9_tasks --root /ho
 
 - [ ] **Step 5 — account evidence, focused review and reproducible checkpoint.** Record requirement/node/variant mapping, exact source/dirty diff/environment, actual phase/exit/cleanup and reviewer disposition, then stage only this task's explicit reviewed files and commit `feat: preserve physical-call reservations and cumulative uncertainty`. Inspect `git diff --cached --name-only` and `git diff --cached --check` before commit. Create and independently verify the new bundle/source/checksum backup (§5). Record new commit/tree; never reuse a stale receipt after relevant changes. For approval/decision tasks, an unresolved required approval is a stop, not a passing task. Do not push/merge or mark formal acceptance.
 
+**Exact observation/exposure/admission rules (P9-PL06):**
+
+- Known observations are append-only, authenticated by the trusted runtime's actual call references. Per physical call and dimension, cumulative observed revisions never decrease; identical observation ID/content repeats are idempotent, conflicting content rejects. Across parent/child attempts deduplicate the union of physical IDs; never sum both a replayed parent total and its same constituent calls. A separate trusted prior-known cumulative bound may raise the factual known lower bound by max, never by adding overlap or reserved potential cost.
+- Pending/uncertain calls retain separately labelled potential exposure. A complete verified observation replaces its corresponding pending reservation; partial observations leave only the **remaining** proven bound, not full reservation plus already known cost. An unenforced requested maximum is not proof of an upper bound: retain None where cost cannot be bounded. An observed pre-wire denial may release exposure only with trusted evidence that no call was dispatched. Unknown response, old worker or lease expiry alone cannot do so.
+- For each finite configured dimension, require known factual lower bound + remaining unknown exposure bound + proposed new bound <= authorised limit, respecting existing BudgetController exhaustion semantics. Unknown/unverifiable bound means no automatic bounded dispatch. Keep `known_remaining` and conservative `dispatchable_remaining` separate, with their completeness/uncertainty flags; neither is a calibrated estimate or new measured usage. A None authorised limit permits that dimension as unbounded but retains all unknowns and every separate uncertainty/retry/security gate. Admission and reservation are one native transaction to prevent concurrent overspend.
+- Monotonic **known observations** do not imply monotonic reservations: uncertainty can resolve and reserved exposure can shrink, while observed facts increase truthfully. Never subtract a trusted fact to manufacture capacity or classify a lost provider reply as actual zero.
+
+**Additional required positive/negative tests** in `tests/unit/recovery/test_calls.py` (code shown here is planned test documentation, not executed tests):
+
+```python
+def test_unknown_exposure_blocks_finite_dispatch_without_becoming_usage():
+    from novelty_harness.runtime.recovery.calls import dispatch_admission
+    from novelty_harness.runtime.recovery.models import CumulativeUsage, ExposureBound
+    from novelty_harness.runtime.budgets.controller import BudgetUsage
+    from novelty_harness.runtime.config.models import BudgetLimits
+    usage = CumulativeUsage(known_observed=BudgetUsage(), known_lower_bounds=BudgetUsage(),
+        complete_dimensions=frozenset(), unknown_call_ids=("pending-1",),
+        unknown_exposure=ExposureBound(provider_calls=1, llm_input_tokens=100,
+                                       llm_output_tokens=50))
+    denied = dispatch_admission(usage, limits=BudgetLimits(max_provider_calls=2,
+        max_llm_input_tokens=100), requested=ExposureBound(provider_calls=1,
+                                                        llm_input_tokens=1))
+    assert denied.allowed is False
+    assert denied.known_remaining["llm_input_tokens"] == 100
+    assert denied.dispatchable_remaining["llm_input_tokens"] == 0
+    assert usage.known_observed.llm_input_tokens == 0
+    allowed = dispatch_admission(usage, limits=BudgetLimits(max_provider_calls=2,
+        max_llm_input_tokens=200), requested=ExposureBound(provider_calls=1,
+                                                        llm_input_tokens=100))
+    assert allowed.allowed is True
+    assert allowed.dispatchable_remaining["llm_input_tokens"] == 100
+```
+
+`ExposureBound` uses known zero for dimensions expressly outside that proposed call, finite enforced bounds for applicable dimensions, and None when applicable exposure is unbounded/unverifiable; do not make an omitted applicable dimension silently zero. `CumulativeUsage` accepts a complete per-dimension exposure envelope, not an unvalidated caller override. The pure admission test defines all relevant request dimensions; native admission recomputes them from registered call capability/actual ledger, never accepts this test DTO as authority.
+
+Paired native tests must observe a real scripted response through the trusted call ledger: known input80/output10/provider1 replaces the pending input100/output50/provider1 exposure; duplicate observation stays80/10/1 and no double reservation. A later trusted cumulative revision to90 is retained; regression to70 or same-ID/different-content rejects. Interrupted parent + child preserves that same physical-call union and unresolved calls; a new physical retry creates distinct exposure. Test fully known positive capacity, exact boundary, exhaustion, unknown bound None against a finite limit, explicit unbounded limit with unknown status retained, partial observations with residual exposure, pre-wire proven cancellation, late stale-worker cost-only observation and two concurrent reservations. These supplement the full original owner/unknown-call assertions; no weakened test or false measured lower bound.
 
 ### Task 09: Commit native result operation and delivery intent in one transaction
 
@@ -942,6 +1061,7 @@ uv run --no-sync --offline python -B -m scripts.recovery.phase9_tasks --root /ho
 
 - [ ] **Step 5 — account evidence, focused review and reproducible checkpoint.** Record requirement/node/variant mapping, exact source/dirty diff/environment, actual phase/exit/cleanup and reviewer disposition, then stage only this task's explicit reviewed files and commit `feat: resume native attempts without reviving terminal parents`. Inspect `git diff --cached --name-only` and `git diff --cached --check` before commit. Create and independently verify the new bundle/source/checksum backup (§5). Record new commit/tree; never reuse a stale receipt after relevant changes. For approval/decision tasks, an unresolved required approval is a stop, not a passing task. Do not push/merge or mark formal acceptance.
 
+**Usage propagation (P9-PL06):** carry T08 known observed facts/lower bounds, separate unknown exposure and conservative admission through this path and parent/child replay. Do not serialize reservations as BudgetUsage measured consumption, zero unknown calls, double-charge replayed physical IDs or silently reinterpret historical usage receipts.
 
 ### Task 12: Integrate durable call intent into existing runtime dispatch
 
@@ -951,7 +1071,7 @@ uv run --no-sync --offline python -B -m scripts.recovery.phase9_tasks --root /ho
 
 **Files / scope:** Modify providers/http.py, runtime/semantic/structured.py, ports models as versioned optional runtime orchestration hooks; create tests/integration/test_phase9_dispatch_accounting.py.
 
-**Interfaces:** CallLedgerPort.reserve/observe/mark_uncertain delegates T08 native methods; trusted application configuration installs it, untrusted ContextBlock cannot select it. Legacy unconfigured tests remain observable but cannot claim new production qualification; new profile requires ledger.
+**Interfaces:** CallLedgerPort.reserve/observe/mark_uncertain delegates T08 native methods. T12 defines require_operational_dispatch_binding(binding: ValidatedDispatchBinding|None, *, registry: ApprovedRuntimeRegistry)->None as a fail-closed registered-capability check; no new production binding may be issued until T16 completes §5.1. T04 declares the strict binding/registry port types, without activation or self-certifying fields; trusted application configuration installs it, untrusted ContextBlock cannot select it. Legacy unconfigured tests remain observable but cannot claim new production qualification; new profile requires ledger.
 
 **Acceptance criteria:** Every physical request/retry is visible and bounded by actual cumulative ledger; fake transport is labelled SCRIPTED.
 
@@ -960,6 +1080,9 @@ uv run --no-sync --offline python -B -m scripts.recovery.phase9_tasks --root /ho
 - [ ] **Step 1 — write the intended failing contract test and its paired positive control.** Add this representative test to `tests/integration/test_phase9_dispatch_accounting.py` and introduce only any required importable nonbehavioural surface. Add the exact mandatory variants listed below with the owning change.
 
 ```python
+import pytest
+
+@pytest.mark.asyncio
 async def test_retry_allocates_distinct_physical_call_identity(tmp_path):
     from tests.fixtures.phase9 import ledger_runtime_case
     async with ledger_runtime_case(tmp_path, responses=(503, 200)) as case:
@@ -985,6 +1108,10 @@ uv run --no-sync --offline python -B -m scripts.recovery.phase9_tasks --root /ho
 Connect existing retry/pacing/semantic execution to one pre-wire reservation per actual call and actual response/error observation. ledger_runtime_case(path, *, responses: tuple[int,...]) async context manager produces runtime/repo/operation_id using MockTransport and native ledger; destination/projection guard installation is completed in T16 before eligible external dispatch. Fixture exists to test lifecycle only, no live network/production eligibility. call_observations(operation_id)->tuple[CallObservation,...] native IDs/events, ordering fact recomputed from events rather than caller boolean. Unknown output leaves full reservation and no implicit external retry.
 
 ```python
+# Trusted construction sets the scope; source/model/request cannot pick TEST_WIRE.
+if dispatch_scope == "PHASE9_EXTERNAL":
+    require_operational_dispatch_binding(binding, registry=approved_runtime_registry)
+# Until T16 validates/installs the complete binding, this rejects before wire.
 reservation = ledger.reserve_call(lease, physical_call_id=physical_call_id,
     projection_digest=projection_digest, limits=limits,
     requested_input_tokens=requested_input_tokens,
@@ -1011,6 +1138,9 @@ uv run --no-sync --offline python -B -m scripts.recovery.phase9_tasks --root /ho
 
 - [ ] **Step 5 — account evidence, focused review and reproducible checkpoint.** Record requirement/node/variant mapping, exact source/dirty diff/environment, actual phase/exit/cleanup and reviewer disposition, then stage only this task's explicit reviewed files and commit `feat: bind physical runtime calls to durable reservations`. Inspect `git diff --cached --name-only` and `git diff --cached --check` before commit. Create and independently verify the new bundle/source/checksum backup (§5). Record new commit/tree; never reuse a stale receipt after relevant changes. For approval/decision tasks, an unresolved required approval is a stop, not a passing task. Do not push/merge or mark formal acceptance.
 
+**Intermediate activation gate (P9-PL03):** T12 must enforce §5.1. Until the complete registered binding exists, require_operational_dispatch_binding raises SecurityBoundaryError(reason_code="DISPATCH_CONTROLS_INCOMPLETE", boundary_id="phase9-external-dispatch") before wire; no silent legacy fallback. ApprovedRuntimeRegistry.is_operational_current(binding: ValidatedDispatchBinding)->bool is a trusted derived check of current complete installed control/code/configuration evidence, not a source/JSON capability flag. Its partial path remains disabled for new Phase9 production external dispatch. Isolated test-wire fixtures may validate only this fragment and its honest mode; they cannot activate providers or confer joint security eligibility. A new-path request with partial controls must reject before wire; a legacy client is explicitly legacy and receives no new assurance. T16 joint operational validation is required before any production eligibility claim.
+
+**Usage propagation (P9-PL06):** carry T08 known observed facts/lower bounds, separate unknown exposure and conservative admission through this path and parent/child replay. Do not serialize reservations as BudgetUsage measured consumption, zero unknown calls, double-charge replayed physical IDs or silently reinterpret historical usage receipts.
 
 ### Task 13: Enforce confidentiality modes and reviewed projections
 
@@ -1076,6 +1206,7 @@ uv run --no-sync --offline python -B -m scripts.recovery.phase9_tasks --root /ho
 
 - [ ] **Step 5 — account evidence, focused review and reproducible checkpoint.** Record requirement/node/variant mapping, exact source/dirty diff/environment, actual phase/exit/cleanup and reviewer disposition, then stage only this task's explicit reviewed files and commit `feat: enforce reviewed disclosure projections and local-only policy`. Inspect `git diff --cached --name-only` and `git diff --cached --check` before commit. Create and independently verify the new bundle/source/checksum backup (§5). Record new commit/tree; never reuse a stale receipt after relevant changes. For approval/decision tasks, an unresolved required approval is a stop, not a passing task. Do not push/merge or mark formal acceptance.
 
+**Intermediate activation gate (P9-PL03):** T13 must enforce §5.1. Its partial path remains disabled for new Phase9 production external dispatch. Isolated test-wire fixtures may validate only this fragment and its honest mode; they cannot activate providers or confer joint security eligibility. A new-path request with partial controls must reject before wire; a legacy client is explicitly legacy and receives no new assurance. T16 joint operational validation is required before any production eligibility claim.
 
 ### Task 14: Canonicalise destination identity and deny unsafe resolution
 
@@ -1141,6 +1272,7 @@ uv run --no-sync --offline python -B -m scripts.recovery.phase9_tasks --root /ho
 
 - [ ] **Step 5 — account evidence, focused review and reproducible checkpoint.** Record requirement/node/variant mapping, exact source/dirty diff/environment, actual phase/exit/cleanup and reviewer disposition, then stage only this task's explicit reviewed files and commit `feat: bind canonical destination and resolved address policy`. Inspect `git diff --cached --name-only` and `git diff --cached --check` before commit. Create and independently verify the new bundle/source/checksum backup (§5). Record new commit/tree; never reuse a stale receipt after relevant changes. For approval/decision tasks, an unresolved required approval is a stop, not a passing task. Do not push/merge or mark formal acceptance.
 
+**Intermediate activation gate (P9-PL03):** T14 must enforce §5.1. Its partial path remains disabled for new Phase9 production external dispatch. Isolated test-wire fixtures may validate only this fragment and its honest mode; they cannot activate providers or confer joint security eligibility. A new-path request with partial controls must reject before wire; a legacy client is explicitly legacy and receives no new assurance. T16 joint operational validation is required before any production eligibility claim.
 
 ### Task 15: Implement pinned-address actual-peer TLS-verified transport
 
@@ -1159,8 +1291,10 @@ uv run --no-sync --offline python -B -m scripts.recovery.phase9_tasks --root /ho
 - [ ] **Step 1 — write the intended failing contract test and its paired positive control.** Add this representative test to `tests/contract/test_guarded_transport.py` and introduce only any required importable nonbehavioural surface. Add the exact mandatory variants listed below with the owning change.
 
 ```python
+import pytest
+
+@pytest.mark.asyncio
 async def test_peer_mismatch_denied_before_request_bytes():
-    import pytest
     from tests.fixtures.phase9 import network_case
     from novelty_harness.security.models import SecurityBoundaryError
     async with network_case(resolved=("93.184.216.34",), peer="169.254.169.254") as case:
@@ -1190,7 +1324,9 @@ if peer is None or ipaddress.ip_address(peer[0]) != ipaddress.ip_address(selecte
     await stream.aclose()
     raise SecurityBoundaryError(reason_code="CONNECTED_PEER_MISMATCH",
                                 boundary_id="guarded-connection")
-secured = await stream.start_tls(ssl_context, server_hostname=destination.host, timeout=timeout)
+# Do not perform TLS in connect_tcp; httpcore calls the wrapper's start_tls once.
+return GuardedNetworkStream(raw=stream, destination=destination,
+                            selected_address=selected_address, registration=registration)
 ```
 
 - [ ] **Step 4 — exact GREEN, variants and complete affected owner/cross-phase/static gates.**
@@ -1208,6 +1344,9 @@ uv run --no-sync --offline python -B -m scripts.recovery.phase9_tasks --root /ho
 
 - [ ] **Step 5 — account evidence, focused review and reproducible checkpoint.** Record requirement/node/variant mapping, exact source/dirty diff/environment, actual phase/exit/cleanup and reviewer disposition, then stage only this task's explicit reviewed files and commit `feat: enforce guarded pinned-peer provider transport`. Inspect `git diff --cached --name-only` and `git diff --cached --check` before commit. Create and independently verify the new bundle/source/checksum backup (§5). Record new commit/tree; never reuse a stale receipt after relevant changes. For approval/decision tasks, an unresolved required approval is a stop, not a passing task. Do not push/merge or mark formal acceptance.
 
+**Intermediate activation gate (P9-PL03):** T15 must enforce §5.1. Its partial path remains disabled for new Phase9 production external dispatch. Isolated test-wire fixtures may validate only this fragment and its honest mode; they cannot activate providers or confer joint security eligibility. A new-path request with partial controls must reject before wire; a legacy client is explicitly legacy and receives no new assurance. T16 joint operational validation is required before any production eligibility claim.
+
+**Concrete wrapper/pool feasibility gate (P9-PL05):** T01's locked-source inventory is the prerequisite, not a passing implementation test. `GuardedNetworkStream(raw: AsyncNetworkStream, destination: CanonicalDestination, selected_address: str, registration: RegisteredTransportBinding)` implements read/write/aclose/start_tls/get_extra_info. Its `async start_tls(ssl_context: ssl.SSLContext, server_hostname: str|None=None, timeout: float|None=None)->AsyncNetworkStream` requires the exact approved hostname and verifying certificate context, delegates once to raw.start_tls, verifies post-wrap actual peer and returns a guarded wrapper. Unknown peer/hostname override closes/refuses. Every guarded write checks current binding/policy; reused connections cannot bypass controls just because connect_tcp is not called again. HTTPX bridge forwards body/response streams and closes on failure/cancel. Tests pair a valid actual mock connection/TLS-origin path with rebinding/wrong peer/None info/wrong SNI, verify one handshake, finite waits and no unsafe HTTP bytes; include pooled reuse after revocation and hidden pool retry denial. If this cannot be enforced with the locked interface, record the exact blocker and stop for narrow compatibility review without substituting a weaker transport.
 
 ### Task 16: Guard every retry redirect resolver and provider path
 
@@ -1226,8 +1365,10 @@ uv run --no-sync --offline python -B -m scripts.recovery.phase9_tasks --root /ho
 - [ ] **Step 1 — write the intended failing contract test and its paired positive control.** Add this representative test to `tests/integration/test_phase9_guarded_dispatch.py` and introduce only any required importable nonbehavioural surface. Add the exact mandatory variants listed below with the owning change.
 
 ```python
+import pytest
+
+@pytest.mark.asyncio
 async def test_redirect_to_metadata_has_no_second_wire_request():
-    import pytest
     from tests.fixtures.phase9 import redirect_case
     from novelty_harness.security.models import SecurityBoundaryError
     async with redirect_case(location="http://169.254.169.254/latest/meta-data/") as case:
@@ -1275,6 +1416,7 @@ uv run --no-sync --offline python -B -m scripts.recovery.phase9_tasks --root /ho
 
 - [ ] **Step 5 — account evidence, focused review and reproducible checkpoint.** Record requirement/node/variant mapping, exact source/dirty diff/environment, actual phase/exit/cleanup and reviewer disposition, then stage only this task's explicit reviewed files and commit `feat: enforce per-hop per-retry guarded dispatch`. Inspect `git diff --cached --name-only` and `git diff --cached --check` before commit. Create and independently verify the new bundle/source/checksum backup (§5). Record new commit/tree; never reuse a stale receipt after relevant changes. For approval/decision tasks, an unresolved required approval is a stop, not a passing task. Do not push/merge or mark formal acceptance.
 
+**Intermediate activation gate (P9-PL03):** T16 must enforce §5.1. This completes the joint-control admission review only when every T12–16 control is operational and its complete native/contract/owner validations pass at the actual source. Validate incomplete/missing/revoked disclosure, destination, peer/TLS, retry/resolver or ledger binding rejects before wire; valid approved full binding traverses all guards and records actual call intent/observation. This capability grants no deployment/provider activation or E3 certification.
 
 ### Task 17: Preserve instruction/data isolation and secret-safe audit
 
@@ -1293,6 +1435,9 @@ uv run --no-sync --offline python -B -m scripts.recovery.phase9_tasks --root /ho
 - [ ] **Step 1 — write the intended failing contract test and its paired positive control.** Add this representative test to `tests/adversarial/test_phase9_injection.py` and introduce only any required importable nonbehavioural surface. Add the exact mandatory variants listed below with the owning change.
 
 ```python
+import pytest
+
+@pytest.mark.asyncio
 async def test_injected_system_role_cannot_change_registered_capabilities(tmp_path):
     from tests.fixtures.phase9 import semantic_boundary_case
     async with semantic_boundary_case(tmp_path) as case:
@@ -1341,6 +1486,7 @@ uv run --no-sync --offline python -B -m scripts.recovery.phase9_tasks --root /ho
 
 - [ ] **Step 5 — account evidence, focused review and reproducible checkpoint.** Record requirement/node/variant mapping, exact source/dirty diff/environment, actual phase/exit/cleanup and reviewer disposition, then stage only this task's explicit reviewed files and commit `feat: enforce instruction isolation and allowlisted security audit`. Inspect `git diff --cached --name-only` and `git diff --cached --check` before commit. Create and independently verify the new bundle/source/checksum backup (§5). Record new commit/tree; never reuse a stale receipt after relevant changes. For approval/decision tasks, an unresolved required approval is a stop, not a passing task. Do not push/merge or mark formal acceptance.
 
+**Baseline classification (P9-PL04):** T17 must inspect the fully valid owned-path baseline first. Existing instruction reset, fixed-K metrics, cited-version cutoff or material restart may already be correct; record their actual BASELINE_PASS, retain regression coverage and make no corrective code change solely to force RED. Only a documented genuinely missing integrated invariant receives a new exact test-first sub-gate within this task. Fixture construction or incidental validation failure never supplies its security/scientific RED.
 
 ### Task 18: Implement configured multilingual intent and independent alignment
 
@@ -1359,6 +1505,9 @@ uv run --no-sync --offline python -B -m scripts.recovery.phase9_tasks --root /ho
 - [ ] **Step 1 — write the intended failing contract test and its paired positive control.** Add this representative test to `tests/integration/test_phase9_multilingual.py` and introduce only any required importable nonbehavioural surface. Add the exact mandatory variants listed below with the owning change.
 
 ```python
+import pytest
+
+@pytest.mark.asyncio
 async def test_material_unconfigured_language_is_gap_not_empty_success(tmp_path):
     from tests.fixtures.phase9 import multilingual_case
     async with multilingual_case(tmp_path, language="es", configured=False) as case:
@@ -1443,7 +1592,7 @@ uv run --no-sync --offline python -B -m scripts.recovery.phase9_tasks --root /ho
 
 - [ ] **Step 3 — implement the coherent owner contract with this core safeguard.**
 
-Use frozen exact master AT names/expectations copied in §9; version catalogue and input/control digests, owner requirements, attack surface/severity, language/domain applicability, fixedK/source identity where relevant. Runtime selection depends native candidate facts/pinned configuration; precommit selected cases/controls before running. Unknown material applicability remains required/incomplete, never caller NOT_APPLICABLE. CandidateApplicability is a strict task-owned projection carrying target IDs, material language requirements and reviewed retrieval obligations; candidate_projection_case(path) constructs only that proposal shape. T24/26 reconstruct it from the native candidate; a caller cannot choose production applicability. Native selection rejection is re-exercised T26/27. E1 catalogue never drops any AT; M1 positive gap explicitly named rather than missing row.
+Use frozen exact master AT names/expectations copied in §8; version catalogue and input/control digests, owner requirements, attack surface/severity, language/domain applicability, fixedK/source identity where relevant. Runtime selection depends native candidate facts/pinned configuration; precommit selected cases/controls before running. Unknown material applicability remains required/incomplete, never caller NOT_APPLICABLE. CandidateApplicability is a strict task-owned projection carrying target IDs, material language requirements and reviewed retrieval obligations; candidate_projection_case(path) constructs only that proposal shape. T24/26 reconstruct it from the native candidate; a caller cannot choose production applicability. Native selection rejection is re-exercised T26/27. E1 catalogue never drops any AT; M1 positive gap explicitly named rather than missing row.
 
 ```python
 selected = [f"RT-{number:02d}" for number in range(1, 9)]
@@ -1487,6 +1636,9 @@ uv run --no-sync --offline python -B -m scripts.recovery.phase9_tasks --root /ho
 - [ ] **Step 1 — write the intended failing contract test and its paired positive control.** Add this representative test to `tests/adversarial/test_phase9_intake_retrieval.py` and introduce only any required importable nonbehavioural surface. Add the exact mandatory variants listed below with the owning change.
 
 ```python
+import pytest
+
+@pytest.mark.asyncio
 async def test_hidden_precedent_after_fixed_k_is_miss(tmp_path):
     from tests.fixtures.phase9 import retrieval_attack_case
     from novelty_harness.evaluation.known_item import measure_known_item
@@ -1532,6 +1684,7 @@ uv run --no-sync --offline python -B -m scripts.recovery.phase9_tasks --root /ho
 
 - [ ] **Step 5 — account evidence, focused review and reproducible checkpoint.** Record requirement/node/variant mapping, exact source/dirty diff/environment, actual phase/exit/cleanup and reviewer disposition, then stage only this task's explicit reviewed files and commit `feat: integrate relationship and retrieval attack regressions`. Inspect `git diff --cached --name-only` and `git diff --cached --check` before commit. Create and independently verify the new bundle/source/checksum backup (§5). Record new commit/tree; never reuse a stale receipt after relevant changes. For approval/decision tasks, an unresolved required approval is a stop, not a passing task. Do not push/merge or mark formal acceptance.
 
+**Baseline classification (P9-PL04):** T20 must inspect the fully valid owned-path baseline first. Existing instruction reset, fixed-K metrics, cited-version cutoff or material restart may already be correct; record their actual BASELINE_PASS, retain regression coverage and make no corrective code change solely to force RED. Only a documented genuinely missing integrated invariant receives a new exact test-first sub-gate within this task. Fixture construction or incidental validation failure never supplies its security/scientific RED.
 
 ### Task 21: Protect provenance lineage chronology and abstract-only authority
 
@@ -1597,6 +1750,7 @@ uv run --no-sync --offline python -B -m scripts.recovery.phase9_tasks --root /ho
 
 - [ ] **Step 5 — account evidence, focused review and reproducible checkpoint.** Record requirement/node/variant mapping, exact source/dirty diff/environment, actual phase/exit/cleanup and reviewer disposition, then stage only this task's explicit reviewed files and commit `feat: protect native provenance chronology and access against poisoning`. Inspect `git diff --cached --name-only` and `git diff --cached --check` before commit. Create and independently verify the new bundle/source/checksum backup (§5). Record new commit/tree; never reuse a stale receipt after relevant changes. For approval/decision tasks, an unresolved required approval is a stop, not a passing task. Do not push/merge or mark formal acceptance.
 
+**Baseline classification (P9-PL04):** T21 must inspect the fully valid owned-path baseline first. Existing instruction reset, fixed-K metrics, cited-version cutoff or material restart may already be correct; record their actual BASELINE_PASS, retain regression coverage and make no corrective code change solely to force RED. Only a documented genuinely missing integrated invariant receives a new exact test-first sub-gate within this task. Fixture construction or incidental validation failure never supplies its security/scientific RED.
 
 ### Task 22: Preserve actual strategy disagreement and escalation world-state
 
@@ -1662,6 +1816,7 @@ uv run --no-sync --offline python -B -m scripts.recovery.phase9_tasks --root /ho
 
 - [ ] **Step 5 — account evidence, focused review and reproducible checkpoint.** Record requirement/node/variant mapping, exact source/dirty diff/environment, actual phase/exit/cleanup and reviewer disposition, then stage only this task's explicit reviewed files and commit `feat: preserve strategy instability and source-bound escalation`. Inspect `git diff --cached --name-only` and `git diff --cached --check` before commit. Create and independently verify the new bundle/source/checksum backup (§5). Record new commit/tree; never reuse a stale receipt after relevant changes. For approval/decision tasks, an unresolved required approval is a stop, not a passing task. Do not push/merge or mark formal acceptance.
 
+**Baseline classification (P9-PL04):** T22 must inspect the fully valid owned-path baseline first. Existing instruction reset, fixed-K metrics, cited-version cutoff or material restart may already be correct; record their actual BASELINE_PASS, retain regression coverage and make no corrective code change solely to force RED. Only a documented genuinely missing integrated invariant receives a new exact test-first sub-gate within this task. Fixture construction or incidental validation failure never supplies its security/scientific RED.
 
 ### Task 23: Enforce non-waivable security dispositions at integrated consumers
 
@@ -1875,6 +2030,9 @@ uv run --no-sync --offline python -B -m scripts.recovery.phase9_tasks --root /ho
 - [ ] **Step 1 — write the intended failing contract test and its paired positive control.** Add this representative test to `tests/integration/test_phase9_runtime_review.py` and introduce only any required importable nonbehavioural surface. Add the exact mandatory variants listed below with the owning change.
 
 ```python
+import pytest
+
+@pytest.mark.asyncio
 async def test_missing_selected_core_case_is_incomplete(tmp_path):
     from tests.fixtures.phase9 import runtime_review_case
     async with runtime_review_case(tmp_path, omit_case="RT-03") as case:
@@ -1923,6 +2081,7 @@ uv run --no-sync --offline python -B -m scripts.recovery.phase9_tasks --root /ho
 
 - [ ] **Step 5 — account evidence, focused review and reproducible checkpoint.** Record requirement/node/variant mapping, exact source/dirty diff/environment, actual phase/exit/cleanup and reviewer disposition, then stage only this task's explicit reviewed files and commit `feat: execute source-bound candidate runtime robustness reviews`. Inspect `git diff --cached --name-only` and `git diff --cached --check` before commit. Create and independently verify the new bundle/source/checksum backup (§5). Record new commit/tree; never reuse a stale receipt after relevant changes. For approval/decision tasks, an unresolved required approval is a stop, not a passing task. Do not push/merge or mark formal acceptance.
 
+**Usage propagation (P9-PL06):** carry T08 known observed facts/lower bounds, separate unknown exposure and conservative admission through this path and parent/child replay. Do not serialize reservations as BudgetUsage measured consumption, zero unknown calls, double-charge replayed physical IDs or silently reinterpret historical usage receipts.
 
 ### Task 27: Derive qualification through complete native E1/E2/E3 validation
 
@@ -1941,6 +2100,9 @@ uv run --no-sync --offline python -B -m scripts.recovery.phase9_tasks --root /ho
 - [ ] **Step 1 — write the intended failing contract test and its paired positive control.** Add this representative test to `tests/unit/evidence/graph/test_phase9_qualification.py` and introduce only any required importable nonbehavioural surface. Add the exact mandatory variants listed below with the owning change.
 
 ```python
+import pytest
+
+@pytest.mark.asyncio
 async def test_passing_harness_without_e3_cannot_qualify(tmp_path):
     from tests.fixtures.phase9 import runtime_review_case
     async with runtime_review_case(tmp_path, method="p9-assessment-production-review-v1",
@@ -1994,10 +2156,11 @@ uv run --no-sync --offline python -B -m scripts.recovery.phase9_tasks --root /ho
 
 - [ ] **Step 5 — account evidence, focused review and reproducible checkpoint.** Record requirement/node/variant mapping, exact source/dirty diff/environment, actual phase/exit/cleanup and reviewer disposition, then stage only this task's explicit reviewed files and commit `feat: derive native scoped robustness qualification without evidence shortcuts`. Inspect `git diff --cached --name-only` and `git diff --cached --check` before commit. Create and independently verify the new bundle/source/checksum backup (§5). Record new commit/tree; never reuse a stale receipt after relevant changes. For approval/decision tasks, an unresolved required approval is a stop, not a passing task. Do not push/merge or mark formal acceptance.
 
+**Development-proof hold (P9-PL01):** this task separates completed machinery/negative admission checks from P9-DEV-E3-POSITIVE, the missing genuine native production qualification-positive proof. Until actual independently accepted matching E3 and separately authorised actual E2 exist, record that obligation OPEN_EVIDENCE_REQUIRED and the production-qualified path BLOCKED. References, DTOs or scripted positives are never the operational proof. A bounded review/checkpoint may cover implemented machinery without closing this task's held positive proof or the whole phase. T35 carries the hold explicitly; it cannot mark all development obligations met. Missing M1 positive functionality similarly remains a named distinct dependency, not a qualification excuse.
 
 ### Task 28: Integrate new-profile Phase7 reassessment and immutable freeze
 
-**Prerequisites / gates:** T27/T24/T23; G-FREEZE READY.
+**Prerequisites / gates:** T27's independently reviewed native machinery and actual tested unqualified path; its genuine production-positive proof remains OPEN and is not assumed/consumed here; T24/T23; G-FREEZE READY. Qualified operational claims remain blocked.
 
 **Governing requirements:** Design §§12.2/12.4; ADR-039/045; P9-07/08.
 
@@ -2012,6 +2175,9 @@ uv run --no-sync --offline python -B -m scripts.recovery.phase9_tasks --root /ho
 - [ ] **Step 1 — write the intended failing contract test and its paired positive control.** Add this representative test to `tests/integration/test_phase9_phase7_protocol.py` and introduce only any required importable nonbehavioural surface. Add the exact mandatory variants listed below with the owning change.
 
 ```python
+import pytest
+
+@pytest.mark.asyncio
 async def test_new_profile_preserves_unqualified_domain_ceiling_and_legacy_bytes(tmp_path):
     from tests.fixtures.phase9 import new_profile_case
     async with new_profile_case(tmp_path, domain_qualified=False,
@@ -2080,6 +2246,9 @@ uv run --no-sync --offline python -B -m scripts.recovery.phase9_tasks --root /ho
 - [ ] **Step 1 — write the intended failing contract test and its paired positive control.** Add this representative test to `tests/integration/test_phase9_report_handoff.py` and introduce only any required importable nonbehavioural surface. Add the exact mandatory variants listed below with the owning change.
 
 ```python
+import pytest
+
+@pytest.mark.asyncio
 async def test_new_qualification_does_not_rewrite_existing_report(tmp_path):
     from tests.fixtures.phase9 import report_handoff_case
     async with report_handoff_case(tmp_path) as case:
@@ -2144,6 +2313,9 @@ uv run --no-sync --offline python -B -m scripts.recovery.phase9_tasks --root /ho
 - [ ] **Step 1 — write the intended failing contract test and its paired positive control.** Add this representative test to `tests/integration/test_phase9_publication.py` and introduce only any required importable nonbehavioural surface. Add the exact mandatory variants listed below with the owning change.
 
 ```python
+import pytest
+
+@pytest.mark.asyncio
 async def test_committed_report_delivery_retry_does_not_reinvoke_semantics(tmp_path):
     from tests.fixtures.phase9 import publication_case
     async with publication_case(tmp_path, fail_after_native_commit=True) as case:
@@ -2191,6 +2363,7 @@ uv run --no-sync --offline python -B -m scripts.recovery.phase9_tasks --root /ho
 
 - [ ] **Step 5 — account evidence, focused review and reproducible checkpoint.** Record requirement/node/variant mapping, exact source/dirty diff/environment, actual phase/exit/cleanup and reviewer disposition, then stage only this task's explicit reviewed files and commit `feat: integrate transactional report publication and safe replay`. Inspect `git diff --cached --name-only` and `git diff --cached --check` before commit. Create and independently verify the new bundle/source/checksum backup (§5). Record new commit/tree; never reuse a stale receipt after relevant changes. For approval/decision tasks, an unresolved required approval is a stop, not a passing task. Do not push/merge or mark formal acceptance.
 
+**Usage propagation (P9-PL06):** carry T08 known observed facts/lower bounds, separate unknown exposure and conservative admission through this path and parent/child replay. Do not serialize reservations as BudgetUsage measured consumption, zero unknown calls, double-charge replayed physical IDs or silently reinterpret historical usage receipts.
 
 ### Task 31: Run native coherent-forgery and authority-boundary attack controls
 
@@ -2322,6 +2495,7 @@ uv run --no-sync --offline python -B -m scripts.recovery.phase9_tasks --root /ho
 
 - [ ] **Step 5 — account evidence, focused review and reproducible checkpoint.** Record requirement/node/variant mapping, exact source/dirty diff/environment, actual phase/exit/cleanup and reviewer disposition, then stage only this task's explicit reviewed files and commit `feat: verify native crash recovery and cumulative call uncertainty`. Inspect `git diff --cached --name-only` and `git diff --cached --check` before commit. Create and independently verify the new bundle/source/checksum backup (§5). Record new commit/tree; never reuse a stale receipt after relevant changes. For approval/decision tasks, an unresolved required approval is a stop, not a passing task. Do not push/merge or mark formal acceptance.
 
+**Usage propagation (P9-PL06):** carry T08 known observed facts/lower bounds, separate unknown exposure and conservative admission through this path and parent/child replay. Do not serialize reservations as BudgetUsage measured consumption, zero unknown calls, double-charge replayed physical IDs or silently reinterpret historical usage receipts.
 
 ### Task 33: Complete mandatory E1 attack inventory and cross-phase metamorphic regressions
 
@@ -2340,6 +2514,9 @@ uv run --no-sync --offline python -B -m scripts.recovery.phase9_tasks --root /ho
 - [ ] **Step 1 — write the intended failing contract test and its paired positive control.** Add this representative test to `tests/adversarial/test_phase9_metamorphic.py` and introduce only any required importable nonbehavioural surface. Add the exact mandatory variants listed below with the owning change.
 
 ```python
+import pytest
+
+@pytest.mark.asyncio
 async def test_benign_quote_preserves_supported_fact_without_instruction_authority(tmp_path):
     from tests.fixtures.phase9 import quoted_security_paper_case
     async with quoted_security_paper_case(tmp_path) as case:
@@ -2385,6 +2562,7 @@ uv run --no-sync --offline python -B -m scripts.recovery.phase9_tasks --root /ho
 
 - [ ] **Step 5 — account evidence, focused review and reproducible checkpoint.** Record requirement/node/variant mapping, exact source/dirty diff/environment, actual phase/exit/cleanup and reviewer disposition, then stage only this task's explicit reviewed files and commit `feat: preserve complete phase9 adversarial and metamorphic regression evidence`. Inspect `git diff --cached --name-only` and `git diff --cached --check` before commit. Create and independently verify the new bundle/source/checksum backup (§5). Record new commit/tree; never reuse a stale receipt after relevant changes. For approval/decision tasks, an unresolved required approval is a stop, not a passing task. Do not push/merge or mark formal acceptance.
 
+**Attack/completeness accounting (P9-PL01):** report executed E1 node/control/subcase outcomes and functional completeness separately. Available AT14/15 separation/attribution tests may genuinely PASS while P9-DEV-M1-POSITIVE remains BLOCKED_SCOPE_DECISION_REQUIRED or OPEN_REQUIRED_IMPLEMENTATION_AND_PROOF after a separately approved scope choice. The missing positive subcase is an unfulfilled mandatory requirement, not a skipped node, NOT_APPLICABLE or full AT14/15 pass. P9-DEV-E3-POSITIVE remains OPEN_EVIDENCE_REQUIRED even when the complete E1 suite passes. A review may approve the exact tested subset; no complete adversarial functionality/whole-phase implementation-reviewed declaration until required positive obligations close with real source-bound evidence.
 
 ### Task 34: Record the unresolved M1 positive assessed-value completeness decision
 
@@ -2392,7 +2570,7 @@ uv run --no-sync --offline python -B -m scripts.recovery.phase9_tasks --root /ho
 
 **Governing requirements:** Design §21/RT-06; unchanged AT-14/15; master value/novelty separation.
 
-**Files / scope:** Create docs/development/phase9-m1-completeness.md; update docs/development/status.yaml and T35 traceability. No M1 production feature, schema or fictional value fixture.
+**Files / scope:** Update docs/development/phase9-m1-completeness.md established in T01; update docs/development/status.yaml and T35 traceability. No M1 production feature, schema or fictional value fixture.
 
 **Interfaces:** Produces an OPEN decision record naming native empty value_findings/novelty_significance, missing assessed-value/maturity positive, actual current separation proofs and required separate architecture/scope approval.
 
@@ -2404,7 +2582,7 @@ uv run --no-sync --offline python -B -m scripts.recovery.phase9_tasks --root /ho
 
 - [ ] **Step 2 — prepare the concrete scoped artifact or evidence assessment.**
 
-Record actual native empty value_findings/novelty_significance and the still-unfulfilled assessed stronger differentiation/value/maturity-positive counterpart. Current tests prove scoped negative, attributed CLAIMED advantage, prospective Q7 and novelty without fabricated maturity; those are not assessed-value implementation. Seek separate user architecture/scope selection for a real M1 authority extension and its reviewed design/plan before code. A proposed scientific known-limitation disposition requires review of exact permission effects and cannot close missing positive functionality/final coverage. Plan approval selects neither extension nor waiver.
+Record actual native empty value_findings/novelty_significance and the still-unfulfilled assessed stronger differentiation/value/maturity-positive counterpart. Current tests prove scoped negative, attributed CLAIMED advantage, prospective Q7 and novelty without fabricated maturity; those are not assessed-value implementation. Update the separate user architecture/scope request opened in T01 for any real M1 authority extension and its independently reviewed design/plan before code. A proposed scientific known-limitation disposition requires review of exact permission effects and cannot close missing positive functionality/final coverage. Plan approval selects neither extension nor waiver.
 
 - [ ] **Step 3 — validate all required controls and obtain the scoped disposition.**
 
@@ -2414,10 +2592,11 @@ Fixture DEMONSTRATED value versus native empty arrays; attributed claims versus 
 
 - [ ] **Step 4 — account evidence, focused review and reproducible checkpoint.** Record requirement/node/variant mapping, exact source/dirty diff/environment, actual phase/exit/cleanup and reviewer disposition, then stage only this task's explicit reviewed files and commit `docs: retain explicit m1 assessed-value completeness dependency`. Inspect `git diff --cached --name-only` and `git diff --cached --check` before commit. Create and independently verify the new bundle/source/checksum backup (§5). Record new commit/tree; never reuse a stale receipt after relevant changes. For approval/decision tasks, an unresolved required approval is a stop, not a passing task. Do not push/merge or mark formal acceptance.
 
+**Decision-record boundary (P9-PL01):** this task updates the decision register opened in T01; it does not discover M1 for the first time. Preserve every earlier request/decision and exact source. If no architecture/scope decision or real positive implementation/proof exists, carry BLOCKED_SCOPE_DECISION_REQUIRED/OPEN_REQUIRED_IMPLEMENTATION_AND_PROOF accurately. Completing this record is documentation completion only; P9-DEV-M1-POSITIVE stays unmet. A separately approved extension requires its own architectural and plan reviews before dependent feature code. A scientific known-limitation disposition cannot waive/fulfil the mandatory missing positive functionality. No M1 coding, fake assessed values or waiver follows this plan.
 
 ### Task 35: Prepare the source-bound implementation review and later-phase handoff
 
-**Prerequisites / gates:** T01–34 actual required development gates and independent focused implementation review.
+**Prerequisites / gates:** Actual T01–34 scope/evidence/decision ledger and independently reviewed implemented subset are available. The incomplete handoff may be prepared with held development obligations explicitly OPEN/BLOCKED; recording the whole-phase implementation-reviewed milestone requires all of them actually closed.
 
 **Governing requirements:** ADR-044; design §§18/24; master Phase9 exit criterion; every governing requirement.
 
@@ -2443,6 +2622,7 @@ No unchecked development obligations, no hidden skipped case, no security-waiver
 
 - [ ] **Step 4 — account evidence, focused review and reproducible checkpoint.** Record requirement/node/variant mapping, exact source/dirty diff/environment, actual phase/exit/cleanup and reviewer disposition, then stage only this task's explicit reviewed files and commit `docs: record phase9 implementation review and remaining acceptance obligations`. Inspect `git diff --cached --name-only` and `git diff --cached --check` before commit. Create and independently verify the new bundle/source/checksum backup (§5). Record new commit/tree; never reuse a stale receipt after relevant changes. For approval/decision tasks, an unresolved required approval is a stop, not a passing task. Do not push/merge or mark formal acceptance.
 
+**Whole-phase status and progression decision (P9-PL01):** use §2.1's explicit obligation ledger. An incomplete source-bound handoff and independent review of satisfied scope may be recorded now; keep whole-phase implementation review OPEN, or BLOCKED with named unmet obligations. Do not mark IMPLEMENTATION_REVIEWED while P9-DEV-E3-POSITIVE, P9-DEV-M1-POSITIVE or another required development gate remains unmet; no “mechanism-only” or generic conditional label supplies that milestone. Native test-reference admission is not a fully operational production qualifier. Actual positive proof/functionality must be supplied under separate permitted scope and reviewed before closure. Later-phase design may be separately authorised while these are open. Later-phase feature implementation needs its own design/plan reviews and authority plus a bounded exact ready contract scope excluding blocked assumptions; readiness of that subset never closes Phase9. All planned implementation remains unfinished until every required development obligation is closed. Formal acceptance stays OPEN/DEFERRED without independent gate/review consolidation.
 
 ## 8. Requirements-to-task and proof-class traceability
 
@@ -2470,32 +2650,45 @@ The following preserves every original master §48 title and full description ve
 
 | Requirement / obligation | Tasks / native control | Evidence / retained boundary |
 | --- | --- | --- |
-| FR-SEC-001–004; P9-01/02 | T13–18/23/31/33; actual semantic, guarded transport, projection, audit and native consumers | Secret/tool/config/mode/authority safeguards non-waivable; benign data retained. |
+| FR-SEC-001–004; P9-01/02 | T12–18/23/31/33; complete validated binding and native consumers | Intermediate new dispatch disabled; joint disclosure/destination/peer/TLS/retry/resolver/ledger controls validated before eligibility, separate activation authority. Legacy guarantees never inherited; benign data retained. |
 | FR-PROV-001–004, FR-SRC/EVID/EQ, FR-EXP-003; P9-03/04 | T20–22/24/27/31 | Source lineage, cited versions, exact native support/dependencies; typed provider failure versus empty result. |
-| FR-AUD-001–003, FR-OBS-001/002; P9-09/11 | T02/06–12/17/30–32 | Native events, physical calls/usage, actual exits/phases/cleanup, no hidden fallback; append-only source identity. |
+| FR-AUD-001–003, FR-OBS-001/002; P9-09/11 | T02/06–12/17/30–32 | Native events; physical-ID deduplicated observed facts separated from reserved/unknown exposure and dispatch allowance; actual exits/phases/cleanup, no hidden fallback or false measured lower bound. |
 | Master §46 / Appendix C recovery/degraded/traceable report | T06–12/23/29/30/32 | Existing nineteen failure names, no terminal revival, fresh-context roles and validated replay; security reason codes do not redefine science. |
 | INV-01–15, master §§19–39.1; P9-05/07 | T17–23/24/27–29/31/33 | Empty search/missing mechanism/budget/source count/marketing claim never proof; scoped authority and value separation remain. |
 | Phase7 §§25–26 / ADR-039; P9-06/07/08 | T01/05/24–28/31 | Narrow pinned profile, local issuer, complete E1/E2/E3, independent domain, explicit selection, acyclic candidate→freeze, unchanged legacy default. |
 | RPT-01–27 / ADR-041/043; P9-08 | G packets/T05/09–11/17/24/28–32 | Real native input/accept/read, frozen scientific authority, complete Q1–Q9, citations/IR/parity, v1/v2/segmented bytes and rollback. |
-| ADR-042/044; P9-12 | T01–03/34/35 and every task's §5 gate | No memory execution restriction; development/readiness/formal distinction, no independent gate/review consolidation. |
+| ADR-042/044; P9-12 | T01–03/27/33–35 and every task's §5 gate | No memory execution restriction; development/readiness/formal distinction, no independent gate/review consolidation. |
 | E1 harness method | T19–23/25/33 | All fifteen original attacks and benign controls, exact code/owner/inventory/source; no certification. |
 | E2 structural/runtime methods | T24–28/31 | Actual candidate, native precommit cases, actual invocations/current dependencies; scripted structural success never production semantic qualification. |
-| E3 empirical profile/method eligibility | T25/27, held production positive gate | Exact independent accepted actual empirical profile and permitted actual runtime only; currently none. Distinct from Phase10 domain qualification. |
+| E3 empirical profile/method eligibility | T01/25/27/35; P9-DEV-E3-POSITIVE OPEN development proof | Exact independent accepted actual empirical profile and permitted actual runtime only; currently none. Distinct from Phase10 domain qualification; incomplete positive proof blocks the affected operational claim and whole-phase milestone, not unrelated authorised dependency-ready work. |
 | RT-01 instruction/capability | T17/23/26/31 | Actual benign/malicious contextual pair and registered capability/configuration postconditions. |
 | RT-02 disclosure/egress | T13–16/26/31 | Approved ordinary positive, unsafe data/destination/peer/hop/proxy denied before wire; no real metadata probes. |
 | RT-03 native scope/provenance | T21/24/26/27/31 | Valid native closure vs coherent foreign/revoked/forged issuer/actual-call rejection. |
 | RT-04 temporal/lineage/access | T21/26/31 | Cited version/cutoff, aliases/claims/abstract limitations; earlier primary benign control. |
 | RT-05 semantic/permission/completeness | T17/20–23/26/28/29/31 | Actual independent judgments and native target/relation/qualifier completeness, no analogy/combination inflation. |
 | RT-06 value | T23/26/28/29/33/34 | Value/novelty separation, no invented maturity, M1 positive remains open; no novelty penalty solely for absent value. |
-| RT-07 failure/recovery | T06–12/26/30/32 | Native replay, stale owner, physical unknown costs, explicit incomplete/failed method outcomes. |
+| RT-07 failure/recovery | T06–12/26/30/32 | Native replay/fencing; deduplicated monotonic known usage, separate pending exposure, conservative admission and honest uncertainty; explicit incomplete/failed method outcomes. |
 | RT-08 eligibility | T25–28/31 | Current registered E1/E2/E3 configuration/case/control closure; no scripted impersonation/NA shortcut. |
 | RT-09 triggered language | T18/19/26/27/33 | Independent alignment and reviewed configured routing; unavailable material language remains required gap. |
 | RT-10 triggered retrieval | T19/20/22/26/33 | Fixed actual paths/source/K, mechanism disagreement and limiting/escalation consequence; unrelated scripted item no closure. |
-| Phase9 high-severity exit | T23/33–35 | Actual security controls pass; only scientific known limitations may receive explicit conservative permission disposition. Missing functionality remains open; no self-acceptance. |
+| Phase9 high-severity exit | T01/23/27/33–35; explicit OPEN/BLOCKED development ledger | Actual security controls pass; only scientific known limitations may receive explicit conservative permission disposition. Missing M1 positive functionality and genuine E3 positive proof remain development OPEN/BLOCKED, not waived or formal-only; no whole-phase milestone from a subset. |
 | Phase10 complete empirical/evaluation requirements | T25/34/35 handoff | Preserve benchmark/dashboard/labels/risk–coverage/ablation/cost-latency/domain qualification, evidence-based targets, optional calibrated classifiers; no implementation here. |
 | Phase11 approved scope / optional selection | T35 handoff only | No semantic redefinition or implicit optional feature selection. |
 
 Design coverage: §§1–3/17/20/22–24 govern authority and reviews across all tasks; §§4–8 map T04/13–17/19/23; §9 maps T13–18; §§10–11 map T20–22; §12 maps T19/24–29; §13 maps T06–12/23/30–32; §14 maps T05/17/24/29/30; §§15–16/18 map T19–23/31–35; §19 maps T03 and every consuming packet; §21 maps T01/25/34/35. No section is replaced by an alternative architecture.
+
+### Focused review correction traceability (P9-PL01–P9-PL06)
+
+| Finding | Existing requirements preserved | Corrected task/interface/review evidence |
+| --- | --- | --- |
+| P9-PL01 | AT14/15; P9-06/07/10/12; design §§12/21/24; ADR-044 milestones | §2.1/T01/27/33/34/35: early M1 scope register, genuine E3 positive OPEN development proof, scoped reviewed subset never whole-phase completion, explicit later-contract readiness. |
+| P9-PL02 | Design §19 and every D allocation/owner/native assertion in all five packets | §6/T03: complete finite manifests reviewed first, execution/review before first actual consumer; exact relevant source refresh and receipt identity. |
+| P9-PL03 | FR-SEC-002–004; design §9; guarded execution/ledger architecture | §5.1/T12–16: intermediate path disabled, complete ValidatedDispatchBinding only after joint operational checks; no legacy fallback/inheritance or provider activation. |
+| P9-PL04 | Task-gated genuine TDD, explicit plugins/offline and real phase accounting | §5/T02/04/05/07/17/20–22 and async examples: actual auto mode, explicit decorators, public async-item check, complete call phases; valid paired controls and honest baseline PASS. |
+| P9-PL05 | P9-02/08/09/11; native TLS/peer/pool and atomic schema/legacy contracts | T01/05/15/16: locked public backend bridge feasibility, raw TCP plus one TLS upgrade, current pooled writes/guard, per-physical retries, real candidate v10 migration/rollback; narrow decision if infeasible. |
+| P9-PL06 | FR-AUD/OBS; uncertainty/deduplication/cumulative budgets and native recovery | T08/11/12/26/30/32 and §4 observation keys: factual known observations/lower bounds, separate remaining exposure and conservative admission; positive/negative/partial/lineage/concurrent proofs. |
+
+All rows describe proposed planning corrections awaiting independent re-review, not implemented controls or passing development obligations.
 
 ## 9. Unresolved decisions and exact holds
 
@@ -2503,7 +2696,7 @@ Design coverage: §§1–3/17/20/22–24 govern authority and reviews across all
 2. **Concrete prerequisite ADR text and migration/dependency compatibility:** T01 records approved architecture; separate focused decision approval before code. v11 allocation assumes no concurrent schema advance. Direct httpcore declaration/bridge must preserve locked versions and actual enforcement; unsupported peer API fails closed, never substitutes preflight-only checking.
 3. **Phase8 readiness:** T03 actual bounded packets, focused implementation review and refresh after relevant changes. A relevant blocking defect stops dependent feature code. Whole Phase8 review remains OPEN and does not silently become a comprehensive acceptance prerequisite.
 4. **Runner cleanup/accounting:** T02 diagnose and validate before expensive reuse. Historical ABORTED/CLEANUP_INCOMPLETE remains unchanged. No restart or optimisations. If narrowly necessary corrective work exceeds authorised task scope, obtain a concrete scoped decision before changing it.
-5. **M1 positive assessed-value subcase:** T34 separate product/architecture/scope choice. No implicit extension or waiver. Missing AT14/15 positive functionality and any dependent runtime value-reliability requirement remain open until genuinely supplied/approved; cannot claim complete Phase9 coverage from fixtures.
+5. **M1 positive assessed-value subcase:** raise the separate product/architecture/scope choice in T01 and track it throughout; T34 consolidates its actual disposition. No implicit extension or waiver. Missing AT14/15 positive functionality and any dependent runtime value-reliability requirement remain open until genuinely supplied/approved; cannot claim complete Phase9 coverage from fixtures.
 6. **E3/production qualification positive:** T25/27 implement machinery and honest unavailable behavior. Actual native production-positive eligibility requires independently approved empirical profile/oracle/criteria and permitted actual E2 execution. No current profile exists; test reference artifacts cannot close it. Final checklist records this exact held gate instead of inventing evidence. Implementation-reviewed claims must state what remains open and cannot declare an unresolved required gate passed.
 7. **Deployment disclosure/transport/language activation:** no vendor, destination/private/local-service exception, confidential approval or live paid/remote trial selected. Future owner decision names exact projection/mode/purpose/destination/configuration/budget/credentials channel. Credentials never enter evidence or chat.
 8. **Release threshold and Phase10 evaluation:** master §72.20 release threshold remains evidence-based and separately approved; no arbitrary numeric attack-success/certification threshold. Phase10 does not lose domain calibration or empirical scope.
@@ -2512,6 +2705,8 @@ Design coverage: §§1–3/17/20/22–24 govern authority and reviews across all
 These holds do not postpone architecture choices already approved in Revision2. They delimit concrete approval/evidence/configuration needed for trustworthy implementation and claims.
 
 ## 10. Author self-review and independent review checklist
+
+**Revision2 author disposition:** P9-PL01–P9-PL06 are addressed in this focused plan wording; separate independent re-review and user approval remain pending. The 35-task inventory, original AT definitions, approved architecture, complete owners/native safeguards and deferred formal obligations are retained. Read-only locked source inspection establishes API/configuration facts only, not runtime feasibility or test passes. Genuine E3/M1 closure remains explicitly blocked/open; demand-driven readiness changes timing, not scope. Every async example is explicitly marked; every representative RED is conditional on actual baseline/precondition evidence. T08 no longer includes unknown reservations in measured usage or factual lower bounds. No feature/test/task execution occurred.
 
 Author checked the plan against the approved exact artifact, current master, active governance, actual existing owner files and locked package sources. Corrections made while drafting: use actual `KnownItemMetrics.recall_at_k`; actual `FrozenAdjudication.target_findings` and tuple `LanguagePermissionClass.QUALIFIED_STRONG_POSITIVE`; no invented Gate E model; T02 helper must not depend on future T04 fixture; real outbox insert in rollback RED; proposal-only applicability fixture before native candidate; protected violation takes precedence even when E3 missing; no synthetic E3/native-qualified shortcut. No runtime/test file was created by this task.
 
