@@ -1,6 +1,6 @@
 # ADR-046 — Committed operations, transactional outbox and recovery
 
-- Status: **PROPOSED — pending independent compatibility review and explicit user approval.**
+- Status: **ACCEPTED UNDER EXPLICIT DELEGATED USER AUTHORITY — conforming compatibility contracts independently reviewed.**
 - Date: 2026-10-13.
 - Authority: approved Phase9 architecture Revision2 `9c6b2d39ab404c18422a42abbf30ba5364e099e5`; independently reviewed implementation plan Revision2 `773f87eb872b5f270141294b1feef2509b311528`, plan SHA-256 `4c6e42cde4992aa1c3ac1baf2e9a9562f77bb43db8a10eb46a148d814f111655`.
 
@@ -80,6 +80,14 @@ Rejected alternatives: file-only checkpoint authority, postcommit outbox hook, m
 
 Read the [approved Phase9 design](../../superpowers/specs/2026-10-13-phase-9-robustness-security-design.md) and [approved 35-task implementation plan](../../superpowers/plans/2026-10-13-phase-9-robustness-security-implementation-plan.md) together with [ADR-044](ADR-044-implementation-first-acceptance-scheduling.md). These proposed decisions record the selected architecture; they do not authorise a simpler substitute, provider/E3 activation, M1 feature, waiver or comprehensive acceptance run.
 
-Task01's documentation/compatibility inspection is complete for review, but Task01 as an approval-gated task remains OPEN. All three ADRs require independent review and explicit user approval before Task02 or dependent implementation. Author review is not independent review. After the gate, the user's existing conditional autonomous execution authority applies; routine completed tasks do not require another user conversation. Material architecture/interface changes and reserved M1/E3/privacy/egress choices retain their genuine gates.
+Task01 remains OPEN until genuinely separate independent compatibility review establishes complete conformity to the already approved design and plan. Under the current user instruction, routine acceptance of ADR-045–047 is delegated only for that conforming scope. Record ACCEPTED UNDER EXPLICIT DELEGATED USER AUTHORITY with exact reviewed artifact/source identities, reviewer context, findings/dispositions and the preserved delegation. Author review cannot supply independent approval. Blocking in-scope findings require correction and fresh independent review; material changes require a separate user decision. After the genuine gate, continue the already authorised plan automatically without routine per-task approval. M1/E3/privacy/egress and other reserved decisions remain outside this delegation.
 
 Maintain actual approvals, current source and task/dependency/acceptance state in the [status register](../../development/status.yaml) and [execution ledger](../../development/phase9-execution-ledger.md), rather than permanent prose claiming the current stage. Preserve historical decisions and receipts. Source-level feasibility below is not executed native/transport proof.
+
+## Delegated approval provenance
+
+The current user instruction supersedes the earlier manual Task01 approval stop only for faithful compatibility specifications. Exact authorisation: `/home/ubuntu/novcheck-phase9-execution-evidence-20261013/task01-delegated-review/delegated-authorisation.txt`, SHA-256 `063d31fca01d5e76d1d13a8c9ea064f9cf12b16d3ba75c72df98256c285099ef`. Separate reviewer evidence and exact identity belong in that review packet and the maintained status. No direct fresh user ADR approval or independent author self-review is inferred. The independent corrected-content review established complete conformity; acceptance is recorded under this delegated authority, not as fresh direct user approval.
+
+## Independent acceptance record
+
+Reviewer: `/root/phase9_adr_independent_review`, a separate context from the author/implementer. Original checkpoint: `17c5ab71e8542bcfa2408f360fcdbf9232f5d413`; exact corrected reviewed-content SHA-256: `133f2fc35f580686aecbebcb70640a96784ee870ccee602554f756479c8d850a`. Review evidence: `/home/ubuntu/novcheck-phase9-execution-evidence-20261013/task01-delegated-review/independent-review.md`, SHA-256 `42c26966e6aafa3e91083c5f26d34019c2821aea737c74314552ae3da935b2fb`; source/interface evidence: `/home/ubuntu/novcheck-phase9-execution-evidence-20261013/task01-delegated-review/review-source.json`. Both recorded findings were corrected and independently re-reviewed; no unresolved blocking finding or identified material contract deviation. Accepted on 2026-10-13 under the preserved explicit delegated user instruction only for conformity to approved architecture/plan. Runtime feasibility, readiness, empirical/provider activation, M1 and final acceptance are not granted or proved. Final accepted artifact/documentation identity is in the Task01 delegated-review checkpoint receipt.

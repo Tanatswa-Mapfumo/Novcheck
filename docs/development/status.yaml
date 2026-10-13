@@ -1,5 +1,5 @@
 schema_version: 1
-updated_utc: '2026-10-13T21:56:35.097942+00:00'
+updated_utc: '2026-10-13T22:13:46.293632+00:00'
 active_checkpoint:
   implementation_commit: 0bc5a758b82f30d3a13b96d3e638cf33d81920d6
   implementation_tree: 33050d8d66f32d8f1735d258e7a5ed577bd78604
@@ -53,20 +53,20 @@ active_checkpoint:
     No feature implementation change.
 workflow:
   phase: 9
-  stage: PHASE9_TASK01_ADR_APPROVAL_GATE
-  authorization_reference: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task01/authorisation.md
-  authorization_request_sha256: 691efe0e6569594a9d7ae2a7a8c4c87380d5c0d7eb20c66506c62f79ec5e63a6
-  authorization_scope: "Task01 proposed compatibility ADRs, early M1 register, read-only source/interface inspection,\
-    \ documentation validation, ledger/status and reproducible local checkpoint now. Subsequent plan execution\
-    \ is granted conditionally on independent ADR045\u2013047 review and explicit user approval; no Task02\
-    \ or dependent functionality before that gate."
+  stage: PHASE9_TASK02_SUPERVISION_AND_TASK_EVIDENCE
+  authorization_reference: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task01-delegated-review/delegated-authorisation.txt
+  authorization_request_sha256: 063d31fca01d5e76d1d13a8c9ea064f9cf12b16d3ba75c72df98256c285099ef
+  authorization_scope: "Independent corrected compatibility review passed; ADR045\u2013047 accepted under current\
+    \ explicitly delegated user authority for complete conformity only. Execute approved Phase9 plan autonomously\
+    \ in dependency order; fix/review/checkpoint within scope. Reserved material architecture/M1/E3/provider/disclosure/correctness\
+    \ gates remain; no push/merge or final comprehensive acceptance."
   phase9_design_authorized: true
   phase9_planning_authorized: true
   phase9_execution_authorized: true
   design_artifact: docs/superpowers/specs/2026-10-13-phase-9-robustness-security-design.md
   design_review: APPROVED_AFTER_INDEPENDENT_REREVIEW_USER_CONFIRMED
-  next_stage: "Independent review and explicit user approval of proposed ADR045\u2013047; then resume the approved\
-    \ plan autonomously at Task02, preserving reserved decisions and dependent gates."
+  next_stage: 'Task02: reproduce/diagnose supervision and implement bounded task evidence with genuine TDD,
+    complete owners, static checks and focused review; continue dependency-ready tasks automatically.'
   independent_review_history:
   - reviewed_commit: ac49b8814fc75dec74f0a71bde5e9eee1b51981a
     verdict: REVISION_REQUIRED_BEFORE_ARCHITECTURAL_APPROVAL
@@ -125,9 +125,9 @@ workflow:
       or a newly supplied full reviewer transcript.
     evidence: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task01/authorisation.md
     evidence_sha256: 691efe0e6569594a9d7ae2a7a8c4c87380d5c0d7eb20c66506c62f79ec5e63a6
-  phase9_execution_active_scope: TASK01_PROPOSED_DOCUMENTATION_AND_COMPATIBILITY_INSPECTION_ONLY
-  phase9_task02_and_later_active: false
-  subsequent_execution_authority: GRANTED_CONDITIONALLY_ON_INDEPENDENT_ADR_REVIEW_AND_EXPLICIT_USER_APPROVAL
+  phase9_execution_active_scope: APPROVED_PHASE9_PLAN_AUTONOMOUS_DEPENDENCY_GATED_EXECUTION
+  phase9_task02_and_later_active: true
+  subsequent_execution_authority: ACTIVE_AFTER_GENUINE_INDEPENDENT_CONFORMITY_REVIEW_AND_DELEGATED_ACCEPTANCE
 dependency_readiness:
   phase8:
     status: OPEN_UNKNOWN
@@ -222,12 +222,11 @@ blockers:
     exact ready contracts excluding this hold.
   evidence: docs/superpowers/plans/2026-10-13-phase-9-robustness-security-implementation-plan.md#9-unresolved-decisions-and-exact-holds
 - id: phase9-prerequisite-adrs
-  status: OPEN_PENDING_INDEPENDENT_REVIEW_AND_EXPLICIT_USER_APPROVAL
+  status: CLOSED_BY_INDEPENDENT_CONFORMITY_REVIEW_AND_DELEGATED_ACCEPTANCE
   scope: Task02 and all dependent Phase9 feature execution
-  requirement: Approve exact proposed ADR045 native qualification, ADR046 committed operations/outbox/recovery
-    and ADR047 guarded transport/disclosure/language following independent compatibility review; author checks
-    cannot close this gate.
-  evidence: docs/development/phase9-execution-ledger.md
+  requirement: Exact corrected conforming ADRs accepted under delegated current user authority; no runtime
+    feasibility or reserved permission/requirements waiver.
+  evidence: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task01-delegated-review/independent-review.md
 evidence_references:
   revision2_package: /home/ubuntu/novcheck-governance-alignment-revision2-20261013
   revision2_manifest_sha256: c854b4ae266e3e85ffdb066824ff08ec2809886e7d03a8fc11155f09e369afbd
@@ -242,6 +241,7 @@ evidence_references:
   phase9_planning: /home/ubuntu/novcheck-phase9-planning-evidence-20261013
   phase9_plan_revision2: /home/ubuntu/novcheck-phase9-plan-revision2-evidence-20261013
   phase9_execution_task01: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task01
+  phase9_task01_delegated_review: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task01-delegated-review
 maintenance: Update source/stage/authorisation/milestones at authorised checkpoint transitions with exact evidence
   and review references. Status does not create authority; explicit current user instructions prevail over
   stale status. Keep implementation identity separate from documentation-only handoff identity.
@@ -264,11 +264,16 @@ development_obligations:
       evidence: docs/development/phase9-m1-completeness.md
 execution_progress:
   ledger: docs/development/phase9-execution-ledger.md
-  current_task: T01
-  current_task_status: DOCUMENTATION_PREPARED_APPROVAL_GATE_OPEN
-  completed_tasks: []
-  task01_independent_review: PENDING
-  task01_user_adr_approval: PENDING
+  current_task: T02
+  current_task_status: READY_AFTER_TASK01_REVIEW_GATE
+  completed_tasks:
+  - task: T01
+    status: COMPLETE_DOCUMENTATION_COMPATIBILITY_GATE
+    reviewed_checkpoint: 17c5ab71e8542bcfa2408f360fcdbf9232f5d413
+    accepted_checkpoint_receipt: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task01-delegated-review/checkpoint-receipt.json
+    review: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task01-delegated-review/independent-review.md
+  task01_independent_review: PASS_CORRECTED_MATERIAL_SEPARATELY_REVIEWED
+  task01_user_adr_approval: ACCEPTED_UNDER_EXPLICIT_DELEGATED_USER_AUTHORITY
   runtime_checks: NOT_RUN
   readiness_packets:
     G-CONTEXT:
@@ -298,23 +303,35 @@ execution_progress:
         upstream changes.
 compatibility_decisions:
   ADR-045:
-    status: PROPOSED
+    status: ACCEPTED_UNDER_EXPLICIT_DELEGATED_USER_AUTHORITY
     artifact: docs/architecture/decisions/ADR-045-phase9-native-qualification-compatibility.md
-    artifact_sha256: fd09f3e1e6f5e78bafc3743e59080a305c502a303e46062859ec82cb242d03ce
-    independent_review: PENDING
-    user_approval: PENDING
+    artifact_sha256: cde2fae50cd6c73bd693ebf3bb084f7051e835bc783647b93056b3ca70eda511
+    independent_review: PASS_CORRECTED_MATERIAL_SEPARATELY_REVIEWED
+    user_approval: EXPLICIT_DELEGATED_AUTHORITY_NOT_FRESH_DIRECT_APPROVAL
     runtime_feasibility: NOT_EXECUTED_FUTURE_APPROVED_TASK_GATES
+    reviewed_content_sha256: 61673d5d6051624aefa215391b0e82656ff9eb6fa6207dbdedeea04f9df14379
+    reviewer_context: /root/phase9_adr_independent_review
+    review_evidence: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task01-delegated-review/independent-review.md
+    review_sha256: 42c26966e6aafa3e91083c5f26d34019c2821aea737c74314552ae3da935b2fb
   ADR-046:
-    status: PROPOSED
+    status: ACCEPTED_UNDER_EXPLICIT_DELEGATED_USER_AUTHORITY
     artifact: docs/architecture/decisions/ADR-046-phase9-committed-operations-outbox.md
-    artifact_sha256: e4b5354192de22cec41be3b4dac1df719940af8c9c68e40ca9d36c530dc723e1
-    independent_review: PENDING
-    user_approval: PENDING
+    artifact_sha256: e3157cfc1631611ca11f2b803b2d95b1adb2ab4bf64bd063bdc4ea25a8c0d89c
+    independent_review: PASS_CORRECTED_MATERIAL_SEPARATELY_REVIEWED
+    user_approval: EXPLICIT_DELEGATED_AUTHORITY_NOT_FRESH_DIRECT_APPROVAL
     runtime_feasibility: NOT_EXECUTED_FUTURE_APPROVED_TASK_GATES
+    reviewed_content_sha256: 133f2fc35f580686aecbebcb70640a96784ee870ccee602554f756479c8d850a
+    reviewer_context: /root/phase9_adr_independent_review
+    review_evidence: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task01-delegated-review/independent-review.md
+    review_sha256: 42c26966e6aafa3e91083c5f26d34019c2821aea737c74314552ae3da935b2fb
   ADR-047:
-    status: PROPOSED
+    status: ACCEPTED_UNDER_EXPLICIT_DELEGATED_USER_AUTHORITY
     artifact: docs/architecture/decisions/ADR-047-phase9-guarded-disclosure-transport-language.md
-    artifact_sha256: 041482be294aa3a24f716aab229abf0c6afe9cdb3d89cdaef5038f93bf8eda81
-    independent_review: PENDING
-    user_approval: PENDING
+    artifact_sha256: 166583be3ac3eb1458a3f595c94e31c4cf53d41d36099a2f57b53100972e217a
+    independent_review: PASS_CORRECTED_MATERIAL_SEPARATELY_REVIEWED
+    user_approval: EXPLICIT_DELEGATED_AUTHORITY_NOT_FRESH_DIRECT_APPROVAL
     runtime_feasibility: NOT_EXECUTED_FUTURE_APPROVED_TASK_GATES
+    reviewed_content_sha256: 13c5494156c3839943671b7fb19ef2a3e0c945fb696b8b323f04a235ea1692c1
+    reviewer_context: /root/phase9_adr_independent_review
+    review_evidence: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task01-delegated-review/independent-review.md
+    review_sha256: 42c26966e6aafa3e91083c5f26d34019c2821aea737c74314552ae3da935b2fb
