@@ -20,6 +20,17 @@ def safe_sample(pgid=None):
     return ResourceSample(time.monotonic(), 0, 0, 0, 1, 4_000_000_000, 0, ())
 
 
+def synthetic_mac_collector(libproc):
+    """Exercise the real sampler with fake inputs, without native resource acquisition."""
+    from scripts.recovery.resource_guard import MacCollector
+
+    collector = object.__new__(MacCollector)
+    collector.libproc = libproc
+    collector.peaks = {}
+    collector.known = set()
+    return collector
+
+
 class ResourceGuardTests(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
@@ -60,6 +71,15 @@ class ResourceGuardTests(unittest.TestCase):
                 self.assertEqual(result.state, "PASSED")
                 self.assertTrue(marker.exists())
 
+    def test_native_mac_collector_constructor_requires_macos(self):
+        from scripts.recovery.resource_guard import MacCollector
+
+        if sys.platform == "darwin":
+            self.assertIsNotNone(MacCollector().libproc)
+        else:
+            with self.assertRaisesRegex(RuntimeError, "native collector requires macOS"):
+                MacCollector()
+
     def test_native_exited_process_race_is_distinct_from_live_unreadable_process(self):
         import ctypes
         import errno
@@ -68,13 +88,11 @@ class ResourceGuardTests(unittest.TestCase):
 
         from scripts.recovery import resource_guard as guard
 
-        collector = guard.MacCollector()
-
         def failed(pid, flavor, buffer):
             ctypes.set_errno(errno.EPERM)
             return -1
 
-        collector.libproc = SimpleNamespace(proc_pid_rusage=failed)
+        collector = synthetic_mac_collector(SimpleNamespace(proc_pid_rusage=failed))
 
         def output(command):
             if "vm_stat" in command[0]:
@@ -99,8 +117,6 @@ class ResourceGuardTests(unittest.TestCase):
 
         from scripts.recovery import resource_guard as guard
 
-        collector = guard.MacCollector()
-
         def usage(pid, flavor, buffer):
             value = ctypes.cast(buffer, ctypes.POINTER(guard._Rusage)).contents
             value.resident_size = 100
@@ -108,7 +124,7 @@ class ResourceGuardTests(unittest.TestCase):
             value.lifetime_max_phys_footprint = 90
             return 0
 
-        collector.libproc = SimpleNamespace(proc_pid_rusage=usage)
+        collector = synthetic_mac_collector(SimpleNamespace(proc_pid_rusage=usage))
 
         def output(command):
             if "vm_stat" in command[0]:
