@@ -1,5 +1,5 @@
 schema_version: 1
-updated_utc: '2026-10-13T18:43:03.938402+00:00'
+updated_utc: '2026-10-13T19:10:00.050257+00:00'
 active_checkpoint:
   implementation_commit: 0bc5a758b82f30d3a13b96d3e638cf33d81920d6
   implementation_tree: 33050d8d66f32d8f1735d258e7a5ed577bd78604
@@ -15,23 +15,38 @@ active_checkpoint:
     commit: 2d65ef7113cec03cd2efe0f948a439ccf46f2055
     tree: 8ab984ca58faf3bcb61e32fb5889012365b8bb24
     source_manifest: /home/ubuntu/novcheck-governance-application-20261013/backup/source-manifest.json
-    draft_identity: Git history identifies the design/status documentation checkpoint; exact artifact
-      and source digests are recorded in /home/ubuntu/novcheck-phase9-design-evidence-20261013/REPORT.md.
+    draft_identity: Git history identifies the revised draft/status documentation checkpoint; exact source/artifact
+      digests and review dispositions are in /home/ubuntu/novcheck-phase9-design-revision2-evidence-20261013/REPORT.md.
+    reviewed_design_checkpoint:
+      commit: ac49b8814fc75dec74f0a71bde5e9eee1b51981a
+      tree: d41016589493b4d5a3894d7173914229700c0ff5
+      source_manifest: /home/ubuntu/novcheck-phase9-design-evidence-20261013/backup/source-manifest.json
 workflow:
   phase: 9
-  stage: PHASE9_ARCHITECTURAL_DESIGN_DRAFT
+  stage: PHASE9_ARCHITECTURAL_DESIGN_REVISION2_DRAFT
   authorization_reference: docs/superpowers/specs/2026-10-13-phase-9-robustness-security-design.md#1-authorisation-and-method
-  authorization_request_sha256: 928d79c72d627a35c8cb80f665f26523c17cce7094acf0024487d6c8c8de72e1
-  authorization_scope: Architectural design draft, source/requirement inspection, maintained status update
-    and author consistency review only; independent design review/user approval before implementation
-    planning.
+  authorization_request_sha256: e42f2bf7366526e59dc9a4ed00cbb28496c722a52e7ae6622428464e61e56e86
+  authorization_scope: Architectural design revision responding to P9-R01–P9-R05 and clarifications only;
+    no implementation planning, code/tests, heavyweight verification or acceptance.
   phase9_design_authorized: true
   phase9_planning_authorized: false
   phase9_execution_authorized: false
   design_artifact: docs/superpowers/specs/2026-10-13-phase-9-robustness-security-design.md
-  design_review: PENDING_INDEPENDENT_ARCHITECTURAL_REVIEW_AND_USER_APPROVAL
-  next_stage: Independent architectural review and user approval of the draft; only then separately authorised
+  design_review: REVISION2_PENDING_INDEPENDENT_ARCHITECTURAL_REVIEW_AND_USER_APPROVAL
+  next_stage: Another independent architectural review and explicit user approval; then separately authorised
     implementation planning.
+  independent_review_history:
+  - reviewed_commit: ac49b8814fc75dec74f0a71bde5e9eee1b51981a
+    verdict: REVISION_REQUIRED_BEFORE_ARCHITECTURAL_APPROVAL
+    evidence: /home/ubuntu/novcheck-phase9-design-revision2-evidence-20261013/independent-review-and-authorisation.txt
+    review_sha256: e42f2bf7366526e59dc9a4ed00cbb28496c722a52e7ae6622428464e61e56e86
+    findings:
+    - P9-R01
+    - P9-R02
+    - P9-R03
+    - P9-R04
+    - P9-R05
+    disposition: Architectural wording revised; independent re-review pending, not closed by author self-review.
 dependency_readiness:
   phase8:
     status: OPEN_UNKNOWN
@@ -49,7 +64,7 @@ implementation_review:
       ADR-044; focused portability results are not whole-phase review.
   phase9:
     status: NOT_IMPLEMENTED
-    design_review: PENDING_INDEPENDENT_REVIEW
+    design_review: REVISION2_PENDING_INDEPENDENT_REVIEW
     review_evidence: []
 formal_acceptance:
   phase8:
@@ -93,6 +108,13 @@ blockers:
   status: NOT_SELECTED
   scope: Optional Phase 11 distribution features
   requirement: Select optional scope explicitly without reducing approved architecture.
+- id: phase9-architectural-approval
+  status: OPEN_PENDING_INDEPENDENT_REREVIEW
+  scope: Phase 9 implementation planning and execution
+  requirement: Independent review/user approval of revised protocol, evidence/security/recovery/disclosure
+    decisions; original R5 M1 scope and production method/evaluation/deployment activation remain separately
+    approved choices.
+  evidence: docs/superpowers/specs/2026-10-13-phase-9-robustness-security-design.md#23-independent-findings-resolution-matrix
 evidence_references:
   revision2_package: /home/ubuntu/novcheck-governance-alignment-revision2-20261013
   revision2_manifest_sha256: c854b4ae266e3e85ffdb066824ff08ec2809886e7d03a8fc11155f09e369afbd
@@ -103,6 +125,7 @@ evidence_references:
   candidate_backup: /home/ubuntu/novcheck-aws-backups/phase3a-0bc5a75-20261013
   candidate_bundle_sha256: a2d793332d1fec3c97f2f5a367413296ee81cdc540915df81190c59716414f0b
   phase9_design: /home/ubuntu/novcheck-phase9-design-evidence-20261013
+  phase9_design_revision2: /home/ubuntu/novcheck-phase9-design-revision2-evidence-20261013
 maintenance: Update source/stage/authorisation/milestones at authorised checkpoint transitions with exact
   evidence and review references. Status does not create authority; explicit current user instructions
   prevail over stale status. Keep implementation identity separate from documentation-only handoff identity.
