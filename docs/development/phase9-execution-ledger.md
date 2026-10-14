@@ -6,7 +6,7 @@ Maintained operational record; update only with actual source/evidence and valid
 
 - Approved architecture: `9c6b2d39ab404c18422a42abbf30ba5364e099e5`; approved independently reviewed plan Revision2: `773f87eb872b5f270141294b1feef2509b311528`, SHA-256 `4c6e42cde4992aa1c3ac1baf2e9a9562f77bb43db8a10eb46a148d814f111655`.
 - Current branch: `aws-development/phase9-execution-20261013`. Original approved branches/checkpoints retained.
-- Current task: **T02 independently reviewed and verified; checkpoint being recorded, then T03 manifests.** Completed: **T01**, accepted under explicitly delegated user authority after corrected separate review; accepted commit `e1c16eabc6278a23304accd1098e6537f3363303`, tree `ad369ae558b7197d2e6aaa97beb986ba17ed6408`; receipt in `/home/ubuntu/novcheck-phase9-execution-evidence-20261013/task01-delegated-review/checkpoint-receipt.json`.
+- Current task: **T03 finite demand-driven manifests: all five definitions independently reviewed; checkpoint then Task04.** Completed: **T01**, accepted under explicitly delegated user authority after corrected separate review; accepted commit `e1c16eabc6278a23304accd1098e6537f3363303`, tree `ad369ae558b7197d2e6aaa97beb986ba17ed6408`; receipt in `/home/ubuntu/novcheck-phase9-execution-evidence-20261013/task01-delegated-review/checkpoint-receipt.json`.
 - Active scope: approved Phase9 autonomous dependency-gated execution, starting Task02; in-scope TDD, diagnosis/repair, complete verification, required focused review and preserved reproducible checkpoints. Separate corrected ADR conformity review passed under current explicit delegated user authority.
 - Remaining execution authority: granted conditionally by user; activates after genuine independent ADR-045–047 conformity review and delegated acceptance. The independent conformity review and delegated acceptance now satisfy that gate; T02 and subsequent dependency-ready tasks are active. Routine later task completion/fixes/commits need no new user request; reserved material architecture/M1/E3/permissions and irreducible blocking gates remain.
 
@@ -27,7 +27,7 @@ Maintained operational record; update only with actual source/evidence and valid
 | Gate / obligation | Current state and next required evidence |
 | --- | --- |
 | ADR-045/046/047 | CLOSED by genuine separate conformity review and delegated acceptance at T01; runtime proof remains task-specific. |
-| G-CONTEXT / G-TEXT / G-FREEZE / G-REPLAY / G-AUDIT | All NOT_PREPARED / NOT_READY. T03 prepares/reviews complete finite manifests; execute each immediately before first actual consumer and refresh after relevant source changes. |
+| G-CONTEXT / G-TEXT / G-FREEZE / G-REPLAY / G-AUDIT | All MANIFEST_REVIEWED_EXECUTION_PENDING / NOT_READY. T03 prepares/reviews complete finite manifests; execute each immediately before first actual consumer and refresh after relevant source changes. |
 | Phase3A supervisor | Future Linux AWS scoped reuse validated by T02 actual native controls and separate review3 PASS; historical ABORTED/CLEANUP_INCOMPLETE remains unchanged/unproved. No campaign restart. Exact checkpoint/backup receipt required before reuse. |
 | P9-DEV-E3-POSITIVE | OPEN_EVIDENCE_REQUIRED; actual accepted matching E3 and permitted candidate E2/native positive proof absent. No production qualification/certification. |
 | P9-DEV-M1-POSITIVE | BLOCKED_SCOPE_DECISION_REQUIRED; separate design/scope decision requested in register. Independently runnable approved tasks may later proceed, affected positive/complete claims cannot. |
@@ -36,7 +36,7 @@ Maintained operational record; update only with actual source/evidence and valid
 | Formal Phase8/Phase9/system acceptance | OPEN_DEFERRED; full retained campaign, exact clean detached acceptance, source/Mac/provenance reconciliation and distinct independent reviews still required. |
 | Recovery backup | Verified local Git bundle/source/mode backup in Task01 report; **same EC2 disk, no established off-instance disaster recovery**. |
 
-Next action: execute Task02 bounded supervision/accounting TDD and complete affected owners; commit only verified scope and continue automatically. Material deviations remain reserved. Source-level feasibility is not passing native/transport execution evidence; future incompatibility stops only affected work for a narrow decision, never a weaker substitute. No push/merge, Mac access, new permission, memory veto or historical evidence alteration.
+Next action: complete corrected Task03 manifest review/checkpoint, then automatically Task04 upstream contracts. Task02 is independently reviewed and committed. Material deviations remain reserved. Source-level feasibility is not passing native/transport execution evidence; future incompatibility stops only affected work for a narrow decision, never a weaker substitute. No push/merge, Mac access, new permission, memory veto or historical evidence alteration.
 
 ## Superseding execution authority
 
@@ -44,7 +44,7 @@ The current user delegates routine ADR045–047 acceptance only after separate a
 
 Independent review evidence: `/home/ubuntu/novcheck-phase9-execution-evidence-20261013/task01-delegated-review/independent-review.md` (SHA-256 `42c26966e6aafa3e91083c5f26d34019c2821aea737c74314552ae3da935b2fb`). Reviewed content hashes and metadata-only acceptance mapping are preserved; accepted contract text is unchanged after review. That accepted Task01 checkpoint had no Task02 execution. Current Task02 progress follows below.
 
-## Task02 current evidence (not yet complete)
+## Task02 historical development and review progression
 
 - Genuine invariant RED/GREEN: failed exit cannot supply GREEN; interrupted ps failure must not abandon cleanup; source-mismatched precollection rejects; hangup and repeated cleanup interruption retain durable receipt; boolean session exit cannot masquerade as integer0. Original failed receipts retained.
 - Complete affected owners currently GREEN: guard32 nodes/16 subtests; unrestricted13; sequential20; batch20; local15; new accountant35. All required call phases/exits/cleanup accounted. Those earlier checks are preserved; corrected source is covered by the fresh review2 checks below.
@@ -66,3 +66,15 @@ Historical receipt/log/status hashes are unchanged. The previously failed transi
 Separate read-only reviewer `/root/phase9_task02_focused_rereview` returned corrected-material review3 **PASS** at2026-10-14T08:21:40Z. No blocking findings remain in inspected scope. Returned source/evidence/diff attestation matches actual bytes. Root preserves reception in `/home/ubuntu/novcheck-phase9-execution-evidence-20261013/task02/focused-review-3-received.json` and `.md`; reviewer did not write files or execute tests. The reviewer write was rejected because that context permits read-only checks; returned review was recorded with provenance, without changing its access restrictions.
 
 T02 code and all required gates pass; exact verified commit/tree, source equality and independently imported bundle are recorded in `task02/checkpoint-receipt.json`/`REPORT.md`. Original runtime/test bytes are unchanged after this review; later changes only record actual status/ledger completion. Historical receipts/checkpoints/failed reviews remain preserved. Next automatic task is T03: prepare/review/collect-only five complete finite readiness manifests, keeping every packet execution pending until first actual consumer. This closes neither Phase8 readiness nor whole-phase implementation review, E3/M1 or formal acceptance.
+
+## Task03 current frontier
+
+Task02 verified commit `72787cf7ad652fb0e73b7d29360349e00bd9a9e3`, tree `b40612b4976d7135a809843533793b3206073bd9`; sealed packet manifest SHA-256 `62f27c1a9984d57ffb4c32685f9c6f823f9b6aaf6f413ce5a40ceec235a3fcb4`. Scoped runner reuse is validated; historical outcome remains unchanged.
+
+All five full finite manifests and exact source/import/data hash closure prepared at that clean source. Collection-only inventories: G-AUDIT186, G-CONTEXT304, G-FREEZE398 (expanded after focused review; original325 retained), G-REPLAY236, G-TEXT791; every selected parameter retained, zero test call/subtest phases. All execution statuses remain NOT_READY. Separate focused manifest review pending. New documentation: [readiness definitions](phase9-dependency-readiness.md), external evidence `/home/ubuntu/novcheck-phase9-execution-evidence-20261013/task03`.
+
+Next: validate exact anchors/complete owners/links/source/exclusions and obtain the required focused manifest review, checkpoint, then Task04 upstream models/native case fixtures automatically. No automatic correctness campaign: G-REPLAY activates before Task05; other packets before first actual consumers or earlier conditional scope. Whole-phase/M1/E3/formal/source reconciliation remain open. No providers, Mac, push/merge or full acceptance.
+
+Focused Task03 review rejected incomplete G-FREEZE D10a coverage and stale live table. Corrected union preserves every original owner and adds complete G-REPLAY migration/codec/identity owners; new immutable collection retains zero call phases. G-TEXT explicitly activates source-current G-REPLAY before native persistence/segmented reload/replay/reopen/export. Corrected-material independent review remains pending.
+
+Task03 corrected-material separate review **PASS**, `/root/phase9_task03_manifest_review`, returned read-only attestation preserved in `task03/focused-review-2-received.json`. Only actual disposition/status metadata changed afterwards. T03 definitions complete; no runtime readiness. Exact verified commit/tree/source/bundle will be in `task03/checkpoint-receipt.json`. Automatically proceed to T04 upstream contracts; demand-driven first-consumer gates remain unchanged.

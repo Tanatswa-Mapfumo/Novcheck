@@ -1,5 +1,5 @@
 schema_version: 1
-updated_utc: '2026-10-14T08:26:27.197267+00:00'
+updated_utc: '2026-10-14T09:29:14.960495+00:00'
 active_checkpoint:
   implementation_commit: 0bc5a758b82f30d3a13b96d3e638cf33d81920d6
   implementation_tree: 33050d8d66f32d8f1735d258e7a5ed577bd78604
@@ -7,8 +7,8 @@ active_checkpoint:
   source_manifest_sha256: 9535816775f5010f1052d3134d587108854a66e6a6f2defcd0c796091875b1b9
   source_file_mode_sha256: f1106f30c6f9e16adc5bd240028d66a416a7e46e137191eeccc547c6a3f74109
   governance_branch: aws-development/governance-phase9-planning-20261013
-  documentation_revision: Git history of this register identifies its documentation commit; exact commit/tree
-    and dirty-to-committed source evidence are recorded in /home/ubuntu/novcheck-governance-application-20261013/REPORT.md.
+  documentation_revision: Git history of this register identifies its documentation commit; exact commit/tree and
+    dirty-to-committed source evidence are recorded in /home/ubuntu/novcheck-governance-application-20261013/REPORT.md.
     The underlying implementation identity above is distinct.
   design_branch: aws-development/phase9-architectural-design-20261013
   design_governance_baseline:
@@ -31,8 +31,8 @@ active_checkpoint:
     approval_provenance: Explicit current user approval; user reports independent architectural re-review resolved
       P9-R01 through P9-R05. Complete reviewer transcript not newly supplied.
   planning_branch: aws-development/phase9-plan-revision2-20261013
-  planning_documentation_revision: Git history identifies the revised plan/status documentation checkpoint;
-    exact SHA/tree/plan/source digest and verified backup are in /home/ubuntu/novcheck-phase9-plan-revision2-evidence-20261013/REPORT.md.
+  planning_documentation_revision: Git history identifies the revised plan/status documentation checkpoint; exact
+    SHA/tree/plan/source digest and verified backup are in /home/ubuntu/novcheck-phase9-plan-revision2-evidence-20261013/REPORT.md.
     Underlying implementation and approved architectural checkpoint are unchanged.
   reviewed_plan_checkpoint:
     commit: 203a79aed055e5aa98662ba1ddc5b57992df697d
@@ -46,14 +46,14 @@ active_checkpoint:
     artifact_sha256: 4c6e42cde4992aa1c3ac1baf2e9a9562f77bb43db8a10eb46a148d814f111655
     approval_reference: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task01/authorisation.md
     approval_sha256: 691efe0e6569594a9d7ae2a7a8c4c87380d5c0d7eb20c66506c62f79ec5e63a6
-    approval_provenance: Explicit current user approval and execution instruction; user reports independent
-      plan Revision2 review passed. Full reviewer transcript not newly supplied.
+    approval_provenance: Explicit current user approval and execution instruction; user reports independent plan
+      Revision2 review passed. Full reviewer transcript not newly supplied.
   execution_checkpoint_receipt: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task02/checkpoint-receipt.json
-  execution_source_identity: Exact commit/tree/full source and verified bundle are maintained in that receipt;
-    underlying Phase7/8 scientific baseline above remains unchanged. Git history identifies this register revision.
+  execution_source_identity: Exact commit/tree/full source and verified bundle are maintained in that receipt; underlying
+    Phase7/8 scientific baseline above remains unchanged. Git history identifies this register revision.
 workflow:
   phase: 9
-  stage: PHASE9_TASK02_VERIFIED_CHECKPOINT
+  stage: PHASE9_TASK03_MANIFEST_CHECKPOINT
   authorization_reference: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task01-delegated-review/delegated-authorisation.txt
   authorization_request_sha256: 063d31fca01d5e76d1d13a8c9ea064f9cf12b16d3ba75c72df98256c285099ef
   authorization_scope: "Independent corrected compatibility review passed; ADR045\u2013047 accepted under current\
@@ -65,8 +65,8 @@ workflow:
   phase9_execution_authorized: true
   design_artifact: docs/superpowers/specs/2026-10-13-phase-9-robustness-security-design.md
   design_review: APPROVED_AFTER_INDEPENDENT_REREVIEW_USER_CONFIRMED
-  next_stage: 'Task03: prepare/review five finite demand-driven readiness manifests; collection-only inventory,
-    no packet correctness execution until its first actual consumer.'
+  next_stage: Automatically T04 upstream contract TDD after verified T03 documentation checkpoint; runtime packet
+    executions remain demand-driven.
   independent_review_history:
   - reviewed_commit: ac49b8814fc75dec74f0a71bde5e9eee1b51981a
     verdict: REVISION_REQUIRED_BEFORE_ARCHITECTURAL_APPROVAL
@@ -88,8 +88,8 @@ workflow:
     - P9-R03
     - P9-R04
     - P9-R05
-    disposition: User explicitly reports all five resolved and approves exact Revision2 architecture; author
-      self-review is not the independent review.
+    disposition: User explicitly reports all five resolved and approves exact Revision2 architecture; author self-review
+      is not the independent review.
     evidence: /home/ubuntu/novcheck-phase9-planning-evidence-20261013/authorisation.txt
     evidence_sha256: bd4804dec5591de3dfc7dbc73f180f98f532ad832fb67db1430e457170386a54
   approved_design_checkpoint: 9c6b2d39ab404c18422a42abbf30ba5364e099e5
@@ -108,8 +108,7 @@ workflow:
     - P9-PL06
     evidence: /home/ubuntu/novcheck-phase9-plan-revision2-evidence-20261013/review-and-authorisation.md
     evidence_sha256: a5edd05bdee4984b5361d0c753060d74be5a8716dd351d0d1cf4b1d5c094b8f7
-    author_disposition: Focused wording revised; separate independent re-review pending, not closed by author
-      checks.
+    author_disposition: Focused wording revised; separate independent re-review pending, not closed by author checks.
   - reviewed_commit: 773f87eb872b5f270141294b1feef2509b311528
     reviewed_tree: d3830714724d8d01c845a19e79b87966e96c9cc6
     verdict: PLAN_REVISION2_APPROVED_AFTER_INDEPENDENT_REVIEW_USER_CONFIRMED
@@ -121,8 +120,8 @@ workflow:
     - P9-PL05
     - P9-PL06
     disposition: User reports independently reviewed Revision2 passed and explicitly authorises executing-plans
-      subject to mandatory ADR approval gate. This is user-reported review approval, not author self-review
-      or a newly supplied full reviewer transcript.
+      subject to mandatory ADR approval gate. This is user-reported review approval, not author self-review or a
+      newly supplied full reviewer transcript.
     evidence: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task01/authorisation.md
     evidence_sha256: 691efe0e6569594a9d7ae2a7a8c4c87380d5c0d7eb20c66506c62f79ec5e63a6
   phase9_execution_active_scope: APPROVED_PHASE9_PLAN_AUTONOMOUS_DEPENDENCY_GATED_EXECUTION
@@ -135,7 +134,13 @@ dependency_readiness:
     source_commit: 0bc5a758b82f30d3a13b96d3e638cf33d81920d6
     required_allocation: docs/governance/phase8-milestone-allocation.md
     evidence: []
-    review: No bounded Phase 8-to-Phase 9 dependency-readiness assessment has been established.
+    review: Separate finite-manifest review PASS only; no correctness execution, READY or whole-phase review.
+    manifests:
+      G-REPLAY: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task03/G-REPLAY.json
+      G-AUDIT: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task03/G-AUDIT.json
+      G-CONTEXT: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task03/G-CONTEXT.json
+      G-TEXT: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task03/G-TEXT.json
+      G-FREEZE: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task03/G-FREEZE.json
 implementation_review:
   phase8:
     status: OPEN
@@ -160,25 +165,25 @@ formal_acceptance:
       system review and approved acceptance record.
   phase9:
     status: OPEN_DEFERRED
-    required: Full unchanged Phase9 attack/scientific/security requirements and retained comprehensive final
-      obligations under ADR-044. Architectural approval and implementation-plan drafting supply no implementation,
-      readiness or acceptance execution evidence.
+    required: Full unchanged Phase9 attack/scientific/security requirements and retained comprehensive final obligations
+      under ADR-044. Architectural approval and implementation-plan drafting supply no implementation, readiness
+      or acceptance execution evidence.
 blockers:
 - id: phase8-dependency-readiness
   status: OPEN_UNASSESSED
   scope: Dependent Phase 9 feature implementation
-  requirement: Declare and verify bounded contracts/owner/native/cross-phase scope and implementation review;
-    fix any blocking defects before dependent code. Architectural design need not wait.
+  requirement: Declare and verify bounded contracts/owner/native/cross-phase scope and implementation review; fix
+    any blocking defects before dependent code. Architectural design need not wait.
   evidence: docs/governance/phase8-milestone-allocation.md
 - id: phase3a-runner
   status: CLOSED_FOR_VERIFIED_SCOPED_LINUX_SUPERVISION_REUSE
   scope: Future finite supervised AWS development jobs at verified Task02 source
-  requirement: Use verified dedicated containment, exact command/exit/drain/source accounting and lock;
-    preserve historical cancelled campaign without restart/relabel. Unsupported native capability refuses.
+  requirement: Use verified dedicated containment, exact command/exit/drain/source accounting and lock; preserve
+    historical cancelled campaign without restart/relabel. Unsupported native capability refuses.
   evidence: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task02/checkpoint-receipt.json
   review: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task02/focused-review-3-received.json
-  observed_outcome: Historical ABORTED/CLEANUP_INCOMPLETE/unknown pytest exit remains unchanged; actual unit
-    now unloaded/stopped, not historical success.
+  observed_outcome: Historical ABORTED/CLEANUP_INCOMPLETE/unknown pytest exit remains unchanged; actual unit now
+    unloaded/stopped, not historical success.
 - id: mac-reconciliation
   status: UNKNOWN
   scope: Final authoritative source/acceptance reconciliation
@@ -203,31 +208,31 @@ blockers:
 - id: phase9-plan-review
   status: CLOSED_BY_EXPLICIT_USER_PLAN_APPROVAL_AND_CONDITIONAL_EXECUTION_AUTHORITY
   scope: Exact approved Revision2 implementation plan
-  requirement: Plan approval supplied; active execution remains bounded by mandatory Task01 ADR approvals and
-    other reserved dependency/decision gates.
+  requirement: Plan approval supplied; active execution remains bounded by mandatory Task01 ADR approvals and other
+    reserved dependency/decision gates.
   evidence: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task01/authorisation.md
 - id: m1-positive-assessed-value
   status: OPEN_SEPARATE_ARCHITECTURE_SCOPE_DECISION_REQUIRED
   scope: AT14/15 positive assessed differentiation/value/maturity subcase and whole coverage claims
   requirement: Separate architecture/scope decision raised early in T01, then real positive functionality/proof
-    before whole-phase closure. T34 updates decision history, not first discovery. Preserve actual separation
-    proofs; no fixture backfill, waiver or automatic completion.
+    before whole-phase closure. T34 updates decision history, not first discovery. Preserve actual separation proofs;
+    no fixture backfill, waiver or automatic completion.
   evidence: docs/development/phase9-m1-completeness.md
   decision_raised_at: Task01; separate architecture/scope decision pending.
 - id: production-robustness-e3
   status: NO_ACCEPTED_MATCHING_PROFILE_OR_ACTIVATION
   scope: Genuine production qualification-positive development proof and operational claim; whole-phase development
     closure
-  requirement: Actual independently accepted matching E3 and permitted actual E2/native admission required;
-    hold OPEN development obligation. Mechanism-only scoped review is neither fully operational production
-    qualification nor whole-phase implementation reviewed. Separate authorised later work may consume only
-    exact ready contracts excluding this hold.
+  requirement: Actual independently accepted matching E3 and permitted actual E2/native admission required; hold
+    OPEN development obligation. Mechanism-only scoped review is neither fully operational production qualification
+    nor whole-phase implementation reviewed. Separate authorised later work may consume only exact ready contracts
+    excluding this hold.
   evidence: docs/superpowers/plans/2026-10-13-phase-9-robustness-security-implementation-plan.md#9-unresolved-decisions-and-exact-holds
 - id: phase9-prerequisite-adrs
   status: CLOSED_BY_INDEPENDENT_CONFORMITY_REVIEW_AND_DELEGATED_ACCEPTANCE
   scope: Task02 and all dependent Phase9 feature execution
-  requirement: Exact corrected conforming ADRs accepted under delegated current user authority; no runtime
-    feasibility or reserved permission/requirements waiver.
+  requirement: Exact corrected conforming ADRs accepted under delegated current user authority; no runtime feasibility
+    or reserved permission/requirements waiver.
   evidence: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task01-delegated-review/independent-review.md
 evidence_references:
   revision2_package: /home/ubuntu/novcheck-governance-alignment-revision2-20261013
@@ -246,11 +251,12 @@ evidence_references:
   phase9_task01_delegated_review: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task01-delegated-review
   phase9_execution_task02: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task02
 maintenance: Update source/stage/authorisation/milestones at authorised checkpoint transitions with exact evidence
-  and review references. Status does not create authority; explicit current user instructions prevail over
-  stale status. Keep implementation identity separate from documentation-only handoff identity.
+  and review references. Status does not create authority; explicit current user instructions prevail over stale
+  status. Keep implementation identity separate from documentation-only handoff identity.
 development_obligations:
   phase9:
-    tracking_only: Task01 accepted conformity contracts and Task02 supervision/accounting implementation in progress. No Phase9 product mechanisms or readiness execution established; E3/M1 and phase review remain open.
+    tracking_only: Task01 accepted conformity contracts and Task02 supervision/accounting implementation in progress.
+      No Phase9 product mechanisms or readiness execution established; E3/M1 and phase review remain open.
     P9-DEV-E3-POSITIVE:
       status: OPEN_EVIDENCE_REQUIRED
       scope: Genuine native production qualification-positive evidence; whole-phase development closure
@@ -259,15 +265,15 @@ development_obligations:
       evidence: docs/superpowers/plans/2026-10-13-phase-9-robustness-security-implementation-plan.md#21-development-closure-evidence-holds-and-bounded-progression
     P9-DEV-M1-POSITIVE:
       status: BLOCKED_SCOPE_DECISION_REQUIRED
-      scope: Unfulfilled native positive assessed differentiation/value/maturity AT14/15 subcase; whole-phase
-        development closure
+      scope: Unfulfilled native positive assessed differentiation/value/maturity AT14/15 subcase; whole-phase development
+        closure
       requirement: Raise separate M1 architecture/scope request in T01 before dependent assumptions; T34 consolidates
         actual disposition. No implementation, waiver or completion inferred.
       evidence: docs/development/phase9-m1-completeness.md
 execution_progress:
   ledger: docs/development/phase9-execution-ledger.md
-  current_task: T02
-  current_task_status: VERIFIED_FOCUSED_REVIEW_PASS_CHECKPOINT_RECEIPT_IN_GIT_HISTORY
+  current_task: T03
+  current_task_status: COMPLETE_REVIEWED_MANIFEST_DEFINITIONS_EXECUTION_PENDING
   completed_tasks:
   - task: T01
     status: COMPLETE_DOCUMENTATION_COMPATIBILITY_GATE
@@ -281,40 +287,79 @@ execution_progress:
     checkpoint_receipt: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task02/checkpoint-receipt.json
     review: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task02/focused-review-3-received.json
     review_sha256: 7b7c37fd6839ea645e3c5acfede4a53af168b81544bf63cf17c3bde75594d9ec
-    verification: 168 nodes/504 passing phases/16 subtests; actual exits0/cleanuptrue, native variants and
-      Ruff/format/strict Pyright PASS; historical failures/uncertainty retained.
+    verification: 168 nodes/504 passing phases/16 subtests; actual exits0/cleanuptrue, native variants and Ruff/format/strict
+      Pyright PASS; historical failures/uncertainty retained.
+    commit: 72787cf7ad652fb0e73b7d29360349e00bd9a9e3
+    tree: b40612b4976d7135a809843533793b3206073bd9
+  - task: T03
+    status: COMPLETE_REVIEWED_FINITE_MANIFEST_DEFINITIONS
+    checkpoint_receipt: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task03/checkpoint-receipt.json
+    review: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task03/focused-review-2-received.json
+    verification: Five complete manifests collected/reviewed; zero correctness phases; every execution NOT_READY.
   task02_independent_review: PASS_SEPARATE_READ_ONLY_CONTEXT_RETURNED_ATTESTATION
-  next_task: T03_DEMAND_DRIVEN_MANIFESTS
+  next_task: T04_AFTER_MANIFEST_REVIEW_CHECKPOINT
   task01_independent_review: PASS_CORRECTED_MATERIAL_SEPARATELY_REVIEWED
   task01_user_adr_approval: ACCEPTED_UNDER_EXPLICIT_DELEGATED_USER_AUTHORITY
-  runtime_checks: Task02 containment source six complete owners:168 nodes/504 phases/16 subtests GREEN; Ruff/format/strict Pyright PASS. Real rapid-reparenting/timeout/resistant-child/unknown-exit and strict native-ACK joins verified. Corrected-material separate review3 PASS; exact reproducible checkpoint receipt records completion. Phase8 readiness and whole-phase/formal obligations remain open.
+  runtime_checks: Task02 containment source six complete owners:168 nodes/504 phases/16 subtests GREEN; Ruff/format/strict
+    Pyright PASS. Real rapid-reparenting/timeout/resistant-child/unknown-exit and strict native-ACK joins verified.
+    Corrected-material separate review3 PASS; exact reproducible checkpoint receipt records completion. Phase8 readiness
+    and whole-phase/formal obligations remain open.
   readiness_packets:
     G-CONTEXT:
-      manifest: NOT_PREPARED
+      manifest: MANIFEST_REVIEWED_EXECUTION_PENDING
       execution: NOT_READY
-      schedule: Task03 reviews finite manifest; execute before first actual consumer and refresh after relevant
-        upstream changes.
+      definition: docs/development/phase9-dependency-readiness.md#g-context
+      evidence: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task03/G-CONTEXT.json
+      collection_source_commit: 72787cf7ad652fb0e73b7d29360349e00bd9a9e3
+      collected_nodes: 304
+      first_consumer: T17 before the first report/model capability operation; earlier actual context consumer also
+        activates it
+      refresh: Revalidate exact consumed owner/interface/schema/policy/fixture/data/environment hashes and refresh
+        complete affected evidence before code; collection never READY.
     G-TEXT:
-      manifest: NOT_PREPARED
+      manifest: MANIFEST_REVIEWED_EXECUTION_PENDING
       execution: NOT_READY
-      schedule: Task03 reviews finite manifest; execute before first actual consumer and refresh after relevant
-        upstream changes.
+      definition: docs/development/phase9-dependency-readiness.md#g-text
+      evidence: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task03/G-TEXT.json
+      collection_source_commit: 72787cf7ad652fb0e73b7d29360349e00bd9a9e3
+      collected_nodes: 791
+      first_consumer: Before the first actual report/text/citation/rendering consumer in T19-T20, normally T20;
+        earlier rendered-output consumer activates it
+      refresh: Revalidate exact consumed owner/interface/schema/policy/fixture/data/environment hashes and refresh
+        complete affected evidence before code; collection never READY.
     G-FREEZE:
-      manifest: NOT_PREPARED
+      manifest: MANIFEST_REVIEWED_EXECUTION_PENDING
       execution: NOT_READY
-      schedule: Task03 reviews finite manifest; execute before first actual consumer and refresh after relevant
-        upstream changes.
+      definition: docs/development/phase9-dependency-readiness.md#g-freeze
+      evidence: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task03/G-FREEZE.json
+      collection_source_commit: 72787cf7ad652fb0e73b7d29360349e00bd9a9e3
+      collected_nodes: 398
+      first_consumer: T21 before native freeze/report consumption; T20 first if its actual native endpoint uses
+        frozen closure
+      refresh: Revalidate exact consumed owner/interface/schema/policy/fixture/data/environment hashes and refresh
+        complete affected evidence before code; collection never READY.
     G-REPLAY:
-      manifest: NOT_PREPARED
+      manifest: MANIFEST_REVIEWED_EXECUTION_PENDING
       execution: NOT_READY
-      schedule: Task03 reviews finite manifest; execute before first actual consumer and refresh after relevant
-        upstream changes.
+      definition: docs/development/phase9-dependency-readiness.md#g-replay
+      evidence: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task03/G-REPLAY.json
+      collection_source_commit: 72787cf7ad652fb0e73b7d29360349e00bd9a9e3
+      collected_nodes: 236
+      first_consumer: T05 before additive native schema/migration mutation; prerequisite must be READY before changing
+        code
+      refresh: Revalidate exact consumed owner/interface/schema/policy/fixture/data/environment hashes and refresh
+        complete affected evidence before code; collection never READY.
     G-AUDIT:
-      manifest: NOT_PREPARED
+      manifest: MANIFEST_REVIEWED_EXECUTION_PENDING
       execution: NOT_READY
-      schedule: Task03 reviews finite manifest; execute before first actual consumer and refresh after relevant
-        upstream changes.
-  active_evidence: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task02
+      definition: docs/development/phase9-dependency-readiness.md#g-audit
+      evidence: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task03/G-AUDIT.json
+      collection_source_commit: 72787cf7ad652fb0e73b7d29360349e00bd9a9e3
+      collected_nodes: 186
+      first_consumer: T10 before derived file/trace receiver implementation
+      refresh: Revalidate exact consumed owner/interface/schema/policy/fixture/data/environment hashes and refresh
+        complete affected evidence before code; collection never READY.
+  active_evidence: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task03
 compatibility_decisions:
   ADR-045:
     status: ACCEPTED_UNDER_EXPLICIT_DELEGATED_USER_AUTHORITY
