@@ -14,11 +14,13 @@ import json
 import math
 import os
 import re
+import select
 import signal
 import subprocess
 import sys
 import time
 from collections.abc import Callable
+from contextvars import ContextVar
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -320,8 +322,180 @@ def _output(command: tuple[str, ...]) -> str:
     return subprocess.check_output(command, text=True, stderr=subprocess.PIPE, timeout=2)
 
 
+def _process_table(*, parents: bool) -> str:
+    columns = "pid=,ppid=,pgid=,stat=" if parents else "pid=,pgid=,stat="
+    try:
+        return _output(("/bin/ps", "-axo", columns))
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError):
+        if sys.platform != "linux":
+            raise  # Unavailable membership remains unknown; never claim cleanup.
+        # Independent native membership observation when ps is unavailable during
+        # interruption/cleanup. Ignore only confirmed process-departure races.
+        rows = []
+        for entry in Path("/proc").iterdir():
+            if not entry.name.isdecimal():
+                continue
+            try:
+                stat = (entry / "stat").read_text()
+            except (FileNotFoundError, ProcessLookupError):
+                continue
+            values = stat[stat.rindex(")") + 2 :].split()
+            state, parent, group = values[:3]
+            columns = (entry.name, parent, group, state) if parents else (entry.name, group, state)
+            rows.append(" ".join(columns))
+        return "\n".join(rows)
+
+
+class _NativePidfds:
+    """Linux libc's public pidfd ABI; this Python build omits os.pidfd_open."""
+
+    def __init__(self):
+        if sys.platform != "linux":
+            raise RuntimeError("incarnation-bound supervision is not qualified on this platform")
+        self.library = ctypes.CDLL("libc.so.6", use_errno=True)
+        self.library.pidfd_open.argtypes = [ctypes.c_int, ctypes.c_uint]
+        self.library.pidfd_open.restype = ctypes.c_int
+        self.library.pidfd_send_signal.argtypes = [
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_void_p,
+            ctypes.c_uint,
+        ]
+        self.library.pidfd_send_signal.restype = ctypes.c_int
+
+    def open(self, pid):
+        descriptor = self.library.pidfd_open(pid, 0)
+        if descriptor < 0:
+            raise OSError(ctypes.get_errno(), "native process handle unavailable")
+        return descriptor
+
+    def send(self, descriptor, signum):
+        if self.library.pidfd_send_signal(descriptor, signum, None, 0) != 0:
+            raise OSError(ctypes.get_errno(), "native process signal failed")
+
+    def alive(self, descriptor):
+        poll = select.poll()
+        poll.register(descriptor, select.POLLIN)
+        return not poll.poll(0)
+
+
+def _birth(pid):
+    try:
+        text = (Path("/proc") / str(pid) / "stat").read_text()
+    except (FileNotFoundError, ProcessLookupError):
+        return None
+    values = text[text.rindex(")") + 2 :].split()
+    # parent, group, session, state, kernel start ticks; identity is pid+ticks.
+    return (int(values[1]), int(values[2]), int(values[3]), values[0], values[19])
+
+
+class _OwnedProcessTree:
+    """Trusted native handles from an observed launched family, never bare PIDs."""
+
+    def __init__(self, root, native=None):
+        self.root = root
+        self.native = _NativePidfds() if native is None else native
+        self.bound = {}
+        self.root_birth = None
+
+    def bind(self, pid, birth):
+        descriptor = self.native.open(pid)
+        try:
+            after = _birth(pid)
+            if after is None or (after[:3], after[4]) != (birth[:3], birth[4]):
+                return False
+            self.bound[pid] = (birth, descriptor)
+            descriptor = None
+            return True
+        finally:
+            if descriptor is not None:
+                os.close(descriptor)
+
+    def observe(self, rows):
+        if self.root_birth is None:
+            birth = _birth(self.root)
+            if birth is None or birth[0] != os.getpid() or birth[1:3] != (self.root, self.root):
+                raise RuntimeError("launched native process ownership unavailable")
+            if not self.bind(self.root, birth):
+                raise RuntimeError("launched process incarnation changed")
+            self.root_birth = birth
+        living = set()
+        live_births = {}
+        for pid, (birth, descriptor) in list(self.bound.items()):
+            if not self.native.alive(descriptor):
+                os.close(descriptor)
+                del self.bound[pid]
+                continue
+            current = _birth(pid)
+            if current is None:
+                if self.native.alive(descriptor):
+                    raise RuntimeError("live process incarnation unavailable")
+                os.close(descriptor)
+                del self.bound[pid]
+                continue
+            if current[4] != birth[4]:
+                # A reused number is never an incarnation continuation.
+                os.close(descriptor)
+                del self.bound[pid]
+                continue
+            if current[3] != "Z":
+                living.add(pid)
+                live_births[pid] = current
+        root_current = _birth(self.root)
+        root_anchor = root_current is not None and (root_current[:3], root_current[4]) == (
+            self.root_birth[:3],
+            self.root_birth[4],
+        )
+        group_anchor = root_anchor or any(
+            current[1:3] == (self.root, self.root) for current in live_births.values()
+        )
+        while True:
+            changed = False
+            for raw_pid, raw_parent, raw_group, state in rows:
+                pid, parent, group = int(raw_pid), int(raw_parent), int(raw_group)
+                if state.startswith("Z") or pid in living:
+                    continue
+                if parent not in living and not (group_anchor and group == self.root):
+                    continue
+                # An existing native handle is never rebound from bare known
+                # numbers. Newly discovered identities require fresh ancestry.
+                if pid in self.bound:
+                    continue
+                birth = _birth(pid)
+                if birth is None or birth[:2] != (parent, group) or birth[3] == "Z":
+                    continue
+                try:
+                    bound = self.bind(pid, birth)
+                except ProcessLookupError:
+                    continue
+                if bound:
+                    living.add(pid)
+                    changed = True
+            if not changed:
+                return tuple(sorted(living))
+
+    def send(self, pid, signum):
+        if pid not in self.bound:
+            raise RuntimeError("unverified process cannot be signalled")
+        birth, descriptor = self.bound[pid]
+        # The kernel handle addresses its exact incarnation even across an
+        # observation-to-signal PID reuse; never use numeric kill/killpg here.
+        try:
+            self.native.send(descriptor, signum)
+        except ProcessLookupError:
+            pass
+
+    def close(self):
+        for birth, descriptor in self.bound.values():
+            os.close(descriptor)
+        self.bound.clear()
+
+
+_OWNED_TREE = ContextVar("novcheck_owned_process_tree", default=None)
+
+
 def group_members(pgid: int) -> tuple[int, ...]:
-    table = _output(("/bin/ps", "-axo", "pid=,pgid=,stat="))
+    table = _process_table(parents=False)
     return tuple(
         int(pid)
         for line in table.splitlines()
@@ -331,10 +505,14 @@ def group_members(pgid: int) -> tuple[int, ...]:
 
 
 def process_tree_members(pgid: int, known: set[int]) -> tuple[int, ...]:
-    table = _output(("/bin/ps", "-axo", "pid=,ppid=,pgid=,stat="))
+    table = _process_table(parents=True)
     rows = [line.split() for line in table.splitlines()]
+    owner = _OWNED_TREE.get()
+    if owner is not None and owner.root == pgid:
+        return owner.observe(rows)
     living = {int(pid) for pid, parent, group, state in rows if not state.startswith("Z")}
-    selected = ({pgid} | known) & living
+    # A caller's unbound remembered number is not process-incarnation evidence.
+    selected = {pgid} & living
     while True:
         expanded = selected | {
             int(pid)
@@ -416,27 +594,230 @@ class MacCollector:
         )
 
 
+def _anchor_children():
+    # Only this isolated anchor launches the workload. It runs no ps/helper
+    # subprocesses, so adopted direct children belong to this execution alone.
+    path = Path(f"/proc/self/task/{os.getpid()}/children")
+    return tuple(int(value) for value in path.read_text().split())
+
+
+def _owned_anchor(recipe_path):
+    """Dedicated Linux subreaper; the shared calling process is never changed."""
+    recipe = json.loads(recipe_path.read_text())
+    command = tuple(recipe["command"])
+    native = _NativePidfds()
+    library = native.library
+    library.prctl.argtypes = [ctypes.c_int, *([ctypes.c_ulong] * 4)]
+    library.prctl.restype = ctypes.c_int
+    # PR_SET/GET_CHILD_SUBREAPER, public Linux prctl ABI; establish before fork.
+    if library.prctl(36, 1, 0, 0, 0) != 0:
+        raise OSError(ctypes.get_errno(), "dedicated subreaper unavailable")
+    enabled = ctypes.c_int()
+    if library.prctl(37, ctypes.addressof(enabled), 0, 0, 0) != 0 or enabled.value != 1:
+        raise RuntimeError("dedicated subreaper not established")
+    stopping = False
+
+    def interrupted(signum, frame):
+        nonlocal stopping
+        stopping = True
+
+    signal.signal(signal.SIGTERM, interrupted)
+    signal.signal(signal.SIGINT, interrupted)
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    process = subprocess.Popen(command, cwd=recipe["cwd"])
+    ready_path = Path(recipe["ready_path"])
+    ready_temp = ready_path.with_suffix(".partial")
+    with ready_temp.open("x") as stream:
+        json.dump(
+            {
+                "anchor_pid": os.getpid(),
+                "command_pid": process.pid,
+                "command_sha256": hashlib.sha256(json.dumps(command).encode()).hexdigest(),
+                "subreaper_verified": True,
+            },
+            stream,
+        )
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.link(ready_temp, ready_path)  # Atomic no-clobber publication.
+    handles = {}
+    command_exit = None
+    descendants_after_exit = False
+    cleanup_complete = False
+    cleanup_started = None
+    error = None
+    try:
+        while True:
+            command_exit = process.poll()
+            children = _anchor_children()
+            if command_exit is not None and children:
+                descendants_after_exit = True
+            if stopping or command_exit is not None:
+                if cleanup_started is None:
+                    cleanup_started = time.monotonic()
+                for pid in children:
+                    if pid not in handles:
+                        before = _birth(pid)
+                        if before is None:
+                            continue
+                        if before[0] != os.getpid():
+                            raise RuntimeError("foreign direct child in dedicated anchor")
+                        try:
+                            fd = native.open(pid)
+                        except ProcessLookupError:
+                            continue
+                        after = _birth(pid)
+                        if after is None or (after[:3], after[4]) != (before[:3], before[4]):
+                            os.close(fd)
+                            continue
+                        handles[pid] = fd
+                signum = (
+                    signal.SIGKILL
+                    if time.monotonic() - cleanup_started >= recipe["grace_seconds"]
+                    else signal.SIGTERM
+                )
+                for pid, fd in list(handles.items()):
+                    if native.alive(fd):
+                        try:
+                            native.send(fd, signum)
+                        except ProcessLookupError:
+                            pass
+                    else:
+                        if pid != process.pid:
+                            try:
+                                os.waitpid(pid, os.WNOHANG)
+                            except ChildProcessError:
+                                pass
+                        os.close(fd)
+                        del handles[pid]
+                # Orphans created while a killed child exits are atomically
+                # adopted by this subreaper and found on the next iteration.
+                command_exit = process.poll()
+                if command_exit is not None and not _anchor_children():
+                    cleanup_complete = True
+                    break
+                if time.monotonic() - cleanup_started > recipe["grace_seconds"] + 2:
+                    error = "OWNED_CHILDREN_NOT_DRAINED"
+                    break
+            time.sleep(0.005)
+    except Exception as exc:
+        error = type(exc).__name__
+    finally:
+        for fd in handles.values():
+            os.close(fd)
+        result = {
+            "command_sha256": hashlib.sha256(json.dumps(command).encode()).hexdigest(),
+            "cwd": recipe["cwd"],
+            "anchor_pid": os.getpid(),
+            "command_pid": process.pid,
+            "actual_returncode": command_exit,
+            "cleanup_complete": cleanup_complete,
+            "descendants_after_exit": descendants_after_exit,
+            "error": error,
+            "subreaper_verified": True,
+        }
+        with Path(recipe["status_path"]).open("x") as stream:
+            json.dump(result, stream, sort_keys=True)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+    return 0 if cleanup_complete else 1
+
+
+def _launch_owned(command, *, cwd, log, output, grace_seconds):
+    recipe_path = output.with_suffix(".launch.json")
+    status_path = output.with_suffix(".ownership.json")
+    recipe = {
+        "command": command,
+        "cwd": str(cwd.resolve()),
+        "grace_seconds": grace_seconds,
+        "status_path": str(status_path.resolve()),
+        "ready_path": str(output.with_suffix(".ready.json").resolve()),
+    }
+    with recipe_path.open("x") as stream:
+        json.dump(recipe, stream, sort_keys=True)
+        stream.write("\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+    # A private trusted stdlib-only anchor executes the exact command, preserving
+    # its real exit separately from the instrumentation process's own exit.
+    process = subprocess.Popen(
+        (
+            sys.executable,
+            "-I",
+            "-S",
+            "-B",
+            str(Path(__file__).resolve()),
+            "--owned-anchor",
+            str(recipe_path.resolve()),
+        ),
+        cwd=cwd,
+        stdout=log,
+        stderr=subprocess.STDOUT,
+        start_new_session=True,
+    )
+    return process
+
+
+def _await_anchor_ready(output, process, command):
+    path = output.with_suffix(".ready.json")
+    deadline = time.monotonic() + 2
+    while not path.exists() and process.poll() is None and time.monotonic() < deadline:
+        time.sleep(0.002)
+    value = json.loads(path.read_text())
+    if (
+        value.get("anchor_pid") != process.pid
+        or type(value.get("command_pid")) is not int
+        or value["command_pid"] <= 0
+        or value.get("subreaper_verified") is not True
+        or value.get("command_sha256") != hashlib.sha256(json.dumps(command).encode()).hexdigest()
+    ):
+        raise RuntimeError("dedicated containment launch handshake invalid")
+
+
+def _anchor_result(output, process, command, cwd):
+    value = json.loads(output.with_suffix(".ownership.json").read_text())
+    if (
+        set(value)
+        != {
+            "command_sha256",
+            "cwd",
+            "anchor_pid",
+            "command_pid",
+            "actual_returncode",
+            "cleanup_complete",
+            "descendants_after_exit",
+            "error",
+            "subreaper_verified",
+        }
+        or value["command_sha256"] != hashlib.sha256(json.dumps(command).encode()).hexdigest()
+        or value["cwd"] != str(cwd.resolve())
+        or value["anchor_pid"] != process.pid
+        or type(value["command_pid"]) is not int
+        or value["command_pid"] <= 0
+        or type(value["cleanup_complete"]) is not bool
+        or type(value["descendants_after_exit"]) is not bool
+        or value["subreaper_verified"] is not True
+        or (value["actual_returncode"] is not None and type(value["actual_returncode"]) is not int)
+    ):
+        raise RuntimeError("dedicated containment identity/exit mismatch")
+    return value
+
+
 def _cleanup(process: subprocess.Popen, grace: float, known: set[int]) -> bool:
-    def send(sig):
-        try:
-            os.killpg(process.pid, sig)
-        except ProcessLookupError:
-            pass
+    owner = _OWNED_TREE.get()
+    if owner is None or owner.root != process.pid:
+        raise RuntimeError("native owned-process context unavailable")
 
     def members():
         return process_tree_members(process.pid, known)
 
     def signal_tree(sig):
-        current = members()
-        if not current:
-            return
-        if group_members(process.pid):
-            send(sig)
-        for pid in current:
-            try:
-                os.kill(pid, sig)
-            except ProcessLookupError:
-                pass
+        for pid in members():
+            # The anchor must survive to adopt/reap late orphans and publish
+            # the actual workload exit/drain proof; terminate its children first.
+            if sig != signal.SIGKILL or pid != process.pid:
+                owner.send(pid, sig)
 
     if process.poll() is not None and not members():
         return True
@@ -448,7 +829,12 @@ def _cleanup(process: subprocess.Popen, grace: float, known: set[int]) -> bool:
             break
         time.sleep(0.02)
     signal_tree(signal.SIGKILL)
-    process.wait(timeout=2)
+    try:
+        process.wait(timeout=2.5)
+    except subprocess.TimeoutExpired:
+        owner.send(process.pid, signal.SIGKILL)
+        process.wait(timeout=2)
+        return False  # No verified drain; never infer cleanup from anchor death.
     deadline = time.monotonic() + 2
     while members() and time.monotonic() < deadline:
         time.sleep(0.02)
@@ -476,6 +862,10 @@ def run_guarded(
     peak_rss = peak_footprint = count = 0
     cleanup_complete = True
     known: set[int] = set()
+    previous_term = previous_int = previous_hup = None
+    cleaning_up = False
+    receipt_published = False
+    owner = owner_token = None
     commit = _output(("git", "--no-optional-locks", "-C", str(cwd), "rev-parse", "HEAD")).strip()
     diff = _output(("git", "--no-optional-locks", "-C", str(cwd), "diff", "HEAD", "--binary"))
     files = (
@@ -513,19 +903,35 @@ def run_guarded(
         else:
 
             def interrupted(signum, frame):
+                nonlocal state, reason
+                if receipt_published:
+                    return  # Completion linearizes after durable publication.
+                if cleaning_up:
+                    # Teardown and receipt writing remain finite and cannot be
+                    # recursively cancelled; retain the interruption truthfully.
+                    if state != "ABORTED":
+                        state, reason = "ABORTED", "INTERRUPTED"
+                    return
                 raise KeyboardInterrupt("termination requested")
 
             previous_term = signal.signal(signal.SIGTERM, interrupted)
+            previous_int = signal.signal(signal.SIGINT, interrupted)
+            # Losing an attached client must not kill the receipt writer/child.
+            # Explicit INT/TERM still interrupt; no memory/pressure policy added.
+            previous_hup = signal.signal(signal.SIGHUP, signal.SIG_IGN)
             try:
                 # Launch immediately under the global lock. macOS manages RAM/swap.
                 # Memory observers are optional diagnostics, never execution gates.
-                process = subprocess.Popen(
-                    command,
-                    cwd=cwd,
-                    stdout=log,
-                    stderr=subprocess.STDOUT,
-                    start_new_session=True,
+                native = _NativePidfds()
+                # Prove the host ABI before launching any owned workload.
+                probe = native.open(os.getpid())
+                os.close(probe)
+                process = _launch_owned(
+                    command, cwd=cwd, log=log, output=output, grace_seconds=limits.grace_seconds
                 )
+                owner = _OwnedProcessTree(process.pid, native)
+                owner_token = _OWNED_TREE.set(owner)
+                _await_anchor_ready(output, process, command)
                 collect = collector
                 while True:
                     before = time.monotonic()
@@ -579,35 +985,67 @@ def run_guarded(
                 state, reason = "ABORTED" if process else "REFUSED", "MONITOR_FAILURE"
                 log.write(type(exc).__name__ + ": " + str(exc) + "\n")
             finally:
+                cleaning_up = True
                 try:
                     if process:
+                        code = None  # Instrumentation exit is never workload evidence.
                         cleanup_complete = _cleanup(process, limits.grace_seconds, known)
-                        code = process.returncode
+                        containment = _anchor_result(output, process, command, cwd)
+                        cleanup_complete = cleanup_complete and containment["cleanup_complete"]
+                        code = containment["actual_returncode"]
+                        if containment["error"] is not None or code is None:
+                            state, reason = "ABORTED", "MONITOR_FAILURE"
+                        elif state in {"PASSED", "FAILED"}:
+                            if containment["descendants_after_exit"]:
+                                state, reason = "ABORTED", "DESCENDANTS_AFTER_EXIT"
+                            else:
+                                state = "PASSED" if code == 0 else "FAILED"
                 except Exception as exc:
                     cleanup_complete = False
                     log.write("Cleanup failure: " + type(exc).__name__ + "\n")
-                finally:
-                    signal.signal(signal.SIGTERM, previous_term)
                 if not cleanup_complete:
                     state, reason = "ABORTED", "CLEANUP_INCOMPLETE"
-    receipt = RunReceipt(
-        state,
-        reason,
-        code,
-        time.monotonic() - started,
-        peak_rss,
-        peak_footprint,
-        count,
-        hashlib.sha256(json.dumps(command).encode()).hexdigest(),
-        commit,
-        hashlib.sha256(diff.encode()).hexdigest(),
-        tree_digest.hexdigest(),
-        cleanup_complete,
-        limits,
-    )
-    with receipt_file:
-        json.dump(asdict(receipt), receipt_file, indent=2)
-        receipt_file.write("\n")
+                if owner_token is not None:
+                    _OWNED_TREE.reset(owner_token)
+                if owner is not None:
+                    owner.close()
+    try:
+        with receipt_file:
+            while True:
+                receipt = RunReceipt(
+                    state,
+                    reason,
+                    code,
+                    time.monotonic() - started,
+                    peak_rss,
+                    peak_footprint,
+                    count,
+                    hashlib.sha256(json.dumps(command).encode()).hexdigest(),
+                    commit,
+                    hashlib.sha256(diff.encode()).hexdigest(),
+                    tree_digest.hexdigest(),
+                    cleanup_complete,
+                    limits,
+                )
+                receipt_file.seek(0)
+                receipt_file.truncate()
+                json.dump(asdict(receipt), receipt_file, indent=2)
+                receipt_file.write("\n")
+                receipt_file.flush()
+                os.fsync(receipt_file.fileno())
+                receipt_published = True
+                if (receipt.state, receipt.reason) == (state, reason):
+                    break
+                receipt_published = False
+    finally:
+        # Restore caller policy only after the final receipt is durable.
+        for signum, previous in (
+            (signal.SIGTERM, previous_term),
+            (signal.SIGINT, previous_int),
+            (signal.SIGHUP, previous_hup),
+        ):
+            if previous is not None:
+                signal.signal(signum, previous)
     return receipt
 
 
@@ -644,4 +1082,6 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--owned-anchor":
+        raise SystemExit(_owned_anchor(Path(sys.argv[2])))
     raise SystemExit(main())

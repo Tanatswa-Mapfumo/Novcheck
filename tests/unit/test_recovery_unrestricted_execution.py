@@ -209,9 +209,26 @@ def test_departed_process_ids_are_not_retained_for_cleanup(tmp_path, monkeypatch
         ),
     )
     monkeypatch.setattr(guard, "process_tree_members", members)
+    monkeypatch.setattr(guard, "_launch_owned", lambda *args, **kwargs: child)
+    monkeypatch.setattr(guard, "_await_anchor_ready", lambda *args: None)
     monkeypatch.setattr(
-        guard, "_cleanup", lambda process, grace, known: cleanup.append(set(known)) or True
+        guard,
+        "_anchor_result",
+        lambda *args: {
+            "cleanup_complete": True,
+            "actual_returncode": child.returncode,
+            "descendants_after_exit": False,
+            "error": None,
+        },
     )
+
+    def synthetic_cleanup(process, grace, known):
+        cleanup.append(set(known))
+        if child.returncode is None:
+            child.returncode = -15
+        return True
+
+    monkeypatch.setattr(guard, "_cleanup", synthetic_cleanup)
     receipt = guard.run_guarded(
         ("mechanical-child-never-executed",),
         cwd=Path.cwd(),
@@ -265,9 +282,26 @@ def test_transient_process_listing_timeout_does_not_terminate_test(tmp_path, mon
         ),
     )
     monkeypatch.setattr(guard, "process_tree_members", members)
+    monkeypatch.setattr(guard, "_launch_owned", lambda *args, **kwargs: child)
+    monkeypatch.setattr(guard, "_await_anchor_ready", lambda *args: None)
     monkeypatch.setattr(
-        guard, "_cleanup", lambda process, grace, known: cleanup.append(set(known)) or True
+        guard,
+        "_anchor_result",
+        lambda *args: {
+            "cleanup_complete": True,
+            "actual_returncode": child.returncode,
+            "descendants_after_exit": False,
+            "error": None,
+        },
     )
+
+    def synthetic_cleanup(process, grace, known):
+        cleanup.append(set(known))
+        if child.returncode is None:
+            child.returncode = -15
+        return True
+
+    monkeypatch.setattr(guard, "_cleanup", synthetic_cleanup)
     receipt = guard.run_guarded(
         ("mechanical-child-never-executed",),
         cwd=Path.cwd(),

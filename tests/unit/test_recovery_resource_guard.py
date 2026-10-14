@@ -3,12 +3,15 @@
 import fcntl
 import json
 import os
+import signal
 import sys
 import tempfile
 import time
 import unittest
 from dataclasses import replace
 from pathlib import Path
+
+import pytest
 
 from scripts.recovery.resource_guard import (
     HistoricalResourceLimits as ResourceLimits,
@@ -610,3 +613,507 @@ class CalibratedIRPolicyTests(unittest.TestCase):
             monitor.check(replace(base, monotonic_seconds=13, swapouts_bytes=192_000_000)),
             "SUSTAINED_PAGING",
         )
+
+
+def test_ps_failure_during_interrupt_does_not_abandon_owned_child(tmp_path, monkeypatch):
+    """Break caught: cleanup depends on the same failed ps command as monitoring."""
+    import signal
+    import subprocess
+
+    from scripts.recovery import resource_guard as guard
+
+    original_output = guard._output
+    original_popen = subprocess.Popen
+    interrupted = False
+    owned = []
+
+    def track(*args, **kwargs):
+        process = original_popen(*args, **kwargs)
+        if kwargs.get("start_new_session"):
+            owned.append(process)
+        return process
+
+    def listing(command):
+        if interrupted and command[0] == "/bin/ps":
+            raise subprocess.CalledProcessError(1, command)
+        return original_output(command)
+
+    def interrupt(pid):
+        nonlocal interrupted
+        interrupted = True
+        raise KeyboardInterrupt("test-owned supervisor interruption")
+
+    monkeypatch.setattr(guard, "_output", listing)
+    monkeypatch.setattr(guard.subprocess, "Popen", track)
+    try:
+        receipt = guard.run_guarded(
+            (sys.executable, "-I", "-S", "-c", "import time; time.sleep(30)"),
+            cwd=Path.cwd(),
+            limits=guard.ResourceLimits(timeout_seconds=3),
+            output=tmp_path / "guard.json",
+            collector=interrupt,
+            lock_path=tmp_path / "lock",
+        )
+        assert receipt.cleanup_complete is True
+        assert receipt.state == "ABORTED"
+        assert receipt.reason == "INTERRUPTED"
+        assert receipt.returncode is not None
+        assert all(process.poll() is not None for process in owned)
+        assert json.loads((tmp_path / "guard.json").read_text())["cleanup_complete"] is True
+    finally:
+        # RED cleanup is confined to actual processes created by this test.
+        for process in owned:
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.wait(timeout=3)
+
+
+def test_hangup_does_not_destroy_finite_supervision_receipt(tmp_path):
+    """Disconnect/hangup cannot kill the receipt writer or leave its child live."""
+    import signal
+    import subprocess
+
+    child_pid = tmp_path / "owned-child.pid"
+    output = tmp_path / "detached-guard.json"
+    code = f"import os,time; open({str(child_pid)!r},'w').write(str(os.getpid())); time.sleep(.4)"
+    driver = (
+        "from pathlib import Path; "
+        "from scripts.recovery.resource_guard import run_guarded,ResourceLimits; "
+        f"r=run_guarded(({sys.executable!r},'-I','-S','-c',{code!r}),cwd=Path.cwd(),"
+        f"limits=ResourceLimits(timeout_seconds=3),output=Path({str(output)!r}),"
+        f"lock_path=Path({str(tmp_path / 'lock')!r})); "
+        "raise SystemExit(0 if r.state=='PASSED' else 1)"
+    )
+    supervisor = subprocess.Popen([sys.executable, "-B", "-c", driver], start_new_session=True)
+    try:
+        deadline = time.monotonic() + 3
+        while not child_pid.exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert child_pid.exists()
+        os.kill(supervisor.pid, signal.SIGHUP)
+        supervisor.wait(timeout=5)
+        assert supervisor.returncode == 0
+        receipt = json.loads(output.read_text())
+        assert receipt["state"] == "PASSED"
+        assert receipt["returncode"] == 0
+        assert receipt["cleanup_complete"] is True
+    finally:
+        if supervisor.poll() is None:
+            supervisor.kill()
+            supervisor.wait(timeout=3)
+        if child_pid.exists():
+            pid = int(child_pid.read_text())
+            try:
+                # PID comes only from this freshly launched owned test child.
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+
+def test_second_interrupt_during_cleanup_keeps_final_receipt(tmp_path, monkeypatch):
+    """Break caught: an interrupt in finally escapes before durable accounting."""
+    import signal
+    import subprocess
+
+    import pytest
+
+    from scripts.recovery import resource_guard as guard
+
+    cleanup = guard._cleanup
+    popen = subprocess.Popen
+    owned = []
+
+    def track(*args, **kwargs):
+        process = popen(*args, **kwargs)
+        if kwargs.get("start_new_session"):
+            owned.append(process)
+        return process
+
+    def interrupt_cleanup(process, grace, known):
+        os.kill(os.getpid(), signal.SIGTERM)
+        return cleanup(process, grace, known)
+
+    monkeypatch.setattr(guard.subprocess, "Popen", track)
+    monkeypatch.setattr(guard, "_cleanup", interrupt_cleanup)
+    try:
+        try:
+            receipt = guard.run_guarded(
+                (sys.executable, "-I", "-S", "-c", "pass"),
+                cwd=Path.cwd(),
+                limits=guard.ResourceLimits(timeout_seconds=3),
+                output=tmp_path / "guard.json",
+                lock_path=tmp_path / "lock",
+            )
+        except KeyboardInterrupt:
+            pytest.fail("cleanup interrupt escaped before final receipt")
+        assert receipt.cleanup_complete is True
+        assert receipt.state == "ABORTED" and receipt.reason == "INTERRUPTED"
+        assert json.loads((tmp_path / "guard.json").read_text())["cleanup_complete"] is True
+    finally:
+        for process in owned:
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.wait(timeout=3)
+
+
+def test_interrupt_during_receipt_write_cannot_return_stale_pass(tmp_path, monkeypatch):
+    import signal
+
+    from scripts.recovery import resource_guard as guard
+
+    original_dump = guard.json.dump
+    fired = False
+
+    def interrupted_dump(value, stream, **kwargs):
+        nonlocal fired
+        original_dump(value, stream, **kwargs)
+        if not fired and Path(stream.name) == tmp_path / "guard.json":
+            fired = True
+            os.kill(os.getpid(), signal.SIGTERM)
+
+    monkeypatch.setattr(guard.json, "dump", interrupted_dump)
+    result = guard.run_guarded(
+        (sys.executable, "-I", "-S", "-c", "pass"),
+        cwd=Path.cwd(),
+        limits=guard.ResourceLimits(timeout_seconds=3),
+        output=tmp_path / "guard.json",
+        lock_path=tmp_path / "lock",
+    )
+    assert fired is True
+    assert result.state == "ABORTED" and result.reason == "INTERRUPTED"
+    assert result.cleanup_complete is True
+    saved = json.loads((tmp_path / "guard.json").read_text())
+    assert (saved["state"], saved["reason"]) == ("ABORTED", "INTERRUPTED")
+
+
+def test_bare_known_pid_cannot_promote_unrelated_process_to_owned(tmp_path, monkeypatch):
+    from scripts.recovery import resource_guard as guard
+
+    # Safe process-table double; these invented PIDs are never signalled.
+    table = "100 1 100 S\n200 100 100 S\n500 999 888 S\n"
+    monkeypatch.setattr(guard, "_process_table", lambda **kwargs: table)
+    assert guard.process_tree_members(100, set()) == (100, 200)
+    assert guard.process_tree_members(100, {500}) == (100, 200)
+
+
+def test_process_state_change_does_not_change_native_incarnation(tmp_path, monkeypatch):
+    from scripts.recovery import resource_guard as guard
+
+    class Native:
+        def open(self, pid):
+            return 900001  # Synthetic descriptor; never passed to the OS.
+
+    monkeypatch.setattr(guard, "_NativePidfds", Native)
+    closed = []
+    monkeypatch.setattr(guard.os, "close", closed.append)
+    first = (111, 222, 222, "R", "123456")
+    monkeypatch.setattr(guard, "_birth", lambda pid: (111, 222, 222, "S", "123456"))
+    owner = guard._OwnedProcessTree(222)
+    try:
+        assert owner.bind(222, first) is True
+    finally:
+        owner.close()
+    assert closed == [900001]
+
+
+def test_unavailable_native_handle_api_refuses_before_child_launch(tmp_path, monkeypatch):
+    import signal
+    import subprocess
+
+    from scripts.recovery import resource_guard as guard
+
+    original = subprocess.Popen
+    owned = []
+
+    def track(*args, **kwargs):
+        process = original(*args, **kwargs)
+        if kwargs.get("start_new_session"):
+            owned.append(process)
+        return process
+
+    def unavailable():
+        raise RuntimeError("controlled native capability unavailable")
+
+    monkeypatch.setattr(guard.subprocess, "Popen", track)
+    monkeypatch.setattr(guard, "_NativePidfds", unavailable)
+    try:
+        result = guard.run_guarded(
+            (sys.executable, "-I", "-S", "-c", "import time; time.sleep(30)"),
+            cwd=Path.cwd(),
+            limits=guard.ResourceLimits(timeout_seconds=3),
+            output=tmp_path / "guard.json",
+            lock_path=tmp_path / "lock",
+        )
+        assert owned == []
+        assert result.state == "REFUSED"
+        assert result.returncode is None and result.cleanup_complete is True
+    finally:
+        for process in owned:
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.wait(timeout=3)
+
+
+def test_held_native_handle_never_signals_reused_numeric_pid(tmp_path, monkeypatch):
+    import signal
+
+    from scripts.recovery import resource_guard as guard
+
+    parent = os.getpid()
+    births = {100: (parent, 100, 100, "S", "root"), 200: (100, 200, 200, "S", "old")}
+    states = {(100, "root"): True, (200, "old"): True}
+    handles = {}
+    closed = []
+
+    class Native:
+        def open(self, pid):
+            descriptor = 900001 + len(handles)
+            handles[descriptor] = (pid, births[pid][4])
+            return descriptor
+
+        def alive(self, descriptor):
+            return states[handles[descriptor]]
+
+        def send(self, descriptor, signum):
+            identity = handles[descriptor]
+            if not states[identity]:
+                raise ProcessLookupError("exact old incarnation departed")
+            states[identity] = False
+
+    monkeypatch.setattr(guard, "_NativePidfds", Native)
+    monkeypatch.setattr(guard, "_birth", births.get)
+    monkeypatch.setattr(guard.os, "close", closed.append)
+    owner = guard._OwnedProcessTree(100)
+    try:
+        rows = [["100", str(parent), "100", "S"], ["200", "100", "200", "S"]]
+        assert owner.observe(rows) == (100, 200)
+        owner.send(200, signal.SIGTERM)  # Positive: exact original actor changes.
+        assert states[200, "old"] is False
+        births[200] = (999, 888, 888, "S", "replacement")
+        states[200, "replacement"] = True
+        owner.send(200, signal.SIGTERM)  # Observation-to-signal race: old handle.
+        assert states[200, "replacement"] is True
+        rows[1] = ["200", "999", "888", "S"]
+        assert owner.observe(rows) == (100,)
+        assert states[200, "replacement"] is True
+    finally:
+        owner.close()
+    assert set(closed) == set(handles)
+
+
+def test_actual_native_handle_reports_owned_child_departure(tmp_path):
+    import signal
+    import subprocess
+
+    import pytest
+
+    from scripts.recovery import resource_guard as guard
+
+    native = guard._NativePidfds()
+    child = subprocess.Popen([sys.executable, "-I", "-S", "-c", "import time; time.sleep(.2)"])
+    descriptor = None
+    try:
+        descriptor = native.open(child.pid)
+        assert native.alive(descriptor) is True
+        child.wait(timeout=3)
+        assert native.alive(descriptor) is False
+        with pytest.raises(ProcessLookupError):
+            native.send(descriptor, signal.SIGTERM)
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+        if child.poll() is None:
+            child.kill()
+            child.wait(timeout=3)
+
+
+@pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGINT])
+@pytest.mark.parametrize("boundary", ["dump", "flush", "fsync"])
+def test_writer_interrupts_preserve_durable_state_and_restore_handlers(
+    tmp_path, monkeypatch, signum, boundary
+):
+    from scripts.recovery import resource_guard as guard
+
+    output = tmp_path / "guard.json"
+    before = {sig: signal.getsignal(sig) for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
+    original_open = Path.open
+    original_dump = guard.json.dump
+    original_fsync = guard.os.fsync
+    fired = False
+    descriptor = None
+
+    def interrupt():
+        nonlocal fired
+        if not fired:
+            fired = True
+            os.kill(os.getpid(), signum)
+
+    class Receipt:
+        def __init__(self, stream):
+            nonlocal descriptor
+            self.stream = stream
+            descriptor = stream.fileno()
+
+        def __getattr__(self, key):
+            return getattr(self.stream, key)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return self.stream.__exit__(*args)
+
+        def flush(self):
+            self.stream.flush()
+            if boundary == "flush":
+                interrupt()
+
+    def open_receipt(path, *args, **kwargs):
+        stream = original_open(path, *args, **kwargs)
+        if path == output and args[:1] == ("x",):
+            return Receipt(stream)
+        return stream
+
+    def dump(value, stream, **kwargs):
+        original_dump(value, stream, **kwargs)
+        if boundary == "dump" and Path(stream.name) == output:
+            interrupt()
+
+    def fsync(fd):
+        original_fsync(fd)
+        if boundary == "fsync" and fd == descriptor:
+            interrupt()
+
+    monkeypatch.setattr(Path, "open", open_receipt)
+    monkeypatch.setattr(guard.json, "dump", dump)
+    monkeypatch.setattr(guard.os, "fsync", fsync)
+    result = guard.run_guarded(
+        (sys.executable, "-I", "-S", "-c", "pass"),
+        cwd=Path.cwd(),
+        limits=guard.ResourceLimits(timeout_seconds=3),
+        output=output,
+        lock_path=tmp_path / "lock",
+    )
+    assert fired is True
+    assert result.state == "ABORTED" and result.reason == "INTERRUPTED"
+    assert result.returncode == 0 and result.cleanup_complete is True
+    saved = json.loads(output.read_text())
+    assert (saved["state"], saved["reason"]) == ("ABORTED", "INTERRUPTED")
+    assert {sig: signal.getsignal(sig) for sig in before} == before
+
+
+@pytest.mark.parametrize("ignore_term", [False, True])
+@pytest.mark.parametrize("timeout", [False, True])
+def test_rapid_reparented_session_cannot_supply_clean_pass(tmp_path, ignore_term, timeout):
+    """A dedicated driver owns this fixture; finally kills only its held child handle."""
+    import subprocess
+
+    from scripts.recovery import resource_guard as guard
+
+    marker = tmp_path / "escaped.json"
+    release = tmp_path / "release"
+    output = tmp_path / "inner.json"
+    code = (
+        "import os,time,json,signal; child=os.fork(); "
+        "\nif child == 0:\n"
+        " os.setsid(); "
+        + ("signal.signal(signal.SIGTERM, signal.SIG_IGN); " if ignore_term else "")
+        + f"open({str(marker)!r},'w').write(json.dumps({{'pid':os.getpid()}})); "
+        "time.sleep(30); os._exit(0)\n"
+        "else:\n"
+        f" while not os.path.exists({str(release)!r}): time.sleep(.001)\n"
+        + (" time.sleep(30)\n" if timeout else " os._exit(0)\n")
+    )
+    driver = (
+        "import time; from pathlib import Path; from scripts.recovery import resource_guard as g; "
+        "original=g._process_table; first=True\n"
+        "def delayed(*,parents):\n"
+        " global first\n"
+        " if first: first=False; time.sleep(.4)\n"
+        " return original(parents=parents)\n"
+        "g._process_table=delayed\n"
+        f"g.run_guarded(({sys.executable!r},'-I','-S','-c',{code!r}),cwd=Path.cwd(),"
+        f"limits=g.ResourceLimits(timeout_seconds={0.2 if timeout else 3}),"
+        f"output=Path({str(output)!r}),"
+        f"lock_path=Path({str(tmp_path / 'inner.lock')!r}))\n"
+    )
+    supervisor = subprocess.Popen([sys.executable, "-B", "-c", driver])
+    descriptor = None
+    native = guard._NativePidfds()
+    try:
+        deadline = time.monotonic() + 3
+        while not marker.exists() and time.monotonic() < deadline:
+            time.sleep(0.005)
+        assert marker.exists(), "controlled fork must execute before the correctness assertion"
+        pid = json.loads(marker.read_text())["pid"]
+        descriptor = native.open(pid)
+        release.write_text("test holds exact native child incarnation")
+        supervisor.wait(timeout=6)
+        receipt = json.loads(output.read_text())
+        expected = "TIME_LIMIT" if timeout else "DESCENDANTS_AFTER_EXIT"
+        assert receipt["reason"] == expected, receipt
+        assert receipt["state"] == "ABORTED" and receipt["cleanup_complete"] is True
+        assert native.alive(descriptor) is False
+    finally:
+        if descriptor is not None:
+            if native.alive(descriptor):
+                native.send(descriptor, signal.SIGKILL)
+            os.close(descriptor)
+        if supervisor.poll() is None:
+            supervisor.kill()
+            supervisor.wait(timeout=3)
+
+
+def test_dedicated_containment_does_not_adopt_shared_callers_other_children(tmp_path):
+    import ctypes
+    import subprocess
+
+    from scripts.recovery import resource_guard as guard
+
+    native = guard._NativePidfds()
+    native.library.prctl.argtypes = [ctypes.c_int, *([ctypes.c_ulong] * 4)]
+    native.library.prctl.restype = ctypes.c_int
+
+    def current_policy():
+        value = ctypes.c_int()
+        assert native.library.prctl(37, ctypes.addressof(value), 0, 0, 0) == 0
+        return value.value
+
+    before = current_policy()
+    other = subprocess.Popen([sys.executable, "-I", "-S", "-c", "import time; time.sleep(10)"])
+    descriptor = native.open(other.pid)
+    try:
+        receipt = guard.run_guarded(
+            (sys.executable, "-I", "-S", "-c", "pass"),
+            cwd=Path.cwd(),
+            limits=guard.ResourceLimits(timeout_seconds=3),
+            output=tmp_path / "guard.json",
+            lock_path=tmp_path / "lock",
+        )
+        assert receipt.state == "PASSED" and receipt.returncode == 0
+        assert receipt.cleanup_complete is True
+        assert native.alive(descriptor) is True and other.poll() is None
+        assert current_policy() == before
+    finally:
+        if native.alive(descriptor):
+            native.send(descriptor, signal.SIGKILL)
+        os.close(descriptor)
+        other.wait(timeout=3)
+
+
+def test_missing_containment_exit_is_unknown_not_instrumentation_zero(tmp_path, monkeypatch):
+    from scripts.recovery import resource_guard as guard
+
+    def unavailable(*args):
+        raise FileNotFoundError("controlled unavailable native command exit")
+
+    monkeypatch.setattr(guard, "_anchor_result", unavailable)
+    receipt = guard.run_guarded(
+        (sys.executable, "-I", "-S", "-c", "raise SystemExit(7)"),
+        cwd=Path.cwd(),
+        limits=guard.ResourceLimits(timeout_seconds=3),
+        output=tmp_path / "guard.json",
+        lock_path=tmp_path / "lock",
+    )
+    assert receipt.state == "ABORTED" and receipt.cleanup_complete is False
+    assert receipt.returncode is None, "anchor instrumentation exit is not the workload exit"

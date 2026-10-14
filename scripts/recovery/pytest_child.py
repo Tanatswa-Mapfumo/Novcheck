@@ -6,6 +6,7 @@ phases, including partial output if the supervisor terminates this process.
 
 import hashlib
 import importlib.metadata
+import inspect
 import json
 import os
 import sys
@@ -48,6 +49,7 @@ class EvidencePlugin:
             environment=environment,
             plugin_policy="explicit-socket-asyncio-v1",
             marker_policy="not network",
+            asyncio_mode=config.getini("asyncio_mode"),
         )
 
     def pytest_deselected(self, items):
@@ -57,9 +59,16 @@ class EvidencePlugin:
         )
 
     def pytest_collection_finish(self, session):
+        from pytest_asyncio import is_async_test
+
         self.emit(
             "collection",
             nodes=[item.nodeid for item in session.items],
+            async_items=[
+                {"nodeid": item.nodeid, "is_coroutine": True, "is_async_test": is_async_test(item)}
+                for item in session.items
+                if inspect.iscoroutinefunction(getattr(item, "obj", None))
+            ],
             deselected=self.deselected,
             import_collection_seconds=time.perf_counter() - self.started,
         )

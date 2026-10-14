@@ -1,5 +1,5 @@
 schema_version: 1
-updated_utc: '2026-10-13T22:13:46.293632+00:00'
+updated_utc: '2026-10-14T08:26:27.197267+00:00'
 active_checkpoint:
   implementation_commit: 0bc5a758b82f30d3a13b96d3e638cf33d81920d6
   implementation_tree: 33050d8d66f32d8f1735d258e7a5ed577bd78604
@@ -48,12 +48,12 @@ active_checkpoint:
     approval_sha256: 691efe0e6569594a9d7ae2a7a8c4c87380d5c0d7eb20c66506c62f79ec5e63a6
     approval_provenance: Explicit current user approval and execution instruction; user reports independent
       plan Revision2 review passed. Full reviewer transcript not newly supplied.
-  execution_documentation_revision: Git history identifies this Task01 proposed documentation checkpoint; exact
-    commit/tree/source/backup identity is recorded in /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task01/REPORT.md.
-    No feature implementation change.
+  execution_checkpoint_receipt: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task02/checkpoint-receipt.json
+  execution_source_identity: Exact commit/tree/full source and verified bundle are maintained in that receipt;
+    underlying Phase7/8 scientific baseline above remains unchanged. Git history identifies this register revision.
 workflow:
   phase: 9
-  stage: PHASE9_TASK02_SUPERVISION_AND_TASK_EVIDENCE
+  stage: PHASE9_TASK02_VERIFIED_CHECKPOINT
   authorization_reference: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task01-delegated-review/delegated-authorisation.txt
   authorization_request_sha256: 063d31fca01d5e76d1d13a8c9ea064f9cf12b16d3ba75c72df98256c285099ef
   authorization_scope: "Independent corrected compatibility review passed; ADR045\u2013047 accepted under current\
@@ -65,8 +65,8 @@ workflow:
   phase9_execution_authorized: true
   design_artifact: docs/superpowers/specs/2026-10-13-phase-9-robustness-security-design.md
   design_review: APPROVED_AFTER_INDEPENDENT_REREVIEW_USER_CONFIRMED
-  next_stage: 'Task02: reproduce/diagnose supervision and implement bounded task evidence with genuine TDD,
-    complete owners, static checks and focused review; continue dependency-ready tasks automatically.'
+  next_stage: 'Task03: prepare/review five finite demand-driven readiness manifests; collection-only inventory,
+    no packet correctness execution until its first actual consumer.'
   independent_review_history:
   - reviewed_commit: ac49b8814fc75dec74f0a71bde5e9eee1b51981a
     verdict: REVISION_REQUIRED_BEFORE_ARCHITECTURAL_APPROVAL
@@ -144,7 +144,7 @@ implementation_review:
     closure_requirement: All development-assigned obligations and whole-phase implementation review under ADR-044;
       focused portability results are not whole-phase review.
   phase9:
-    status: NOT_IMPLEMENTED
+    status: OPEN_IMPLEMENTATION_IN_PROGRESS
     design_review: APPROVED_AFTER_INDEPENDENT_REREVIEW_USER_CONFIRMED
     review_evidence: []
     implementation_plan_review: APPROVED_AFTER_INDEPENDENT_REREVIEW_USER_CONFIRMED
@@ -171,12 +171,14 @@ blockers:
     fix any blocking defects before dependent code. Architectural design need not wait.
   evidence: docs/governance/phase8-milestone-allocation.md
 - id: phase3a-runner
-  status: OPEN
-  scope: Future heavyweight reuse of the Phase 3A runner
-  requirement: Investigate and validate supervision/cleanup/accounting; do not restart the historical cancelled
-    campaign.
-  evidence: /home/ubuntu/novcheck-aws-phase3a-evidence/status.json
-  observed_outcome: ABORTED / CLEANUP_INCOMPLETE; no reliable pytest exit recorded
+  status: CLOSED_FOR_VERIFIED_SCOPED_LINUX_SUPERVISION_REUSE
+  scope: Future finite supervised AWS development jobs at verified Task02 source
+  requirement: Use verified dedicated containment, exact command/exit/drain/source accounting and lock;
+    preserve historical cancelled campaign without restart/relabel. Unsupported native capability refuses.
+  evidence: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task02/checkpoint-receipt.json
+  review: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task02/focused-review-3-received.json
+  observed_outcome: Historical ABORTED/CLEANUP_INCOMPLETE/unknown pytest exit remains unchanged; actual unit
+    now unloaded/stopped, not historical success.
 - id: mac-reconciliation
   status: UNKNOWN
   scope: Final authoritative source/acceptance reconciliation
@@ -242,13 +244,13 @@ evidence_references:
   phase9_plan_revision2: /home/ubuntu/novcheck-phase9-plan-revision2-evidence-20261013
   phase9_execution_task01: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task01
   phase9_task01_delegated_review: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task01-delegated-review
+  phase9_execution_task02: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task02
 maintenance: Update source/stage/authorisation/milestones at authorised checkpoint transitions with exact evidence
   and review references. Status does not create authority; explicit current user instructions prevail over
   stale status. Keep implementation identity separate from documentation-only handoff identity.
 development_obligations:
   phase9:
-    tracking_only: No Phase9 feature/test implementation or readiness execution has occurred. Task01 compatibility
-      proposals and early M1 decision request do not close development obligations.
+    tracking_only: Task01 accepted conformity contracts and Task02 supervision/accounting implementation in progress. No Phase9 product mechanisms or readiness execution established; E3/M1 and phase review remain open.
     P9-DEV-E3-POSITIVE:
       status: OPEN_EVIDENCE_REQUIRED
       scope: Genuine native production qualification-positive evidence; whole-phase development closure
@@ -265,16 +267,27 @@ development_obligations:
 execution_progress:
   ledger: docs/development/phase9-execution-ledger.md
   current_task: T02
-  current_task_status: READY_AFTER_TASK01_REVIEW_GATE
+  current_task_status: VERIFIED_FOCUSED_REVIEW_PASS_CHECKPOINT_RECEIPT_IN_GIT_HISTORY
   completed_tasks:
   - task: T01
     status: COMPLETE_DOCUMENTATION_COMPATIBILITY_GATE
     reviewed_checkpoint: 17c5ab71e8542bcfa2408f360fcdbf9232f5d413
     accepted_checkpoint_receipt: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task01-delegated-review/checkpoint-receipt.json
     review: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task01-delegated-review/independent-review.md
+    commit: e1c16eabc6278a23304accd1098e6537f3363303
+    tree: ad369ae558b7197d2e6aaa97beb986ba17ed6408
+  - task: T02
+    status: COMPLETE_VERIFIED_SUPERVISION_AND_TASK_ACCOUNTING
+    checkpoint_receipt: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task02/checkpoint-receipt.json
+    review: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task02/focused-review-3-received.json
+    review_sha256: 7b7c37fd6839ea645e3c5acfede4a53af168b81544bf63cf17c3bde75594d9ec
+    verification: 168 nodes/504 passing phases/16 subtests; actual exits0/cleanuptrue, native variants and
+      Ruff/format/strict Pyright PASS; historical failures/uncertainty retained.
+  task02_independent_review: PASS_SEPARATE_READ_ONLY_CONTEXT_RETURNED_ATTESTATION
+  next_task: T03_DEMAND_DRIVEN_MANIFESTS
   task01_independent_review: PASS_CORRECTED_MATERIAL_SEPARATELY_REVIEWED
   task01_user_adr_approval: ACCEPTED_UNDER_EXPLICIT_DELEGATED_USER_AUTHORITY
-  runtime_checks: NOT_RUN
+  runtime_checks: Task02 containment source six complete owners:168 nodes/504 phases/16 subtests GREEN; Ruff/format/strict Pyright PASS. Real rapid-reparenting/timeout/resistant-child/unknown-exit and strict native-ACK joins verified. Corrected-material separate review3 PASS; exact reproducible checkpoint receipt records completion. Phase8 readiness and whole-phase/formal obligations remain open.
   readiness_packets:
     G-CONTEXT:
       manifest: NOT_PREPARED
@@ -301,6 +314,7 @@ execution_progress:
       execution: NOT_READY
       schedule: Task03 reviews finite manifest; execute before first actual consumer and refresh after relevant
         upstream changes.
+  active_evidence: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task02
 compatibility_decisions:
   ADR-045:
     status: ACCEPTED_UNDER_EXPLICIT_DELEGATED_USER_AUTHORITY
