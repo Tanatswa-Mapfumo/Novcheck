@@ -1,5 +1,5 @@
 schema_version: 1
-updated_utc: '2026-10-14T09:29:14.960495+00:00'
+updated_utc: '2026-10-14T10:11:08.903856+00:00'
 active_checkpoint:
   implementation_commit: 0bc5a758b82f30d3a13b96d3e638cf33d81920d6
   implementation_tree: 33050d8d66f32d8f1735d258e7a5ed577bd78604
@@ -51,9 +51,12 @@ active_checkpoint:
   execution_checkpoint_receipt: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task02/checkpoint-receipt.json
   execution_source_identity: Exact commit/tree/full source and verified bundle are maintained in that receipt; underlying
     Phase7/8 scientific baseline above remains unchanged. Git history identifies this register revision.
+  pending_implementation_handoff: "Task04 source/code is independently verified; original Phase7/8 baseline above\
+    \ is historical. Exact new implementation identity will be recorded from code-checkpoint-receipt.json in the\
+    \ documentation-only handoff under ADR044\xA76."
 workflow:
   phase: 9
-  stage: PHASE9_TASK03_MANIFEST_CHECKPOINT
+  stage: PHASE9_TASK04_VERIFIED_CODE_CHECKPOINT
   authorization_reference: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task01-delegated-review/delegated-authorisation.txt
   authorization_request_sha256: 063d31fca01d5e76d1d13a8c9ea064f9cf12b16d3ba75c72df98256c285099ef
   authorization_scope: "Independent corrected compatibility review passed; ADR045\u2013047 accepted under current\
@@ -65,8 +68,8 @@ workflow:
   phase9_execution_authorized: true
   design_artifact: docs/superpowers/specs/2026-10-13-phase-9-robustness-security-design.md
   design_review: APPROVED_AFTER_INDEPENDENT_REREVIEW_USER_CONFIRMED
-  next_stage: Automatically T04 upstream contract TDD after verified T03 documentation checkpoint; runtime packet
-    executions remain demand-driven.
+  next_stage: Verified T04 code/documentation identity handoff, then demand-driven complete G-REPLAY before any
+    T05 schema code.
   independent_review_history:
   - reviewed_commit: ac49b8814fc75dec74f0a71bde5e9eee1b51981a
     verdict: REVISION_REQUIRED_BEFORE_ARCHITECTURAL_APPROVAL
@@ -272,8 +275,8 @@ development_obligations:
       evidence: docs/development/phase9-m1-completeness.md
 execution_progress:
   ledger: docs/development/phase9-execution-ledger.md
-  current_task: T03
-  current_task_status: COMPLETE_REVIEWED_MANIFEST_DEFINITIONS_EXECUTION_PENDING
+  current_task: T04
+  current_task_status: COMPLETE_VERIFIED_PROPOSAL_CONTRACTS_AND_NATIVE_TEST_BUILDERS
   completed_tasks:
   - task: T01
     status: COMPLETE_DOCUMENTATION_COMPATIBILITY_GATE
@@ -296,14 +299,21 @@ execution_progress:
     checkpoint_receipt: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task03/checkpoint-receipt.json
     review: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task03/focused-review-2-received.json
     verification: Five complete manifests collected/reviewed; zero correctness phases; every execution NOT_READY.
+    commit: 45530acb511f934fcda6b58902ca7214d093c271
+    tree: ca0fc9b845d19faa4f2c085016b436f7e6b38678
+  - task: T04
+    status: COMPLETE_VERIFIED_CONTRACTS_NATIVE_TEST_BUILDERS
+    checkpoint_receipt: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task04/checkpoint-receipt.json
+    implementation_receipt: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task04/code-checkpoint-receipt.json
+    review: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task04/focused-review-2-received.json
+    verification: 102 nodes/306 phases; real native load/reopen/close/recorded roles, thirteen intended REDs, full
+      Ruff/format/strict Pyright PASS. No product qualification/registry/transport/schema activation.
   task02_independent_review: PASS_SEPARATE_READ_ONLY_CONTEXT_RETURNED_ATTESTATION
-  next_task: T04_AFTER_MANIFEST_REVIEW_CHECKPOINT
+  next_task: T05_AFTER_T04_AND_SOURCE_CURRENT_G_REPLAY_READY
   task01_independent_review: PASS_CORRECTED_MATERIAL_SEPARATELY_REVIEWED
   task01_user_adr_approval: ACCEPTED_UNDER_EXPLICIT_DELEGATED_USER_AUTHORITY
-  runtime_checks: Task02 containment source six complete owners:168 nodes/504 phases/16 subtests GREEN; Ruff/format/strict
-    Pyright PASS. Real rapid-reparenting/timeout/resistant-child/unknown-exit and strict native-ACK joins verified.
-    Corrected-material separate review3 PASS; exact reproducible checkpoint receipt records completion. Phase8 readiness
-    and whole-phase/formal obligations remain open.
+  runtime_checks: Task02 scoped supervision plus T04 contracts/native builders verified; T04 independent corrected
+    review PASS. No Phase8 packet READY, production E3, M1 positive or whole-phase/formal closure.
   readiness_packets:
     G-CONTEXT:
       manifest: MANIFEST_REVIEWED_EXECUTION_PENDING
@@ -359,7 +369,7 @@ execution_progress:
       first_consumer: T10 before derived file/trace receiver implementation
       refresh: Revalidate exact consumed owner/interface/schema/policy/fixture/data/environment hashes and refresh
         complete affected evidence before code; collection never READY.
-  active_evidence: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task03
+  active_evidence: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task04
 compatibility_decisions:
   ADR-045:
     status: ACCEPTED_UNDER_EXPLICIT_DELEGATED_USER_AUTHORITY
