@@ -1,15 +1,15 @@
 schema_version: 1
-updated_utc: '2026-10-14T10:11:08.903856+00:00'
+updated_utc: '2026-10-14T10:12:36.084249+00:00'
 active_checkpoint:
-  implementation_commit: 0bc5a758b82f30d3a13b96d3e638cf33d81920d6
-  implementation_tree: 33050d8d66f32d8f1735d258e7a5ed577bd78604
-  source_manifest: /home/ubuntu/novcheck-aws-backups/phase3a-0bc5a75-20261013/source-manifest.json
-  source_manifest_sha256: 9535816775f5010f1052d3134d587108854a66e6a6f2defcd0c796091875b1b9
-  source_file_mode_sha256: f1106f30c6f9e16adc5bd240028d66a416a7e46e137191eeccc547c6a3f74109
+  implementation_commit: bec6c5e0f473269fd80bf0e9a041fe7125dc714a
+  implementation_tree: 02725bb6da0499b73adbe569d2d2833b897da32c
+  source_manifest: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task04/code-backup/source-manifest.json
+  source_manifest_sha256: ee6f9c0ea3f7501d5a1843a05bbba489357c92094bb323dbafcf644342a2809d
+  source_file_mode_sha256: 958495dd7b39249cb3b4684b3ebfbe728db92b2b68acb50ece9be5b57cebd6f8
   governance_branch: aws-development/governance-phase9-planning-20261013
-  documentation_revision: Git history of this register identifies its documentation commit; exact commit/tree and
-    dirty-to-committed source evidence are recorded in /home/ubuntu/novcheck-governance-application-20261013/REPORT.md.
-    The underlying implementation identity above is distinct.
+  documentation_revision: Git history identifies this documentation-only handoff. Exact documentation commit/tree/full
+    source are in /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task04/checkpoint-receipt.json; all implementation/test
+    bytes equal the separately reviewed implementation checkpoint above.
   design_branch: aws-development/phase9-architectural-design-20261013
   design_governance_baseline:
     commit: 2d65ef7113cec03cd2efe0f948a439ccf46f2055
@@ -48,15 +48,19 @@ active_checkpoint:
     approval_sha256: 691efe0e6569594a9d7ae2a7a8c4c87380d5c0d7eb20c66506c62f79ec5e63a6
     approval_provenance: Explicit current user approval and execution instruction; user reports independent plan
       Revision2 review passed. Full reviewer transcript not newly supplied.
-  execution_checkpoint_receipt: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task02/checkpoint-receipt.json
-  execution_source_identity: Exact commit/tree/full source and verified bundle are maintained in that receipt; underlying
-    Phase7/8 scientific baseline above remains unchanged. Git history identifies this register revision.
-  pending_implementation_handoff: "Task04 source/code is independently verified; original Phase7/8 baseline above\
-    \ is historical. Exact new implementation identity will be recorded from code-checkpoint-receipt.json in the\
-    \ documentation-only handoff under ADR044\xA76."
+  execution_checkpoint_receipt: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task04/checkpoint-receipt.json
+  execution_source_identity: Current exact documentation/source identity comes from the execution receipt; implementation
+    identity is the separate Task04 code checkpoint. Original Phase7/8 scientific baseline remains historical, not
+    an active-source claim.
+  historical_phase7_phase8_baseline:
+    implementation_commit: 0bc5a758b82f30d3a13b96d3e638cf33d81920d6
+    implementation_tree: 33050d8d66f32d8f1735d258e7a5ed577bd78604
+    source_manifest: /home/ubuntu/novcheck-aws-backups/phase3a-0bc5a75-20261013/source-manifest.json
+    source_manifest_sha256: 9535816775f5010f1052d3134d587108854a66e6a6f2defcd0c796091875b1b9
+    source_file_mode_sha256: f1106f30c6f9e16adc5bd240028d66a416a7e46e137191eeccc547c6a3f74109
 workflow:
   phase: 9
-  stage: PHASE9_TASK04_VERIFIED_CODE_CHECKPOINT
+  stage: PHASE9_TASK04_DOCUMENTATION_IDENTITY_HANDOFF
   authorization_reference: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task01-delegated-review/delegated-authorisation.txt
   authorization_request_sha256: 063d31fca01d5e76d1d13a8c9ea064f9cf12b16d3ba75c72df98256c285099ef
   authorization_scope: "Independent corrected compatibility review passed; ADR045\u2013047 accepted under current\
@@ -308,6 +312,8 @@ execution_progress:
     review: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task04/focused-review-2-received.json
     verification: 102 nodes/306 phases; real native load/reopen/close/recorded roles, thirteen intended REDs, full
       Ruff/format/strict Pyright PASS. No product qualification/registry/transport/schema activation.
+    commit: bec6c5e0f473269fd80bf0e9a041fe7125dc714a
+    tree: 02725bb6da0499b73adbe569d2d2833b897da32c
   task02_independent_review: PASS_SEPARATE_READ_ONLY_CONTEXT_RETURNED_ATTESTATION
   next_task: T05_AFTER_T04_AND_SOURCE_CURRENT_G_REPLAY_READY
   task01_independent_review: PASS_CORRECTED_MATERIAL_SEPARATELY_REVIEWED
