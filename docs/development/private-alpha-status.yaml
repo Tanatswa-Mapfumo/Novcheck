@@ -1,0 +1,65 @@
+schema_version: 1
+updated_utc: '2026-11-14T20:20:45+00:00'
+scope: Approved private local browser alpha; no public hosting or wider Phase9 work.
+branch: release/private-browser-alpha-20261114
+restored_checkpoint: 6e8dfc0a146d68cd91f6d1ca10c9f01ca999130e
+source_binding: Current Git HEAD plus source byte/mode manifests in each execution receipt.
+authority:
+  current_instruction: Continue approved alpha locally; keep AWS stopped and preserve all work/evidence.
+  handoff: /private/tmp/NOVCHECK-CONTINUE-LOCAL-ALPHA.md
+  design: docs/superpowers/specs/2026-11-14-novcheck-private-browser-alpha-design.md
+  plan: docs/superpowers/plans/2026-11-14-novcheck-private-browser-alpha-plan.md
+  macos_addendum: /private/tmp/novcheck-alpha-macos-addendum.md
+  macos_addendum_sha256: 2cae287a510243a8a2394daec2e6b47dc0b6a1eac5c75d375397cac2b4f1519b
+  recorded_design_plan_approval: Preserved handoff and prior independent reviews; document pending/AWS wording is historical.
+aws: USER_CONFIRMED_STOPPED_NO_CONNECTION_OR_RESTART
+environment:
+  platform: Darwin arm64
+  python: 3.12.13
+  dependencies: Existing uv.lock unchanged; restored native Mac environment.
+  memory: Unrestricted under ADR-042; no memory caps, pressure/paging/headroom vetoes.
+  execution: Finite deadlines, exclusive global resource lock, sequential demanding runs.
+stage: DARWIN_MANIFEST_RUNNER_QUALIFICATION
+tasks:
+  task1_deepseek_transport_config:
+    status: COMMITTED_RECORDED_20_PASS
+    implementation_commit: 6e8dfc0a146d68cd91f6d1ca10c9f01ca999130e
+  standalone_job_auth_browser:
+    status: PRESERVED_PRIOR_LINUX_36_PASS_NOT_LIVE_REPORT_PROOF
+  task2_native_composition:
+    status: NOT_IMPLEMENTED_DEPENDENCY_GATE_OPEN
+    tests: Seven prepared-understanding missing-feature REDs preserved; no false GREEN claim.
+  darwin_pytest_supervisor:
+    status: BOUNDED_REVIEW_READY_FOR_MANIFEST_RUNNER_IMPLEMENTATION_ONLY
+    controls: 26 complete native guard/supervisor controls passed after final relevant source correction.
+    evidence: /private/tmp/novcheck-local-alpha-evidence-20261114/mac-review-green-03
+    static: /private/tmp/novcheck-local-alpha-evidence-20261114/mac-review-static-03.json
+    independent_review: /private/tmp/novcheck-local-alpha-evidence-20261114/independent-mac-runner-review.md
+    limitation: Only fixed pytest_child dispatch allowed. Darwin production worker unavailable.
+    next_worker_requirement: Missing/unreadable/malformed worker-result accounting regressions precede live-worker dispatch.
+  darwin_manifest_runner:
+    status: IMPLEMENTED_12_TINY_CONTROLS_PASS_INDEPENDENT_REVIEW_PENDING
+    evidence: /private/tmp/novcheck-local-alpha-evidence-20261114/mac-batch-green-03
+    exclusions: Per-exec launchd XPC_SERVICE_NAME is process observation; execution environment remains hashed.
+  task4_live_trial_and_service:
+    status: OPEN
+    api_key_configured: false
+    paid_calls: 0
+    authorised_trial: One trial, at most 60 actual model requests; no secret in chat or logs.
+dependency_readiness:
+  status: NOT_READY
+  manifest: docs/development/private-alpha-readiness.json
+  required_nodes: 274
+  complete_owners: 15
+  original_linux_nodes_complete: 57
+  remaining_nodes: 217
+  original_linux_applicability: INDEPENDENT_REVIEW_PENDING_RETAIN_ORIGINAL_IDENTITIES
+  interrupted_owner: tests/unit/evidence/graph/test_report_store.py
+  reconciliation: /private/tmp/novcheck-local-aws-receipt-reconciliation.json
+implementation_review: OPEN_ALPHA_INCOMPLETE
+formal_acceptance: OPEN_PHASE8_PHASE9_SYSTEM_NO_WAIVER
+next:
+  - Finish runner independent disposition, exact final static/control verification and source backup.
+  - Independently reconcile original Linux receipts and Mac inventory; run remaining complete owners sequentially.
+  - Obtain bounded native readiness before Task2 consumer code; implement real native pipeline.
+  - Complete affected regressions/review, secure local credentials, authorised live trial and loopback report proof.

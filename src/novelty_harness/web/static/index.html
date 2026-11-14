@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Novcheck — investigate your idea</title>
+  <link rel="stylesheet" href="/styles.css"><script src="/app.js" defer></script>
+</head>
+<body>
+  <header><a class="wordmark" href="/">Novcheck<span class="dot">.</span></a><span class="badge">Private alpha</span></header>
+  <main>
+    <section class="intro"><p class="eyebrow">FROM AN IDEA TO AN EVIDENCE TRAIL</p><h1>Find what’s been done.<br>Understand what’s different.</h1><p class="lede">Investigate your idea against discoverable work, then keep a report of the evidence, defensible claims and open questions.</p></section>
+    <section class="card" id="login-panel"><h2>Your private workspace</h2><p>Enter the owner password configured on your server.</p><form id="login-form"><label for="password">Workspace password</label><input id="password" type="password" autocomplete="current-password" required><button type="submit">Open workspace <span aria-hidden="true">→</span></button></form></section>
+    <section class="card" id="workspace" hidden><div class="section-heading"><h2>What are you working on?</h2><span class="quiet">One assessment at a time</span></div><form id="idea-form"><label for="idea">Your idea</label><textarea id="idea" maxlength="32000" rows="9" placeholder="Describe the problem, proposed mechanism, how the parts work together and what you believe is different…" required></textarea><p class="hint">Include the mechanism and relationships. Missing detail stays uncertain—it does not count as novelty.</p><label for="as-of">Assess against work available by</label><input id="as-of" type="date" required><div class="disclosure"><strong>A limited research assessment</strong><p>This alpha uses DeepSeek and the enabled research providers. It does not search every source, patent or website. The report will identify coverage gaps and may conclude that the idea cannot yet be assessed.</p><label class="consent"><input id="consent" type="checkbox" required><span>I agree to send this idea to DeepSeek and relevant search queries to the enabled providers. I have not included passwords or API keys.</span></label></div><button id="run" type="submit">Investigate idea <span aria-hidden="true">→</span></button></form></section>
+    <section class="card" id="progress-panel" hidden aria-live="polite"><div class="section-heading"><h2 id="status-title">Preparing assessment</h2><span class="badge" id="state">Queued</span></div><p id="stage">Your request is being prepared.</p><p class="hint" id="progress-help">You may leave this tab open. Research and native report validation can take time.</p><div id="downloads" class="downloads" hidden></div></section>
+    <p id="message" role="alert" hidden></p>
+    <footer>Evidence first. Uncertainty preserved.<span>This private alpha is not a formally accepted or calibrated novelty service.</span></footer>
+  </main>
+</body>
+</html>
