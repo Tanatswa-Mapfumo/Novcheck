@@ -1,0 +1,46 @@
+"""Server-only alpha configuration; no persisted scientific schema changes."""
+
+from pathlib import Path
+from typing import Literal
+
+from pydantic import Field, SecretStr, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class AlphaSettings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="NOVCHECK_ALPHA_", extra="forbid", frozen=True)
+
+    api_key: SecretStr = Field(validation_alias="DEEPSEEK_API_KEY")
+    password: SecretStr
+    model: str = "deepseek-flash"
+    host: Literal["127.0.0.1"] = "127.0.0.1"
+    port: int = Field(default=8765, ge=1024, le=65535)
+    data_dir: Path = Path.home() / ".local/share/novcheck-alpha"
+    max_model_calls: int = Field(default=60, ge=1, le=60)
+    max_output_tokens: int = Field(default=8192, ge=256, le=8192)
+    max_provider_calls: int = Field(default=24, ge=1, le=24)
+    max_documents: int = Field(default=12, ge=1, le=12)
+    max_deep_rounds: int = Field(default=1, ge=0, le=1)
+    deadline_seconds: int = Field(default=1800, ge=60, le=1800)
+
+    @field_validator("api_key", "password")
+    @classmethod
+    def require_server_secret(cls, value: SecretStr) -> SecretStr:
+        raw = value.get_secret_value()
+        if not raw.strip() or "\n" in raw or "\r" in raw:
+            raise ValueError("server credentials must be nonempty single-line values")
+        return value
+
+    @field_validator("password")
+    @classmethod
+    def require_owner_password(cls, value: SecretStr) -> SecretStr:
+        if len(value.get_secret_value()) < 12:
+            raise ValueError("owner password requires at least 12 characters")
+        return value
+
+    @field_validator("model")
+    @classmethod
+    def require_model(cls, value: str) -> str:
+        if value not in {"deepseek-flash", "deepseek-v4-pro"}:
+            raise ValueError("select an explicitly supported DeepSeek model")
+        return value
