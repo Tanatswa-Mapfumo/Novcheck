@@ -94,12 +94,24 @@ async def test_real_slice_compiles_loaded_report_and_preserves_summary_only_bran
     )
     from novelty_harness.reporting.models import ReportGenerationLimits, ReportOptions
 
-    summary_only, _ = await _run_real_slice(tmp_path / "summary")
+    summary_only, summary_sink = await _run_real_slice(tmp_path / "summary")
     assert type(summary_only) is Phase7VerticalSliceResult
     assert summary_only.summary.overall_verdict == summary_only.adjudication.overall_finding.verdict
     # The compatibility assertions are complete; release this independent run
     # before constructing the full-report branch on the 8 GB development Mac.
-    del summary_only
+    summary_boundaries = [
+        event.event_id
+        for event in summary_sink.events
+        if event.reason_code == "PHASE7_FIXTURE_BOUNDARY"
+    ]
+    summary_persisted_boundaries = [
+        event["event_id"]
+        for event in map(
+            json.loads, (summary_only.run_dir / "trace.jsonl").read_text().splitlines()
+        )
+        if event["reason_code"] == "PHASE7_FIXTURE_BOUNDARY"
+    ]
+    del summary_only, summary_sink
     from novelty_harness.adjudication.models import Phase7RunState
     from novelty_harness.application import vertical_slice
     from novelty_harness.domain.enums import VerdictState
@@ -192,6 +204,22 @@ async def test_real_slice_compiles_loaded_report_and_preserves_summary_only_bran
     ]
     assert any(e["event_id"] == accepted_events[0].event_id for e in local_events)
     assert any(e["event_id"] == export_events[0].event_id for e in local_events)
+    full_boundaries = [
+        event.event_id for event in sink.events if event.reason_code == "PHASE7_FIXTURE_BOUNDARY"
+    ]
+    full_persisted_boundaries = [
+        event["event_id"]
+        for event in local_events
+        if event["reason_code"] == "PHASE7_FIXTURE_BOUNDARY"
+    ]
+    assert (
+        summary_boundaries,
+        summary_persisted_boundaries,
+        full_boundaries,
+        full_persisted_boundaries,
+    ) == ([], [], [], []), (
+        "Real summary and full-report paths must not be recorded as fixture-backed"
+    )
 
 
 @pytest.mark.parametrize("failure", ["generation", "export"])

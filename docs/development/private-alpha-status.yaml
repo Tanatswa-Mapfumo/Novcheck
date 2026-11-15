@@ -1,17 +1,18 @@
 schema_version: 1
-updated_utc: '2026-11-14T20:20:45+00:00'
+updated_utc: '2026-11-15T11:03:00+00:00'
 scope: Approved private local browser alpha; no public hosting or wider Phase9 work.
 branch: release/private-browser-alpha-20261114
 restored_checkpoint: 6e8dfc0a146d68cd91f6d1ca10c9f01ca999130e
 source_binding: Current Git HEAD plus source byte/mode manifests in each execution receipt.
 authority:
-  current_instruction: Continue approved alpha locally; keep AWS stopped and preserve all work/evidence.
-  handoff: /private/tmp/NOVCHECK-CONTINUE-LOCAL-ALPHA.md
+  current_instruction: 15 November continue approved local alpha; AWS stopped; preserve source/evidence.
+  handoff: ../local-alpha-evidence/continuation-0551b77-closed-evidence/governing-handoffs/NOVCHECK-CONTINUE-LOCAL-ALPHA.md
   design: docs/superpowers/specs/2026-11-14-novcheck-private-browser-alpha-design.md
   plan: docs/superpowers/plans/2026-11-14-novcheck-private-browser-alpha-plan.md
-  macos_addendum: /private/tmp/novcheck-alpha-macos-addendum.md
+  macos_addendum: ../local-alpha-evidence/continuation-0551b77-closed-evidence/governing-handoffs/novcheck-alpha-macos-addendum.md
   macos_addendum_sha256: 2cae287a510243a8a2394daec2e6b47dc0b6a1eac5c75d375397cac2b4f1519b
-  recorded_design_plan_approval: Preserved handoff and prior independent reviews; document pending/AWS wording is historical.
+  recorded_design_plan_approval: Preserved handoff and prior independent reviews; document pending/AWS
+    wording is historical.
 aws: USER_CONFIRMED_STOPPED_NO_CONNECTION_OR_RESTART
 environment:
   platform: Darwin arm64
@@ -19,7 +20,7 @@ environment:
   dependencies: Existing uv.lock unchanged; restored native Mac environment.
   memory: Unrestricted under ADR-042; no memory caps, pressure/paging/headroom vetoes.
   execution: Finite deadlines, exclusive global resource lock, sequential demanding runs.
-stage: DARWIN_MANIFEST_RUNNER_QUALIFICATION
+stage: NATIVE_TRACE_CORRECTION_RED_PENDING
 tasks:
   task1_deepseek_transport_config:
     status: COMMITTED_RECORDED_20_PASS
@@ -30,36 +31,70 @@ tasks:
     status: NOT_IMPLEMENTED_DEPENDENCY_GATE_OPEN
     tests: Seven prepared-understanding missing-feature REDs preserved; no false GREEN claim.
   darwin_pytest_supervisor:
-    status: BOUNDED_REVIEW_READY_FOR_MANIFEST_RUNNER_IMPLEMENTATION_ONLY
+    status: QUALIFIED_PYTEST_ONLY_NOT_LIVE_WORKER
     controls: 26 complete native guard/supervisor controls passed after final relevant source correction.
-    evidence: /private/tmp/novcheck-local-alpha-evidence-20261114/mac-review-green-03
-    static: /private/tmp/novcheck-local-alpha-evidence-20261114/mac-review-static-03.json
-    independent_review: /private/tmp/novcheck-local-alpha-evidence-20261114/independent-mac-runner-review.md
+    evidence: ../local-alpha-evidence/continuation-0551b77-closed-evidence/mac-review-green-03
+    static: ../local-alpha-evidence/continuation-0551b77-closed-evidence/mac-review-static-03.json
+    independent_review: ../local-alpha-evidence/continuation-0551b77-closed-evidence/independent-mac-runner-review.md
     limitation: Only fixed pytest_child dispatch allowed. Darwin production worker unavailable.
-    next_worker_requirement: Missing/unreadable/malformed worker-result accounting regressions precede live-worker dispatch.
+    next_worker_requirement: Missing/unreadable/malformed worker-result accounting regressions precede
+      live-worker dispatch.
   darwin_manifest_runner:
-    status: IMPLEMENTED_12_TINY_CONTROLS_PASS_INDEPENDENT_REVIEW_PENDING
-    evidence: /private/tmp/novcheck-local-alpha-evidence-20261114/mac-batch-green-03
-    exclusions: Per-exec launchd XPC_SERVICE_NAME is process observation; execution environment remains hashed.
+    status: QUALIFIED_41_COMPLETE_CONTROLS_PASS_INDEPENDENT_REVIEW_READY
+    evidence: ../local-alpha-evidence/continuation-0551b77-closed-evidence/mac-batch-review-green-01
+    exclusions: Per-exec launchd XPC_SERVICE_NAME is process observation; execution environment remains
+      hashed.
+    independent_review: ../local-alpha-evidence/continuation-0551b77-closed-evidence/independent-mac-batch-remediation-review.md
   task4_live_trial_and_service:
     status: OPEN
     api_key_configured: false
     paid_calls: 0
     authorised_trial: One trial, at most 60 actual model requests; no secret in chat or logs.
+    trial_idea: A reusable plant-pot sensor measures soil moisture and sends a phone notification when
+      moisture stays below a user-set threshold for 30 minutes.
 dependency_readiness:
   status: NOT_READY
   manifest: docs/development/private-alpha-readiness.json
   required_nodes: 274
   complete_owners: 15
   original_linux_nodes_complete: 57
-  remaining_nodes: 217
-  original_linux_applicability: INDEPENDENT_REVIEW_PENDING_RETAIN_ORIGINAL_IDENTITIES
-  interrupted_owner: tests/unit/evidence/graph/test_report_store.py
-  reconciliation: /private/tmp/novcheck-local-aws-receipt-reconciliation.json
+  remaining_nodes: 183
+  original_linux_applicability: CONDITIONAL_REUSE_REVIEWED_PLATFORM_BRIDGES_AND_FINAL_READY_PENDING
+  interrupted_owner: tests/integration/test_phase8_slice.py
+  reconciliation: ../local-alpha-evidence/continuation-0551b77-closed-evidence/governing-handoffs/novcheck-local-aws-receipt-reconciliation.json
+  fresh_mac_nodes_complete: 34
+  independent_linux_review: ../local-alpha-evidence/continuation-0551b77-closed-evidence/independent-aws-applicability-review.md
+  independent_source_addendum: ../local-alpha-evidence/continuation-0551b77-closed-evidence/independent-aws-applicability-source-addendum.md
+  fresh_mac_evidence:
+  - ../local-alpha-evidence/continuation-0551b77-closed-evidence/native-owner-05-01/batch.json
+  - ../local-alpha-evidence/continuation-0551b77-closed-evidence/native-owner-06-01/batch.json
 implementation_review: OPEN_ALPHA_INCOMPLETE
 formal_acceptance: OPEN_PHASE8_PHASE9_SYSTEM_NO_WAIVER
 next:
-  - Finish runner independent disposition, exact final static/control verification and source backup.
-  - Independently reconcile original Linux receipts and Mac inventory; run remaining complete owners sequentially.
-  - Obtain bounded native readiness before Task2 consumer code; implement real native pipeline.
-  - Complete affected regressions/review, secure local credentials, authorised live trial and loopback report proof.
+- Observe exact native trace REDs; apply minimal conditional only after RED.
+- Complete affected native owners, static/architecture checks and independent correction/source applicability
+  review.
+- Resume remaining finite native owners in persistent storage; bounded READY before Task2.
+- Implement real composition, affected verification/review, secure local credentials and the single authorised
+  <=60-call live trial.
+work_checkpoint: 0551b773f4b9127c9a5e511908f73082da26f075
+reboot_recovery:
+  kernel_boot_utc: '2026-11-15T04:13:50+00:00'
+  evidence_root: .novelty-harness/alpha-evidence/20261115-recovery
+  review: .novelty-harness/alpha-evidence/20261115-recovery/independent-reboot-recovery-review.md
+  receipt: .novelty-harness/alpha-evidence/20261115-recovery/action-01/retirement-complete.json
+  prior_exit_reap: UNKNOWN_INTERRUPTED_BY_REBOOT
+  lost_unarchived_receipts:
+  - 'compiler owner07: cannot count as passed'
+  - 'slice owner08: incomplete, cannot count as passed'
+  closed_evidence_verified_files: 103
+  new_execution_evidence: Persistent ignored .novelty-harness/alpha-evidence; never temporary storage.
+native_trace_correction:
+  status: REGRESSIONS_WRITTEN_RED_PENDING_IMPLEMENTATION_UNCHANGED
+  requirement: Master44/FR-AUD-001 and54/FR-OBS-002; honest native stage/provenance.
+  independent_triage: ../local-alpha-evidence/continuation-0551b77-closed-evidence/independent-native-trace-triage.md
+  affected_owners:
+  - tests/integration/test_phase5_slice_with_phase6_evidence.py
+  - tests/integration/test_phase8_slice.py
+  source_applicability: Original57 Linux and fresh34 Mac receipts retain original identities; reviewed
+    source/dependency comparison required after trace correction.

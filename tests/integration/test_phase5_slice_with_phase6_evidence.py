@@ -419,6 +419,20 @@ async def test_slice_runs_real_phase_6_and_keeps_phase_7_fixture_backed(tmp_path
     assert {f"q{i}" for i in range(1, 10)} <= json.loads((run_dir / "report.json").read_text())[
         "answers"
     ].keys()
+    expected_boundary = {
+        "execution": "fixture",
+        "semantics_implemented": False,
+        "detail": "Phase 6 mapping/verification/classification completed; "
+        "Phase 7+ adjudication remains fixture-backed",
+    }
+    assert [
+        event.data for event in sink.events if event.reason_code == "PHASE7_FIXTURE_BOUNDARY"
+    ] == [expected_boundary]
+    assert [
+        event["data"]
+        for event in map(json.loads, (run_dir / "trace.jsonl").read_text().splitlines())
+        if event["reason_code"] == "PHASE7_FIXTURE_BOUNDARY"
+    ] == [expected_boundary]
 
 
 async def test_real_phase6_requires_explicit_fixture_adjudicator(tmp_path) -> None:
@@ -554,6 +568,7 @@ async def test_authenticated_mixed_phase6_lifecycle_reaches_completed(
         )
     finally:
         repository.close()
+
     summary = json.loads((phase6 / "phase6_result.json").read_text())
     assert any("mapping failed" in failure for failure in summary["failures"])
     assert any(item["mcu_id"].startswith("mcu_comb_") for item in classifications)
@@ -708,3 +723,15 @@ async def test_vertical_slice_has_explicit_real_phase7_handoff(tmp_path) -> None
         )
     finally:
         repository.close()
+
+    boundaries = [
+        event.event_id for event in sink.events if event.reason_code == "PHASE7_FIXTURE_BOUNDARY"
+    ]
+    persisted_boundaries = [
+        event["event_id"]
+        for event in map(json.loads, (result.run_dir / "trace.jsonl").read_text().splitlines())
+        if event["reason_code"] == "PHASE7_FIXTURE_BOUNDARY"
+    ]
+    assert (boundaries, persisted_boundaries) == ([], []), (
+        "Real Phase 7 must not be recorded as fixture-backed in either trace sink"
+    )

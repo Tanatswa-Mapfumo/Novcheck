@@ -1,12 +1,12 @@
 schema_version: 1
-updated_utc: '2026-11-14T20:20:45+00:00'
+updated_utc: '2026-11-15T11:03:00+00:00'
 current_activity:
   status: AUTHORISED_PRIVATE_ALPHA_LOCAL_CONTINUATION
   record: docs/development/private-alpha-status.yaml
   branch: release/private-browser-alpha-20261114
   restored_checkpoint: 6e8dfc0a146d68cd91f6d1ca10c9f01ca999130e
   source: Current Git HEAD plus exact source-byte/mode receipts; unfinished source is preserved.
-  authority: Explicit 14 November local continuation and /private/tmp/NOVCHECK-CONTINUE-LOCAL-ALPHA.md.
+  authority: Explicit 14-15 November local continuation; durable handoff and review paths are in the current record.
   aws: USER_CONFIRMED_STOPPED_DO_NOT_RECONNECT_OR_RESTART
   scope: Approved private browser alpha only; Phase9 expansion and formal acceptance remain open.
   historical_checkpoint_note: The active_checkpoint below is the preserved October Phase9 record,
