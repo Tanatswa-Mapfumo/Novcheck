@@ -1,5 +1,5 @@
 schema_version: 1
-updated_utc: '2026-11-15T11:03:00+00:00'
+updated_utc: '2026-11-15T15:54:40.307138+00:00'
 current_activity:
   status: AUTHORISED_PRIVATE_ALPHA_LOCAL_CONTINUATION
   record: docs/development/private-alpha-status.yaml

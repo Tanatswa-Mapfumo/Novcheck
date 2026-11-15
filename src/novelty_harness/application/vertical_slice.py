@@ -706,16 +706,17 @@ async def run_vertical_slice(
                     project_passage_legacy(passage, provenance=passage.provenance)
                     for passage in evidence_result.passages
                 )
-                run.emit(
-                    reason="PHASE7_FIXTURE_BOUNDARY",
-                    output=adaptive_result,
-                    data={
-                        "execution": "fixture",
-                        "semantics_implemented": False,
-                        "detail": "Phase 6 mapping/verification/classification completed; "
-                        "Phase 7+ adjudication remains fixture-backed",
-                    },
-                )
+                if phase7 is None:
+                    run.emit(
+                        reason="PHASE7_FIXTURE_BOUNDARY",
+                        output=adaptive_result,
+                        data={
+                            "execution": "fixture",
+                            "semantics_implemented": False,
+                            "detail": "Phase 6 mapping/verification/classification completed; "
+                            "Phase 7+ adjudication remains fixture-backed",
+                        },
+                    )
             else:
                 assert evidence_fixture_continuation is not None
                 run.emit(

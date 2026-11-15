@@ -1,5 +1,5 @@
 schema_version: 1
-updated_utc: '2026-11-15T11:03:00+00:00'
+updated_utc: '2026-11-15T15:54:40.307138+00:00'
 scope: Approved private local browser alpha; no public hosting or wider Phase9 work.
 branch: release/private-browser-alpha-20261114
 restored_checkpoint: 6e8dfc0a146d68cd91f6d1ca10c9f01ca999130e
@@ -20,7 +20,7 @@ environment:
   dependencies: Existing uv.lock unchanged; restored native Mac environment.
   memory: Unrestricted under ADR-042; no memory caps, pressure/paging/headroom vetoes.
   execution: Finite deadlines, exclusive global resource lock, sequential demanding runs.
-stage: NATIVE_TRACE_CORRECTION_RED_PENDING
+stage: NATIVE_TRACE_CORRECTION_GREEN_PENDING
 tasks:
   task1_deepseek_transport_config:
     status: COMMITTED_RECORDED_20_PASS
@@ -71,12 +71,13 @@ dependency_readiness:
 implementation_review: OPEN_ALPHA_INCOMPLETE
 formal_acceptance: OPEN_PHASE8_PHASE9_SYSTEM_NO_WAIVER
 next:
-- Observe exact native trace REDs; apply minimal conditional only after RED.
-- Complete affected native owners, static/architecture checks and independent correction/source applicability
-  review.
-- Resume remaining finite native owners in persistent storage; bounded READY before Task2.
-- Implement real composition, affected verification/review, secure local credentials and the single authorised
-  <=60-call live trial.
+- Fresh source-bound collection and complete14-node corrective native GREEN, architecture/static checks
+  and independent correction review.
+- Independently assess original57 Linux and34 Mac source/dependency applicability; retain original evidence
+  identities.
+- Resume remaining finite native prerequisites in persistent storage; bounded READY beforeTask2.
+- Implement real composition, affected verification/review, secure local credentials and the single authorised<=60-call
+  live trial.
 work_checkpoint: 0551b773f4b9127c9a5e511908f73082da26f075
 reboot_recovery:
   kernel_boot_utc: '2026-11-15T04:13:50+00:00'
@@ -90,7 +91,7 @@ reboot_recovery:
   closed_evidence_verified_files: 103
   new_execution_evidence: Persistent ignored .novelty-harness/alpha-evidence; never temporary storage.
 native_trace_correction:
-  status: REGRESSIONS_WRITTEN_RED_PENDING_IMPLEMENTATION_UNCHANGED
+  status: MINIMAL_CONDITIONAL_IMPLEMENTED_AFTER_EXACT_NATIVE_RED_GREEN_PENDING
   requirement: Master44/FR-AUD-001 and54/FR-OBS-002; honest native stage/provenance.
   independent_triage: ../local-alpha-evidence/continuation-0551b77-closed-evidence/independent-native-trace-triage.md
   affected_owners:
@@ -98,3 +99,9 @@ native_trace_correction:
   - tests/integration/test_phase8_slice.py
   source_applicability: Original57 Linux and fresh34 Mac receipts retain original identities; reviewed
     source/dependency comparison required after trace correction.
+  regression_checkpoint: 4aad3d170cb3ef828a2f3364f91c31a95ff3e373
+  red_evidence: .novelty-harness/alpha-evidence/20261115/trace-red-01
+  red_disposition: .novelty-harness/alpha-evidence/20261115/trace-red-01-red-disposition.json
+  red_result: Two intended trace assertion failures; all setup/teardown passed; actualexit1; cleanuptrue;7279.839174seconds.
+  implementation: Emit existing PHASE7_FIXTURE_BOUNDARY only when phase7 is None; actual fixture payload
+    unchanged; no verdict/persistence/schema change.
