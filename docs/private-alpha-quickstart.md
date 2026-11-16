@@ -16,6 +16,9 @@ protected local configuration. Never paste the API key or password into chat. Th
 is ignored by Git and must remain readable only by its owner (mode `0600`). To configure
 a different protected file interactively, use `python -m novelty_harness.web.configure`.
 Its default location is `~/.config/novcheck/alpha.env`; pass that path with `--config`.
+For this local setup, the generated workspace password is also available in
+`.novelty-harness/alpha-private/workspace-password.txt`. Open it locally; it contains
+only the browser password, and must remain mode `0600`.
 
 Enter an idea, choose the assessment date and explicitly consent to sending it to
 DeepSeek and configured research services. One assessment runs at a time. Closing the
@@ -23,6 +26,10 @@ browser does not cancel it. The page shows actual native stages; it never invent
 completion percentage. After native report acceptance/export and worker cleanup,
 Markdown, JSON and YAML download links appear. A failed or interrupted run has no
 completed-report downloads.
+The browser keeps a separate job recovery proof in its session storage. After server
+restart or re-login, it sends that proof in an authenticated, CSRF-protected request;
+the job ID alone never grants access. Keep that tab's session storage to recover its
+job. Clearing it removes browser recovery access; the files remain on disk.
 
 The release uses OpenAlex and Crossref. Provider abstracts remain abstract-only;
 metadata and missing evidence families remain limited or unsearched. This is not an

@@ -60,8 +60,24 @@ def browser(tmp_path):
             self.csrf = json.loads(raw)["csrf"]
             return headers
 
+        def restart(self):
+            nonlocal server, thread
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=3)
+            server = create_server(
+                settings,
+                JobStore(jobs.root, launcher=lambda directory, fd: 1),
+                address=("127.0.0.1", self.port),
+            )
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            self.server = server
+
     try:
-        yield Browser(), jobs
+        instance = Browser()
+        instance.server = server
+        yield instance, jobs
     finally:
         server.shutdown()
         server.server_close()
@@ -79,6 +95,47 @@ def test_login_is_required_and_never_exposes_server_credentials(browser):
     headers = b.login()
     assert "HttpOnly" in headers["Set-Cookie"] and "SameSite=Strict" in headers["Set-Cookie"]
     assert "Content-Security-Policy" in headers
+
+
+def test_original_browser_recovers_job_after_server_session_restart(browser):
+    b, jobs = browser
+    b.login()
+    code, _, raw = b.request(
+        "POST", "/api/jobs", {"idea": "restart boundary idea", "consent": True}
+    )
+    assert code == 202
+    submitted = json.loads(raw)
+    assert "recovery_token" in submitted, "durable browser ownership recovery missing"
+    job_id = submitted["job_id"]
+    outputs = {}
+    for kind in ("md", "json", "yaml"):
+        path = jobs.directory(job_id) / ("report." + kind)
+        path.write_text("Boundary-only file; no scientific assessment")
+        outputs[kind] = path
+    jobs.complete(job_id, outputs, assessment_id="boundary-a", report_id="boundary-r")
+    b.restart()
+    browser_server = b.server
+    b.cookie = b.csrf = None
+    b.login()
+    assert b.request("GET", f"/api/jobs/{job_id}")[0] == 404
+    assert (
+        b.request("POST", f"/api/jobs/{job_id}/recover", {"recovery_token": "wrong-proof"})[0]
+        == 404
+    )
+    code, _, raw = b.request(
+        "POST", f"/api/jobs/{job_id}/recover", {"recovery_token": submitted["recovery_token"]}
+    )
+    assert code == 200 and json.loads(raw)["state"] == "succeeded"
+    assert b.request("GET", f"/api/jobs/{job_id}/report.md")[0] == 200
+    assert (
+        submitted["recovery_token"]
+        not in (browser_server.settings.data_dir / "job-ownership.json").read_text()
+    )
+    # Another authenticated browser with only the job ID still has no grant.
+    b.cookie = b.csrf = None
+    b.login()
+    assert b.request("GET", f"/api/jobs/{job_id}")[0] == 404
+    assert b.request("GET", f"/api/jobs/{job_id}/report.md")[0] == 404
 
 
 def test_cross_origin_host_and_missing_csrf_are_rejected(browser):

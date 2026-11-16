@@ -46,19 +46,28 @@ async function poll(jobId) {
     $("run").disabled = false;
   } catch (e) { message(e.message); $("run").disabled = false; }
 }
+async function recoverAndPoll(jobId) {
+  const proof = sessionStorage.getItem("novcheck-job-recovery");
+  try {
+    if (proof) await api("/api/jobs/" + encodeURIComponent(jobId) + "/recover", "POST", {recovery_token: proof});
+    poll(jobId);
+  } catch (e) { message(e.message); }
+}
 $("login-form").addEventListener("submit", async event => {
   event.preventDefault(); message("");
   try {
     const result = await api("/api/session", "POST", {password: $("password").value});
     $("password").value = ""; csrf = result.csrf; openWorkspace();
-    const job = sessionStorage.getItem("novcheck-job"); if (job) poll(job);
+    const job = sessionStorage.getItem("novcheck-job"); if (job) recoverAndPoll(job);
   } catch (e) { message(e.message); }
 });
 $("idea-form").addEventListener("submit", async event => {
   event.preventDefault(); message(""); $("run").disabled = true; $("downloads").hidden = true;
   try {
     const job = await api("/api/jobs", "POST", {idea: $("idea").value, as_of: $("as-of").value, consent: $("consent").checked});
-    sessionStorage.setItem("novcheck-job", job.job_id); poll(job.job_id);
+    sessionStorage.setItem("novcheck-job", job.job_id);
+    sessionStorage.setItem("novcheck-job-recovery", job.recovery_token);
+    poll(job.job_id);
   } catch (e) { message(e.message); $("run").disabled = false; }
 });
-(async () => { try { const session = await api("/api/session"); csrf = session.csrf; openWorkspace(); const job = sessionStorage.getItem("novcheck-job"); if (job) poll(job); } catch (_) { /* Login form remains visible. */ } })();
+(async () => { try { const session = await api("/api/session"); csrf = session.csrf; openWorkspace(); const job = sessionStorage.getItem("novcheck-job"); if (job) recoverAndPoll(job); } catch (_) { /* Login form remains visible. */ } })();

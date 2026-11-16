@@ -41,6 +41,19 @@ def _tokens(value: object) -> int | None:
     return value if type(value) is int and value >= 0 else None
 
 
+def _contains_credential(value: object, secret: str) -> bool:
+    if isinstance(value, str):
+        return secret in value
+    if isinstance(value, dict):
+        return any(
+            secret in key or _contains_credential(item, secret)
+            for key, item in cast(dict[str, object], value).items()
+        )
+    if isinstance(value, list):
+        return any(_contains_credential(item, secret) for item in cast(list[object], value))
+    return False
+
+
 class DeepSeekProvider:
     name = "deepseek"
 
@@ -150,8 +163,12 @@ class DeepSeekProvider:
             return result(failure="DEEPSEEK_TRANSPORT_FAILURE")
         if response.status_code != 200:
             return result(failure=f"DEEPSEEK_HTTP_{response.status_code}")
+        if self._key in response.text:
+            return result(failure="DEEPSEEK_CREDENTIAL_REFLECTION")
         try:
             wire: object = json.loads(response.content, object_pairs_hook=_unique_object)
+            if _contains_credential(wire, self._key):
+                return result(failure="DEEPSEEK_CREDENTIAL_REFLECTION")
             if not isinstance(wire, dict):
                 raise ValueError("response is not an object")
             body = cast(dict[str, object], wire)
@@ -182,6 +199,9 @@ class DeepSeekProvider:
             if not isinstance(text, str) or not text.strip():
                 raise ValueError("missing completion text")
             parsed: object = json.loads(text, object_pairs_hook=_unique_object)
+            if _contains_credential(parsed, self._key):
+                actual_model, input_tokens, output_tokens = None, None, None
+                return result(failure="DEEPSEEK_CREDENTIAL_REFLECTION")
             if not isinstance(parsed, dict):
                 raise ValueError("completion must be a JSON object")
             # The transport contract rejects non-finite/non-JSON values. Native

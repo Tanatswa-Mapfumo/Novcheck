@@ -72,3 +72,38 @@ change or new dependency was introduced. The explicit user scheduling decision i
 documented; no new ADR was required. Deferred prerequisite owners and comprehensive
 formal acceptance remain open, and recorded transport/composition tests do not prove
 a successful live report.
+
+## Independent implementation review and exact corrections
+
+The fresh independent review of `6e8dfc0..41fe70d` returned CHANGES REQUIRED, with no
+Critical and two Important findings. Full original disposition is preserved in
+`.novelty-harness/alpha-evidence/20261115/independent-alpha-implementation-review.md`.
+
+1. HTTP200 responses could reflect the credential through model metadata or valid
+   content. The adapter now rejects reflected credentials before adopting envelope
+   fields, checks decoded inner JSON too, and emits a clean operational failure.
+   Four recorded cases cover malformed metadata, valid content, escaped content and
+   field names. All four failed before the fix and pass after it.
+2. RAM-only job ownership stranded prior jobs after restart/re-login. Submission now
+   returns a separate random recovery proof; only its hash persists in a protected
+   file outside run artifacts. The browser retains the proof in session storage and
+   recovers ownership with authenticated POST plus CSRF. Proofs never enter URLs.
+   The actual HTTP regression stops/recreates the local server, recovers status and
+   download for the original browser, and denies an unrelated authenticated session
+   and wrong proof.
+
+The first recovery-test attempt had a fixture NameError, recorded as an error rather
+than an intended RED. The fixture was corrected; the intended missing-recovery RED
+was then observed against the exact reviewed server bytes in `browser-recovery-red-02`.
+The in-progress fix was preserved separately and restored with its SHA256 verified.
+`review-fix-green-01` has all five regression cases and15 phases PASS, actual exit0,
+confirmed native cleanup. `alpha-focused-green-02` repeats every affected owner:
+96/96 PASS in18.38 seconds, actual exit0, source unchanged. Ruff lint/format check
+passes for all changed code/tests; strict Pyright over `providers/deepseek.py` and
+`web/` reports0 errors,0 warnings,0 informations. This is still development evidence.
+
+The review set aside Linux production, comprehensive scientific acceptance and the
+pending real trial. Ruling: Linux is explicitly refused at production entry; its
+known findings remain open. Comprehensive acceptance remains open under the current
+user scheduling decision. Actual live capability will be assessed only by the trial;
+recorded component tests do not prove it. No broader scope was discarded silently.

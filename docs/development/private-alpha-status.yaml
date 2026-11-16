@@ -1,5 +1,5 @@
 schema_version: 1
-updated_utc: '2026-11-16T09:07:42.932911+00:00'
+updated_utc: '2026-11-16T09:17:54.960517+00:00'
 scope: Approved private local browser alpha; no public hosting or wider Phase9 work.
 branch: release/private-browser-alpha-20261114
 restored_checkpoint: 6e8dfc0a146d68cd91f6d1ca10c9f01ca999130e
@@ -28,7 +28,7 @@ tasks:
     status: COMMITTED_RECORDED_20_PASS
     implementation_commit: 6e8dfc0a146d68cd91f6d1ca10c9f01ca999130e
   standalone_job_auth_browser:
-    status: PRESERVED_PRIOR_LINUX_36_PASS_NOT_LIVE_REPORT_PROOF
+    status: CURRENT_DARWIN_FOCUSED_PASS_RESTART_RECOVERY_PROOF_AND_CROSS_SESSION_DENIAL
   task2_native_composition:
     status: IMPLEMENTED_RECORDED_COMPOSITION_CHECKS_PASS
     tests: Prepared understanding7 and composition3 pass; complete focused local-alpha owners91 pass.
@@ -48,7 +48,7 @@ tasks:
       hashed.
     independent_review: ../local-alpha-evidence/continuation-0551b77-closed-evidence/independent-mac-batch-remediation-review.md
   task4_live_trial_and_service:
-    status: PENDING_FINAL_REVIEW_AND_REAL_TRIAL
+    status: PENDING_BOUNDED_REVIEW_CLOSURE_AND_REAL_TRIAL
     api_key_configured: PROTECTED_LOCAL_CONFIG_READY_NO_SECRET_VALUES_DISPLAYED
     paid_calls: 0
     authorised_trial: One trial, at most 60 actual model requests; no secret in chat or logs.
@@ -78,7 +78,7 @@ dependency_readiness:
   execution_override: docs/development/private-alpha-gate-override-2026-11-16.md
   compiler_evidence: .novelty-harness/alpha-evidence/20261115/prerequisite-owner-07-01/batch.json
   native_ready_granted: false
-implementation_review: OPEN_ALPHA_INCOMPLETE
+implementation_review: INDEPENDENT_REVIEW_TWO_IMPORTANT_FINDINGS_FIXED_RED_GREEN_PENDING_BOUNDED_CLOSURE
 formal_acceptance: OPEN_PHASE8_PHASE9_SYSTEM_NO_WAIVER
 next:
 - Finish independent scoped implementation review and exact regression fixes.
@@ -116,9 +116,9 @@ native_trace_correction:
   - .novelty-harness/alpha-evidence/20261115/trace-green-01-owner-01/batch.json
   independent_closure: .novelty-harness/alpha-evidence/20261115/independent-native-trace-correction-closure-review.md
 focused_implementation_checks:
-  receipt: .novelty-harness/alpha-evidence/20261115/alpha-focused-green-01/receipt.json
-  tests: 91
+  receipt: .novelty-harness/alpha-evidence/20261115/alpha-focused-green-02/receipt.json
+  tests: 96
   actual_exit: 0
   source_unchanged: true
-  static: Ruff lint/format check; strict web Pyright0 errors
+  static: Ruff lint/format check; strict DeepSeek+web Pyright0 errors
   scope: Development checks only; original prerequisite readiness incomplete.

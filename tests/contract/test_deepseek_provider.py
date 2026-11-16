@@ -160,3 +160,33 @@ async def test_usage_missing_is_unknown_and_configured_model_is_respected():
 def test_missing_key_rejects_startup_without_disclosing_it():
     with pytest.raises(ValueError, match="DEEPSEEK_API_KEY"):
         provider_type()(httpx.AsyncClient(), api_key="")
+
+
+@pytest.mark.parametrize("reflection", ["metadata", "content", "escaped_content", "field_name"])
+@pytest.mark.asyncio
+async def test_http_200_credential_reflection_is_rejected_before_metadata_or_artifacts(reflection):
+    from dataclasses import asdict
+
+    secret = "fake-sensitive-credential-for-recording"
+    body = completion()
+    if reflection == "metadata":
+        body["model"] = secret
+        body["choices"][0]["finish_reason"] = "length"
+    else:
+        content = json.dumps({secret if reflection == "field_name" else "answer": secret})
+        if reflection == "escaped_content":
+            content = content.replace("f", "\\u0066")
+        body["choices"][0]["message"]["content"] = content
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, json=body))
+    ) as client:
+        provider = provider_type()(client, api_key=secret)
+        result = await provider.generate_structured(
+            task="test", schema={}, context=[], config=LLMCallConfig()
+        )
+    assert result.call.status.value == "FAILURE"
+    assert result.call.failure_code == "DEEPSEEK_CREDENTIAL_REFLECTION"
+    assert result.data == {} and result.raw_text is None
+    assert result.call.provider_version is None
+    assert secret not in result.model_dump_json()
+    assert secret not in json.dumps([asdict(item) for item in provider.observations])
