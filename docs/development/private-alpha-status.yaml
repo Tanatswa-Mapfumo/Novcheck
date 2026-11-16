@@ -1,5 +1,5 @@
 schema_version: 1
-updated_utc: '2026-11-16T19:11:41.496357+00:00'
+updated_utc: '2026-11-16T19:21:49.692477+00:00'
 scope: Approved private local browser alpha; no public hosting or wider Phase9 work.
 branch: release/private-browser-alpha-20261114
 restored_checkpoint: 6e8dfc0a146d68cd91f6d1ca10c9f01ca999130e
@@ -48,17 +48,17 @@ tasks:
       hashed.
     independent_review: ../local-alpha-evidence/continuation-0551b77-closed-evidence/independent-mac-batch-remediation-review.md
   task4_live_trial_and_service:
-    status: BOUNDED_VALIDATION_RECOVERY_IMPLEMENTED_PENDING_SCOPED_CLOSURE_AND_CONTINUATION
+    status: SAME_TRIAL_CONTINUING_WITH_FIXED_NATIVE_FEATURE_FEEDBACK
     api_key_configured: PROTECTED_LOCAL_CONFIG_READY_NO_SECRET_VALUES_DISPLAYED
-    paid_calls: 9
+    paid_calls: 17
     authorised_trial: One trial, at most 60 actual model requests; no secret in chat or logs.
     trial_idea: A reusable plant-pot sensor measures soil moisture and sends a phone notification when
       moisture stays below a user-set threshold for 30 minutes.
     config: .novelty-harness/alpha-private/alpha.env
-    remaining_authorised_model_attempts: 51
+    remaining_authorised_model_attempts: 43
     live_job_id: 3a50195ee13f4e1e8cf7c81c3dd46465
-    outcome: Five preserved failed jobs; no accepted report. Most recent native schema rejection retained
-      exact invalid model output.
+    outcome: Seven preserved failed jobs; latest grounding exhaustion rejected unsupported feature concepts.
+      No accepted report.
     model: deepseek-v4-pro
 dependency_readiness:
   status: INCOMPLETE_USER_AUTHORISED_PROGRESS_BEFORE_CLOSURE
@@ -83,7 +83,7 @@ dependency_readiness:
   execution_override: docs/development/private-alpha-gate-override-2026-11-16.md
   compiler_evidence: .novelty-harness/alpha-evidence/20261115/prerequisite-owner-07-01/batch.json
   native_ready_granted: false
-implementation_review: RECOVERY_REVIEW_IMPORTANT_FACTORY_SCOPE_FIXED_RED_GREEN_PENDING_BOUNDED_CLOSURE
+implementation_review: ORIGINAL_AND_RECOVERY_IMPORTANT_FINDINGS_INDEPENDENTLY_CLOSED_AT_C5_AND_384
 formal_acceptance: OPEN_PHASE8_PHASE9_SYSTEM_NO_WAIVER
 next:
 - Finish independent scoped implementation review and exact regression fixes.
@@ -121,15 +121,16 @@ native_trace_correction:
   - .novelty-harness/alpha-evidence/20261115/trace-green-01-owner-01/batch.json
   independent_closure: .novelty-harness/alpha-evidence/20261115/independent-native-trace-correction-closure-review.md
 focused_implementation_checks:
-  receipt: .novelty-harness/alpha-evidence/20261115/alpha-recovery-full-green-03/receipt.json
-  tests: 112
+  receipt: .novelty-harness/alpha-evidence/20261115/alpha-recovery-feedback-green-02/receipt.json
+  tests: 113
   actual_exit: 0
   source_unchanged: true
   static: .novelty-harness/alpha-evidence/20261115/alpha-static-final-code.json
   scope: Development checks only; original prerequisite readiness incomplete.
   provider_final: .novelty-harness/alpha-evidence/20261115/provider-final-green-02/receipt.json
+  final_affected_owners: .novelty-harness/alpha-evidence/20261115/alpha-recovery-v2-final-green/receipt.json
 model_recovery:
-  policy: alpha-native-reproposal-v1
+  policy: alpha-native-reproposal-v2
   max_attempts_per_invocation: 3
   native_validators: UNCHANGED
   design: docs/development/private-alpha-recovery-addendum-2026-11-16.md
@@ -138,3 +139,5 @@ model_recovery:
     paths; untrusted rejected JSON; three-attempt cap; valid-first once; terminal provider/budget/deadline/cancel;
     actual wire cap; native decomposition input.'
   scope: Phase2 understanding preparation ONLY; later native runners/repair policies unchanged.
+  feedback: Exact known native errors select fixed application-owned category/note; unknown/dynamic exception
+    text is never trusted or persisted as feedback.

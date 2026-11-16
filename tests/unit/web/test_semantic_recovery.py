@@ -229,3 +229,29 @@ async def test_decomposition_uses_native_grounding_against_authoritative_cir(tmp
         json.loads((tmp_path / "recovery-attempts.jsonl").read_text().splitlines()[0])["error_type"]
         == "GroundingError"
     )
+
+
+@pytest.mark.asyncio
+async def test_native_feature_rejection_supplies_fixed_specific_feedback(tmp_path):
+    from copy import deepcopy
+
+    from novelty_harness.mcu.models import MCUDecomposition
+
+    cls = runner_type()
+    valid = understanding_responses()["decompose_a"]
+    invalid = deepcopy(valid)
+    invalid["candidates"][0]["mcu"]["features"][0]["concept"] = "invented feature"
+    provider = SequentialProvider([invalid, valid])
+    runner = cls(provider, recovery_dir=tmp_path)
+    await runner.run(
+        SemanticTaskSpec("decompose_a", "decomposition-a-v1", MCUDecomposition),
+        "Use verbatim supported material.",
+        [ContextBlock(label="canonical_idea", text=make_fixture().idea.model_dump_json())],
+    )
+    trusted = "\n".join(
+        block.text for block in provider.requests[1]["context"] if block.trusted_instruction
+    )
+    assert "FEATURE_CONCEPT_NOT_IN_SUPPORT" in trusted
+    assert "invented feature" not in trusted
+    row = json.loads((tmp_path / "recovery-attempts.jsonl").read_text().splitlines()[0])
+    assert row["native_category"] == "FEATURE_CONCEPT_NOT_IN_SUPPORT"

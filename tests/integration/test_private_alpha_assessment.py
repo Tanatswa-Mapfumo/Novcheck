@@ -74,6 +74,7 @@ async def test_live_composition_supplies_real_exclusive_native_components(tmp_pa
         isinstance(runner, SemanticRunner) and not isinstance(runner, AlphaSemanticRunner)
         for runner in later_runners
     ), "alpha recovery escaped its understanding-only boundary"
+    assert all(runner.config.temperature == 0 for runner in later_runners)
     components = call["components"]
     assert isinstance(components.normalizer, assessment.PreparedUnderstanding)
     assert (
