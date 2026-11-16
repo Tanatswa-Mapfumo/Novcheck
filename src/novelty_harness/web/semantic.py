@@ -26,7 +26,7 @@ from novelty_harness.runtime.semantic.structured import (
 )
 from novelty_harness.runtime.tracing.hashing import canonical_json
 
-POLICY = "alpha-native-reproposal-v5"
+POLICY = "alpha-native-reproposal-v6"
 
 _SUFFICIENCY_NOTES = {
     "duplicate sufficiency attribution": (
@@ -244,6 +244,17 @@ class AlphaSemanticRunner(SemanticRunner):
         feedback = ""
         rejected: ContextBlock | None = None
         identity = ""
+        contract = ""
+        if spec.output_model is NormalizationDraft and spec.task_name == "normalize_idea":
+            contract = (
+                "\nNative validation contract: "
+                + _GROUNDING_NOTES["material field attributions must match exactly"][1]
+            )
+        elif spec.output_model is SufficiencyReasoning and spec.task_name == "assess_sufficiency":
+            contract = (
+                "\nNative validation contract: "
+                + _SUFFICIENCY_NOTES["duplicate sufficiency attribution"][1]
+            )
         if spec.output_model is MCUDecomposition and spec.task_name in {
             "decompose_a",
             "decompose_b",
@@ -263,11 +274,24 @@ class AlphaSemanticRunner(SemanticRunner):
                 f"prompt_version={version}. Preserve these protocol fields on every proposal. "
                 "They identify this independent strategy, not its scientific conclusion."
             )
+            native_notes = [
+                _GROUNDING_NOTES[key][1]
+                for key in (
+                    "unsupported material MCU field",
+                    "candidate support absent from original",
+                    "unsupported feature concept",
+                    "relationship predicate lacks input support",
+                )
+            ]
+            native_notes.extend(note for _, note in _GRAPH_NOTES.values())
+            contract = "\nNative validation contract: " + " ".join(native_notes)
         for attempt in range(1, 4):
             offset = len(self.audits)
             blocks = (*context, *((rejected,) if rejected is not None else ()))
             try:
-                result = await super().run(spec, instruction + feedback + identity, blocks)
+                result = await super().run(
+                    spec, instruction + contract + feedback + identity, blocks
+                )
                 _check_native_grounding(spec.task_name, result, context)
                 return result
             except (

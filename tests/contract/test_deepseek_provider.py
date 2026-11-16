@@ -278,3 +278,21 @@ async def test_explicit_low_reasoning_mode_is_bounded_and_does_not_return_reason
     assert "tools" not in sent[0]
     assert result.data == {"answer": "recorded"}
     assert "private provider reasoning" not in result.model_dump_json()
+
+
+@pytest.mark.asyncio
+async def test_compact_json_guidance_preserves_material_content_and_existing_output_cap():
+    sent = []
+
+    def wire(request):
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json=completion())
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(wire)) as client:
+        await provider_type()(client, api_key="recorded-key").generate_structured(
+            task="test", schema={}, context=[], config=LLMCallConfig()
+        )
+    system = sent[0]["messages"][0]["content"]
+    assert "compact JSON without indentation" in system
+    assert "Retain every material contribution and relationship" in system
+    assert sent[0]["max_tokens"] == 8192

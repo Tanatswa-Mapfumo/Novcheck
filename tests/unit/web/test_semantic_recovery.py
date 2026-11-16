@@ -398,3 +398,20 @@ async def test_native_wrong_decomposition_strategy_is_terminal_and_never_rewritt
     assert len(provider.requests) == 1
     assert provider.outputs == []
     assert not (tmp_path / "recovery-attempts.jsonl").exists()
+
+
+@pytest.mark.asyncio
+async def test_first_native_decomposition_request_has_complete_owned_validation_contract(tmp_path):
+    from novelty_harness.mcu.decomposition import IndependenceFocusedDecomposer
+
+    cls = runner_type()
+    provider = SequentialProvider([understanding_responses()["decompose_a"]])
+    runner = cls(provider, recovery_dir=tmp_path)
+    await IndependenceFocusedDecomposer(runner).decompose_result(make_fixture().idea)
+    trusted = "\n".join(
+        block.text for block in provider.requests[0]["context"] if block.trusted_instruction
+    )
+    assert "object_or_target, intended_effect" in trusted
+    assert "declared in that same MCU" in trusted
+    assert "literal text from original_input" in trusted
+    assert len(provider.requests) == 1
