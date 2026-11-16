@@ -1,16 +1,16 @@
 schema_version: 1
-updated_utc: '2026-11-15T15:54:40.307138+00:00'
+updated_utc: '2026-11-16T08:17:40.344064+00:00'
 current_activity:
-  status: AUTHORISED_PRIVATE_ALPHA_LOCAL_CONTINUATION
+  status: AUTHORISED_PRIVATE_ALPHA_IMPLEMENTATION_GATE_OVERRIDE
   record: docs/development/private-alpha-status.yaml
   branch: release/private-browser-alpha-20261114
   restored_checkpoint: 6e8dfc0a146d68cd91f6d1ca10c9f01ca999130e
   source: Current Git HEAD plus exact source-byte/mode receipts; unfinished source is preserved.
-  authority: Explicit 14-15 November local continuation; durable handoff and review paths are in the current record.
+  authority: Explicit16 November permission to bypass remaining pre-implementation gate and finish; docs/development/private-alpha-gate-override-2026-11-16.md
   aws: USER_CONFIRMED_STOPPED_DO_NOT_RECONNECT_OR_RESTART
   scope: Approved private browser alpha only; Phase9 expansion and formal acceptance remain open.
-  historical_checkpoint_note: The active_checkpoint below is the preserved October Phase9 record,
-    not authority for this local alpha activity. Current stage and blockers are in record above.
+  historical_checkpoint_note: The active_checkpoint below is the preserved October Phase9 record, not
+    authority for this local alpha activity. Current stage and blockers are in record above.
 active_checkpoint:
   implementation_commit: bec6c5e0f473269fd80bf0e9a041fe7125dc714a
   implementation_tree: 02725bb6da0499b73adbe569d2d2833b897da32c

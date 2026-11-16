@@ -1,0 +1,53 @@
+# Novcheck private local alpha
+
+This release runs on macOS and binds only to `127.0.0.1:8765`. AWS remains stopped.
+Comprehensive Phase8/Phase9/system acceptance is open. The remaining pre-implementation
+prerequisite campaign was deferred by the user's explicit 16 November decision; it has
+not been relabelled as passed.
+
+From this checkout, start the server with:
+
+```sh
+.venv/bin/python -B -m novelty_harness.web --config .novelty-harness/alpha-private/alpha.env
+```
+
+Open <http://127.0.0.1:8765>. Sign in with the separate workspace password in the
+protected local configuration. Never paste the API key or password into chat. The file
+is ignored by Git and must remain readable only by its owner (mode `0600`). To configure
+a different protected file interactively, use `python -m novelty_harness.web.configure`.
+Its default location is `~/.config/novcheck/alpha.env`; pass that path with `--config`.
+
+Enter an idea, choose the assessment date and explicitly consent to sending it to
+DeepSeek and configured research services. One assessment runs at a time. Closing the
+browser does not cancel it. The page shows actual native stages; it never invents a
+completion percentage. After native report acceptance/export and worker cleanup,
+Markdown, JSON and YAML download links appear. A failed or interrupted run has no
+completed-report downloads.
+
+The release uses OpenAlex and Crossref. Provider abstracts remain abstract-only;
+metadata and missing evidence families remain limited or unsearched. This is not an
+exhaustive web, patent or full-text search. Limits are 60 actual model attempts, 8,192
+output tokens per call, 24 research HTTP attempts including retries, 12 retrieved
+documents, one deep round, and a supervised 30-minute assessment deadline.
+
+The protected configuration's sibling `data/jobs/` directory contains original inputs,
+preparation artifacts, actual attempt journals, native run artifacts and supervision
+receipts. Preserve these when diagnosing failures. A reserved attempt whose response
+was lost remains counted; no token usage or cost is invented. Native reports can be
+unassessable when evidence is insufficient.
+
+Press Ctrl-C in the server terminal to stop the web server. Restart with the same
+command. An existing assessment retains its independent supervisor and admission lock;
+restart marks unfinished browser status interrupted until the real worker updates it.
+Never delete `execution.blocked` merely to admit another job: it records unconfirmed
+cleanup and needs investigation. Linux production startup fails closed pending its
+separate supervisor qualification.
+
+For an independently authorized remote Mac, a local SSH tunnel would be:
+
+```sh
+ssh -N -L 8765:127.0.0.1:8765 USER@YOUR_MAC
+```
+
+No SSH connection or public hosting is needed for this local checkout, and this command
+does not authorize reconnecting to AWS.

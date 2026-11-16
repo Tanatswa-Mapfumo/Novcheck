@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from novelty_harness.web.macos_guard import verify_native_guard
 
-BootstrapModule = Literal["scripts.recovery.pytest_child"]
+BootstrapModule = Literal["scripts.recovery.pytest_child", "novelty_harness.web.worker"]
 
 
 class MacBootstrapRecipe(BaseModel):

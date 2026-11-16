@@ -4,6 +4,9 @@ This module does not construct scientific results or confer native authority.
 The production callable must complete native validation/export before returning.
 """
 
+import asyncio
+import ctypes
+import sys
 from collections.abc import Callable
 from pathlib import Path
 
@@ -23,7 +26,7 @@ class WorkerReport(BaseModel):
 AssessmentOperation = Callable[[AlphaSubmission, Path, Callable[[str], None]], WorkerReport]
 
 
-def _no_launch(directory: Path, descriptor: int) -> int:
+def reject_nested_launch(directory: Path, descriptor: int) -> int:
     raise RuntimeError("a worker cannot launch another job")
 
 
@@ -35,7 +38,7 @@ def run_job(
     timeout_seconds: float,
 ) -> None:
     """Run only in a fresh dedicated supervisor that inherited admission ownership."""
-    store = JobStore(directory.parent, launcher=_no_launch, recover=False)
+    store = JobStore(directory.parent, launcher=reject_nested_launch, recover=False)
     job_id = directory.name
 
     def execute() -> dict[str, JsonValue]:
@@ -65,3 +68,57 @@ def run_job(
         )
     except (ValueError, OSError):
         store.fail(job_id, "WORKER_RESULT_INVALID")
+
+
+def main() -> int:
+    """Fixed native-guarded production entry. No callable/module dispatch input."""
+    from novelty_harness.domain.assessment import AssessmentRequest
+    from novelty_harness.domain.ids import new_idea_id
+    from novelty_harness.web.assessment import run_live_assessment
+    from novelty_harness.web.config import read_private_settings
+    from novelty_harness.web.jobs import atomic_json
+    from novelty_harness.web.macos_guard import verify_native_guard
+
+    if sys.platform != "darwin" or len(sys.argv) != 4:
+        return 70
+    directory, config, library = (Path(value).absolute() for value in sys.argv[1:])
+    try:
+        verify_native_guard(library)
+        guard = ctypes.CDLL(str(library))
+        guard.novcheck_guard_is_ready.argtypes = []
+        guard.novcheck_guard_is_ready.restype = ctypes.c_int
+        if guard.novcheck_guard_is_ready() != 1:
+            return 70
+        settings = read_private_settings(config)
+        submission = AlphaSubmission.model_validate_json((directory / "request.json").read_bytes())
+        store = JobStore(directory.parent, launcher=reject_nested_launch, recover=False)
+        store.progress(directory.name, "Starting native assessment")
+        request = AssessmentRequest(
+            idea_id=new_idea_id(), input_text=submission.idea, as_of=submission.as_of
+        )
+        result = asyncio.run(
+            run_live_assessment(
+                request,
+                settings=settings,
+                data_dir=directory,
+                progress=lambda stage: store.progress(directory.name, stage),
+            )
+        )
+        transport = WorkerReport(
+            assessment_id=result.assessment_id,
+            report_id=result.report_id,
+            outputs={kind: str(path) for kind, path in result.outputs.items()},
+        )
+        atomic_json(directory / "worker-result.json", transport.model_dump(mode="json"))
+        return 0
+    except Exception:
+        # Full provider/validation exception prose can contain user or secret data.
+        # Native artifacts and structured audits retain the actual failure state.
+        atomic_json(
+            directory / "worker-failure.json", {"error_code": "ASSESSMENT_OPERATION_FAILED"}
+        )
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

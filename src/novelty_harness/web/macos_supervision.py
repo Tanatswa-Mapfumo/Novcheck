@@ -15,9 +15,24 @@ from typing import cast
 from pydantic import JsonValue
 
 from novelty_harness.web.jobs import atomic_json
-from novelty_harness.web.macos_child import MacBootstrapRecipe
+from novelty_harness.web.macos_child import BootstrapModule, MacBootstrapRecipe
 from novelty_harness.web.macos_guard import verify_native_guard
 from novelty_harness.web.supervision import OwnedResult, validate_deadline
+
+
+def _read_worker_result(directory: Path) -> dict[str, JsonValue] | None:
+    from novelty_harness.web.worker import WorkerReport
+
+    try:
+        path = directory / "worker-result.json"
+        if path.is_symlink() or path.stat().st_size > 1024 * 1024:
+            return None
+        report = WorkerReport.model_validate_json(path.read_bytes(), strict=True)
+        if set(report.outputs) != {"md", "json", "yaml"}:
+            return None
+        return report.model_dump(mode="json")
+    except (OSError, ValueError):
+        return None
 
 
 def run_guarded_module(
@@ -34,9 +49,14 @@ def run_guarded_module(
     validate_deadline(timeout_seconds)
     if sys.platform != "darwin" or threading.active_count() != 1:
         raise RuntimeError("use a fresh dedicated Darwin supervisor")
-    # The live worker has no executable production composition yet. Reopen this
-    # boundary only with Task 2's native result and failure-accounting controls.
-    if module != "scripts.recovery.pytest_child":
+    if module not in {"scripts.recovery.pytest_child", "novelty_harness.web.worker"} or (
+        module == "novelty_harness.web.worker"
+        and (
+            len(arguments) != 3
+            or Path(arguments[0]).absolute() != directory.absolute()
+            or Path(arguments[2]).absolute() != native_library.absolute()
+        )
+    ):
         raise ValueError("operation module is not allowed")
     binary_hash = verify_native_guard(native_library)
     fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -82,7 +102,7 @@ def run_guarded_module(
     buffer = b""
     try:
         recipe = MacBootstrapRecipe(
-            module=module,
+            module=cast(BootstrapModule, module),
             arguments=arguments,
             native_library=native_library,
             binary_sha256=binary_hash,
@@ -210,7 +230,12 @@ def run_guarded_module(
         error = error or "ASSESSMENT_OPERATION_FAILED"
     value: dict[str, JsonValue] | None = None
     if error is None:
-        value = {"pytest_exit_code": exit_code}
+        if module == "novelty_harness.web.worker":
+            value = _read_worker_result(directory)
+            if value is None:
+                error = "WORKER_RESULT_INVALID"
+        else:
+            value = {"pytest_exit_code": exit_code}
     outcome = OwnedResult(exit_code, timed_out, cleanup_complete, value, error)
     payload = cast(dict[str, JsonValue], asdict(outcome))
     payload.update(

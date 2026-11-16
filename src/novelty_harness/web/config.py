@@ -1,10 +1,11 @@
 """Server-only alpha configuration; no persisted scientific schema changes."""
 
+import stat
 from pathlib import Path
 from typing import Literal
 
 from pydantic import Field, SecretStr, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, DotEnvSettingsSource, SettingsConfigDict
 
 
 class AlphaSettings(BaseSettings):
@@ -44,3 +45,13 @@ class AlphaSettings(BaseSettings):
         if value not in {"deepseek-flash", "deepseek-v4-pro"}:
             raise ValueError("select an explicitly supported DeepSeek model")
         return value
+
+
+def read_private_settings(path: Path) -> AlphaSettings:
+    """Load only an existing owner-private server file; never create credentials."""
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077:
+        raise ValueError("server configuration must be a private regular file")
+    values = DotEnvSettingsSource(AlphaSettings, env_file=path)()
+    values["data_dir"] = path.parent / "data"
+    return AlphaSettings.model_validate(values)

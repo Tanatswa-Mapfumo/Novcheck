@@ -1,0 +1,434 @@
+"""Request-scoped composition of the native assessment pipeline for the alpha."""
+
+import asyncio
+import fcntl
+import json
+import os
+from collections.abc import Callable, Sequence
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Never
+
+import httpx
+
+from novelty_harness.application.evidence_phase5 import GRAPH_REF, Phase5EvidenceComponents
+from novelty_harness.application.evidence_phase6 import Phase6EvidenceComponents
+from novelty_harness.application.models import ReportCompilationRequest, VerticalSliceComponents
+from novelty_harness.application.phase7_model_adapter import (
+    DefenseModelAdapter,
+    EvidenceJudgeModelAdapter,
+    ProsecutionModelAdapter,
+    RebuttalModelAdapter,
+)
+from novelty_harness.application.phase8_exports import export_compiled_report
+from novelty_harness.application.phase8_model_adapter import ReportModelAdapter
+from novelty_harness.application.research import Phase3ResearchComponents
+from novelty_harness.application.research_phase4 import Phase4ResearchComponents
+from novelty_harness.application.understanding import UnderstandingUpdate
+from novelty_harness.application.vertical_slice import Phase8VerticalSliceResult, run_vertical_slice
+from novelty_harness.domain.assessment import AssessmentRequest
+from novelty_harness.domain.base import utc_now
+from novelty_harness.domain.enums import TraceStatus
+from novelty_harness.domain.idea import CanonicalIdeaRepresentation, SufficiencyAssessment
+from novelty_harness.domain.mcu import MCU, MCUGraph
+from novelty_harness.evidence.graph.sqlalchemy_repository import SqlAlchemyEvidenceGraphRepository
+from novelty_harness.intake.pipeline import UnderstandingComponents
+from novelty_harness.ports.adjudication import Phase7Ports, Phase7TargetRoles
+from novelty_harness.ports.models import (
+    LLMCallConfig,
+    Passage,
+    ProviderCallMetadata,
+    SourceContent,
+    SourceRef,
+)
+from novelty_harness.ports.reporting import ReportPorts
+from novelty_harness.ports.retrieval_audit import BudgetExhausted
+from novelty_harness.providers.crossref_pagination import CrossrefRetrievalProvider
+from novelty_harness.providers.deepseek import DeepSeekProvider
+from novelty_harness.providers.http import HTTPRuntime
+from novelty_harness.providers.openalex_semantic import OpenAlexRetrievalProvider
+from novelty_harness.providers.registry import ProviderRegistry
+from novelty_harness.reporting.models import ReportGenerationLimits, ReportOptions
+from novelty_harness.research.adaptive.stopping import StoppingPolicy
+from novelty_harness.research.applicability import EvidenceFamilyApplicabilityAssessor
+from novelty_harness.research.coverage import CoveragePolicy
+from novelty_harness.research.critique import SearchPlanCritic
+from novelty_harness.research.planning import SearchStrategist
+from novelty_harness.research.revision import SearchPlanReviser
+from novelty_harness.research.screening import ScreeningExecutor
+from novelty_harness.runtime.artifacts.writer import RunArtifactWriter
+from novelty_harness.runtime.config.models import BudgetLimits
+from novelty_harness.runtime.semantic.structured import SemanticRunner
+from novelty_harness.runtime.tracing.hashing import canonical_hash
+from novelty_harness.runtime.tracing.models import TraceEvent
+from novelty_harness.web.config import AlphaSettings
+
+
+class PreparedUnderstanding:
+    """Replay one actual native understanding operation, without repeating model calls.
+
+    The native consumer drains after each stage. Both the original stage values
+    and their distinct updates must survive; the final CIR is a separate update.
+    """
+
+    def __init__(
+        self,
+        request: AssessmentRequest,
+        idea: CanonicalIdeaRepresentation,
+        sufficiency: SufficiencyAssessment,
+        candidates: tuple[MCU, ...],
+        graph: MCUGraph,
+        updates: tuple[UnderstandingUpdate, ...],
+    ) -> None:
+        self._request = request.model_copy(deep=True)
+        self._idea = idea
+        self._sufficiency = sufficiency
+        self._candidates = candidates
+        self.graph = graph
+        self._updates = updates
+        self._next = 0
+        self._pending: UnderstandingUpdate | None = None
+
+    @classmethod
+    async def prepare(
+        cls,
+        request: AssessmentRequest,
+        *,
+        components: UnderstandingComponents,
+        failure_dir: Path,
+    ) -> "PreparedUnderstanding":
+        failure_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        (failure_dir / "request.json").write_text(request.model_dump_json(indent=2))
+        updates: list[UnderstandingUpdate] = []
+
+        def collect() -> None:
+            update = components.drain_understanding_update()
+            updates.append(update)
+            for name, artifact in update.artifacts:
+                (failure_dir / name).write_text(artifact.model_dump_json(indent=2))
+
+        try:
+            idea = await components.normalize(request)
+            collect()
+            sufficiency = await components.analyze(idea)
+            collect()
+            candidates = await components.decompose(idea)
+            collect()
+            graph = await components.reconcile(idea, candidates)
+            collect()
+            return cls(request, idea, sufficiency, candidates, graph, tuple(updates))
+        finally:
+            # Also preserve artifacts/audits produced before a failed stage.
+            partial = components.drain_understanding_update()
+            for name, artifact in partial.artifacts:
+                (failure_dir / name).write_text(artifact.model_dump_json(indent=2))
+            with (failure_dir / "semantic_calls.jsonl").open("w") as stream:
+                for audit in components.runner.audits:
+                    stream.write(audit.model_dump_json() + "\n")
+
+    def _advance(self, stage: int, matches: bool) -> None:
+        if self._next != stage or self._pending is not None or not matches:
+            raise ValueError("prepared understanding request/stage snapshot mismatch")
+        self._pending = self._updates[stage]
+        self._next += 1
+
+    async def normalize(self, request: AssessmentRequest) -> CanonicalIdeaRepresentation:
+        self._advance(0, request == self._request)
+        return self._idea
+
+    async def analyze(self, idea: CanonicalIdeaRepresentation) -> SufficiencyAssessment:
+        self._advance(1, idea == self._idea)
+        return self._sufficiency
+
+    async def decompose(self, idea: CanonicalIdeaRepresentation) -> tuple[MCU, ...]:
+        self._advance(2, idea == self._idea)
+        return self._candidates
+
+    async def reconcile(
+        self, idea: CanonicalIdeaRepresentation, candidates: Sequence[MCU]
+    ) -> MCUGraph:
+        self._advance(3, idea == self._idea and tuple(candidates) == self._candidates)
+        return self.graph
+
+    def drain_understanding_update(self) -> UnderstandingUpdate:
+        update = self._pending
+        self._pending = None
+        return update if update is not None else UnderstandingUpdate()
+
+
+class WireBudget:
+    """Reserve each actual HTTP attempt durably before httpx dispatches it.
+
+    A reserved attempt remains counted even when the worker dies in flight.
+    No response bodies, query text, headers or credentials enter this journal.
+    """
+
+    def __init__(self, path: Path, *, limit: int, category: str) -> None:
+        self.path, self.limit, self.category = path, limit, category
+        self.exhausted = False
+
+    async def before_request(self, request: httpx.Request) -> None:
+        allowed = (
+            {"api.deepseek.com"}
+            if self.category == "model"
+            else {"api.openalex.org", "api.crossref.org"}
+        )
+        if request.url.scheme != "https" or request.url.host not in allowed:
+            raise ValueError("outbound endpoint is not configured for the alpha")
+        self.path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+        fd = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "a+") as stream:
+            fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
+            stream.seek(0)
+            rows = [json.loads(line) for line in stream if line.strip()]
+            if len(rows) >= self.limit:
+                self.exhausted = True
+                raise BudgetExhausted("Private alpha actual-attempt budget exhausted")
+            stream.write(
+                json.dumps(
+                    {
+                        "attempt": len(rows) + 1,
+                        "category": self.category,
+                        "reserved_at": utc_now().isoformat(),
+                        "host": request.url.host,
+                        "outcome": "DISPATCH_RESERVED_RESPONSE_NOT_YET_OBSERVED",
+                    }
+                )
+                + "\n"
+            )
+            stream.flush()
+            os.fsync(stream.fileno())
+
+
+class MetadataOnlyResolver:
+    name = "alpha-provider-metadata-only"
+
+    async def resolve(self, source_ref: SourceRef) -> SourceContent:
+        now = utc_now()
+        return SourceContent(
+            source=source_ref,
+            text=None,
+            content_type=None,
+            call=ProviderCallMetadata(
+                provider_name=self.name,
+                provider_version="v1",
+                started_at=now,
+                finished_at=now,
+                request_hash=canonical_hash(source_ref),
+                status=TraceStatus.SUCCESS,
+            ),
+        )
+
+    async def resolve_passage(self, source_ref: SourceRef, locator: str) -> Passage:
+        raise ValueError("No full-text resolver is configured for this private alpha")
+
+
+class _UnusedLegacyPorts:
+    async def plan(self, *args: object, **kwargs: object) -> Never:
+        raise RuntimeError("unused legacy planner invoked")
+
+    async def review(self, *args: object, **kwargs: object) -> Never:
+        raise RuntimeError("unused legacy reviewer invoked")
+
+    async def map(self, *args: object, **kwargs: object) -> Never:
+        raise RuntimeError("unused legacy mapper invoked")
+
+    async def verify(self, *args: object, **kwargs: object) -> Never:
+        raise RuntimeError("unused legacy verifier invoked")
+
+    async def adjudicate(self, *args: object, **kwargs: object) -> Never:
+        raise RuntimeError("unused legacy adjudicator invoked")
+
+
+class _ProgressSink:
+    def __init__(self, progress: Callable[[str], None]) -> None:
+        self.progress = progress
+
+    def emit(self, event: TraceEvent) -> None:
+        self.progress(event.stage.value.replace("_", " ").capitalize())
+
+
+@dataclass(frozen=True, slots=True)
+class AlphaAssessmentResult:
+    assessment_id: str
+    report_id: str
+    outputs: dict[str, Path]
+
+
+async def run_live_assessment(
+    request: AssessmentRequest,
+    *,
+    settings: AlphaSettings,
+    data_dir: Path,
+    progress: Callable[[str], None],
+) -> AlphaAssessmentResult:
+    """The independent native worker supervisor additionally enforces the deadline."""
+    model_budget = WireBudget(
+        data_dir / "model-attempts.jsonl", limit=settings.max_model_calls, category="model"
+    )
+    research_budget = WireBudget(
+        data_dir / "research-attempts.jsonl", limit=settings.max_provider_calls, category="research"
+    )
+    async with (
+        httpx.AsyncClient(
+            timeout=httpx.Timeout(180, connect=15),
+            follow_redirects=False,
+            event_hooks={"request": [model_budget.before_request]},
+        ) as model_client,
+        httpx.AsyncClient(
+            timeout=httpx.Timeout(30, connect=15),
+            follow_redirects=False,
+            event_hooks={"request": [research_budget.before_request]},
+        ) as research_client,
+        asyncio.timeout(settings.deadline_seconds),
+    ):
+        result = await _run_with_clients(
+            request,
+            settings=settings,
+            data_dir=data_dir,
+            progress=progress,
+            model_client=model_client,
+            research_client=research_client,
+        )
+        if model_budget.exhausted:
+            raise BudgetExhausted("Model budget exhausted; no completed assessment claimed")
+        return result
+
+
+async def _run_with_clients(
+    request: AssessmentRequest,
+    *,
+    settings: AlphaSettings,
+    data_dir: Path,
+    progress: Callable[[str], None],
+    model_client: httpx.AsyncClient,
+    research_client: httpx.AsyncClient,
+) -> AlphaAssessmentResult:
+    provider = DeepSeekProvider(
+        model_client,
+        api_key=settings.api_key.get_secret_value(),
+        model=settings.model,
+        max_calls=settings.max_model_calls,
+        max_output_tokens=settings.max_output_tokens,
+    )
+    runners: list[SemanticRunner] = []
+
+    def runner() -> SemanticRunner:
+        result = SemanticRunner(provider, config=LLMCallConfig(model=settings.model))
+        runners.append(result)
+        return result
+
+    data_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
+    runtime = HTTPRuntime(research_client)
+    try:
+        progress("Understanding the submitted idea")
+        prepared = await PreparedUnderstanding.prepare(
+            request,
+            components=UnderstandingComponents(runner()),
+            failure_dir=data_dir / "preparation",
+        )
+        registry = ProviderRegistry()
+        openalex = OpenAlexRetrievalProvider(runtime)
+        crossref = CrossrefRetrievalProvider(runtime)
+        for search in (openalex, crossref):
+            registry.register(search, search.descriptor, compiler=search.compiler)
+        policy = CoveragePolicy.standard()
+        limits = BudgetLimits(
+            max_provider_calls=settings.max_provider_calls,
+            max_retrieved_documents=settings.max_documents,
+            max_deep_search_rounds=settings.max_deep_rounds,
+            max_full_text_fetches=0,
+            max_elapsed_seconds=settings.deadline_seconds,
+        )
+        target_ids = [m.mcu_id for m in prepared.graph.mcus] + [
+            c.combination_id for c in prepared.graph.combinations
+        ]
+        targets = {
+            target: Phase7TargetRoles(
+                ProsecutionModelAdapter(runner(), target_id=target),
+                DefenseModelAdapter(runner(), target_id=target),
+            )
+            for target in target_ids
+        }
+        sink = _ProgressSink(progress)
+        phase7 = Phase7Ports(
+            prosecutor=ProsecutionModelAdapter(runner()),
+            defender=DefenseModelAdapter(runner()),
+            prosecutor_rebuttal=RebuttalModelAdapter(runner()),
+            defender_rebuttal=RebuttalModelAdapter(runner()),
+            judge=EvidenceJudgeModelAdapter(runner()),
+            target_roles=targets,
+            trace_sink=sink,
+        )
+        legacy = _UnusedLegacyPorts()
+        writer = RunArtifactWriter(data_dir / "runs")
+        result = await run_vertical_slice(
+            request=request,
+            components=VerticalSliceComponents(
+                prepared, prepared, prepared, prepared, legacy, legacy, legacy, legacy, legacy
+            ),
+            search_provider=openalex,
+            content_resolver=MetadataOnlyResolver(),
+            trace_sink=sink,
+            artifact_writer=writer,
+            research=Phase3ResearchComponents(
+                EvidenceFamilyApplicabilityAssessor(runner()),
+                SearchStrategist(runner()),
+                SearchPlanCritic(runner()),
+                SearchPlanReviser(runner()),
+                ScreeningExecutor(registry, policy),
+            ),
+            adaptive_research=Phase4ResearchComponents(
+                registry,
+                policy,
+                limits,
+                StoppingPolicy(
+                    min_providers=2, min_mechanisms=2, convergence_rounds=2, max_new_candidates=0
+                ),
+            ),
+            evidence=Phase5EvidenceComponents(),
+            phase6=Phase6EvidenceComponents(runner()),
+            phase7=phase7,
+            phase8=ReportCompilationRequest(
+                ReportOptions(
+                    detail="SHORT", limits=ReportGenerationLimits(max_calls=12, max_repairs_total=2)
+                ),
+                ReportPorts(
+                    planner=ReportModelAdapter(runner()),
+                    writer=ReportModelAdapter(runner()),
+                    extractor=ReportModelAdapter(runner()),
+                    verifier=ReportModelAdapter(runner()),
+                    trace_sink=sink,
+                ),
+            ),
+        )
+        if not isinstance(result, Phase8VerticalSliceResult):
+            raise RuntimeError("Native accepted report was not produced")
+        progress("Validating and exporting the accepted report")
+        repository = SqlAlchemyEvidenceGraphRepository(result.run_dir / GRAPH_REF)
+        try:
+            json_path, yaml_path, md_path = export_compiled_report(
+                result.record.assessment_id,
+                report_id=result.report.report_id,
+                repository=repository,
+                artifact_writer=writer,
+                trace_sink=sink,
+            )
+        finally:
+            repository.close()
+        return AlphaAssessmentResult(
+            result.record.assessment_id,
+            result.report.report_id,
+            {"md": md_path, "json": json_path, "yaml": yaml_path},
+        )
+    finally:
+        with (data_dir / "semantic-calls.jsonl").open("w") as stream:
+            for scoped in runners:
+                for audit in scoped.audits:
+                    stream.write(audit.model_dump_json() + "\n")
+        with (data_dir / "model-observations.jsonl").open("w") as stream:
+            for observation in provider.observations:
+                stream.write(json.dumps(asdict(observation)) + "\n")
+        with (data_dir / "research-http-attempts.jsonl").open("w") as stream:
+            for attempt in runtime.attempts:
+                stream.write(attempt.model_dump_json() + "\n")

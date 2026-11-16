@@ -1,0 +1,121 @@
+"""Offline production composition checks; native semantics are never mocked in production."""
+
+import httpx
+import pytest
+
+from novelty_harness.web import assessment
+from novelty_harness.web.config import AlphaSettings
+from tests.fixtures.phase1 import make_fixture
+from tests.fixtures.phase2 import RecordedLLM, understanding_responses
+
+
+@pytest.mark.asyncio
+async def test_live_composition_supplies_real_exclusive_native_components(tmp_path, monkeypatch):
+    assert hasattr(assessment, "_run_with_clients"), "live composition is missing"
+    from novelty_harness.application.evidence_phase5 import Phase5EvidenceComponents
+    from novelty_harness.application.evidence_phase6 import Phase6EvidenceComponents
+    from novelty_harness.application.phase7_model_adapter import ProsecutionModelAdapter
+    from novelty_harness.application.phase8_model_adapter import ReportModelAdapter
+    from novelty_harness.application.research import Phase3ResearchComponents
+    from novelty_harness.application.research_phase4 import Phase4ResearchComponents
+
+    class RecordedDeepSeek(RecordedLLM):
+        observations = ()
+
+    provider = RecordedDeepSeek(understanding_responses())
+    monkeypatch.setattr(assessment, "DeepSeekProvider", lambda *args, **kwargs: provider)
+    request = make_fixture().request
+    observed = []
+
+    class Captured(Exception):
+        pass
+
+    async def capture(**kwargs):
+        observed.append(kwargs)
+        raise Captured
+
+    monkeypatch.setattr(assessment, "run_vertical_slice", capture)
+    settings = AlphaSettings.model_validate(
+        {"DEEPSEEK_API_KEY": "recorded", "password": "private-test-password"}
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _: pytest.fail("network"))
+    ) as client:
+        with pytest.raises(Captured):
+            await assessment._run_with_clients(
+                request,
+                settings=settings,
+                data_dir=tmp_path,
+                progress=lambda _: None,
+                model_client=client,
+                research_client=client,
+            )
+    (call,) = observed
+    assert call["request"] == request
+    assert isinstance(call["research"], Phase3ResearchComponents)
+    assert isinstance(call["adaptive_research"], Phase4ResearchComponents)
+    assert isinstance(call["evidence"], Phase5EvidenceComponents)
+    assert isinstance(call["phase6"], Phase6EvidenceComponents)
+    assert isinstance(call["phase8"].ports.writer, ReportModelAdapter)
+    components = call["components"]
+    assert isinstance(components.normalizer, assessment.PreparedUnderstanding)
+    assert (
+        components.normalizer
+        is components.sufficiency_analyzer
+        is components.decomposer
+        is components.reconciler
+    )
+    targets = {m.mcu_id for m in components.normalizer.graph.mcus} | {
+        c.combination_id for c in components.normalizer.graph.combinations
+    }
+    roles = call["phase7"].target_roles
+    assert set(roles) == targets
+    assert all(isinstance(role.prosecutor, ProsecutionModelAdapter) for role in roles.values())
+    assert len({id(role.prosecutor) for role in roles.values()}) == len(targets)
+    with pytest.raises(TypeError):
+        roles["foreign"] = next(iter(roles.values()))
+    for name in (
+        "fixture_continuation",
+        "adaptive_fixture_continuation",
+        "evidence_fixture_continuation",
+        "phase6_fixture_adjudicator",
+    ):
+        assert call.get(name) is None
+    for operation in (
+        components.planner.plan,
+        components.plan_reviewer.review,
+        components.mapper.map,
+        components.verifier.verify,
+        components.adjudicator.adjudicate,
+    ):
+        with pytest.raises(RuntimeError, match="legacy"):
+            await operation()
+
+
+@pytest.mark.asyncio
+async def test_wire_budget_reserves_before_dispatch_and_survives_restart(tmp_path):
+    assert hasattr(assessment, "WireBudget"), "durable actual-attempt budget is missing"
+    from novelty_harness.ports.retrieval_audit import BudgetExhausted
+
+    budget = assessment.WireBudget(tmp_path / "attempts.jsonl", limit=1, category="model")
+    await budget.before_request(httpx.Request("POST", "https://api.deepseek.com/chat/completions"))
+    restored = assessment.WireBudget(tmp_path / "attempts.jsonl", limit=1, category="model")
+    with pytest.raises(BudgetExhausted):
+        await restored.before_request(
+            httpx.Request("POST", "https://api.deepseek.com/chat/completions")
+        )
+    assert len((tmp_path / "attempts.jsonl").read_text().splitlines()) == 1
+
+
+@pytest.mark.asyncio
+async def test_metadata_resolver_never_fetches_or_promotes_abstract_to_full_text():
+    assert hasattr(assessment, "MetadataOnlyResolver"), "limited content resolver is missing"
+    from novelty_harness.ports.models import SourceRef
+
+    ref = SourceRef(
+        provider_name="openalex", provider_source_id="W123", canonical_url="http://127.0.0.1/secret"
+    )
+    content = await assessment.MetadataOnlyResolver().resolve(ref)
+    assert content.source == ref and content.text is None
+    with pytest.raises(ValueError):
+        await assessment.MetadataOnlyResolver().resolve_passage(ref, "invented")

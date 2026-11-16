@@ -7,7 +7,8 @@ import os
 import re
 import tempfile
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Literal
@@ -91,14 +92,14 @@ class JobStore:
         self.root = root.resolve()
         self.launcher = launcher
         for path in self.root.glob("*/status.json") if recover else ():
-            record = JobRecord.model_validate_json(path.read_text())
-            if record.state in {"queued", "running"}:
-                record.state, record.stage = (
-                    "interrupted",
-                    "Server restarted; checking prior worker",
-                )
-                record.error_code = "SERVER_RESTARTED"
-                self._save(record)
+            with self._locked(path.parent.name) as record:
+                if record.state in {"queued", "running"}:
+                    record.state, record.stage = (
+                        "interrupted",
+                        "Server restarted; checking prior worker",
+                    )
+                    record.error_code = "SERVER_RESTARTED"
+                    self._save(record)
 
     def directory(self, job_id: str) -> Path:
         if re.fullmatch(r"[0-9a-f]{32}", job_id) is None:
@@ -119,6 +120,19 @@ class JobStore:
 
     def _save(self, record: JobRecord) -> None:
         atomic_json(self.directory(record.job_id) / "status.json", record.model_dump(mode="json"))
+
+    @contextmanager
+    def _locked(self, job_id: str) -> Generator[JobRecord]:
+        # Separate short transition lock: the inherited execution admission lock
+        # intentionally stays held for the entire assessment, across restarts.
+        descriptor = os.open(
+            self.directory(job_id) / "status.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600
+        )
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX)
+            yield self._load(job_id)
+        finally:
+            os.close(descriptor)
 
     def get(self, job_id: str) -> dict[str, JsonValue]:
         record = self._load(job_id)
@@ -165,18 +179,22 @@ class JobStore:
             os.close(descriptor)
 
     def progress(self, job_id: str, stage: str) -> None:
-        record = self._load(job_id)
-        if record.state in {"queued", "running", "interrupted"}:
-            record.state, record.stage, record.error_code = "running", stage, None
-            self._save(record)
+        with self._locked(job_id) as record:
+            if record.state in {"queued", "running", "interrupted"}:
+                record.state, record.stage, record.error_code = "running", stage, None
+                self._save(record)
 
     def fail(self, job_id: str, code: str, *, interrupted: bool = False) -> None:
-        record = self._load(job_id)
-        record.state = "interrupted" if interrupted else "failed"
-        record.stage = "Assessment interrupted" if interrupted else "Assessment could not complete"
-        record.error_code = code
-        record.artifacts = {}
-        self._save(record)
+        with self._locked(job_id) as record:
+            if record.state in {"succeeded", "failed"}:
+                return
+            record.state = "interrupted" if interrupted else "failed"
+            record.stage = (
+                "Assessment interrupted" if interrupted else "Assessment could not complete"
+            )
+            record.error_code = code
+            record.artifacts = {}
+            self._save(record)
 
     def complete(
         self,
@@ -186,7 +204,13 @@ class JobStore:
         assessment_id: str,
         report_id: str,
     ) -> None:
-        record = self._load(job_id)
+        with self._locked(job_id) as record:
+            self._complete(record, outputs, assessment_id=assessment_id, report_id=report_id)
+
+    def _complete(
+        self, record: JobRecord, outputs: dict[str, Path], *, assessment_id: str, report_id: str
+    ) -> None:
+        job_id = record.job_id
         if record.state not in {"queued", "running", "interrupted"}:
             raise ValueError("job already terminated")
         if set(outputs) != {"md", "json", "yaml"}:

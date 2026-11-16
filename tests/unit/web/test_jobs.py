@@ -3,6 +3,7 @@
 import importlib.util
 import json
 import os
+import threading
 from datetime import UTC, datetime
 
 import pytest
@@ -146,3 +147,73 @@ def test_partial_formats_cannot_be_published_as_a_completed_report(tmp_path):
     with pytest.raises(ValueError, match="all three"):
         store.complete(job_id, {"md": report}, assessment_id="a", report_id="r")
     assert store.get(job_id)["state"] == "queued"
+
+
+def _completed_outputs(store, job_id):
+    outputs = {}
+    for kind in ("md", "json", "yaml"):
+        path = store.directory(job_id) / ("report." + kind)
+        path.write_text("Transport-only race regression, no scientific authority")
+        outputs[kind] = path
+    return outputs
+
+
+def test_late_failure_never_overwrites_a_committed_success(tmp_path):
+    _, store_type = api()
+    store = store_type(tmp_path, launcher=lambda directory, fd: 1)
+    job_id = store.submit(submission())["job_id"]
+    store.complete(job_id, _completed_outputs(store, job_id), assessment_id="a", report_id="r")
+    store.fail(job_id, "LATE_SUPERVISOR_FAILURE", interrupted=True)
+    assert store.get(job_id)["state"] == "succeeded"
+    assert store.get(job_id)["formats"] == ["json", "md", "yaml"]
+
+
+def test_recovery_and_completion_share_one_locked_current_state_transition(tmp_path, monkeypatch):
+    from novelty_harness.web.jobs import JobRecord
+
+    _, store_type = api()
+    store = store_type(tmp_path, launcher=lambda directory, fd: 1)
+    job_id = store.submit(submission())["job_id"]
+    outputs = _completed_outputs(store, job_id)
+    loaded, release, completed = threading.Event(), threading.Event(), threading.Event()
+    decode = JobRecord.model_validate_json
+    errors = []
+
+    def pause_read(*args, **kwargs):
+        result = decode(*args, **kwargs)
+        if threading.current_thread().name == "recovery":
+            loaded.set()
+            assert release.wait(3)
+        return result
+
+    monkeypatch.setattr(JobRecord, "model_validate_json", pause_read)
+
+    def recover():
+        try:
+            store_type(tmp_path, launcher=lambda directory, fd: 1)
+        except Exception as error:
+            errors.append(error)
+
+    def complete():
+        try:
+            store.complete(job_id, outputs, assessment_id="a", report_id="r")
+            completed.set()
+        except Exception as error:
+            errors.append(error)
+
+    recovery = threading.Thread(target=recover, name="recovery")
+    recovery.start()
+    assert loaded.wait(3)
+    worker = threading.Thread(target=complete, name="worker")
+    worker.start()
+    try:
+        overtook_recovery = completed.wait(0.2)
+    finally:
+        release.set()
+        recovery.join(3)
+        worker.join(3)
+    assert not errors and not recovery.is_alive() and not worker.is_alive()
+    assert not overtook_recovery, "completion passed an unlocked stale recovery read"
+    assert store.get(job_id)["state"] == "succeeded"
+    assert store.get(job_id)["assessment_id"] == "a"
+    assert store.get(job_id)["formats"] == ["json", "md", "yaml"]

@@ -1,11 +1,12 @@
 schema_version: 1
-updated_utc: '2026-11-15T15:54:40.307138+00:00'
+updated_utc: '2026-11-16T09:07:42.932911+00:00'
 scope: Approved private local browser alpha; no public hosting or wider Phase9 work.
 branch: release/private-browser-alpha-20261114
 restored_checkpoint: 6e8dfc0a146d68cd91f6d1ca10c9f01ca999130e
 source_binding: Current Git HEAD plus source byte/mode manifests in each execution receipt.
 authority:
-  current_instruction: 15 November continue approved local alpha; AWS stopped; preserve source/evidence.
+  current_instruction: 16 November explicit permission to bypass remaining pre-implementation prerequisite
+    gate and finish approved local alpha; preserve evidence; AWS stopped.
   handoff: ../local-alpha-evidence/continuation-0551b77-closed-evidence/governing-handoffs/NOVCHECK-CONTINUE-LOCAL-ALPHA.md
   design: docs/superpowers/specs/2026-11-14-novcheck-private-browser-alpha-design.md
   plan: docs/superpowers/plans/2026-11-14-novcheck-private-browser-alpha-plan.md
@@ -13,6 +14,7 @@ authority:
   macos_addendum_sha256: 2cae287a510243a8a2394daec2e6b47dc0b6a1eac5c75d375397cac2b4f1519b
   recorded_design_plan_approval: Preserved handoff and prior independent reviews; document pending/AWS
     wording is historical.
+  gate_override: docs/development/private-alpha-gate-override-2026-11-16.md
 aws: USER_CONFIRMED_STOPPED_NO_CONNECTION_OR_RESTART
 environment:
   platform: Darwin arm64
@@ -20,7 +22,7 @@ environment:
   dependencies: Existing uv.lock unchanged; restored native Mac environment.
   memory: Unrestricted under ADR-042; no memory caps, pressure/paging/headroom vetoes.
   execution: Finite deadlines, exclusive global resource lock, sequential demanding runs.
-stage: NATIVE_TRACE_CORRECTION_GREEN_PENDING
+stage: IMPLEMENTED_FOCUSED_CHECKS_PASS_PENDING_SCOPED_REVIEW_AND_LIVE_PROOF
 tasks:
   task1_deepseek_transport_config:
     status: COMMITTED_RECORDED_20_PASS
@@ -28,17 +30,17 @@ tasks:
   standalone_job_auth_browser:
     status: PRESERVED_PRIOR_LINUX_36_PASS_NOT_LIVE_REPORT_PROOF
   task2_native_composition:
-    status: NOT_IMPLEMENTED_DEPENDENCY_GATE_OPEN
-    tests: Seven prepared-understanding missing-feature REDs preserved; no false GREEN claim.
+    status: IMPLEMENTED_RECORDED_COMPOSITION_CHECKS_PASS
+    tests: Prepared understanding7 and composition3 pass; complete focused local-alpha owners91 pass.
+      Not native live report proof.
   darwin_pytest_supervisor:
-    status: QUALIFIED_PYTEST_ONLY_NOT_LIVE_WORKER
+    status: FIXED_PYTEST_AND_PRODUCTION_WORKER_ENTRY_IMPLEMENTED
     controls: 26 complete native guard/supervisor controls passed after final relevant source correction.
     evidence: ../local-alpha-evidence/continuation-0551b77-closed-evidence/mac-review-green-03
     static: ../local-alpha-evidence/continuation-0551b77-closed-evidence/mac-review-static-03.json
     independent_review: ../local-alpha-evidence/continuation-0551b77-closed-evidence/independent-mac-runner-review.md
-    limitation: Only fixed pytest_child dispatch allowed. Darwin production worker unavailable.
-    next_worker_requirement: Missing/unreadable/malformed worker-result accounting regressions precede
-      live-worker dispatch.
+    limitation: Production live success remains unproven; no-descendant/deadline kernel unchanged.
+    next_worker_requirement: Final scoped review and single real trial pending.
   darwin_manifest_runner:
     status: QUALIFIED_41_COMPLETE_CONTROLS_PASS_INDEPENDENT_REVIEW_READY
     evidence: ../local-alpha-evidence/continuation-0551b77-closed-evidence/mac-batch-review-green-01
@@ -46,21 +48,22 @@ tasks:
       hashed.
     independent_review: ../local-alpha-evidence/continuation-0551b77-closed-evidence/independent-mac-batch-remediation-review.md
   task4_live_trial_and_service:
-    status: OPEN
-    api_key_configured: false
+    status: PENDING_FINAL_REVIEW_AND_REAL_TRIAL
+    api_key_configured: PROTECTED_LOCAL_CONFIG_READY_NO_SECRET_VALUES_DISPLAYED
     paid_calls: 0
     authorised_trial: One trial, at most 60 actual model requests; no secret in chat or logs.
     trial_idea: A reusable plant-pot sensor measures soil moisture and sends a phone notification when
       moisture stays below a user-set threshold for 30 minutes.
+    config: .novelty-harness/alpha-private/alpha.env
 dependency_readiness:
-  status: NOT_READY
+  status: INCOMPLETE_USER_AUTHORISED_PROGRESS_BEFORE_CLOSURE
   manifest: docs/development/private-alpha-readiness.json
   required_nodes: 274
   complete_owners: 15
   original_linux_nodes_complete: 57
-  remaining_nodes: 183
+  remaining_nodes: 105
   original_linux_applicability: CONDITIONAL_REUSE_REVIEWED_PLATFORM_BRIDGES_AND_FINAL_READY_PENDING
-  interrupted_owner: tests/integration/test_phase8_slice.py
+  interrupted_owner: tests/adversarial/test_phase8_authority_semantics.py
   reconciliation: ../local-alpha-evidence/continuation-0551b77-closed-evidence/governing-handoffs/novcheck-local-aws-receipt-reconciliation.json
   fresh_mac_nodes_complete: 34
   independent_linux_review: ../local-alpha-evidence/continuation-0551b77-closed-evidence/independent-aws-applicability-review.md
@@ -68,16 +71,19 @@ dependency_readiness:
   fresh_mac_evidence:
   - ../local-alpha-evidence/continuation-0551b77-closed-evidence/native-owner-05-01/batch.json
   - ../local-alpha-evidence/continuation-0551b77-closed-evidence/native-owner-06-01/batch.json
+  completed_required_nodes_at_original_identities: 169
+  partial_interrupted_calls: 39
+  interruption: Operator requested bypass; exit -15, WORKER_INTERRUPTED, cleanup confirmed; not a semantic
+    test pass or failure.
+  execution_override: docs/development/private-alpha-gate-override-2026-11-16.md
+  compiler_evidence: .novelty-harness/alpha-evidence/20261115/prerequisite-owner-07-01/batch.json
+  native_ready_granted: false
 implementation_review: OPEN_ALPHA_INCOMPLETE
 formal_acceptance: OPEN_PHASE8_PHASE9_SYSTEM_NO_WAIVER
 next:
-- Fresh source-bound collection and complete14-node corrective native GREEN, architecture/static checks
-  and independent correction review.
-- Independently assess original57 Linux and34 Mac source/dependency applicability; retain original evidence
-  identities.
-- Resume remaining finite native prerequisites in persistent storage; bounded READY beforeTask2.
-- Implement real composition, affected verification/review, secure local credentials and the single authorised<=60-call
-  live trial.
+- Finish independent scoped implementation review and exact regression fixes.
+- Perform the one authorised <=60-attempt real trial with protected local config; preserve actual outcome.
+- Deliver durable loopback service and owner instructions; formal acceptance remains OPEN.
 work_checkpoint: 0551b773f4b9127c9a5e511908f73082da26f075
 reboot_recovery:
   kernel_boot_utc: '2026-11-15T04:13:50+00:00'
@@ -91,7 +97,7 @@ reboot_recovery:
   closed_evidence_verified_files: 103
   new_execution_evidence: Persistent ignored .novelty-harness/alpha-evidence; never temporary storage.
 native_trace_correction:
-  status: MINIMAL_CONDITIONAL_IMPLEMENTED_AFTER_EXACT_NATIVE_RED_GREEN_PENDING
+  status: IMPLEMENTED_14_NATIVE_GREEN_INDEPENDENT_CLOSURE_PASS
   requirement: Master44/FR-AUD-001 and54/FR-OBS-002; honest native stage/provenance.
   independent_triage: ../local-alpha-evidence/continuation-0551b77-closed-evidence/independent-native-trace-triage.md
   affected_owners:
@@ -105,3 +111,14 @@ native_trace_correction:
   red_result: Two intended trace assertion failures; all setup/teardown passed; actualexit1; cleanuptrue;7279.839174seconds.
   implementation: Emit existing PHASE7_FIXTURE_BOUNDARY only when phase7 is None; actual fixture payload
     unchanged; no verdict/persistence/schema change.
+  green_evidence:
+  - .novelty-harness/alpha-evidence/20261115/trace-green-01-owner-00/batch.json
+  - .novelty-harness/alpha-evidence/20261115/trace-green-01-owner-01/batch.json
+  independent_closure: .novelty-harness/alpha-evidence/20261115/independent-native-trace-correction-closure-review.md
+focused_implementation_checks:
+  receipt: .novelty-harness/alpha-evidence/20261115/alpha-focused-green-01/receipt.json
+  tests: 91
+  actual_exit: 0
+  source_unchanged: true
+  static: Ruff lint/format check; strict web Pyright0 errors
+  scope: Development checks only; original prerequisite readiness incomplete.
