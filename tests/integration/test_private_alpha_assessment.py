@@ -199,13 +199,13 @@ async def test_failed_native_grounding_preserves_response_and_safe_fault_site(
     rows = [
         json.loads(line) for line in (tmp_path / "model-results.jsonl").read_text().splitlines()
     ]
-    assert len(rows) == 1
+    assert len(rows) == 3
     assert rows[0]["task"] == "normalize_idea"
     assert rows[0]["result"]["data"] == responses["normalize_idea"]
     failure = json.loads((tmp_path / "preparation/preparation-failure.json").read_text())
     assert failure["stage"] == "normalize"
     assert failure["error_type"] == "GroundingError"
-    assert failure["model_audits"] == 1
+    assert failure["model_audits"] == 3
     assert any(frame["function"] == "validate_extractive_grounding" for frame in failure["frames"])
     assert "message" not in failure and "raw_exception" not in failure
-    assert len(provider.requests) == 1
+    assert len(provider.requests) == 3

@@ -66,6 +66,7 @@ from novelty_harness.runtime.semantic.structured import SemanticRunner
 from novelty_harness.runtime.tracing.hashing import canonical_hash
 from novelty_harness.runtime.tracing.models import TraceEvent
 from novelty_harness.web.config import AlphaSettings
+from novelty_harness.web.semantic import AlphaSemanticRunner
 
 
 class PreparedUnderstanding:
@@ -374,7 +375,9 @@ async def _run_with_clients(
     audited_provider = _AuditedModelProvider(provider, data_dir / "model-results.jsonl")
 
     def runner() -> SemanticRunner:
-        result = SemanticRunner(audited_provider, config=LLMCallConfig(model=settings.model))
+        result = AlphaSemanticRunner(
+            audited_provider, config=LLMCallConfig(model=settings.model), recovery_dir=data_dir
+        )
         runners.append(result)
         return result
 
