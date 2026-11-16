@@ -375,9 +375,7 @@ async def _run_with_clients(
     audited_provider = _AuditedModelProvider(provider, data_dir / "model-results.jsonl")
 
     def runner() -> SemanticRunner:
-        result = AlphaSemanticRunner(
-            audited_provider, config=LLMCallConfig(model=settings.model), recovery_dir=data_dir
-        )
+        result = SemanticRunner(audited_provider, config=LLMCallConfig(model=settings.model))
         runners.append(result)
         return result
 
@@ -385,9 +383,13 @@ async def _run_with_clients(
     runtime = HTTPRuntime(research_client)
     try:
         progress("Understanding the submitted idea")
+        understanding_runner = AlphaSemanticRunner(
+            audited_provider, config=LLMCallConfig(model=settings.model), recovery_dir=data_dir
+        )
+        runners.append(understanding_runner)
         prepared = await PreparedUnderstanding.prepare(
             request,
-            components=UnderstandingComponents(runner()),
+            components=UnderstandingComponents(understanding_runner),
             failure_dir=data_dir / "preparation",
         )
         registry = ProviderRegistry()

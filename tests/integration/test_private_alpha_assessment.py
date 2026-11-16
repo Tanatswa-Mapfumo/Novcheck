@@ -57,6 +57,23 @@ async def test_live_composition_supplies_real_exclusive_native_components(tmp_pa
     assert isinstance(call["evidence"], Phase5EvidenceComponents)
     assert isinstance(call["phase6"], Phase6EvidenceComponents)
     assert isinstance(call["phase8"].ports.writer, ReportModelAdapter)
+    from novelty_harness.runtime.semantic.structured import SemanticRunner
+    from novelty_harness.web.semantic import AlphaSemanticRunner
+
+    # Adjudication/report adapters bind the original native invocation hash and
+    # have their own repair policies. Extra transparent retries here break that
+    # contract even if a later proposal passes its Pydantic schema.
+    later_runners = [
+        call["phase6"].runner,
+        call["phase7"].judge._runner,
+        call["phase8"].ports.writer._template,
+        call["research"].strategist.runner,
+    ]
+    later_runners.extend(role.prosecutor._runner for role in call["phase7"].target_roles.values())
+    assert all(
+        isinstance(runner, SemanticRunner) and not isinstance(runner, AlphaSemanticRunner)
+        for runner in later_runners
+    ), "alpha recovery escaped its understanding-only boundary"
     components = call["components"]
     assert isinstance(components.normalizer, assessment.PreparedUnderstanding)
     assert (
