@@ -1,5 +1,5 @@
 schema_version: 1
-updated_utc: '2026-11-16T09:25:39.319342+00:00'
+updated_utc: '2026-11-16T12:30:01.996264+00:00'
 scope: Approved private local browser alpha; no public hosting or wider Phase9 work.
 branch: release/private-browser-alpha-20261114
 restored_checkpoint: 6e8dfc0a146d68cd91f6d1ca10c9f01ca999130e
@@ -48,13 +48,17 @@ tasks:
       hashed.
     independent_review: ../local-alpha-evidence/continuation-0551b77-closed-evidence/independent-mac-batch-remediation-review.md
   task4_live_trial_and_service:
-    status: PENDING_BOUNDED_REVIEW_CLOSURE_AND_REAL_TRIAL
+    status: LIVE_TRIAL_FIRST_RUN_FAILED_AFTER_ONE_MODEL_RESPONSE_CONTINUATION_WITHIN_SAME_TOTAL_CAP
     api_key_configured: PROTECTED_LOCAL_CONFIG_READY_NO_SECRET_VALUES_DISPLAYED
-    paid_calls: 0
+    paid_calls: 1
     authorised_trial: One trial, at most 60 actual model requests; no secret in chat or logs.
     trial_idea: A reusable plant-pot sensor measures soil moisture and sends a phone notification when
       moisture stays below a user-set threshold for 30 minutes.
     config: .novelty-harness/alpha-private/alpha.env
+    remaining_authorised_model_attempts: 59
+    live_job_id: 3a50195ee13f4e1e8cf7c81c3dd46465
+    outcome: Native normalize_idea schema audit VALIDATED, no accepted normalization; no report, actualexit1,
+      cleanuptrue. Exact post-schema reason unavailable in original failure receipt.
 dependency_readiness:
   status: INCOMPLETE_USER_AUTHORISED_PROGRESS_BEFORE_CLOSURE
   manifest: docs/development/private-alpha-readiness.json
@@ -78,7 +82,7 @@ dependency_readiness:
   execution_override: docs/development/private-alpha-gate-override-2026-11-16.md
   compiler_evidence: .novelty-harness/alpha-evidence/20261115/prerequisite-owner-07-01/batch.json
   native_ready_granted: false
-implementation_review: INDEPENDENT_REVIEW_TWO_IMPORTANT_FINDINGS_FIXED_RED_GREEN_PENDING_BOUNDED_CLOSURE
+implementation_review: INDEPENDENT_IMPORTANT_FINDINGS_CLOSED_AT_C5CEC4C_SUBSEQUENT_AUDIT_GUARDS_TESTED
 formal_acceptance: OPEN_PHASE8_PHASE9_SYSTEM_NO_WAIVER
 next:
 - Finish independent scoped implementation review and exact regression fixes.
@@ -116,8 +120,8 @@ native_trace_correction:
   - .novelty-harness/alpha-evidence/20261115/trace-green-01-owner-01/batch.json
   independent_closure: .novelty-harness/alpha-evidence/20261115/independent-native-trace-correction-closure-review.md
 focused_implementation_checks:
-  receipt: .novelty-harness/alpha-evidence/20261115/alpha-focused-green-03/receipt.json
-  tests: 97
+  receipt: .novelty-harness/alpha-evidence/20261115/alpha-focused-green-04/receipt.json
+  tests: 98
   actual_exit: 0
   source_unchanged: true
   static: .novelty-harness/alpha-evidence/20261115/alpha-static-final-code.json

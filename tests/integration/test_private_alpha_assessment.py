@@ -164,3 +164,48 @@ async def test_model_budget_denial_cannot_publish_even_after_native_report_fallb
                 model_client=client,
                 research_client=client,
             )
+
+
+@pytest.mark.asyncio
+async def test_failed_native_grounding_preserves_response_and_safe_fault_site(
+    tmp_path, monkeypatch
+):
+    import json
+
+    from novelty_harness.intake.normalization import GroundingError
+
+    class RecordedDeepSeek(RecordedLLM):
+        observations = ()
+
+    responses = understanding_responses()
+    responses["normalize_idea"]["source_attributions"] = []
+    provider = RecordedDeepSeek(responses)
+    monkeypatch.setattr(assessment, "DeepSeekProvider", lambda *args, **kwargs: provider)
+    settings = AlphaSettings.model_validate(
+        {"DEEPSEEK_API_KEY": "recorded", "password": "private-test-password"}
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _: pytest.fail("network"))
+    ) as client:
+        with pytest.raises(GroundingError):
+            await assessment._run_with_clients(
+                make_fixture().request,
+                settings=settings,
+                data_dir=tmp_path,
+                progress=lambda _: None,
+                model_client=client,
+                research_client=client,
+            )
+    rows = [
+        json.loads(line) for line in (tmp_path / "model-results.jsonl").read_text().splitlines()
+    ]
+    assert len(rows) == 1
+    assert rows[0]["task"] == "normalize_idea"
+    assert rows[0]["result"]["data"] == responses["normalize_idea"]
+    failure = json.loads((tmp_path / "preparation/preparation-failure.json").read_text())
+    assert failure["stage"] == "normalize"
+    assert failure["error_type"] == "GroundingError"
+    assert failure["model_audits"] == 1
+    assert any(frame["function"] == "validate_extractive_grounding" for frame in failure["frames"])
+    assert "message" not in failure and "raw_exception" not in failure
+    assert len(provider.requests) == 1

@@ -4,12 +4,14 @@ import asyncio
 import fcntl
 import json
 import os
+import traceback
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Never
 
 import httpx
+from pydantic import JsonValue
 
 from novelty_harness.application.evidence_phase5 import GRAPH_REF, Phase5EvidenceComponents
 from novelty_harness.application.evidence_phase6 import Phase6EvidenceComponents
@@ -35,11 +37,13 @@ from novelty_harness.evidence.graph.sqlalchemy_repository import SqlAlchemyEvide
 from novelty_harness.intake.pipeline import UnderstandingComponents
 from novelty_harness.ports.adjudication import Phase7Ports, Phase7TargetRoles
 from novelty_harness.ports.models import (
+    ContextBlock,
     LLMCallConfig,
     Passage,
     ProviderCallMetadata,
     SourceContent,
     SourceRef,
+    StructuredResult,
 )
 from novelty_harness.ports.reporting import ReportPorts
 from novelty_harness.ports.retrieval_audit import BudgetExhausted
@@ -100,6 +104,7 @@ class PreparedUnderstanding:
         failure_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         (failure_dir / "request.json").write_text(request.model_dump_json(indent=2))
         updates: list[UnderstandingUpdate] = []
+        stage = "normalize"
 
         def collect() -> None:
             update = components.drain_understanding_update()
@@ -110,13 +115,32 @@ class PreparedUnderstanding:
         try:
             idea = await components.normalize(request)
             collect()
+            stage = "sufficiency"
             sufficiency = await components.analyze(idea)
             collect()
+            stage = "decompose"
             candidates = await components.decompose(idea)
             collect()
+            stage = "reconcile"
             graph = await components.reconcile(idea, candidates)
             collect()
             return cls(request, idea, sufficiency, candidates, graph, tuple(updates))
+        except Exception as error:
+            diagnostic = {
+                "stage": stage,
+                "error_type": type(error).__name__,
+                "model_audits": len(components.runner.audits),
+                "frames": [
+                    {
+                        "module": Path(frame.filename).name,
+                        "line": frame.lineno,
+                        "function": frame.name,
+                    }
+                    for frame in traceback.extract_tb(error.__traceback__)
+                ],
+            }
+            (failure_dir / "preparation-failure.json").write_text(json.dumps(diagnostic))
+            raise
         finally:
             # Also preserve artifacts/audits produced before a failed stage.
             partial = components.drain_understanding_update()
@@ -198,6 +222,41 @@ class WireBudget:
             )
             stream.flush()
             os.fsync(stream.fileno())
+
+
+class _AuditedModelProvider:
+    """Persist the already credential-checked provider result before native validation.
+
+    This makes a rejected draft inspectable without repeating the paid call.
+    Native schema and grounding validators still decide whether it is usable.
+    """
+
+    def __init__(self, provider: DeepSeekProvider, path: Path) -> None:
+        self.provider, self.path = provider, path
+
+    @property
+    def name(self) -> str:
+        return self.provider.name
+
+    async def generate_structured(
+        self,
+        *,
+        task: str,
+        schema: dict[str, JsonValue],
+        context: Sequence[ContextBlock],
+        config: LLMCallConfig,
+    ) -> StructuredResult:
+        result = await self.provider.generate_structured(
+            task=task, schema=schema, context=context, config=config
+        )
+        fd = os.open(self.path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "a") as stream:
+            stream.write(
+                json.dumps({"task": task, "result": result.model_dump(mode="json")}) + "\n"
+            )
+            stream.flush()
+            os.fsync(stream.fileno())
+        return result
 
 
 class MetadataOnlyResolver:
@@ -312,9 +371,10 @@ async def _run_with_clients(
         max_output_tokens=settings.max_output_tokens,
     )
     runners: list[SemanticRunner] = []
+    audited_provider = _AuditedModelProvider(provider, data_dir / "model-results.jsonl")
 
     def runner() -> SemanticRunner:
-        result = SemanticRunner(provider, config=LLMCallConfig(model=settings.model))
+        result = SemanticRunner(audited_provider, config=LLMCallConfig(model=settings.model))
         runners.append(result)
         return result
 
