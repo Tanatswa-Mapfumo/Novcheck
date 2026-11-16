@@ -107,3 +107,5 @@ pending real trial. Ruling: Linux is explicitly refused at production entry; its
 known findings remain open. Comprehensive acceptance remains open under the current
 user scheduling decision. Actual live capability will be assessed only by the trial;
 recorded component tests do not prove it. No broader scope was discarded silently.
+
+Final operational boundary correction: provider-call-budget denials were recorded but the native compiler could legitimately use deterministic prose fallback afterward. The web adapter now explicitly rejects delivery whenever the actual provider observations include DEEPSEEK_CALL_BUDGET, without changing native scientific/report semantics. Fault-injected native fallback regression model-denial-red-01 → model-denial-green-01 observed the missing boundary then passed; all97 complete affected cases pass at alpha-focused-green-03 in18.82s, actualexit0, sourceunchanged. Static commands/results persisted in alpha-static-final-code.json (allactualexits0).

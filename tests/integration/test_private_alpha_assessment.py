@@ -119,3 +119,48 @@ async def test_metadata_resolver_never_fetches_or_promotes_abstract_to_full_text
     assert content.source == ref and content.text is None
     with pytest.raises(ValueError):
         await assessment.MetadataOnlyResolver().resolve_passage(ref, "invented")
+
+
+@pytest.mark.asyncio
+async def test_model_budget_denial_cannot_publish_even_after_native_report_fallback(
+    tmp_path, monkeypatch
+):
+    from novelty_harness.application.vertical_slice import Phase8VerticalSliceResult
+    from novelty_harness.ports.retrieval_audit import BudgetExhausted
+    from novelty_harness.providers.deepseek import DeepSeekObservation
+
+    class RecordedDeepSeek(RecordedLLM):
+        observations = ()
+
+    provider = RecordedDeepSeek(understanding_responses())
+    monkeypatch.setattr(assessment, "DeepSeekProvider", lambda *args, **kwargs: provider)
+
+    async def native_fallback(**kwargs):
+        # Fault injection: the report compiler is allowed deterministic prose
+        # fallback. An operational global request denial must still block delivery.
+        provider.observations = (
+            DeepSeekObservation("recorded", None, None, None, "DEEPSEEK_CALL_BUDGET"),
+        )
+        return object.__new__(Phase8VerticalSliceResult)
+
+    monkeypatch.setattr(assessment, "run_vertical_slice", native_fallback)
+    monkeypatch.setattr(
+        assessment,
+        "export_compiled_report",
+        lambda *args, **kwargs: pytest.fail("export after budget denial"),
+    )
+    settings = AlphaSettings.model_validate(
+        {"DEEPSEEK_API_KEY": "recorded", "password": "private-test-password"}
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _: pytest.fail("network"))
+    ) as client:
+        with pytest.raises(BudgetExhausted):
+            await assessment._run_with_clients(
+                make_fixture().request,
+                settings=settings,
+                data_dir=tmp_path,
+                progress=lambda _: None,
+                model_client=client,
+                research_client=client,
+            )

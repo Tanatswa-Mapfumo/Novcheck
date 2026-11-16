@@ -402,6 +402,8 @@ async def _run_with_clients(
                 ),
             ),
         )
+        if any(item.outcome == "DEEPSEEK_CALL_BUDGET" for item in provider.observations):
+            raise BudgetExhausted("Model budget denied a call; no completed assessment claimed")
         if not isinstance(result, Phase8VerticalSliceResult):
             raise RuntimeError("Native accepted report was not produced")
         progress("Validating and exporting the accepted report")
