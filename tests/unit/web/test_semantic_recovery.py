@@ -363,3 +363,38 @@ async def test_wrong_sufficiency_prompt_version_with_duplicate_paths_is_terminal
         await StructuralSufficiencyAnalyzer(runner).analyze_reasoning(make_fixture().idea)
     assert len(provider.requests) == 1
     assert not (tmp_path / "recovery-attempts.jsonl").exists()
+
+
+@pytest.mark.asyncio
+async def test_native_decomposition_protocol_identity_is_explicit_after_each_rejection(tmp_path):
+    from novelty_harness.mcu.decomposition import RelationshipFocusedDecomposer
+
+    cls = runner_type()
+    valid = understanding_responses()["decompose_b"]
+    provider = SequentialProvider([{}, valid])
+    runner = cls(provider, recovery_dir=tmp_path)
+    result = await RelationshipFocusedDecomposer(runner).decompose_result(make_fixture().idea)
+    assert result.strategy == "RELATIONSHIP_FOCUSED"
+    assert len(provider.requests) == 2
+    for request in provider.requests:
+        trusted = "\n".join(block.text for block in request["context"] if block.trusted_instruction)
+        assert "strategy=RELATIONSHIP_FOCUSED" in trusted
+        assert "prompt_version=decomposition-b-v1" in trusted
+
+
+@pytest.mark.asyncio
+async def test_native_wrong_decomposition_strategy_is_terminal_and_never_rewritten(tmp_path):
+    from copy import deepcopy
+
+    from novelty_harness.mcu.decomposition import RelationshipFocusedDecomposer
+
+    cls = runner_type()
+    invalid = deepcopy(understanding_responses()["decompose_b"])
+    invalid["strategy"] = "INDEPENDENCE_FOCUSED"
+    provider = SequentialProvider([invalid])
+    runner = cls(provider, recovery_dir=tmp_path)
+    with pytest.raises(ValueError, match="strategy or prompt mismatch"):
+        await RelationshipFocusedDecomposer(runner).decompose_result(make_fixture().idea)
+    assert len(provider.requests) == 1
+    assert provider.outputs == []
+    assert not (tmp_path / "recovery-attempts.jsonl").exists()

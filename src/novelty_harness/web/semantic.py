@@ -26,7 +26,7 @@ from novelty_harness.runtime.semantic.structured import (
 )
 from novelty_harness.runtime.tracing.hashing import canonical_json
 
-POLICY = "alpha-native-reproposal-v4"
+POLICY = "alpha-native-reproposal-v5"
 
 _SUFFICIENCY_NOTES = {
     "duplicate sufficiency attribution": (
@@ -243,11 +243,31 @@ class AlphaSemanticRunner(SemanticRunner):
     ) -> T:
         feedback = ""
         rejected: ContextBlock | None = None
+        identity = ""
+        if spec.output_model is MCUDecomposition and spec.task_name in {
+            "decompose_a",
+            "decompose_b",
+        }:
+            version = (
+                DECOMPOSITION_A_VERSION
+                if spec.task_name == "decompose_a"
+                else DECOMPOSITION_B_VERSION
+            )
+            strategy = (
+                "INDEPENDENCE_FOCUSED"
+                if spec.task_name == "decompose_a"
+                else "RELATIONSHIP_FOCUSED"
+            )
+            identity = (
+                f"\nRequired native protocol identity: strategy={strategy}; "
+                f"prompt_version={version}. Preserve these protocol fields on every proposal. "
+                "They identify this independent strategy, not its scientific conclusion."
+            )
         for attempt in range(1, 4):
             offset = len(self.audits)
             blocks = (*context, *((rejected,) if rejected is not None else ()))
             try:
-                result = await super().run(spec, instruction + feedback, blocks)
+                result = await super().run(spec, instruction + feedback + identity, blocks)
                 _check_native_grounding(spec.task_name, result, context)
                 return result
             except (
