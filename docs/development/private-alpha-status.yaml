@@ -1,5 +1,5 @@
 schema_version: 1
-updated_utc: '2026-11-16T21:38:49.308594+00:00'
+updated_utc: '2026-11-16T22:46:33.849378+00:00'
 scope: Approved private local browser alpha; no public hosting or wider Phase9 work.
 branch: release/private-browser-alpha-20261114
 restored_checkpoint: 6e8dfc0a146d68cd91f6d1ca10c9f01ca999130e
@@ -22,7 +22,7 @@ environment:
   dependencies: Existing uv.lock unchanged; restored native Mac environment.
   memory: Unrestricted under ADR-042; no memory caps, pressure/paging/headroom vetoes.
   execution: Finite deadlines, exclusive global resource lock, sequential demanding runs.
-stage: IMPLEMENTATION_CHECKED_LIVE_PROOF_REQUIRES_ADDITIONAL_BUDGET_APPROVAL
+stage: ADDITIONAL_BOUNDED_LIVE_PROOF_AUTHORISED_PENDING_SINGLE_SUBMISSION
 tasks:
   task1_deepseek_transport_config:
     status: COMMITTED_RECORDED_20_PASS
@@ -48,14 +48,15 @@ tasks:
       hashed.
     independent_review: ../local-alpha-evidence/continuation-0551b77-closed-evidence/independent-mac-batch-remediation-review.md
   task4_live_trial_and_service:
-    status: NO_ACCEPTED_REPORT_51_OF_60_ACTUAL_ATTEMPTS_USED
+    status: ONE_ADDITIONAL_TRIAL_AUTHORISED
     api_key_configured: PROTECTED_LOCAL_CONFIG_READY_NO_SECRET_VALUES_DISPLAYED
     paid_calls: 51
-    authorised_trial: One trial, at most 60 actual model requests; no secret in chat or logs.
+    authorised_trial: Original60 overall used51. User continue directly approved specific one further
+      trial with60 attempts now,111 overall; one additional job only,8192tokens/call and1800seconds unchanged.
     trial_idea: A permanent magnet uses magnetic attraction to hold a sheet of paper against a steel refrigerator
       door.
     config: .novelty-harness/alpha-private/alpha.env
-    remaining_authorised_model_attempts: 9
+    remaining_authorised_model_attempts: 60
     live_job_id: 253f0024b822475fb4f67cf0f299a250
     outcome: Fourteen failed jobs preserved with actual exit1 and confirmed cleanup. Latest passed normalization,
       sufficiency, both decompositions and alignment; critic output failed native grounding. No report
@@ -66,9 +67,9 @@ tasks:
     proof_case_selection: User delegated non-confidential idea choice. Original plant-pot case and all
       thirteen failed jobs retained; magnet case explicitly selected for final software proof.
     evidence: .novelty-harness/alpha-evidence/20261115/live-proof-reconciled-51.json
-    live_proof_budget_readiness: 'BLOCKED: conservative fresh nonempty-assessment lower bound10 mandatory
-      model calls exceeds9 remaining; no new paid run launched.'
+    live_proof_budget_readiness: READY_FOR_ONE_ADDITIONAL_BOUNDED_SUBMISSION; success remains unproven.
     independent_diagnostic_review: .novelty-harness/alpha-evidence/20261115/independentalpha-final-live-diagnostic-review.md
+    additional_authority_record: .novelty-harness/alpha-evidence/20261115/additional-live-proof-approval.json
 dependency_readiness:
   status: INCOMPLETE_USER_AUTHORISED_PROGRESS_BEFORE_CLOSURE
   manifest: docs/development/private-alpha-readiness.json
@@ -95,10 +96,9 @@ dependency_readiness:
 implementation_review: ORIGINAL_IMPORTANT_FINDINGS_CLOSED_AND_CRITIC_EXTENSION_INDEPENDENT_PASS
 formal_acceptance: OPEN_PHASE8_PHASE9_SYSTEM_NO_WAIVER
 next:
-- Preserve failed live proof and all native receipts; do not restart deferred prerequisite campaign.
-- Request explicit approval before any additional bounded live assessment; original overall60 allowance
-  has9 left and is not reset.
-- Serve loopback owner UI with remaining9-call profile; no completed report or formal acceptance claimed.
+- Run the one newly authorised bounded live assessment; all51 prior attempts count toward111 overall.
+- Freeze source during the live worker; preserve actual failure or authoritative accepted exports.
+- Keep AWS untouched, deferred native prerequisite campaign stopped and formal acceptance OPEN.
 work_checkpoint: 0551b773f4b9127c9a5e511908f73082da26f075
 reboot_recovery:
   kernel_boot_utc: '2026-11-15T04:13:50+00:00'
