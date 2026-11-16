@@ -1,5 +1,5 @@
 schema_version: 1
-updated_utc: '2026-11-16T20:38:38.258485+00:00'
+updated_utc: '2026-11-16T20:53:00.575978+00:00'
 scope: Approved private local browser alpha; no public hosting or wider Phase9 work.
 branch: release/private-browser-alpha-20261114
 restored_checkpoint: 6e8dfc0a146d68cd91f6d1ca10c9f01ca999130e
@@ -48,17 +48,17 @@ tasks:
       hashed.
     independent_review: ../local-alpha-evidence/continuation-0551b77-closed-evidence/independent-mac-batch-remediation-review.md
   task4_live_trial_and_service:
-    status: SAME_TRIAL_NAMED_GRAPH_RECOVERY_AND_NATIVE_DETERMINISTIC_REPORT_ALLOCATION
+    status: SAME_TRIAL_EXACT_DUPLICATE_SUFFICIENCY_RECOVERY
     api_key_configured: PROTECTED_LOCAL_CONFIG_READY_NO_SECRET_VALUES_DISPLAYED
-    paid_calls: 30
+    paid_calls: 32
     authorised_trial: One trial, at most 60 actual model requests; no secret in chat or logs.
     trial_idea: A reusable plant-pot sensor measures soil moisture and sends a phone notification when
       moisture stays below a user-set threshold for 30 minutes.
     config: .novelty-harness/alpha-private/alpha.env
-    remaining_authorised_model_attempts: 30
+    remaining_authorised_model_attempts: 28
     live_job_id: 3a50195ee13f4e1e8cf7c81c3dd46465
-    outcome: Nine failed jobs preserved; last passed first independent decomposition, then native rejected
-      a dangling feature relationship in second decomposition.
+    outcome: Ten failed jobs preserved; most recent native duplicate attribution rejection was terminal
+      and retained.
     model: deepseek-v4-pro
 dependency_readiness:
   status: INCOMPLETE_USER_AUTHORISED_PROGRESS_BEFORE_CLOSURE
@@ -121,8 +121,8 @@ native_trace_correction:
   - .novelty-harness/alpha-evidence/20261115/trace-green-01-owner-01/batch.json
   independent_closure: .novelty-harness/alpha-evidence/20261115/independent-native-trace-correction-closure-review.md
 focused_implementation_checks:
-  receipt: .novelty-harness/alpha-evidence/20261115/alpha-graph-budget-full-green-01/receipt.json
-  tests: 117
+  receipt: .novelty-harness/alpha-evidence/20261115/alpha-sufficiency-full-green-01/receipt.json
+  tests: 120
   actual_exit: 0
   source_unchanged: true
   static: .novelty-harness/alpha-evidence/20261115/alpha-static-final-code.json
@@ -130,7 +130,7 @@ focused_implementation_checks:
   provider_final: .novelty-harness/alpha-evidence/20261115/provider-final-green-02/receipt.json
   final_affected_owners: .novelty-harness/alpha-evidence/20261115/alpha-recovery-v2-final-green/receipt.json
 model_recovery:
-  policy: alpha-native-reproposal-v3
+  policy: alpha-native-reproposal-v4
   max_attempts_per_invocation: 3
   native_validators: UNCHANGED
   design: docs/development/private-alpha-recovery-addendum-2026-11-16.md

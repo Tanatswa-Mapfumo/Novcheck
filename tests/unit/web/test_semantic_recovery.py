@@ -303,3 +303,63 @@ async def test_unrecognized_native_value_error_is_terminal(tmp_path, monkeypatch
         )
     assert len(provider.requests) == len(runner.audits) == 1
     assert not (tmp_path / "recovery-attempts.jsonl").exists()
+
+
+@pytest.mark.asyncio
+async def test_duplicate_sufficiency_attribution_is_regenerated_before_native_ceiling(tmp_path):
+    from copy import deepcopy
+
+    from novelty_harness.intake.sufficiency import (
+        StructuralSufficiencyAnalyzer,
+        SufficiencyReasoning,
+        apply_sufficiency_ceiling,
+    )
+
+    cls = runner_type()
+    valid = understanding_responses()["assess_sufficiency"]
+    invalid = deepcopy(valid)
+    invalid["source_attributions"].append(deepcopy(invalid["source_attributions"][0]))
+    provider = SequentialProvider([invalid, valid])
+    runner = cls(provider, recovery_dir=tmp_path)
+    idea = make_fixture().idea
+    result = await StructuralSufficiencyAnalyzer(runner).analyze(idea)
+    assert result == apply_sufficiency_ceiling(SufficiencyReasoning.model_validate(valid), idea)
+    assert len(provider.requests) == len(runner.audits) == 2
+    row = json.loads((tmp_path / "recovery-attempts.jsonl").read_text().splitlines()[0])
+    assert row["native_category"] == "DUPLICATE_SUFFICIENCY_ATTRIBUTION"
+
+
+@pytest.mark.asyncio
+async def test_valid_low_resolution_is_returned_unchanged_without_reproposal(tmp_path):
+    from novelty_harness.intake.sufficiency import SufficiencyReasoning
+
+    cls = runner_type()
+    low = {**understanding_responses()["assess_sufficiency"], "proposed_state": "EXPLORATORY"}
+    provider = SequentialProvider([low])
+    runner = cls(provider, recovery_dir=tmp_path)
+    result = await runner.run(
+        SemanticTaskSpec("assess_sufficiency", "sufficiency-v1", SufficiencyReasoning),
+        "Assess structural sufficiency; never novelty.",
+        [ContextBlock(label="canonical_idea", text=make_fixture().idea.model_dump_json())],
+    )
+    assert result == SufficiencyReasoning.model_validate(low)
+    assert len(provider.requests) == 1
+    assert not (tmp_path / "recovery-attempts.jsonl").exists()
+
+
+@pytest.mark.asyncio
+async def test_wrong_sufficiency_prompt_version_with_duplicate_paths_is_terminal(tmp_path):
+    from copy import deepcopy
+
+    from novelty_harness.intake.sufficiency import StructuralSufficiencyAnalyzer
+
+    cls = runner_type()
+    invalid = deepcopy(understanding_responses()["assess_sufficiency"])
+    invalid["prompt_version"] = "foreign-version"
+    invalid["source_attributions"].append(deepcopy(invalid["source_attributions"][0]))
+    provider = SequentialProvider([invalid])
+    runner = cls(provider, recovery_dir=tmp_path)
+    with pytest.raises(ValueError, match="prompt version mismatch"):
+        await StructuralSufficiencyAnalyzer(runner).analyze_reasoning(make_fixture().idea)
+    assert len(provider.requests) == 1
+    assert not (tmp_path / "recovery-attempts.jsonl").exists()

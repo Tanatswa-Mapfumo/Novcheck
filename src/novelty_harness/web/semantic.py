@@ -12,8 +12,11 @@ from pydantic import BaseModel, JsonValue, ValidationError
 from novelty_harness.domain.idea import CanonicalIdeaRepresentation
 from novelty_harness.intake.models import NormalizationDraft
 from novelty_harness.intake.normalization import GroundingError, validate_extractive_grounding
+from novelty_harness.intake.prompts import NORMALIZATION_VERSION, SUFFICIENCY_VERSION
+from novelty_harness.intake.sufficiency import SufficiencyReasoning, apply_sufficiency_ceiling
 from novelty_harness.mcu.decomposition import validate_decomposition
 from novelty_harness.mcu.models import MCUDecomposition
+from novelty_harness.mcu.prompts import DECOMPOSITION_A_VERSION, DECOMPOSITION_B_VERSION
 from novelty_harness.ports.llm import LLMProvider
 from novelty_harness.ports.models import ContextBlock, LLMCallConfig, StructuredResult
 from novelty_harness.runtime.semantic.structured import (
@@ -23,7 +26,17 @@ from novelty_harness.runtime.semantic.structured import (
 )
 from novelty_harness.runtime.tracing.hashing import canonical_json
 
-POLICY = "alpha-native-reproposal-v3"
+POLICY = "alpha-native-reproposal-v4"
+
+_SUFFICIENCY_NOTES = {
+    "duplicate sufficiency attribution": (
+        "DUPLICATE_SUFFICIENCY_ATTRIBUTION",
+        "Each positive sufficiency signal must use its own signal field name once in "
+        "source_attributions, with a supplied excerpt. Do not repeat a field_path for "
+        "multiple excerpts. Preserve justified unknowns and low-resolution findings; "
+        "resolve only the rejected attribution formatting.",
+    ),
+}
 
 _GRAPH_NOTES = {
     "duplicate MCU IDs": ("GRAPH_DUPLICATE_IDS", "Every MCU ID must be unique."),
@@ -54,6 +67,10 @@ _GRAPH_NOTES = {
 
 class _GraphRejection(ValueError):
     """One named native graph rejection; unrelated ValueErrors remain terminal."""
+
+
+class _SufficiencyRejection(ValueError):
+    """Only the native duplicate-attribution rejection, never a ceiling decision."""
 
 
 # These exact native messages only select fixed, application-authored feedback.
@@ -153,11 +170,17 @@ def _safe_schema_issues(
 
 def _check_native_grounding(task: str, model: BaseModel, context: Sequence[ContextBlock]) -> None:
     if task == "normalize_idea" and type(model) is NormalizationDraft:
+        if model.prompt_version != NORMALIZATION_VERSION:
+            return  # The actual native component owns its terminal version check.
         originals = [block.text for block in context if block.label == "original_input"]
         if len(originals) != 1:
             raise ValueError("normalization requires one authoritative original input")
         validate_extractive_grounding(model, originals[0])
     elif task in {"decompose_a", "decompose_b"} and type(model) is MCUDecomposition:
+        version = DECOMPOSITION_A_VERSION if task == "decompose_a" else DECOMPOSITION_B_VERSION
+        strategy = "INDEPENDENCE_FOCUSED" if task == "decompose_a" else "RELATIONSHIP_FOCUSED"
+        if model.prompt_version != version or model.strategy != strategy:
+            return  # Native strategy/version mismatches must not trigger recovery.
         originals = [block.text for block in context if block.label == "canonical_idea"]
         if len(originals) != 1:
             raise ValueError("decomposition requires one authoritative CIR")
@@ -167,6 +190,21 @@ def _check_native_grounding(task: str, model: BaseModel, context: Sequence[Conte
         except ValueError as error:
             if type(error) is ValueError and str(error) in _GRAPH_NOTES:
                 raise _GraphRejection(str(error)) from error
+            raise
+    elif task == "assess_sufficiency" and type(model) is SufficiencyReasoning:
+        if model.prompt_version != SUFFICIENCY_VERSION:
+            return  # Preserve the native analyzer's terminal prompt check first.
+        originals = [block.text for block in context if block.label == "canonical_idea"]
+        if len(originals) != 1:
+            raise ValueError("sufficiency requires one authoritative CIR")
+        idea = CanonicalIdeaRepresentation.model_validate_json(originals[0])
+        try:
+            # Validation only. The native component later owns the actual ceiling
+            # with its real NormalizationResult; this provisional return is ignored.
+            apply_sufficiency_ceiling(model, idea)
+        except ValueError as error:
+            if type(error) is ValueError and str(error) in _SUFFICIENCY_NOTES:
+                raise _SufficiencyRejection(str(error)) from error
             raise
 
 
@@ -212,7 +250,12 @@ class AlphaSemanticRunner(SemanticRunner):
                 result = await super().run(spec, instruction + feedback, blocks)
                 _check_native_grounding(spec.task_name, result, context)
                 return result
-            except (SemanticOutputValidationError, GroundingError, _GraphRejection) as error:
+            except (
+                SemanticOutputValidationError,
+                GroundingError,
+                _GraphRejection,
+                _SufficiencyRejection,
+            ) as error:
                 audits = self.audits[offset:]
                 if len(audits) != 1 or self.capture.result is None:
                     raise RuntimeError("native recovery invocation/audit binding failed") from error
@@ -224,7 +267,13 @@ class AlphaSemanticRunner(SemanticRunner):
                     if isinstance(error, SemanticOutputValidationError)
                     else []
                 )
-                notes = _GRAPH_NOTES if isinstance(error, _GraphRejection) else _GROUNDING_NOTES
+                notes = (
+                    _GRAPH_NOTES
+                    if isinstance(error, _GraphRejection)
+                    else _SUFFICIENCY_NOTES
+                    if isinstance(error, _SufficiencyRejection)
+                    else _GROUNDING_NOTES
+                )
                 category, note = notes.get(
                     str(error),
                     (
