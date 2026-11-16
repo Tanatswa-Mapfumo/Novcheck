@@ -1,5 +1,5 @@
 schema_version: 1
-updated_utc: '2026-11-16T19:21:49.692477+00:00'
+updated_utc: '2026-11-16T19:27:12.979836+00:00'
 scope: Approved private local browser alpha; no public hosting or wider Phase9 work.
 branch: release/private-browser-alpha-20261114
 restored_checkpoint: 6e8dfc0a146d68cd91f6d1ca10c9f01ca999130e
@@ -48,16 +48,16 @@ tasks:
       hashed.
     independent_review: ../local-alpha-evidence/continuation-0551b77-closed-evidence/independent-mac-batch-remediation-review.md
   task4_live_trial_and_service:
-    status: SAME_TRIAL_CONTINUING_WITH_FIXED_NATIVE_FEATURE_FEEDBACK
+    status: SAME_BOUNDED_TRIAL_UNDERSTANDING_LOW_EFFORT_THINKING_CONFIG
     api_key_configured: PROTECTED_LOCAL_CONFIG_READY_NO_SECRET_VALUES_DISPLAYED
-    paid_calls: 17
+    paid_calls: 23
     authorised_trial: One trial, at most 60 actual model requests; no secret in chat or logs.
     trial_idea: A reusable plant-pot sensor measures soil moisture and sends a phone notification when
       moisture stays below a user-set threshold for 30 minutes.
     config: .novelty-harness/alpha-private/alpha.env
-    remaining_authorised_model_attempts: 43
+    remaining_authorised_model_attempts: 37
     live_job_id: 3a50195ee13f4e1e8cf7c81c3dd46465
-    outcome: Seven preserved failed jobs; latest grounding exhaustion rejected unsupported feature concepts.
+    outcome: Eight failed jobs preserved; non-thinking decomposition continued to return unsupported material.
       No accepted report.
     model: deepseek-v4-pro
 dependency_readiness:
@@ -121,8 +121,8 @@ native_trace_correction:
   - .novelty-harness/alpha-evidence/20261115/trace-green-01-owner-01/batch.json
   independent_closure: .novelty-harness/alpha-evidence/20261115/independent-native-trace-correction-closure-review.md
 focused_implementation_checks:
-  receipt: .novelty-harness/alpha-evidence/20261115/alpha-recovery-feedback-green-02/receipt.json
-  tests: 113
+  receipt: .novelty-harness/alpha-evidence/20261115/alpha-thinking-full-green-01/receipt.json
+  tests: 114
   actual_exit: 0
   source_unchanged: true
   static: .novelty-harness/alpha-evidence/20261115/alpha-static-final-code.json
@@ -141,3 +141,9 @@ model_recovery:
   scope: Phase2 understanding preparation ONLY; later native runners/repair policies unchanged.
   feedback: Exact known native errors select fixed application-owned category/note; unknown/dynamic exception
     text is never trusted or persisted as feedback.
+  understanding_model_configuration:
+    model: deepseek-v4-pro
+    thinking: enabled
+    reasoning_effort: low
+    max_output_tokens: 8192
+    downstream_modes: unchanged non-thinking; native runners

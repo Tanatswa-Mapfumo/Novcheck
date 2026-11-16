@@ -125,15 +125,23 @@ class DeepSeekProvider:
             {"role": "system", "content": instruction},
             {"role": "user", "content": canonical_json(data)},
         ]
+        thinking = config.metadata.get("deepseek_thinking", "disabled")
+        if not isinstance(thinking, str) or thinking not in {"enabled", "disabled"}:
+            raise ValueError("unsupported explicit DeepSeek thinking configuration")
         payload: dict[str, JsonValue] = {
             "model": config.model or self._model,
             "messages": messages,
             "response_format": {"type": "json_object"},
-            "thinking": {"type": "disabled"},
+            "thinking": {"type": thinking},
             "max_tokens": self._max_output_tokens,
             "stream": False,
         }
-        if config.temperature is not None:
+        if thinking == "enabled":
+            effort = config.metadata.get("deepseek_reasoning_effort", "low")
+            if not isinstance(effort, str) or effort not in {"low", "high", "max"}:
+                raise ValueError("unsupported explicit DeepSeek reasoning effort")
+            payload["reasoning_effort"] = effort
+        if thinking == "disabled" and config.temperature is not None:
             payload["temperature"] = config.temperature
         request_hash = canonical_hash(payload)
         started = utc_now()

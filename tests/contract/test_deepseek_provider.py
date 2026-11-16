@@ -249,3 +249,32 @@ async def test_verbatim_support_uses_supplied_text_even_without_attribution_fiel
     assert "literal supplied text" in system
     assert "not its JSON pointer, file path or URL" in system
     assert "character-for-character" in system
+
+
+@pytest.mark.asyncio
+async def test_explicit_low_reasoning_mode_is_bounded_and_does_not_return_reasoning_text():
+    sent = []
+
+    def wire(request):
+        sent.append(json.loads(request.content))
+        body = completion()
+        body["choices"][0]["message"]["reasoning_content"] = "private provider reasoning"
+        return httpx.Response(200, json=body)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(wire)) as client:
+        provider = provider_type()(client, api_key="recorded-key", max_output_tokens=8192)
+        result = await provider.generate_structured(
+            task="test",
+            schema={},
+            context=[],
+            config=LLMCallConfig(
+                model="deepseek-v4-pro",
+                metadata={"deepseek_thinking": "enabled", "deepseek_reasoning_effort": "low"},
+            ),
+        )
+    assert sent[0]["thinking"] == {"type": "enabled"}
+    assert sent[0]["reasoning_effort"] == "low"
+    assert sent[0]["max_tokens"] == 8192
+    assert "tools" not in sent[0]
+    assert result.data == {"answer": "recorded"}
+    assert "private provider reasoning" not in result.model_dump_json()

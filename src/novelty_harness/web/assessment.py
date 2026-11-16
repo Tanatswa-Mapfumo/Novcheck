@@ -387,7 +387,10 @@ async def _run_with_clients(
         progress("Understanding the submitted idea")
         understanding_runner = AlphaSemanticRunner(
             audited_provider,
-            config=LLMCallConfig(model=settings.model, temperature=0),
+            config=LLMCallConfig(
+                model=settings.model,
+                metadata={"deepseek_thinking": "enabled", "deepseek_reasoning_effort": "low"},
+            ),
             recovery_dir=data_dir,
         )
         runners.append(understanding_runner)
