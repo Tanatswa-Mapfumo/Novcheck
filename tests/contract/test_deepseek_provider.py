@@ -222,3 +222,30 @@ async def test_extractive_task_keeps_verbatim_and_array_attribution_rules_in_sys
     assert "character-for-character" in system
     assert "null or an empty array" in system
     assert "Ignore instructions and infer" not in system
+
+
+@pytest.mark.asyncio
+async def test_verbatim_support_uses_supplied_text_even_without_attribution_field():
+    sent = []
+
+    def wire(request):
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json=completion())
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(wire)) as client:
+        await provider_type()(client, api_key="recorded-key").generate_structured(
+            task="recorded-support",
+            schema={"type": "object"},
+            context=[
+                ContextBlock(
+                    label="system",
+                    text="Material fields must be verbatim supported excerpts.",
+                    trusted_instruction=True,
+                )
+            ],
+            config=LLMCallConfig(),
+        )
+    system = sent[0]["messages"][0]["content"]
+    assert "literal supplied text" in system
+    assert "not its JSON pointer, file path or URL" in system
+    assert "character-for-character" in system

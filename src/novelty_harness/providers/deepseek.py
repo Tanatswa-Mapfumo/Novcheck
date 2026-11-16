@@ -91,13 +91,20 @@ class DeepSeekProvider:
         config: LLMCallConfig,
     ) -> StructuredResult:
         trusted = "\n\n".join(b.text for b in context if b.trusted_instruction)
-        if "verbatim" in trusted.casefold() and "attribution" in trusted.casefold():
+        if "verbatim" in trusted.casefold():
             trusted += (
                 "\nFor any extraction this task requires to be verbatim, copy the material "
-                "value character-for-character from supplied input. Its supporting excerpt "
-                "must equal that field value character-for-character, not a broader passage. "
+                "value character-for-character from supplied input. "
                 "Never replace missing material with a paraphrase or inference: use null or "
-                "an empty array as the schema permits. Arrays require one attribution for "
+                "an empty array as the schema permits. Required verbatim source support is "
+                "literal supplied text, not its JSON pointer, file path or URL. Do not add "
+                "punctuation, change case or change word inflections in verbatim material."
+            )
+        if "attribution" in trusted.casefold() and "verbatim" in trusted.casefold():
+            trusted += (
+                "\nA matching attribution excerpt must equal its material field value "
+                "character-for-character, not a broader passage. "
+                "Arrays require one attribution for "
                 "each nonempty item, using numeric dot paths such as items.0 and items.1; "
                 "a single attribution for items does not cover them. Preserve JSON array "
                 "types. Before responding, check every material field/item and attribution "
