@@ -227,3 +227,45 @@ async def test_failed_native_grounding_preserves_response_and_safe_fault_site(
     assert any(frame["function"] == "validate_extractive_grounding" for frame in failure["frames"])
     assert "message" not in failure and "raw_exception" not in failure
     assert len(provider.requests) == 3
+
+
+@pytest.mark.asyncio
+async def test_zero_report_model_budget_uses_real_native_report_options_and_ports(
+    tmp_path, monkeypatch
+):
+    from novelty_harness.application.phase8_model_adapter import ReportModelAdapter
+
+    class RecordedDeepSeek(RecordedLLM):
+        observations = ()
+
+    provider = RecordedDeepSeek(understanding_responses())
+    monkeypatch.setattr(assessment, "DeepSeekProvider", lambda *args, **kwargs: provider)
+    calls = []
+
+    class Captured(Exception):
+        pass
+
+    async def capture(**kwargs):
+        calls.append(kwargs)
+        raise Captured
+
+    monkeypatch.setattr(assessment, "run_vertical_slice", capture)
+    settings = AlphaSettings.model_validate(
+        {"DEEPSEEK_API_KEY": "recorded", "password": "private-test-password", "max_report_calls": 0}
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _: pytest.fail("network"))
+    ) as client:
+        with pytest.raises(Captured):
+            await assessment._run_with_clients(
+                make_fixture().request,
+                settings=settings,
+                data_dir=tmp_path,
+                progress=lambda _: None,
+                model_client=client,
+                research_client=client,
+            )
+    request = calls[0]["phase8"]
+    assert request.options.limits.max_calls == 0
+    assert isinstance(request.ports.writer, ReportModelAdapter)
+    assert calls[0]["phase7"] is not None and calls[0]["phase6"] is not None

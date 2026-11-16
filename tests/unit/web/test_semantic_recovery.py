@@ -255,3 +255,51 @@ async def test_native_feature_rejection_supplies_fixed_specific_feedback(tmp_pat
     assert "invented feature" not in trusted
     row = json.loads((tmp_path / "recovery-attempts.jsonl").read_text().splitlines()[0])
     assert row["native_category"] == "FEATURE_CONCEPT_NOT_IN_SUPPORT"
+
+
+@pytest.mark.asyncio
+async def test_named_native_graph_rejection_is_regenerated_without_repairing_ids(tmp_path):
+    from copy import deepcopy
+
+    from novelty_harness.mcu.models import MCUDecomposition
+
+    cls = runner_type()
+    valid = understanding_responses()["decompose_a"]
+    invalid = deepcopy(valid)
+    invalid["candidates"][0]["mcu"]["relationships"][0]["subject"] = "undeclared_feature"
+    provider = SequentialProvider([invalid, valid])
+    runner = cls(provider, recovery_dir=tmp_path)
+    result = await runner.run(
+        SemanticTaskSpec("decompose_a", "decomposition-a-v1", MCUDecomposition),
+        "Use grounded contributions with declared graph endpoints.",
+        [ContextBlock(label="canonical_idea", text=make_fixture().idea.model_dump_json())],
+    )
+    assert result == MCUDecomposition.model_validate(valid)
+    assert len(provider.requests) == len(runner.audits) == 2
+    row = json.loads((tmp_path / "recovery-attempts.jsonl").read_text().splitlines()[0])
+    assert row["native_category"] == "GRAPH_ENDPOINT_NOT_DECLARED"
+    assert [a.validation_state for a in runner.audits] == ["VALIDATED", "VALIDATED"]
+
+
+@pytest.mark.asyncio
+async def test_unrecognized_native_value_error_is_terminal(tmp_path, monkeypatch):
+    from novelty_harness.mcu.models import MCUDecomposition
+    from novelty_harness.web import semantic
+
+    cls = runner_type()
+    valid = understanding_responses()["decompose_a"]
+    provider = SequentialProvider([valid])
+    runner = cls(provider, recovery_dir=tmp_path)
+
+    def unexpected(*args):
+        raise ValueError("unexpected native fault")
+
+    monkeypatch.setattr(semantic, "validate_decomposition", unexpected)
+    with pytest.raises(ValueError, match="unexpected native fault"):
+        await runner.run(
+            SemanticTaskSpec("decompose_a", "decomposition-a-v1", MCUDecomposition),
+            "Grounded decomposition.",
+            [ContextBlock(label="canonical_idea", text=make_fixture().idea.model_dump_json())],
+        )
+    assert len(provider.requests) == len(runner.audits) == 1
+    assert not (tmp_path / "recovery-attempts.jsonl").exists()

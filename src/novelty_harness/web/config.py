@@ -19,6 +19,7 @@ class AlphaSettings(BaseSettings):
     data_dir: Path = Path.home() / ".local/share/novcheck-alpha"
     max_model_calls: int = Field(default=60, ge=1, le=60)
     max_output_tokens: int = Field(default=8192, ge=256, le=8192)
+    max_report_calls: int = Field(default=12, ge=0, le=12)
     max_provider_calls: int = Field(default=24, ge=1, le=24)
     max_documents: int = Field(default=12, ge=1, le=12)
     max_deep_rounds: int = Field(default=1, ge=0, le=1)

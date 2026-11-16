@@ -463,7 +463,10 @@ async def _run_with_clients(
             phase7=phase7,
             phase8=ReportCompilationRequest(
                 ReportOptions(
-                    detail="SHORT", limits=ReportGenerationLimits(max_calls=12, max_repairs_total=2)
+                    detail="SHORT",
+                    limits=ReportGenerationLimits(
+                        max_calls=settings.max_report_calls, max_repairs_total=2
+                    ),
                 ),
                 ReportPorts(
                     planner=ReportModelAdapter(runner()),

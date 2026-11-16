@@ -21,6 +21,7 @@ def test_server_only_secrets_are_required_and_redacted(monkeypatch):
     assert settings.model == "deepseek-flash"
     assert settings.host == "127.0.0.1" and settings.port == 8765
     assert settings.max_model_calls == 60
+    assert settings.max_report_calls == 12
     assert settings.max_output_tokens == 8192
     assert settings.deadline_seconds == 1800
     assert "private-model-key" not in settings.model_dump_json()

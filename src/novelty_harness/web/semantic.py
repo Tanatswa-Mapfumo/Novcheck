@@ -23,7 +23,38 @@ from novelty_harness.runtime.semantic.structured import (
 )
 from novelty_harness.runtime.tracing.hashing import canonical_json
 
-POLICY = "alpha-native-reproposal-v2"
+POLICY = "alpha-native-reproposal-v3"
+
+_GRAPH_NOTES = {
+    "duplicate MCU IDs": ("GRAPH_DUPLICATE_IDS", "Every MCU ID must be unique."),
+    "duplicate or colliding combination IDs": (
+        "GRAPH_DUPLICATE_IDS",
+        "Combination IDs must be unique and distinct from MCU IDs.",
+    ),
+    "duplicate feature IDs": ("GRAPH_DUPLICATE_IDS", "Feature IDs must be unique within each MCU."),
+    "dangling feature relationship": (
+        "GRAPH_ENDPOINT_NOT_DECLARED",
+        "Every MCU relationship subject and object must exactly reference a feature_id "
+        "declared in that same MCU, not a label, concept or undeclared identifier.",
+    ),
+    "duplicate relationship": (
+        "GRAPH_DUPLICATE_RELATION",
+        "Do not repeat identical relationships.",
+    ),
+    "dangling combination member": (
+        "GRAPH_MEMBER_NOT_DECLARED",
+        "Every combination member_id must name a declared MCU.",
+    ),
+    "dangling combination relationship": (
+        "GRAPH_ENDPOINT_NOT_DECLARED",
+        "Combination relationship endpoints must be MCU IDs in its declared member_ids.",
+    ),
+}
+
+
+class _GraphRejection(ValueError):
+    """One named native graph rejection; unrelated ValueErrors remain terminal."""
+
 
 # These exact native messages only select fixed, application-authored feedback.
 # Dynamic/unrecognized exception text never enters the trusted prompt or journal.
@@ -131,7 +162,12 @@ def _check_native_grounding(task: str, model: BaseModel, context: Sequence[Conte
         if len(originals) != 1:
             raise ValueError("decomposition requires one authoritative CIR")
         idea = CanonicalIdeaRepresentation.model_validate_json(originals[0])
-        validate_decomposition(model, idea.original_input)
+        try:
+            validate_decomposition(model, idea.original_input)
+        except ValueError as error:
+            if type(error) is ValueError and str(error) in _GRAPH_NOTES:
+                raise _GraphRejection(str(error)) from error
+            raise
 
 
 class AlphaSemanticRunner(SemanticRunner):
@@ -176,7 +212,7 @@ class AlphaSemanticRunner(SemanticRunner):
                 result = await super().run(spec, instruction + feedback, blocks)
                 _check_native_grounding(spec.task_name, result, context)
                 return result
-            except (SemanticOutputValidationError, GroundingError) as error:
+            except (SemanticOutputValidationError, GroundingError, _GraphRejection) as error:
                 audits = self.audits[offset:]
                 if len(audits) != 1 or self.capture.result is None:
                     raise RuntimeError("native recovery invocation/audit binding failed") from error
@@ -188,7 +224,8 @@ class AlphaSemanticRunner(SemanticRunner):
                     if isinstance(error, SemanticOutputValidationError)
                     else []
                 )
-                category, note = _GROUNDING_NOTES.get(
+                notes = _GRAPH_NOTES if isinstance(error, _GraphRejection) else _GROUNDING_NOTES
+                category, note = notes.get(
                     str(error),
                     (
                         "NATIVE_SCHEMA_REJECTED"
