@@ -14,9 +14,14 @@ from novelty_harness.intake.models import NormalizationDraft
 from novelty_harness.intake.normalization import GroundingError, validate_extractive_grounding
 from novelty_harness.intake.prompts import NORMALIZATION_VERSION, SUFFICIENCY_VERSION
 from novelty_harness.intake.sufficiency import SufficiencyReasoning, apply_sufficiency_ceiling
+from novelty_harness.mcu.critic import ReconciliationProposal, validate_criticism
 from novelty_harness.mcu.decomposition import validate_decomposition
 from novelty_harness.mcu.models import MCUDecomposition
-from novelty_harness.mcu.prompts import DECOMPOSITION_A_VERSION, DECOMPOSITION_B_VERSION
+from novelty_harness.mcu.prompts import (
+    CRITIC_VERSION,
+    DECOMPOSITION_A_VERSION,
+    DECOMPOSITION_B_VERSION,
+)
 from novelty_harness.ports.llm import LLMProvider
 from novelty_harness.ports.models import ContextBlock, LLMCallConfig, StructuredResult
 from novelty_harness.runtime.semantic.structured import (
@@ -26,7 +31,64 @@ from novelty_harness.runtime.semantic.structured import (
 )
 from novelty_harness.runtime.tracing.hashing import canonical_json
 
-POLICY = "alpha-native-reproposal-v6"
+POLICY = "alpha-native-reproposal-v7"
+
+_CRITIC_NOTES = {
+    "all six structural tests required exactly once": (
+        "CRITIC_TEST_INVENTORY",
+        "Provide exactly one of each of the six required structural tests.",
+    ),
+    "invalid structural test MCU reference": (
+        "CRITIC_TEST_REFERENCE",
+        "Each structural test must reference distinct MCU IDs declared in the proposed graph.",
+    ),
+    "meaning-level structural judgment requires input support": (
+        "CRITIC_TEST_SUPPORT",
+        "Each non-null structural judgment, true or false, needs source_support containing "
+        "literal original-input excerpts. An unknown judgment remains null; do not force a pass.",
+    ),
+    "every input candidate requires one explicit resolution": (
+        "CRITIC_RESOLUTION_INVENTORY",
+        "Provide exactly one resolution for every input candidate, keyed by its original "
+        "strategy and input_mcu_id from decomposition_a or decomposition_b.",
+    ),
+    "invalid resolution output reference": (
+        "CRITIC_RESOLUTION_REFERENCE",
+        "Each resolution output_mcu_ids must contain distinct IDs declared in the proposed graph.",
+    ),
+    "cannot discard mechanism/relationships as context": (
+        "CRITIC_CONTEXT_DISCARD",
+        "CONTEXT_ONLY requires no output IDs and an input with no mechanism or relationships. "
+        "Never discard a mechanism or relationship as context.",
+    ),
+    "contribution cannot disappear during reconciliation": (
+        "CRITIC_CONTRIBUTION_DISAPPEARED",
+        "Every REPRESENTED input candidate needs at least one output MCU.",
+    ),
+    "reconciliation loses contribution-bearing relationship": (
+        "CRITIC_RELATIONSHIP_LOSS",
+        "Retain every input candidate's directed feature-concept relationship "
+        "in its mapped outputs.",
+    ),
+    "reconciliation loses material statement or qualifier": (
+        "CRITIC_MATERIAL_LOSS",
+        "Retain every input candidate's material statement, mechanism, purpose, object, effect "
+        "and context in its mapped outputs without paraphrasing or broadening qualifiers.",
+    ),
+    "reconciliation loses supported feature": (
+        "CRITIC_FEATURE_LOSS",
+        "Retain every input candidate's supported feature concept in its mapped outputs.",
+    ),
+    "unbound reconciled contribution": (
+        "CRITIC_UNBOUND_OUTPUT",
+        "Every output MCU must be referenced by a REPRESENTED input resolution.",
+    ),
+    "meaningful combination relationship lost during reconciliation": (
+        "CRITIC_COMBINATION_LOSS",
+        "Retain each input combination's exact statement, mapped member IDs and mapped directed "
+        "relationships. Preserve unresolved incompatible interpretations explicitly.",
+    ),
+}
 
 _SUFFICIENCY_NOTES = {
     "duplicate sufficiency attribution": (
@@ -71,6 +133,10 @@ class _GraphRejection(ValueError):
 
 class _SufficiencyRejection(ValueError):
     """Only the native duplicate-attribution rejection, never a ceiling decision."""
+
+
+class _CriticRejection(ValueError):
+    """One exact native critic rejection, never an unresolved scientific judgment."""
 
 
 # These exact native messages only select fixed, application-authored feedback.
@@ -206,6 +272,27 @@ def _check_native_grounding(task: str, model: BaseModel, context: Sequence[Conte
             if type(error) is ValueError and str(error) in _SUFFICIENCY_NOTES:
                 raise _SufficiencyRejection(str(error)) from error
             raise
+    elif task == "criticize_mcus" and type(model) is ReconciliationProposal:
+        if model.prompt_version != CRITIC_VERSION:
+            return  # Native owner checks version first; never retry a protocol mismatch.
+        supplied: dict[str, str] = {}
+        for label in ("canonical_idea", "decomposition_a", "decomposition_b"):
+            values = [block.text for block in context if block.label == label]
+            if len(values) != 1:
+                raise ValueError("critic requires exactly one original context per native input")
+            supplied[label] = values[0]
+        idea = CanonicalIdeaRepresentation.model_validate_json(supplied["canonical_idea"])
+        left = MCUDecomposition.model_validate_json(supplied["decomposition_a"])
+        right = MCUDecomposition.model_validate_json(supplied["decomposition_b"])
+        try:
+            validate_criticism(model, idea, left, right)
+        except ValueError as error:
+            if type(error) is ValueError:
+                if str(error) in _CRITIC_NOTES:
+                    raise _CriticRejection(str(error)) from error
+                if str(error) in _GRAPH_NOTES:
+                    raise _GraphRejection(str(error)) from error
+            raise
 
 
 class AlphaSemanticRunner(SemanticRunner):
@@ -285,6 +372,19 @@ class AlphaSemanticRunner(SemanticRunner):
             ]
             native_notes.extend(note for _, note in _GRAPH_NOTES.values())
             contract = "\nNative validation contract: " + " ".join(native_notes)
+        elif spec.output_model is ReconciliationProposal and spec.task_name == "criticize_mcus":
+            native_notes = [
+                _GROUNDING_NOTES[key][1]
+                for key in (
+                    "unsupported material MCU field",
+                    "candidate support absent from original",
+                    "unsupported feature concept",
+                    "relationship predicate lacks input support",
+                )
+            ]
+            native_notes.extend(note for _, note in _GRAPH_NOTES.values())
+            native_notes.extend(note for _, note in _CRITIC_NOTES.values())
+            contract = "\nNative validation contract: " + " ".join(native_notes)
         for attempt in range(1, 4):
             offset = len(self.audits)
             blocks = (*context, *((rejected,) if rejected is not None else ()))
@@ -299,6 +399,7 @@ class AlphaSemanticRunner(SemanticRunner):
                 GroundingError,
                 _GraphRejection,
                 _SufficiencyRejection,
+                _CriticRejection,
             ) as error:
                 audits = self.audits[offset:]
                 if len(audits) != 1 or self.capture.result is None:
@@ -316,6 +417,8 @@ class AlphaSemanticRunner(SemanticRunner):
                     if isinstance(error, _GraphRejection)
                     else _SUFFICIENCY_NOTES
                     if isinstance(error, _SufficiencyRejection)
+                    else _CRITIC_NOTES
+                    if isinstance(error, _CriticRejection)
                     else _GROUNDING_NOTES
                 )
                 category, note = notes.get(

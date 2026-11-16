@@ -5,6 +5,15 @@ Comprehensive Phase8/Phase9/system acceptance is open. The remaining pre-impleme
 prerequisite campaign was deferred by the user's explicit 16 November decision; it has
 not been relabelled as passed.
 
+**Live proof is incomplete.** Fourteen trial jobs failed and are preserved; none
+produced an accepted report. The trial used 51 actual model dispatch attempts from
+the approved overall 60. The protected configuration now permits only the remaining
+9 calls. An independent check found that a fresh meaningful assessment requires at
+least 10 mandatory model calls before additional evidence work and repairs. Do not
+start another proof run until an additional bounded allowance is explicitly approved.
+The latest critic correction passes the complete 133-case affected development set;
+this does not substitute for a successful live report.
+
 From this checkout, start the server with:
 
 ```sh

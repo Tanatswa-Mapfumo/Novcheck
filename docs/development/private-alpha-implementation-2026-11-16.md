@@ -157,3 +157,94 @@ Preparation now supplies the exactnative A/B strategyandpromptversion identity e
 Continuation12 fbdd8246b36848dca5ca5dce247b1988 at16b6076 stopped on a truncateddecomposition response with actualsuppliedoutputtokens8192, correctlyprovider-invalid;42actualattemptsoverall/18remaining. The transport now requests compactJSONwithoutindentation/commentary and permitsomittingonlyunknown/defaultoptionalkeys, explicitlyretainingeverymaterialcontribution/relationshipandallrequiredcontent; same8192cap. The preparation adapter now provides ALLexistingownednativegrounding/graph/attributionconstraints upfront (the same fixednotesusedforrecovery), soamodel neednot discovereachconstraintthroughpaidfailures. No nativeconstraintchanged, rawoutputrewrittenoracceptedstage retried; protocolv6 versions the caller clarification.
 
 CompactJSON intendedREDcompact-json-red-01 →all123PASS atalpha-compact-full-green-01. Firstproposalcontract intendedREDinitial-contract-red-01 →complete124affectedcasesPASS19.48s atalpha-initial-contract-full-green-01, actualexit0/sourceunchanged; Rufflint/formatandstrictDeepSeek+webPyright0. Earliernativepublicconstraints shouldhavebeen madeexplicitbeforeliveusage; thoseavoidablereproposalcyclesare retained honestly. Sameideatrial still60overallcap, nextworker atmost18.
+
+
+## Final critic correction and live-proof budget boundary
+
+The first magnet/paper trial (`253f0024b822475fb4f67cf0f299a250`, source
+`eeecb72`) returned six model responses and then failed native reconciliation:
+paraphrased material statements, an invented support excerpt and five non-null
+structural judgments lacking support. All fourteen failed jobs have actual exit1,
+confirmed cleanup and preserved original artifacts. Actual durable dispatch
+reservations total51, leaving9 of the approved overall60. No billing cost is inferred.
+The prior thirteen plant-pot jobs remain failed; the simpler proof case was selected
+under the user's delegated non-confidential idea choice, never relabelled a success.
+Reconciliation receipt: `.novelty-harness/alpha-evidence/20261115/live-proof-reconciled-51.json`.
+
+An independent diagnostic/design/plan disposition is READY for the bounded critic
+correction, but live-proof budget readiness is BLOCKED: even a conservative fresh
+nonempty-assessment minimum is10 mandatory calls before additional evidence work,
+judging or repairs. Review SHA256
+`0e6e10c6cb730e21a15bdea8c9776d8a0e341c08ff7c1e950da407182ee49bbf`,
+`independentalpha-final-live-diagnostic-review.md` in the same evidence directory.
+No further model request was launched. The protected local profile was reduced to9
+remaining calls with a protected0600 backup; optional native report prose remains0.
+A new bounded live assessment requires explicit additional usage approval. The
+original allowance is not silently reset, and the prerequisite bypass is not usage
+approval or permission to bypass scientific validators.
+
+`web/semantic.py` policyv7 adds fixed application-owned critic validation guidance on
+the first/every proposal and invokes full public native `validate_criticism` using
+exactly one original CIR and each original decomposition. Native prompt-version
+mismatch stays terminal first. Only12 exact owned critic ValueErrors, the existing
+known graph errors and native GroundingError select bounded re-proposals; unknown
+exceptions stay terminal. The same three-attempt invocation counter, global dispatch
+cap, native schema audit, exact request/response joins and untrusted rejected JSON
+remain. The actual native critic validates again and alone produces reconciliation;
+valid unknown tests and unresolved/low ceilings return unchanged. No native validator,
+schema, prompt version, domain core, later semantic runner or accepted-stage policy
+was changed. Code SHA256 after formatting:
+`18289a75ccdd3d9657fb43d308889d7bb1cf16391e5da2b7e2f06187b1d043a7`.
+
+Requirements: approved alpha Tasks1–2 recovery/native composition and Task4 honest
+proof/handoff; master§§10–12, FR-MCU-006, §44/FR-AUD-001 and §54/FR-OBS-002.
+Changed implementation: `src/novelty_harness/web/semantic.py`;
+new regression owner: `tests/unit/web/test_critic_recovery.py`.
+The nine cases cover invalid material/support/non-null judgment/reference regeneration,
+original-context and audit joins, injected text remaining untrusted, unchanged native
+unresolved ceiling, wrong version terminal before grounding, unknown failure terminal,
+three-actual-proposal cap and first-request native contract.
+
+Observed RED: `critic-recovery-red-01` seven failures/two existing controls pass.
+The first reference fixture accidentally used an ID rejected at schema level; it was
+corrected to schema-valid `mcu_undeclared_output` and the intended native
+`invalid resolution output reference` RED re-proved against exact `eeecb72` in
+`critic-resolution-red-02`. The implementation was preserved and restored by SHA256;
+no existing work discarded. `critic-recovery-green-01` honestly retains eight passes
+and that one fixture assertion failure. Corrected complete owner:
+`critic-recovery-green-02`, nine passes, actualexit0/sourceunchanged.
+
+Final complete affected development command:
+
+```sh
+.venv/bin/python -B .novelty-harness/alpha-evidence/20261115/alpha-mechanical-check.py \
+  .novelty-harness/alpha-evidence/20261115/critic-full-green-02 \
+  tests/contract/test_deepseek_provider.py \
+  tests/unit/web/test_config.py tests/unit/web/test_credentials.py \
+  tests/unit/web/test_jobs.py tests/unit/web/test_assessment_wiring.py \
+  tests/unit/web/test_launch.py tests/unit/web/test_macos_guard.py \
+  tests/unit/web/test_macos_supervision.py tests/unit/web/test_macos_live_worker.py \
+  tests/unit/web/test_semantic_recovery.py tests/unit/web/test_critic_recovery.py \
+  tests/integration/test_private_alpha_assessment.py \
+  tests/integration/test_private_alpha_browser.py
+```
+
+Result133passed/one expected Internet-block warning in17.77seconds, actualexit0,
+sourceunchanged, coordinator18.289seconds. Explicit offline plugins/default Internet
+block and credential-scrubbed environment retained. The first complete run
+`critic-full-green-01` used the outer filesystem/network sandbox and is preserved as
+16failed/109passed/8errors: localhost `bind` and native sandbox initialization were
+actually denied with EPERM. No product change was made for that environment failure;
+the exact complete set reran once with required local execution permissions and passed.
+Native test children retain their own qualified supervision. This tiny boundary suite
+is development verification, not the deferred scientific/native acceptance campaign.
+
+`critic-static-final.json` preserves exact commands and actualexit0 for Ruff check,
+Ruff format --check (28files), configured strict Pyright on DeepSeek plus web
+(0errors/warnings/info), and `node --check src/novelty_harness/web/static/app.js`.
+No dependencies changed; AWS untouched. Full `uv run python scripts/verify.py`, clean
+detached scientific acceptance and remaining native prerequisite gates were not run
+and remain OPEN. The source-bound native live report/export proof remains INCOMPLETE;
+no verdict, cited report or usable-live-release claim is inferred from offline tests.
+
+Independent critic implementation review PASS, Critical0/Important0, source SHA18289a75..., nine targeted cases plus complete133/399-phase corrected run/static reconciled. Artifact `independentalpha-critic-implementation-review.md`, SHA256 `0786b59938a65eb516ebc089b18d0ba8058f63c36fd38fb0631760ed2e705960`. No further paid authority; nine-call live-proof blocker remains.

@@ -1,5 +1,5 @@
 schema_version: 1
-updated_utc: '2026-11-16T21:18:25.326170+00:00'
+updated_utc: '2026-11-16T21:38:49.308594+00:00'
 scope: Approved private local browser alpha; no public hosting or wider Phase9 work.
 branch: release/private-browser-alpha-20261114
 restored_checkpoint: 6e8dfc0a146d68cd91f6d1ca10c9f01ca999130e
@@ -22,7 +22,7 @@ environment:
   dependencies: Existing uv.lock unchanged; restored native Mac environment.
   memory: Unrestricted under ADR-042; no memory caps, pressure/paging/headroom vetoes.
   execution: Finite deadlines, exclusive global resource lock, sequential demanding runs.
-stage: IMPLEMENTED_FOCUSED_CHECKS_PASS_PENDING_SCOPED_REVIEW_AND_LIVE_PROOF
+stage: IMPLEMENTATION_CHECKED_LIVE_PROOF_REQUIRES_ADDITIONAL_BUDGET_APPROVAL
 tasks:
   task1_deepseek_transport_config:
     status: COMMITTED_RECORDED_20_PASS
@@ -31,8 +31,8 @@ tasks:
     status: CURRENT_DARWIN_FOCUSED_PASS_RESTART_RECOVERY_PROOF_AND_CROSS_SESSION_DENIAL
   task2_native_composition:
     status: IMPLEMENTED_RECORDED_COMPOSITION_CHECKS_PASS
-    tests: Prepared understanding7 and composition3 pass; complete focused local-alpha owners91 pass.
-      Not native live report proof.
+    tests: 133 complete affected alpha/provider/browser/native-boundary cases pass; no actual live report
+      proof.
   darwin_pytest_supervisor:
     status: FIXED_PYTEST_AND_PRODUCTION_WORKER_ENTRY_IMPLEMENTED
     controls: 26 complete native guard/supervisor controls passed after final relevant source correction.
@@ -48,18 +48,27 @@ tasks:
       hashed.
     independent_review: ../local-alpha-evidence/continuation-0551b77-closed-evidence/independent-mac-batch-remediation-review.md
   task4_live_trial_and_service:
-    status: SAME_TRIAL_COMPACT_JSON_AND_UPFRONT_NATIVE_CONTRACT
+    status: NO_ACCEPTED_REPORT_51_OF_60_ACTUAL_ATTEMPTS_USED
     api_key_configured: PROTECTED_LOCAL_CONFIG_READY_NO_SECRET_VALUES_DISPLAYED
-    paid_calls: 42
+    paid_calls: 51
     authorised_trial: One trial, at most 60 actual model requests; no secret in chat or logs.
-    trial_idea: A reusable plant-pot sensor measures soil moisture and sends a phone notification when
-      moisture stays below a user-set threshold for 30 minutes.
+    trial_idea: A permanent magnet uses magnetic attraction to hold a sheet of paper against a steel refrigerator
+      door.
     config: .novelty-harness/alpha-private/alpha.env
-    remaining_authorised_model_attempts: 18
-    live_job_id: 3a50195ee13f4e1e8cf7c81c3dd46465
-    outcome: Twelve failed jobs preserved; latest decomposition response reached8192tokens and was correctly
-      rejected. No accepted report.
+    remaining_authorised_model_attempts: 9
+    live_job_id: 253f0024b822475fb4f67cf0f299a250
+    outcome: Fourteen failed jobs preserved with actual exit1 and confirmed cleanup. Latest passed normalization,
+      sufficiency, both decompositions and alignment; critic output failed native grounding. No report
+      accepted.
     model: deepseek-v4-pro
+    attempt_accounting: Actual durable dispatch reservations, including lost/invalid replies; no billing
+      cost inferred.
+    proof_case_selection: User delegated non-confidential idea choice. Original plant-pot case and all
+      thirteen failed jobs retained; magnet case explicitly selected for final software proof.
+    evidence: .novelty-harness/alpha-evidence/20261115/live-proof-reconciled-51.json
+    live_proof_budget_readiness: 'BLOCKED: conservative fresh nonempty-assessment lower bound10 mandatory
+      model calls exceeds9 remaining; no new paid run launched.'
+    independent_diagnostic_review: .novelty-harness/alpha-evidence/20261115/independentalpha-final-live-diagnostic-review.md
 dependency_readiness:
   status: INCOMPLETE_USER_AUTHORISED_PROGRESS_BEFORE_CLOSURE
   manifest: docs/development/private-alpha-readiness.json
@@ -83,12 +92,13 @@ dependency_readiness:
   execution_override: docs/development/private-alpha-gate-override-2026-11-16.md
   compiler_evidence: .novelty-harness/alpha-evidence/20261115/prerequisite-owner-07-01/batch.json
   native_ready_granted: false
-implementation_review: ORIGINAL_AND_RECOVERY_IMPORTANT_FINDINGS_INDEPENDENTLY_CLOSED_AT_C5_AND_384
+implementation_review: ORIGINAL_IMPORTANT_FINDINGS_CLOSED_AND_CRITIC_EXTENSION_INDEPENDENT_PASS
 formal_acceptance: OPEN_PHASE8_PHASE9_SYSTEM_NO_WAIVER
 next:
-- Finish independent scoped implementation review and exact regression fixes.
-- Perform the one authorised <=60-attempt real trial with protected local config; preserve actual outcome.
-- Deliver durable loopback service and owner instructions; formal acceptance remains OPEN.
+- Preserve failed live proof and all native receipts; do not restart deferred prerequisite campaign.
+- Request explicit approval before any additional bounded live assessment; original overall60 allowance
+  has9 left and is not reset.
+- Serve loopback owner UI with remaining9-call profile; no completed report or formal acceptance claimed.
 work_checkpoint: 0551b773f4b9127c9a5e511908f73082da26f075
 reboot_recovery:
   kernel_boot_utc: '2026-11-15T04:13:50+00:00'
@@ -121,16 +131,18 @@ native_trace_correction:
   - .novelty-harness/alpha-evidence/20261115/trace-green-01-owner-01/batch.json
   independent_closure: .novelty-harness/alpha-evidence/20261115/independent-native-trace-correction-closure-review.md
 focused_implementation_checks:
-  receipt: .novelty-harness/alpha-evidence/20261115/alpha-initial-contract-full-green-01/receipt.json
-  tests: 124
+  receipt: .novelty-harness/alpha-evidence/20261115/critic-full-green-02/receipt.json
+  tests: 133
   actual_exit: 0
   source_unchanged: true
-  static: .novelty-harness/alpha-evidence/20261115/alpha-static-final-code.json
+  static: .novelty-harness/alpha-evidence/20261115/critic-static-final.json
   scope: Development checks only; original prerequisite readiness incomplete.
   provider_final: .novelty-harness/alpha-evidence/20261115/provider-final-green-02/receipt.json
   final_affected_owners: .novelty-harness/alpha-evidence/20261115/alpha-recovery-v2-final-green/receipt.json
+  first_full_run: critic-full-green-01 preserved:16failed/109passed/8errors caused by outer sandbox denying
+    localhost bind/native sandbox setup. Exact rerun with required permissions passed133.
 model_recovery:
-  policy: alpha-native-reproposal-v6
+  policy: alpha-native-reproposal-v7
   max_attempts_per_invocation: 3
   native_validators: UNCHANGED
   design: docs/development/private-alpha-recovery-addendum-2026-11-16.md
@@ -149,3 +161,11 @@ model_recovery:
     downstream_modes: unchanged non-thinking; native runners
   declared_graph_rejections: Only seven exact validate_graph messages within validate_decomposition precheck;
     unrecognized errors terminal.
+  critic: Original-context full native validate_criticism precheck;12 exact critic errors plus existing
+    graph/grounding; native owner repeats; valid unresolved/low ceilings unchanged; version/unknown errors
+    terminal.
+  critic_implementation_review:
+    path: .novelty-harness/alpha-evidence/20261115/independentalpha-critic-implementation-review.md
+    sha256: 0786b59938a65eb516ebc089b18d0ba8058f63c36fd38fb0631760ed2e705960
+    disposition: PASS_NO_CRITICAL_OR_IMPORTANT_FINDINGS
+    scope: Critic extension only; no live success or formal acceptance inferred.
