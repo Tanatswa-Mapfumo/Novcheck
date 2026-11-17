@@ -1,7 +1,7 @@
 """DeepSeek structured transport. Schema and scientific authority stay in the harness."""
 
 import json
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from typing import cast
 
@@ -62,6 +62,115 @@ def _contains_credential(value: object, secret: str) -> bool:
     if isinstance(value, list):
         return any(_contains_credential(item, secret) for item in cast(list[object], value))
     return False
+
+
+class _CredentialReflection(ValueError):
+    """A decoded transport event reflected the credential; never retain its text."""
+
+
+def _sse_events(data: bytes) -> Iterator[str]:
+    pending: list[str] = []
+    # Split only protocol line endings, not Unicode separators inside JSON strings.
+    for line in data.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        if not line:
+            if pending:
+                yield "\n".join(pending)
+                pending = []
+        elif line.startswith(":"):
+            continue  # Documented keep-alive comment; never model content.
+        else:
+            field, separator, value = line.partition(":")
+            if field != "data" or not separator:
+                raise ValueError("unsupported SSE framing")
+            pending.append(value[1:] if value.startswith(" ") else value)
+    if pending:
+        yield "\n".join(pending)
+
+
+def _stream_completion(data: bytes, secret: str) -> dict[str, object]:
+    identity: tuple[str, str] | None = None
+    content: list[str] = []
+    finish: str | None = None
+    usage: object = None
+    done = False
+    for event in _sse_events(data):
+        if done:
+            raise ValueError("data after stream end")
+        if event == "[DONE]":
+            done = True
+            continue
+        if finish is not None:
+            raise ValueError("data after terminal completion")
+        decoded: object = json.loads(event, object_pairs_hook=_unique_object)
+        if _contains_credential(decoded, secret):
+            raise _CredentialReflection
+        if not isinstance(decoded, dict):
+            raise ValueError("invalid stream event")
+        record = cast(dict[str, object], decoded)
+        identifier, model = record.get("id"), record.get("model")
+        if (
+            not isinstance(identifier, str)
+            or not identifier
+            or not isinstance(model, str)
+            or not model
+        ):
+            raise ValueError("missing stream identity")
+        current = (identifier, model)
+        if identity is not None and current != identity:
+            raise ValueError("stream identity changed")
+        identity = current
+        choices_value = record.get("choices")
+        if not isinstance(choices_value, list):
+            raise ValueError("one stream choice required")
+        choices = cast(list[object], choices_value)
+        if len(choices) != 1:
+            raise ValueError("one stream choice required")
+        choice_value = choices[0]
+        if not isinstance(choice_value, dict):
+            raise ValueError("invalid stream choice")
+        choice = cast(dict[str, object], choice_value)
+        if type(choice.get("index")) is not int or choice["index"] != 0:
+            raise ValueError("unexpected stream choice index")
+        delta_value = choice.get("delta")
+        if not isinstance(delta_value, dict):
+            raise ValueError("invalid stream delta")
+        delta = cast(dict[str, object], delta_value)
+        if delta.get("role") not in (None, "assistant"):
+            raise ValueError("unexpected stream role")
+        if any(
+            delta.get(field) or record.get(field)
+            for field in (
+                "tool_calls",
+                "server_tool_calls",
+                "server_tool_event",
+                "refusal",
+                "error",
+            )
+        ):
+            raise ValueError("stream tools, refusals and errors are not structured results")
+        text = delta.get("content")
+        if text is not None and not isinstance(text, str):
+            raise ValueError("invalid stream content")
+        terminal = choice.get("finish_reason")
+        if terminal is None:
+            if record.get("usage") is not None:
+                raise ValueError("usage precedes terminal completion")
+            if isinstance(text, str):
+                content.append(text)  # Exact fragments; no trimming, filtering or JSON repair.
+        else:
+            if not isinstance(terminal, str) or not terminal or text not in (None, ""):
+                raise ValueError("invalid terminal stream event")
+            finish, usage = terminal, record.get("usage")
+            if usage is not None and not isinstance(usage, dict):
+                raise ValueError("invalid stream usage")
+        # reasoning_content is deliberately neither reconstructed nor returned.
+    if not done or finish is None or identity is None:
+        raise ValueError("incomplete stream")
+    return {
+        "model": identity[1],
+        "usage": usage,
+        "choices": [{"finish_reason": finish, "message": {"content": "".join(content)}}],
+    }
 
 
 class DeepSeekProvider:
@@ -154,7 +263,8 @@ class DeepSeekProvider:
             "response_format": {"type": "json_object"},
             "thinking": {"type": thinking},
             "max_tokens": self._max_output_tokens,
-            "stream": False,
+            "stream": True,
+            "stream_options": {"include_usage": True},
         }
         if thinking == "enabled":
             effort = config.metadata.get("deepseek_reasoning_effort", "low")
@@ -225,7 +335,14 @@ class DeepSeekProvider:
         if self._key in response.text:
             return result(failure="DEEPSEEK_CREDENTIAL_REFLECTION")
         try:
-            wire: object = json.loads(response.content, object_pairs_hook=_unique_object)
+            media_type = response.headers.get("content-type", "").partition(";")[0].strip().lower()
+            if media_type == "text/event-stream":
+                wire: object = _stream_completion(response.content, self._key)
+            elif media_type in {"", "application/json"}:
+                # Explicit complete-JSON compatibility, not a second request/fallback.
+                wire = json.loads(response.content, object_pairs_hook=_unique_object)
+            else:
+                raise ValueError("unsupported completion media type")
             if _contains_credential(wire, self._key):
                 return result(failure="DEEPSEEK_CREDENTIAL_REFLECTION")
             if not isinstance(wire, dict):
@@ -288,6 +405,8 @@ class DeepSeekProvider:
                     status=TraceStatus.SUCCESS,
                 ),
             )
+        except _CredentialReflection:
+            return result(failure="DEEPSEEK_CREDENTIAL_REFLECTION")
         except (ValueError, TypeError, KeyError, UnicodeError):
             return result(failure="DEEPSEEK_INVALID_RESPONSE")
         return result(content=checked.data, raw=text)

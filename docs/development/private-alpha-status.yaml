@@ -1,5 +1,5 @@
 schema_version: 1
-updated_utc: '2026-11-17T08:23:42.876301+00:00'
+updated_utc: '2026-11-17T13:46:15.820950+00:00'
 scope: Approved private local browser alpha; no public hosting or wider Phase9 work.
 branch: release/private-browser-alpha-20261114
 restored_checkpoint: 6e8dfc0a146d68cd91f6d1ca10c9f01ca999130e
@@ -22,7 +22,7 @@ environment:
   dependencies: Existing uv.lock unchanged; restored native Mac environment.
   memory: Unrestricted under ADR-042; no memory caps, pressure/paging/headroom vetoes.
   execution: Finite deadlines, exclusive global resource lock, sequential demanding runs.
-stage: APPROVED_PROFILE_TRANSPORT_FAILURE_PRESERVED_READY_WITH_REMAINING_43
+stage: REVIEWED_SSE_TRANSPORT_READY_WITH_REMAINING_40_ATTEMPTS
 tasks:
   task1_deepseek_transport_config:
     status: COMMITTED_RECORDED_20_PASS
@@ -48,19 +48,18 @@ tasks:
       hashed.
     independent_review: ../local-alpha-evidence/continuation-0551b77-closed-evidence/independent-mac-batch-remediation-review.md
   task4_live_trial_and_service:
-    status: SEVENTEEN_FAILED_JOBS_PRESERVED_CONNECTIVITY_CONFIRMED
+    status: EIGHTEEN_FAILED_JOBS_PRESERVED_TRANSPORT_MITIGATION_PENDING
     api_key_configured: PROTECTED_LOCAL_CONFIG_READY_NO_SECRET_VALUES_DISPLAYED
-    paid_calls: 68
+    paid_calls: 71
     authorised_trial: Original60plus directlyapproved additional60attempts now/111overall includingall59prior;
       latest17Novembercontinue supports diagnosed sameidea continuation within52remaining, no budget reset.
     trial_idea: A permanent magnet uses magnetic attraction to hold a sheet of paper against a steel refrigerator
       door.
     config: .novelty-harness/alpha-private/alpha.env
-    remaining_authorised_model_attempts: 43
-    live_job_id: f1c9611fe4b04b9ab54023fcb8c4dac3
-    outcome: Latest run returned normalization and sufficiency, then decompose_a had DEEPSEEK_TRANSPORT_FAILURE
-      with no response/usage metadata. Actualexit1/cleanuptrue170.339seconds. Follow-up model-list HTTP200
-      confirms access; no inference in probe.
+    remaining_authorised_model_attempts: 40
+    live_job_id: c63f7079b0ae443d8a23c47f32947470
+    outcome: Two consecutive decompose_a transport failures at60.514814/60.526598seconds; exact cause
+      unknown. Both exit1/cleanuptrue. Last run used3calls. No report.
     model: deepseek-v4-pro
     attempt_accounting: Actual durable dispatch reservations, including lost/invalid replies; no billing
       cost inferred.
@@ -98,9 +97,10 @@ dependency_readiness:
 implementation_review: ORIGINAL_IMPORTANT_FINDINGS_CLOSED_CRITIC_AND_PLANNER_EXTENSIONS_INDEPENDENT_PASS
 formal_acceptance: OPEN_PHASE8_PHASE9_SYSTEM_NO_WAIVER
 next:
-- Continue the same approved trial within43 remaining actual attempts,32,768 output tokens and111 overall.
-- No code change for isolated transport failure; preserve every attempt and native outcome.
-- Keep AWS untouched, native readiness incomplete and formal acceptance OPEN.
+- Start the same-idea continuation with reviewed SSE transport,40 remaining attempts and32768 output tokens;
+  all native gates unchanged.
+- Keep32768-token cap,111overall,1800seconds, all native gates and no hidden retry.
+- Preserve all18 failed jobs; AWS untouched, readiness incomplete and formal acceptance OPEN.
 work_checkpoint: 0551b773f4b9127c9a5e511908f73082da26f075
 reboot_recovery:
   kernel_boot_utc: '2026-11-15T04:13:50+00:00'
@@ -133,11 +133,11 @@ native_trace_correction:
   - .novelty-harness/alpha-evidence/20261115/trace-green-01-owner-01/batch.json
   independent_closure: .novelty-harness/alpha-evidence/20261115/independent-native-trace-correction-closure-review.md
 focused_implementation_checks:
-  receipt: .novelty-harness/alpha-evidence/20261115/output-limit-full-green-01/receipt.json
-  tests: 143
+  receipt: .novelty-harness/alpha-evidence/20261115/stream-transport-full-green-02/receipt.json
+  tests: 165
   actual_exit: 0
   source_unchanged: true
-  static: .novelty-harness/alpha-evidence/20261115/output-limit-static-final.json
+  static: .novelty-harness/alpha-evidence/20261115/stream-transport-static-final.json
   scope: Development checks only; original prerequisite readiness incomplete.
   provider_final: .novelty-harness/alpha-evidence/20261115/provider-final-green-02/receipt.json
   final_affected_owners: .novelty-harness/alpha-evidence/20261115/alpha-recovery-v2-final-green/receipt.json
@@ -188,7 +188,7 @@ output_limit_decision:
   current_maximum: 32768
   proposed_opt_in_maximum: 32768
   default_would_remain: 8192
-  remaining_attempts: 43
+  remaining_attempts: 40
   overall_attempt_cap: 111
   review: .novelty-harness/alpha-evidence/20261115/independentalpha-output-limit-proposal-review.md
   review_sha256: fb44a778aa362813c12a180d8008b9429dd14e12d9a288de55be12e1186e92e4
@@ -198,3 +198,12 @@ output_limit_decision:
   exact_user_answer: Approve 32,768 tokens per call
   implementation_review: .novelty-harness/alpha-evidence/20261115/independentalpha-output-limit-implementation-review.md
   implementation_review_sha256: 6ded3c0da383e8f3d27016baad0d23066248a3e7d075053f40b3c6e20841c6c1
+transport_mitigation:
+  scope: Internal streamed SSE wire decoding; no partial public results or JSON repair.
+  design_review: .novelty-harness/alpha-evidence/20261115/independentalpha-stream-transport-design-review.md
+  status: INDEPENDENT_IMPLEMENTATION_PASS_LIVE_EFFECT_UNPROVEN
+  root_cause: Unconfirmed; repeated fixed-duration transport failures motivate mitigation.
+  same_trial_remaining_attempts: 40
+  native_contracts: unchanged
+  implementation_review: .novelty-harness/alpha-evidence/20261115/independentalpha-stream-transport-implementation-review.md
+  implementation_review_sha256: 9abaf36d6cbdd5e9d309a0589dff1f03a0c713e4fa7965804c842df78b7cb5cc
