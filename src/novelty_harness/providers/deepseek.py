@@ -228,6 +228,22 @@ class DeepSeekProvider:
                 "unavailability never excludes a plausible evidence family. Verify "
                 "the complete branch-by-query-family accounting before returning. "
                 "Preserve the supplied applicability and all material relationships."
+                "\nPlanner native validation contract: use globally unique query_id "
+                "values and only supplied MCU/evidence-family branch references. "
+                "RELATIONSHIP queries require nonempty relationship_terms: every term "
+                "must appear in the query text, and at least one must express a real "
+                "relationship beyond unchanged concept words. HISTORICAL_TERMINOLOGY "
+                "queries require nonempty historical_terms: every term must appear "
+                "in the query text, and at least one must add genuine older/renamed "
+                "terminology beyond both concept words and DIRECT_CANONICAL query "
+                "words for that branch. COMBINATION queries require a provided "
+                "combination_id from the supplied combinations; without an actual "
+                "combination, give a justified omission instead of inventing one. "
+                "Filter values must come from explicit CIR constraints; the native "
+                "compiler applies the assessment cutoff, so do not invent date or "
+                "language filters. Do not manipulate concept lists, invent padding "
+                "terms, or omit meaningful query families to evade these checks. "
+                "The independent critic still judges semantic faithfulness."
             )
         if "verbatim" in trusted.casefold():
             trusted += (

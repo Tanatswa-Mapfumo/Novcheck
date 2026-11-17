@@ -58,3 +58,46 @@ allowances. Larger plan compliance/live-report success is still unproven. AWS un
 native prerequisite readiness and comprehensive formal acceptance remain OPEN.
 
 Independent implementation PASS, Critical0/Important0: `independentalpha-query-accounting-guidance-implementation-review.md`, SHA256 `ba348bddc8318a11ea5ee14820bae0755f15a28b7fb9718e9b26fc8b5371950f`. No additional paid allowance or claim of native/live/formal acceptance.
+
+## Full existing native postconditions made explicit
+
+The next baseline operation49ce0912bc4d455a9d3a43fc2a044d92 atcleanac2afd2
+returned99intents/noomissions, so accounting guidance produced complete family coverage.
+Transport succeeded with12,550 supplied output tokens/33,731 final characters,
+finishstop and PlanProposal schemaVALIDATED. Nativevalidate_strategy correctly rejected
+relationship queries lacking required terms. Offline checks found9such relationship
+violations,9historical-term violations and9COMBINATION queries without a real reference
+when the actual graph had no combinations. Exit1/cleanuptrue302.370841seconds. No
+accepted report exists;96actual calls/21failed jobs are preserved,15remain within111.
+
+The supplement adds only fixed planner-task guidance for the remaining existing native
+contracts: globally unique query IDs/real branch references; nonempty relationship
+terms in query text adding lexical perspective beyond concept words; genuine historical
+terms in text beyond both concepts and canonical-query words; actual supplied combination
+reference or justified omission; filters only from explicit CIR constraints, cutoff
+compiled natively. Concept-list manipulation, padding and validator-evasion omissions
+are forbidden. Native semantic critique and all validators stay unchanged. No new
+runner, recovery, batching, schema, phase, model, search/document limit or budget.
+
+Independent scoped design/test plan READY473052...:
+independentalpha-planner-native-contract-design-review.md. Six intended REDs at
+planner-native-contract-red-01 follow real native guard rejection, not malformed
+ID/schema fixtures. The regression checks full emitted guidance while unchanged native
+SearchStrategist still rejects invalid relationships, history, combo, filter, duplicate
+query ID and unknown branch. Complete184cases/552phases PASS20.06seconds, actualexit0/
+sourceunchanged, coordinator20.647seconds, planner-native-contract-full-green-01.
+Exact launched child:
+
+```sh
+.venv/bin/python -B -m scripts.recovery.pytest_child \
+  .novelty-harness/alpha-evidence/20261115/planner-native-contract-full-green-01/job.json
+```
+
+All15complete-owner selectors/source/environment/phase/receipt files retained; offline
+explicit plugins/default Internet block maintained. Exact Ruff/format30files/strict
+DeepSeek+web Pyright/JavaScript commands at planner-native-contract-static-final.json
+all exit0, strict0diagnostics. This is development evidence only; native readiness,
+actual-report proof and formal acceptance remain separate/open. Source and all prior
+failed artifacts are preserved; AWS untouched.
+
+Full planner-contract supplement independent implementation PASS, Critical0/Important0: `independentalpha-planner-native-contract-implementation-review.md`, SHA256 `ad118c8886c9cd200ee1e15c792e6e7cd4fed62a8da23513a5142a836b9ecb0e`. All native gates stay unchanged; no additional paid authority or actual-report/formal acceptance inferred.

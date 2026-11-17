@@ -441,3 +441,88 @@ async def test_planner_accounting_guidance_preserves_native_rejection_and_role_i
     assert "omissions may be empty only" in planner
     assert "Do not omit meaningful queries to save space" in planner
     assert "Planner accounting contract:" not in sent[1]["messages"][0]["content"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "failure,message",
+    [
+        ("relationship", "relationship search must include the relation"),
+        ("history", "historical queries require changed terminology"),
+        ("combination", "combination queries require a separate combination reference"),
+        ("filter", "filters need explicit CIR constraints"),
+        ("duplicate", "duplicate query IDs"),
+        ("reference", "intent targets unknown or excluded branch"),
+    ],
+)
+async def test_full_planner_contract_is_explicit_without_repairing_invalid_output(failure, message):
+    from novelty_harness.research.models import EvidenceFamilyAssessment
+    from novelty_harness.research.planning import SearchStrategist
+    from novelty_harness.runtime.semantic.structured import SemanticRunner
+    from tests.fixtures.phase1 import make_fixture
+    from tests.fixtures.phase3 import applicability_response, planning_response
+
+    fixture = make_fixture()
+    invalid = planning_response()
+    if failure == "relationship":
+        next(q for q in invalid["intents"] if q["query_family"] == "RELATIONSHIP")[
+            "relationship_terms"
+        ] = []
+    elif failure == "history":
+        next(q for q in invalid["intents"] if q["query_family"] == "HISTORICAL_TERMINOLOGY")[
+            "historical_terms"
+        ] = []
+    elif failure == "combination":
+        omission = next(q for q in invalid["omissions"] if q["query_family"] == "COMBINATION")
+        invalid["omissions"].remove(omission)
+        invalid["intents"].append(
+            {
+                **omission,
+                "query_id": "qry_missing_combination",
+                "text": "temperature sensor relay combination",
+                "concepts": ["temperature", "relay"],
+            }
+        )
+    elif failure == "filter":
+        invalid["intents"][0]["filters"] = {"language": "en"}
+    elif failure == "duplicate":
+        invalid["intents"][1]["query_id"] = invalid["intents"][0]["query_id"]
+    else:
+        invalid["intents"][0]["mcu_id"] = "mcu_undeclared"
+    sent = []
+
+    def wire(request):
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json=completion(json.dumps(invalid)))
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(wire)) as client:
+        provider = provider_type()(client, api_key="recorded-key")
+        with pytest.raises(ValueError, match=message):
+            await SearchStrategist(SemanticRunner(provider)).build_plan(
+                assessment_id="asm_full_planner_contract",
+                as_of=fixture.idea.context.temporal_cutoff,
+                idea=fixture.idea,
+                mcus=fixture.graph.mcus,
+                combinations=fixture.graph.combinations,
+                applicability=[
+                    EvidenceFamilyAssessment.model_validate(
+                        {
+                            k: v
+                            for k, v in row.items()
+                            if k not in {"exclusion_basis", "exclusion_support"}
+                        }
+                    )
+                    for row in applicability_response()["assessments"]
+                ],
+            )
+    system = sent[0]["messages"][0]["content"]
+    for required in (
+        "Planner native validation contract:",
+        "globally unique query_id",
+        "nonempty relationship_terms",
+        "nonempty historical_terms",
+        "provided combination_id",
+        "explicit CIR constraints",
+        "Do not manipulate concept lists",
+    ):
+        assert required in system

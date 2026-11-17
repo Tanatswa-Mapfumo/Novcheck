@@ -1,5 +1,5 @@
 schema_version: 1
-updated_utc: '2026-11-17T14:31:54.281320+00:00'
+updated_utc: '2026-11-17T14:49:16.856829+00:00'
 scope: Approved private local browser alpha; no public hosting or wider Phase9 work.
 branch: release/private-browser-alpha-20261114
 restored_checkpoint: 6e8dfc0a146d68cd91f6d1ca10c9f01ca999130e
@@ -22,7 +22,7 @@ environment:
   dependencies: Existing uv.lock unchanged; restored native Mac environment.
   memory: Unrestricted under ADR-042; no memory caps, pressure/paging/headroom vetoes.
   execution: Finite deadlines, exclusive global resource lock, sequential demanding runs.
-stage: REVIEWED_QUERY_ACCOUNTING_GUIDANCE_READY_WITH_REMAINING_22
+stage: REVIEWED_FULL_PLANNER_CONTRACT_READY_WITH_REMAINING_15
 tasks:
   task1_deepseek_transport_config:
     status: COMMITTED_RECORDED_20_PASS
@@ -48,18 +48,18 @@ tasks:
       hashed.
     independent_review: ../local-alpha-evidence/continuation-0551b77-closed-evidence/independent-mac-batch-remediation-review.md
   task4_live_trial_and_service:
-    status: TWENTY_FAILED_JOBS_PRESERVED_PLANNER_GUIDANCE_CHECKED
+    status: TWENTY_ONE_FAILED_JOBS_PRESERVED_FULL_CONTRACT_GUIDANCE_CHECKED
     api_key_configured: PROTECTED_LOCAL_CONFIG_READY_NO_SECRET_VALUES_DISPLAYED
-    paid_calls: 89
+    paid_calls: 96
     authorised_trial: Original60plus directlyapproved additional60attempts now/111overall includingall59prior;
       latest17Novembercontinue supports diagnosed sameidea continuation within52remaining, no budget reset.
     trial_idea: A permanent magnet attracts iron.
     config: .novelty-harness/alpha-private/alpha.env
-    remaining_authorised_model_attempts: 22
-    live_job_id: 15de9ed8db5c47f2b9312fa83fed2887
-    outcome: Baseline preparation passed into real one-MCU/no-combination graph and9branches. plan_research
-      validJSON/SchemaVALIDATED with19intents/0omissions; exact native coverage gate rejected it. Actualexit1/cleanuptrue398.262seconds.
-      No report.
+    remaining_authorised_model_attempts: 15
+    live_job_id: 49ce0912bc4d455a9d3a43fc2a044d92
+    outcome: Baseline21 preparation passed. PlanSchemaVALIDATED99intents/noomissions; offline native checks
+      found9missing relationship-perspective arrays,9historical arrays and9combination refs absent. Nativecheck
+      rejectedrelationship first. Actualexit1/cleanuptrue302.371seconds. No report.
     model: deepseek-v4-pro
     attempt_accounting: Actual durable dispatch reservations, including lost/invalid replies; no billing
       cost inferred.
@@ -97,9 +97,12 @@ dependency_readiness:
 implementation_review: ORIGINAL_IMPORTANT_FINDINGS_CLOSED_CRITIC_AND_PLANNER_EXTENSIONS_INDEPENDENT_PASS
 formal_acceptance: OPEN_PHASE8_PHASE9_SYSTEM_NO_WAIVER
 next:
-- Start the exact same baseline with reviewed accounting guidance and at most22remaining calls/111overall.
-- Preserve all89 actual calls and native rejections; no missing-row fabrication or gate weakening.
-- Keep AWS untouched, native readiness incomplete and formal acceptance OPEN.
+- Run the exact baseline within the existing15 remaining attempts/111overall using reviewed full native-contract
+  guidance.
+- Do not fabricate term arrays, combinations, filters or plans; all native rejection/independent critique
+  gates stay mandatory.
+- Preserve all96 attempts/21failed jobs; AWS untouched, native readiness incomplete and formal acceptance
+  OPEN.
 work_checkpoint: 0551b773f4b9127c9a5e511908f73082da26f075
 reboot_recovery:
   kernel_boot_utc: '2026-11-15T04:13:50+00:00'
@@ -132,11 +135,11 @@ native_trace_correction:
   - .novelty-harness/alpha-evidence/20261115/trace-green-01-owner-01/batch.json
   independent_closure: .novelty-harness/alpha-evidence/20261115/independent-native-trace-correction-closure-review.md
 focused_implementation_checks:
-  receipt: .novelty-harness/alpha-evidence/20261115/query-accounting-full-green-01/receipt.json
-  tests: 178
+  receipt: .novelty-harness/alpha-evidence/20261115/planner-native-contract-full-green-01/receipt.json
+  tests: 184
   actual_exit: 0
   source_unchanged: true
-  static: .novelty-harness/alpha-evidence/20261115/query-accounting-static-final.json
+  static: .novelty-harness/alpha-evidence/20261115/planner-native-contract-static-final.json
   scope: Development checks only; original prerequisite readiness incomplete.
   provider_final: .novelty-harness/alpha-evidence/20261115/provider-final-green-02/receipt.json
   final_affected_owners: .novelty-harness/alpha-evidence/20261115/alpha-recovery-v2-final-green/receipt.json
@@ -187,7 +190,7 @@ output_limit_decision:
   current_maximum: 32768
   proposed_opt_in_maximum: 32768
   default_would_remain: 8192
-  remaining_attempts: 22
+  remaining_attempts: 15
   overall_attempt_cap: 111
   review: .novelty-harness/alpha-evidence/20261115/independentalpha-output-limit-proposal-review.md
   review_sha256: fb44a778aa362813c12a180d8008b9429dd14e12d9a288de55be12e1186e92e4
@@ -213,13 +216,16 @@ baseline_selection:
     success.
   scope_review: .novelty-harness/alpha-evidence/20261115/independentalpha-minimal-proof-selection-review.md
   scope_review_sha256: 8626ebda784d44c681667bd37b09209c0385ba589d0d30e9f55a7aa477a74c0b
-  remaining_attempts: 22
+  remaining_attempts: 15
   overall_cap: 111
   code_and_gates: unchanged
 planner_accounting_guidance:
   scope: Fixed provider request guidance for plan_research only; native full validator/critic unchanged.
   design_review: .novelty-harness/alpha-evidence/20261115/independentalpha-query-accounting-guidance-design-review.md
-  status: INDEPENDENT_IMPLEMENTATION_PASS_LIVE_EFFECT_UNPROVEN
+  status: FULL_NATIVE_POSTCONDITIONS_INDEPENDENT_PASS_LIVE_EFFECT_UNPROVEN
   no_new_recovery_or_batching: true
   implementation_review: .novelty-harness/alpha-evidence/20261115/independentalpha-query-accounting-guidance-implementation-review.md
   implementation_review_sha256: ba348bddc8318a11ea5ee14820bae0755f15a28b7fb9718e9b26fc8b5371950f
+  supplement_design_review: .novelty-harness/alpha-evidence/20261115/independentalpha-planner-native-contract-design-review.md
+  supplement_implementation_review: .novelty-harness/alpha-evidence/20261115/independentalpha-planner-native-contract-implementation-review.md
+  supplement_implementation_review_sha256: ad118c8886c9cd200ee1e15c792e6e7cd4fed62a8da23513a5142a836b9ecb0e
