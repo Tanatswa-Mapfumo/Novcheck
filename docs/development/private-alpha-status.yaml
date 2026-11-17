@@ -1,5 +1,5 @@
 schema_version: 1
-updated_utc: '2026-11-17T00:44:55.539128+00:00'
+updated_utc: '2026-11-17T08:16:55.015561+00:00'
 scope: Approved private local browser alpha; no public hosting or wider Phase9 work.
 branch: release/private-browser-alpha-20261114
 restored_checkpoint: 6e8dfc0a146d68cd91f6d1ca10c9f01ca999130e
@@ -22,7 +22,7 @@ environment:
   dependencies: Existing uv.lock unchanged; restored native Mac environment.
   memory: Unrestricted under ADR-042; no memory caps, pressure/paging/headroom vetoes.
   execution: Finite deadlines, exclusive global resource lock, sequential demanding runs.
-stage: LIVE_PROOF_INCOMPLETE_CONFIRMED_OUTPUT_CAP_FAILURE_TOKEN_LIMIT_DECISION_PENDING
+stage: APPROVED_OUTPUT_PROFILE_READY_FOR_REMAINING_46_ATTEMPTS
 tasks:
   task1_deepseek_transport_config:
     status: COMMITTED_RECORDED_20_PASS
@@ -97,10 +97,9 @@ dependency_readiness:
 implementation_review: ORIGINAL_IMPORTANT_FINDINGS_CLOSED_CRITIC_AND_PLANNER_EXTENSIONS_INDEPENDENT_PASS
 formal_acceptance: OPEN_PHASE8_PHASE9_SYSTEM_NO_WAIVER
 next:
-- Await explicit decision on the concrete 32,768-token opt-in proposal; no more live requests pending
-  that decision.
-- Preserve16 failed jobs and diagnostic proof, all65 actual reservations counted.
-- Keep local service available, AWS untouched, native readiness incomplete and formal acceptance OPEN.
+- Run the same-idea continuation with approved32,768-token cap and at most46 remaining actual dispatches/111overall.
+- Freeze source during the actual native worker and preserve actual outcome.
+- Keep AWS untouched, dependency readiness incomplete and formal acceptance OPEN.
 work_checkpoint: 0551b773f4b9127c9a5e511908f73082da26f075
 reboot_recovery:
   kernel_boot_utc: '2026-11-15T04:13:50+00:00'
@@ -133,11 +132,11 @@ native_trace_correction:
   - .novelty-harness/alpha-evidence/20261115/trace-green-01-owner-01/batch.json
   independent_closure: .novelty-harness/alpha-evidence/20261115/independent-native-trace-correction-closure-review.md
 focused_implementation_checks:
-  receipt: .novelty-harness/alpha-evidence/20261115/planner-shape-full-green-01/receipt.json
-  tests: 139
+  receipt: .novelty-harness/alpha-evidence/20261115/output-limit-full-green-01/receipt.json
+  tests: 143
   actual_exit: 0
   source_unchanged: true
-  static: .novelty-harness/alpha-evidence/20261115/planner-shape-static-final.json
+  static: .novelty-harness/alpha-evidence/20261115/output-limit-static-final.json
   scope: Development checks only; original prerequisite readiness incomplete.
   provider_final: .novelty-harness/alpha-evidence/20261115/provider-final-green-02/receipt.json
   final_affected_owners: .novelty-harness/alpha-evidence/20261115/alpha-recovery-v2-final-green/receipt.json
@@ -184,8 +183,8 @@ planner_correction:
   batching: NOT_IMPLEMENTED_DEFERRED
   live_success: UNPROVEN
 output_limit_decision:
-  status: PENDING_EXPLICIT_USER_APPROVAL_NOT_ENABLED
-  current_maximum: 8192
+  status: EXPLICITLY_APPROVED_IMPLEMENTED_REVIEW_PASS_TRIAL_PROFILE_APPLIED
+  current_maximum: 32768
   proposed_opt_in_maximum: 32768
   default_would_remain: 8192
   remaining_attempts: 46
@@ -194,3 +193,7 @@ output_limit_decision:
   review_sha256: fb44a778aa362813c12a180d8008b9429dd14e12d9a288de55be12e1186e92e4
   review_disposition: READY_CONDITIONAL_ON_EXPLICIT_USER_DECISION
   record: docs/development/private-alpha-output-limit-proposal-2026-11-17.md
+  approval_record: .novelty-harness/alpha-evidence/20261115/output-limit-approval.json
+  exact_user_answer: Approve 32,768 tokens per call
+  implementation_review: .novelty-harness/alpha-evidence/20261115/independentalpha-output-limit-implementation-review.md
+  implementation_review_sha256: 6ded3c0da383e8f3d27016baad0d23066248a3e7d075053f40b3c6e20841c6c1

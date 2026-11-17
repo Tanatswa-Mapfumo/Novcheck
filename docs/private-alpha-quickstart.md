@@ -7,11 +7,11 @@ not been relabelled as passed.
 
 **Live proof is incomplete.** Sixteen failed jobs are preserved, using 65 actual
 model dispatch attempts overall. The approved shared trial limit is 111, leaving 46.
-The latest run reached the 8,192-token ceiling before producing any JSON text
-(`finish_reason=length`). The current configuration still enforces that ceiling.
-An increase to 32,768 tokens per call is proposed and requires explicit approval;
-it is not enabled. All native scientific checks remain enforced. Development checks
-pass 139 affected cases, but no accepted live report has been produced.
+The owner explicitly approved “32,768 tokens per call” for those remaining attempts
+after the last response reached the 8,192-token ceiling before producing any JSON.
+The ordinary default remains 8,192; this trial uses the explicit larger allowance.
+All native scientific checks and the 30-minute deadline remain enforced. Development
+checks pass 143 affected cases; no accepted live report has yet been produced.
 
 From this checkout, start the server with:
 
@@ -41,8 +41,11 @@ job. Clearing it removes browser recovery access; the files remain on disk.
 
 The release uses OpenAlex and Crossref. Provider abstracts remain abstract-only;
 metadata and missing evidence families remain limited or unsearched. This is not an
-exhaustive web, patent or full-text search. Limits are 60 actual model attempts, 8,192
-output tokens per call, 24 research HTTP attempts including retries, 12 retrieved
+exhaustive web, patent or full-text search. Default per-assessment limits are 60 actual
+model attempts and 8,192 output tokens
+per call. The explicitly approved trial profile permits 32,768 output tokens, with
+only its remaining 46 calls available. Research limits remain 24 research HTTP attempts
+including retries, 12 retrieved
 documents, one deep round, and a supervised 30-minute assessment deadline.
 
 The protected configuration's sibling `data/jobs/` directory contains original inputs,

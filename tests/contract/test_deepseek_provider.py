@@ -355,3 +355,38 @@ async def test_response_diagnostics_do_not_adopt_credential_reflection_metadata(
     assert diagnostic.finish_reason is None
     assert diagnostic.content_characters is None
     assert diagnostic.nonwhitespace_characters is None
+
+
+@pytest.mark.asyncio
+async def test_explicit_larger_output_allowance_preserves_the_actual_dispatch_cap():
+    from novelty_harness.web.config import AlphaSettings
+
+    settings = AlphaSettings(
+        DEEPSEEK_API_KEY="recorded-key",
+        password="recorded-password",
+        max_output_tokens=32768,
+        max_model_calls=1,
+        _env_file=None,
+    )
+    sent = []
+
+    def wire(request):
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json=completion())
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(wire)) as client:
+        provider = provider_type()(
+            client,
+            api_key=settings.api_key.get_secret_value(),
+            max_output_tokens=settings.max_output_tokens,
+            max_calls=settings.max_model_calls,
+        )
+        first = await provider.generate_structured(
+            task="test", schema={}, context=[], config=LLMCallConfig()
+        )
+        second = await provider.generate_structured(
+            task="test", schema={}, context=[], config=LLMCallConfig()
+        )
+    assert first.call.status.value == "SUCCESS"
+    assert len(sent) == 1 and sent[0]["max_tokens"] == 32768
+    assert second.call.failure_code == "DEEPSEEK_CALL_BUDGET"

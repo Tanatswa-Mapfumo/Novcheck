@@ -50,3 +50,41 @@ pipeline remains live-unproven. Existing139-case development and final7-case cha
 owner/static evidence stays attached to its actual source. Native prerequisite
 readiness and comprehensive formal Phase8/9/system acceptance remain OPEN. AWS has
 not been contacted or restarted.
+
+## Superseding explicit decision and implementation verification
+
+The owner answered **“Approve 32,768 tokens per call”** to the exact remaining46/111
+overall/30-minute proposal. The immutable approval record is
+`.novelty-harness/alpha-evidence/20261115/output-limit-approval.json`. Earlier pending
+wording above preserves the original proposal; this explicit answer now supplies
+the AGENTS§2 decision. No separate ADR was added.
+
+Only `src/novelty_harness/web/config.py` changes production behavior: the opt-in upper
+bound becomes32,768, while default8,192/minimum256 and all other bounds remain.
+`tests/unit/web/test_config.py` adds private-file/default and upper/lower-bound
+controls. `tests/contract/test_deepseek_provider.py` proves an actual recorded HTTP
+payload carries32,768 and a one-dispatch budget still blocks the next call. No
+provider implementation, native/core/schema/prompt/gate/deadline/retry changed.
+This implements approved alpha Tasks1–2/Task4 operational bounds and the explicit
+user decision; master§3 G-09 cost transparency plus FR-AUD-001/FR-OBS-002 remain.
+
+Observed RED `output-limit-red-01`: two intended32,768 acceptance failures and two
+existing bound controls pass. Complete affected development verification
+`output-limit-full-green-01`:143passed in18.63seconds, actualexit0/sourceunchanged,
+coordinator19.178seconds. Exact launched child command:
+
+```sh
+.venv/bin/python -B -m scripts.recovery.pytest_child \
+  .novelty-harness/alpha-evidence/20261115/output-limit-full-green-01/job.json
+```
+
+The directory retains all13complete-owner selectors, exact source/environment,
+phase evidence and receipt. Explicit offline plugins/default Internet block and
+credential-scrubbed environment were preserved. The one expected warning confirms
+non-loopback traffic is blocked. `output-limit-static-final.json` records exact
+Ruff check/format (28files), configured strict DeepSeek+web Pyright and JavaScript
+syntax commands: allactualexit0, strict0errors/warnings/info. These are development
+checks; remaining native prerequisites and formal acceptance remain open. The
+larger allowance does not guarantee another live run will produce an accepted report.
+
+Independent implementation PASS, Critical0/Important0: `independentalpha-output-limit-implementation-review.md`, SHA256 `6ded3c0da383e8f3d27016baad0d23066248a3e7d075053f40b3c6e20841c6c1`. The protected trial profile is now explicitly32,768/maxcalls46/deadline1800/reportcalls0, mode0600 with its previous configuration preserved. No live request was sent by this configuration step.

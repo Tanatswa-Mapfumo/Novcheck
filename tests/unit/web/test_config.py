@@ -37,3 +37,33 @@ def test_missing_credentials_and_public_bind_are_rejected(monkeypatch):
         settings_type()(
             DEEPSEEK_API_KEY="key", password="long-password", host="0.0.0.0", _env_file=None
         )
+
+
+def test_larger_output_allowance_requires_explicit_private_configuration(tmp_path):
+    from novelty_harness.web.config import read_private_settings
+
+    default = settings_type()(
+        DEEPSEEK_API_KEY="recorded-key", password="recorded-password", _env_file=None
+    )
+    assert default.max_output_tokens == 8192
+    path = tmp_path / "alpha.env"
+    path.write_text(
+        "DEEPSEEK_API_KEY=recorded-key\nNOVCHECK_ALPHA_PASSWORD=recorded-password\n"
+        "NOVCHECK_ALPHA_MAX_OUTPUT_TOKENS=32768\n"
+    )
+    path.chmod(0o600)
+    opted_in = read_private_settings(path)
+    assert opted_in.max_output_tokens == 32768
+    assert opted_in.max_model_calls == 60
+    assert opted_in.deadline_seconds == 1800
+
+
+@pytest.mark.parametrize("limit", [255, 32769])
+def test_output_allowance_rejects_values_outside_approved_bounds(limit):
+    with pytest.raises(ValueError):
+        settings_type()(
+            DEEPSEEK_API_KEY="recorded-key",
+            password="recorded-password",
+            max_output_tokens=limit,
+            _env_file=None,
+        )
