@@ -28,6 +28,16 @@ class DeepSeekObservation:
     outcome: str
 
 
+@dataclass(frozen=True, slots=True)
+class DeepSeekDiagnostic:
+    request_hash: str
+    outcome: str
+    finish_reason: str | None
+    content_characters: int | None
+    nonwhitespace_characters: int | None
+    schema_version: int = 1
+
+
 def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
     result: dict[str, object] = {}
     for key, value in pairs:
@@ -77,10 +87,15 @@ class DeepSeekProvider:
         self._max_output_tokens = max_output_tokens
         self._calls = 0
         self._observations: list[DeepSeekObservation] = []
+        self._diagnostics: list[DeepSeekDiagnostic] = []
 
     @property
     def observations(self) -> tuple[DeepSeekObservation, ...]:
         return tuple(self._observations)
+
+    @property
+    def diagnostics(self) -> tuple[DeepSeekDiagnostic, ...]:
+        return tuple(self._diagnostics)
 
     async def generate_structured(
         self,
@@ -153,6 +168,9 @@ class DeepSeekProvider:
         actual_model: str | None = None
         input_tokens: int | None = None
         output_tokens: int | None = None
+        finish_reason: str | None = None
+        content_characters: int | None = None
+        nonwhitespace_characters: int | None = None
 
         def result(
             *,
@@ -163,6 +181,15 @@ class DeepSeekProvider:
             self._observations.append(
                 DeepSeekObservation(
                     request_hash, actual_model, input_tokens, output_tokens, failure or "SUCCESS"
+                )
+            )
+            self._diagnostics.append(
+                DeepSeekDiagnostic(
+                    request_hash,
+                    failure or "SUCCESS",
+                    finish_reason,
+                    content_characters,
+                    nonwhitespace_characters,
                 )
             )
             return StructuredResult(
@@ -222,6 +249,18 @@ class DeepSeekProvider:
                 raise ValueError("invalid completion")
             choice = cast(dict[str, object], first)
             message_value = choice.get("message")
+            reason = choice.get("finish_reason")
+            finish_reason = (
+                reason
+                if isinstance(reason, str)
+                and reason in {"stop", "length", "content_filter", "tool_calls"}
+                else "unknown"
+            )
+            if isinstance(message_value, dict):
+                candidate_text = cast(dict[str, object], message_value).get("content")
+                if isinstance(candidate_text, str):
+                    content_characters = len(candidate_text)
+                    nonwhitespace_characters = len("".join(candidate_text.split()))
             if choice.get("finish_reason") != "stop" or not isinstance(message_value, dict):
                 raise ValueError("completion is not finished")
             message = cast(dict[str, object], message_value)
@@ -233,6 +272,7 @@ class DeepSeekProvider:
             parsed: object = json.loads(text, object_pairs_hook=_unique_object)
             if _contains_credential(parsed, self._key):
                 actual_model, input_tokens, output_tokens = None, None, None
+                finish_reason, content_characters, nonwhitespace_characters = None, None, None
                 return result(failure="DEEPSEEK_CREDENTIAL_REFLECTION")
             if not isinstance(parsed, dict):
                 raise ValueError("completion must be a JSON object")

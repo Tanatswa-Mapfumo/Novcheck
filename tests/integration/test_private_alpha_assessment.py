@@ -10,6 +10,51 @@ from tests.fixtures.phase2 import RecordedLLM, understanding_responses
 
 
 @pytest.mark.asyncio
+async def test_real_provider_shape_diagnostics_persist_after_native_preparation_failure(tmp_path):
+    import json
+
+    from novelty_harness.intake.normalization import GroundingError
+
+    draft = understanding_responses()["normalize_idea"]
+    draft["source_attributions"] = []
+    body = {
+        "model": "deepseek-v4-pro",
+        "choices": [{"finish_reason": "stop", "message": {"content": json.dumps(draft)}}],
+    }
+    settings = AlphaSettings.model_validate(
+        {"DEEPSEEK_API_KEY": "private-recorded-key", "password": "test-password"}
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, json=body))
+    ) as client:
+        with pytest.raises(GroundingError):
+            await assessment._run_with_clients(
+                make_fixture().request,
+                settings=settings,
+                data_dir=tmp_path,
+                progress=lambda _: None,
+                model_client=client,
+                research_client=client,
+            )
+    path = tmp_path / "model-diagnostics.jsonl"
+    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    results = [
+        json.loads(line) for line in (tmp_path / "model-results.jsonl").read_text().splitlines()
+    ]
+    assert len(rows) == len(results) == 3
+    assert [row["request_hash"] for row in rows] == [
+        result["result"]["call"]["request_hash"] for result in results
+    ]
+    assert all(row["schema_version"] == 1 for row in rows)
+    assert all(row["finish_reason"] == "stop" and row["outcome"] == "SUCCESS" for row in rows)
+    assert all(
+        row["content_characters"] > 0 and row["nonwhitespace_characters"] > 0 for row in rows
+    )
+    assert (path.stat().st_mode & 0o777) == 0o600
+    assert "private-recorded-key" not in path.read_text()
+
+
+@pytest.mark.asyncio
 async def test_live_composition_supplies_real_exclusive_native_components(tmp_path, monkeypatch):
     assert hasattr(assessment, "_run_with_clients"), "live composition is missing"
     from novelty_harness.application.evidence_phase5 import Phase5EvidenceComponents
@@ -21,6 +66,7 @@ async def test_live_composition_supplies_real_exclusive_native_components(tmp_pa
 
     class RecordedDeepSeek(RecordedLLM):
         observations = ()
+        diagnostics = ()
 
     provider = RecordedDeepSeek(understanding_responses())
     monkeypatch.setattr(assessment, "DeepSeekProvider", lambda *args, **kwargs: provider)
@@ -75,6 +121,16 @@ async def test_live_composition_supplies_real_exclusive_native_components(tmp_pa
         for runner in later_runners
     ), "alpha recovery escaped its understanding-only boundary"
     assert all(runner.config.temperature == 0 for runner in later_runners)
+    assert call["research"].strategist.runner.config.metadata == {
+        "deepseek_thinking": "enabled",
+        "deepseek_reasoning_effort": "low",
+    }
+    assert all(
+        runner.config.metadata.get("deepseek_thinking", "disabled") == "disabled"
+        for runner in later_runners
+        if runner is not call["research"].strategist.runner
+    )
+    assert (tmp_path / "model-diagnostics.jsonl").read_text() == ""
     components = call["components"]
     assert isinstance(components.normalizer, assessment.PreparedUnderstanding)
     assert (
@@ -149,6 +205,7 @@ async def test_model_budget_denial_cannot_publish_even_after_native_report_fallb
 
     class RecordedDeepSeek(RecordedLLM):
         observations = ()
+        diagnostics = ()
 
     provider = RecordedDeepSeek(understanding_responses())
     monkeypatch.setattr(assessment, "DeepSeekProvider", lambda *args, **kwargs: provider)
@@ -194,6 +251,7 @@ async def test_failed_native_grounding_preserves_response_and_safe_fault_site(
 
     class RecordedDeepSeek(RecordedLLM):
         observations = ()
+        diagnostics = ()
 
     responses = understanding_responses()
     responses["normalize_idea"]["source_attributions"] = []
@@ -237,6 +295,7 @@ async def test_zero_report_model_budget_uses_real_native_report_options_and_port
 
     class RecordedDeepSeek(RecordedLLM):
         observations = ()
+        diagnostics = ()
 
     provider = RecordedDeepSeek(understanding_responses())
     monkeypatch.setattr(assessment, "DeepSeekProvider", lambda *args, **kwargs: provider)

@@ -5,13 +5,14 @@ Comprehensive Phase8/Phase9/system acceptance is open. The remaining pre-impleme
 prerequisite campaign was deferred by the user's explicit 16 November decision; it has
 not been relabelled as passed.
 
-**Live proof is incomplete.** Fourteen failed trial jobs are preserved. They used51
-actual model dispatch attempts from the original overall60. The owner's subsequent
-“continue”, replying to the specific additional-usage proposal, authorizes one
-further bounded assessment with up to60 attempts available now (111 overall), the
-same8192-token limit and30-minute deadline. All native checks remain enforced; a
-successful report is not guaranteed. The critic correction passes the complete
-133-case affected development set; that is separate from actual live report proof.
+**Live proof is incomplete.** Fifteen failed jobs are preserved, using 59 actual
+model dispatch attempts overall. The approved shared trial limit is 111, leaving 52
+attempts for the diagnosed same-idea continuation. The 17 November “continue” follows
+the explicit corrected-continuation plan; no allowance is reset. The per-call 8,192-token
+limit, 30-minute deadline and all native checks remain unchanged. The latest run passed
+reconciliation and reached research planning, then returned an invalid provider reply.
+A successful report remains unproven. The planner-only correction and safe diagnostics
+pass 139 affected development cases; that is separate from actual live report proof.
 
 From this checkout, start the server with:
 

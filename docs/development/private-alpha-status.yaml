@@ -1,5 +1,5 @@
 schema_version: 1
-updated_utc: '2026-11-16T22:46:33.849378+00:00'
+updated_utc: '2026-11-17T00:36:48.409371+00:00'
 scope: Approved private local browser alpha; no public hosting or wider Phase9 work.
 branch: release/private-browser-alpha-20261114
 restored_checkpoint: 6e8dfc0a146d68cd91f6d1ca10c9f01ca999130e
@@ -22,7 +22,7 @@ environment:
   dependencies: Existing uv.lock unchanged; restored native Mac environment.
   memory: Unrestricted under ADR-042; no memory caps, pressure/paging/headroom vetoes.
   execution: Finite deadlines, exclusive global resource lock, sequential demanding runs.
-stage: ADDITIONAL_BOUNDED_LIVE_PROOF_AUTHORISED_PENDING_SINGLE_SUBMISSION
+stage: CHECKED_PLANNER_CONTINUATION_READY_WITHIN_REMAINING_52_ATTEMPTS
 tasks:
   task1_deepseek_transport_config:
     status: COMMITTED_RECORDED_20_PASS
@@ -48,19 +48,19 @@ tasks:
       hashed.
     independent_review: ../local-alpha-evidence/continuation-0551b77-closed-evidence/independent-mac-batch-remediation-review.md
   task4_live_trial_and_service:
-    status: ONE_ADDITIONAL_TRIAL_AUTHORISED
+    status: FIFTEEN_FAILED_JOBS_PRESERVED_CORRECTED_SAME_TRIAL_CONTINUATION_AUTHORISED
     api_key_configured: PROTECTED_LOCAL_CONFIG_READY_NO_SECRET_VALUES_DISPLAYED
-    paid_calls: 51
-    authorised_trial: Original60 overall used51. User continue directly approved specific one further
-      trial with60 attempts now,111 overall; one additional job only,8192tokens/call and1800seconds unchanged.
+    paid_calls: 59
+    authorised_trial: Original60plus directlyapproved additional60attempts now/111overall includingall59prior;
+      latest17Novembercontinue supports diagnosed sameidea continuation within52remaining, no budget reset.
     trial_idea: A permanent magnet uses magnetic attraction to hold a sheet of paper against a steel refrigerator
       door.
     config: .novelty-harness/alpha-private/alpha.env
-    remaining_authorised_model_attempts: 60
-    live_job_id: 253f0024b822475fb4f67cf0f299a250
-    outcome: Fourteen failed jobs preserved with actual exit1 and confirmed cleanup. Latest passed normalization,
-      sufficiency, both decompositions and alignment; critic output failed native grounding. No report
-      accepted.
+    remaining_authorised_model_attempts: 52
+    live_job_id: 1369abb3d7414d26afce1ca6709a2c38
+    outcome: Latest8-call run passed real native reconciliation and family applicability; plan_research
+      returned invalid response with8192 supplied outputtokens. Exact lost body/finish reason unknown.
+      Nativeexit1/cleanuptrue, no report.
     model: deepseek-v4-pro
     attempt_accounting: Actual durable dispatch reservations, including lost/invalid replies; no billing
       cost inferred.
@@ -69,7 +69,7 @@ tasks:
     evidence: .novelty-harness/alpha-evidence/20261115/live-proof-reconciled-51.json
     live_proof_budget_readiness: READY_FOR_ONE_ADDITIONAL_BOUNDED_SUBMISSION; success remains unproven.
     independent_diagnostic_review: .novelty-harness/alpha-evidence/20261115/independentalpha-final-live-diagnostic-review.md
-    additional_authority_record: .novelty-harness/alpha-evidence/20261115/additional-live-proof-approval.json
+    additional_authority_record: .novelty-harness/alpha-evidence/20261115/additional-trial-continuation-approval.json
 dependency_readiness:
   status: INCOMPLETE_USER_AUTHORISED_PROGRESS_BEFORE_CLOSURE
   manifest: docs/development/private-alpha-readiness.json
@@ -93,12 +93,14 @@ dependency_readiness:
   execution_override: docs/development/private-alpha-gate-override-2026-11-16.md
   compiler_evidence: .novelty-harness/alpha-evidence/20261115/prerequisite-owner-07-01/batch.json
   native_ready_granted: false
-implementation_review: ORIGINAL_IMPORTANT_FINDINGS_CLOSED_AND_CRITIC_EXTENSION_INDEPENDENT_PASS
+implementation_review: ORIGINAL_IMPORTANT_FINDINGS_CLOSED_CRITIC_AND_PLANNER_EXTENSIONS_INDEPENDENT_PASS
 formal_acceptance: OPEN_PHASE8_PHASE9_SYSTEM_NO_WAIVER
 next:
-- Run the one newly authorised bounded live assessment; all51 prior attempts count toward111 overall.
-- Freeze source during the live worker; preserve actual failure or authoritative accepted exports.
-- Keep AWS untouched, deferred native prerequisite campaign stopped and formal acceptance OPEN.
+- Start the reviewed corrected same-idea continuation with at most52 remaining actual dispatches and111
+  overall.
+- Start corrected sameidea trial continuation withatmost52remaining attempts/111overall; no B batching
+  or native gate change.
+- Freeze source duringactualworker; preserve honest native outcome. AWSuntouched and formalacceptanceOPEN.
 work_checkpoint: 0551b773f4b9127c9a5e511908f73082da26f075
 reboot_recovery:
   kernel_boot_utc: '2026-11-15T04:13:50+00:00'
@@ -131,16 +133,17 @@ native_trace_correction:
   - .novelty-harness/alpha-evidence/20261115/trace-green-01-owner-01/batch.json
   independent_closure: .novelty-harness/alpha-evidence/20261115/independent-native-trace-correction-closure-review.md
 focused_implementation_checks:
-  receipt: .novelty-harness/alpha-evidence/20261115/critic-full-green-02/receipt.json
-  tests: 133
+  receipt: .novelty-harness/alpha-evidence/20261115/planner-shape-full-green-01/receipt.json
+  tests: 139
   actual_exit: 0
   source_unchanged: true
-  static: .novelty-harness/alpha-evidence/20261115/critic-static-final.json
+  static: .novelty-harness/alpha-evidence/20261115/planner-shape-static-final.json
   scope: Development checks only; original prerequisite readiness incomplete.
   provider_final: .novelty-harness/alpha-evidence/20261115/provider-final-green-02/receipt.json
   final_affected_owners: .novelty-harness/alpha-evidence/20261115/alpha-recovery-v2-final-green/receipt.json
   first_full_run: critic-full-green-01 preserved:16failed/109passed/8errors caused by outer sandbox denying
     localhost bind/native sandbox setup. Exact rerun with required permissions passed133.
+  final_formatted_owner: .novelty-harness/alpha-evidence/20261115/planner-shape-final-owner-green/receipt.json
 model_recovery:
   policy: alpha-native-reproposal-v7
   max_attempts_per_invocation: 3
@@ -169,3 +172,14 @@ model_recovery:
     sha256: 0786b59938a65eb516ebc089b18d0ba8058f63c36fd38fb0631760ed2e705960
     disposition: PASS_NO_CRITICAL_OR_IMPORTANT_FINDINGS
     scope: Critic extension only; no live success or formal acceptance inferred.
+planner_correction:
+  native_runner: SearchStrategist ordinary native SemanticRunner enabled/low only; other later role modes
+    unchanged.
+  design_review: .novelty-harness/alpha-evidence/20261115/independentalpha-planner-budget-diagnostic.md
+  implementation_review: .novelty-harness/alpha-evidence/20261115/independentalpha-planner-shape-implementation-review.md
+  implementation_review_sha256: d91b3e6910e7d972d420ffba325df0ee792700569a6ef687ad523d3431297594
+  disposition: PASS_NO_CRITICAL_OR_IMPORTANT_FINDINGS
+  diagnostics: Separate version1 response-shape counts/fixed reason and outcome only; no content or reasoning;
+    private0600/O_NOFOLLOW journal.
+  batching: NOT_IMPLEMENTED_DEFERRED
+  live_success: UNPROVEN

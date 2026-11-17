@@ -374,9 +374,18 @@ async def _run_with_clients(
     runners: list[SemanticRunner] = []
     audited_provider = _AuditedModelProvider(provider, data_dir / "model-results.jsonl")
 
-    def runner() -> SemanticRunner:
+    def runner(*, thinking: bool = False) -> SemanticRunner:
         result = SemanticRunner(
-            audited_provider, config=LLMCallConfig(model=settings.model, temperature=0)
+            audited_provider,
+            config=LLMCallConfig(
+                model=settings.model,
+                temperature=0,
+                metadata=(
+                    {"deepseek_thinking": "enabled", "deepseek_reasoning_effort": "low"}
+                    if thinking
+                    else {}
+                ),
+            ),
         )
         runners.append(result)
         return result
@@ -445,7 +454,7 @@ async def _run_with_clients(
             artifact_writer=writer,
             research=Phase3ResearchComponents(
                 EvidenceFamilyApplicabilityAssessor(runner()),
-                SearchStrategist(runner()),
+                SearchStrategist(runner(thinking=True)),
                 SearchPlanCritic(runner()),
                 SearchPlanReviser(runner()),
                 ScreeningExecutor(registry, policy),
@@ -506,6 +515,14 @@ async def _run_with_clients(
         with (data_dir / "model-observations.jsonl").open("w") as stream:
             for observation in provider.observations:
                 stream.write(json.dumps(asdict(observation)) + "\n")
+        descriptor = os.open(
+            data_dir / "model-diagnostics.jsonl",
+            os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW,
+            0o600,
+        )
+        with os.fdopen(descriptor, "w") as stream:
+            for diagnostic in provider.diagnostics:
+                stream.write(json.dumps(asdict(diagnostic)) + "\n")
         with (data_dir / "research-http-attempts.jsonl").open("w") as stream:
             for attempt in runtime.attempts:
                 stream.write(attempt.model_dump_json() + "\n")

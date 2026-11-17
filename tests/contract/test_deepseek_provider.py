@@ -1,6 +1,7 @@
 """Recorded DeepSeek transport contracts; never contact a model service."""
 
 import json
+from dataclasses import asdict
 
 import httpx
 import pytest
@@ -296,3 +297,61 @@ async def test_compact_json_guidance_preserves_material_content_and_existing_out
     assert "compact JSON without indentation" in system
     assert "Retain every material contribution and relationship" in system
     assert sent[0]["max_tokens"] == 8192
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "reason,content,characters,nonwhitespace,diagnostic_reason",
+    [
+        ("length", '{"a":', 5, 5, "length"),
+        ("stop", " \n\t ", 4, 0, "stop"),
+        ("untrusted-dynamic-reason", '{"a":1}', 7, 7, "unknown"),
+        ("stop", '{"a":"é"}', 9, 9, "stop"),
+    ],
+)
+async def test_response_shape_diagnostics_distinguish_length_and_blank_without_content(
+    reason, content, characters, nonwhitespace, diagnostic_reason
+):
+    body = completion(content)
+    body["choices"][0]["finish_reason"] = reason
+    body["choices"][0]["message"]["reasoning_content"] = "PRIVATE PROVIDER REASONING"
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, json=body))
+    ) as client:
+        provider = provider_type()(client, api_key="recorded-key")
+        result = await provider.generate_structured(
+            task="test", schema={}, context=[], config=LLMCallConfig()
+        )
+    (diagnostic,) = provider.diagnostics
+    assert diagnostic.schema_version == 1
+    assert diagnostic.request_hash == result.call.request_hash
+    assert diagnostic.finish_reason == diagnostic_reason
+    assert diagnostic.content_characters == characters
+    assert diagnostic.nonwhitespace_characters == nonwhitespace
+    assert diagnostic.outcome == (result.call.failure_code or "SUCCESS")
+    encoded = json.dumps(asdict(diagnostic))
+    assert "PRIVATE PROVIDER REASONING" not in encoded
+    assert "untrusted-dynamic-reason" not in encoded
+    assert "content" not in asdict(diagnostic)
+    if reason != "stop" or nonwhitespace == 0:
+        assert result.call.failure_code == "DEEPSEEK_INVALID_RESPONSE"
+        assert result.raw_text is None and result.data == {}
+
+
+@pytest.mark.asyncio
+async def test_response_diagnostics_do_not_adopt_credential_reflection_metadata():
+    secret = "fake-private-credential"
+    body = completion(json.dumps({"reflected": secret}))
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, json=body))
+    ) as client:
+        provider = provider_type()(client, api_key=secret)
+        result = await provider.generate_structured(
+            task="test", schema={}, context=[], config=LLMCallConfig()
+        )
+    (diagnostic,) = provider.diagnostics
+    assert result.call.failure_code == "DEEPSEEK_CREDENTIAL_REFLECTION"
+    assert secret not in json.dumps(asdict(diagnostic))
+    assert diagnostic.finish_reason is None
+    assert diagnostic.content_characters is None
+    assert diagnostic.nonwhitespace_characters is None
