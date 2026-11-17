@@ -1,5 +1,5 @@
 schema_version: 1
-updated_utc: '2026-11-17T00:36:48.409371+00:00'
+updated_utc: '2026-11-17T00:44:55.539128+00:00'
 scope: Approved private local browser alpha; no public hosting or wider Phase9 work.
 branch: release/private-browser-alpha-20261114
 restored_checkpoint: 6e8dfc0a146d68cd91f6d1ca10c9f01ca999130e
@@ -22,7 +22,7 @@ environment:
   dependencies: Existing uv.lock unchanged; restored native Mac environment.
   memory: Unrestricted under ADR-042; no memory caps, pressure/paging/headroom vetoes.
   execution: Finite deadlines, exclusive global resource lock, sequential demanding runs.
-stage: CHECKED_PLANNER_CONTINUATION_READY_WITHIN_REMAINING_52_ATTEMPTS
+stage: LIVE_PROOF_INCOMPLETE_CONFIRMED_OUTPUT_CAP_FAILURE_TOKEN_LIMIT_DECISION_PENDING
 tasks:
   task1_deepseek_transport_config:
     status: COMMITTED_RECORDED_20_PASS
@@ -48,19 +48,18 @@ tasks:
       hashed.
     independent_review: ../local-alpha-evidence/continuation-0551b77-closed-evidence/independent-mac-batch-remediation-review.md
   task4_live_trial_and_service:
-    status: FIFTEEN_FAILED_JOBS_PRESERVED_CORRECTED_SAME_TRIAL_CONTINUATION_AUTHORISED
+    status: SIXTEEN_FAILED_JOBS_PRESERVED_TOKEN_LIMIT_DECISION_PENDING
     api_key_configured: PROTECTED_LOCAL_CONFIG_READY_NO_SECRET_VALUES_DISPLAYED
-    paid_calls: 59
+    paid_calls: 65
     authorised_trial: Original60plus directlyapproved additional60attempts now/111overall includingall59prior;
       latest17Novembercontinue supports diagnosed sameidea continuation within52remaining, no budget reset.
     trial_idea: A permanent magnet uses magnetic attraction to hold a sheet of paper against a steel refrigerator
       door.
     config: .novelty-harness/alpha-private/alpha.env
-    remaining_authorised_model_attempts: 52
-    live_job_id: 1369abb3d7414d26afce1ca6709a2c38
-    outcome: Latest8-call run passed real native reconciliation and family applicability; plan_research
-      returned invalid response with8192 supplied outputtokens. Exact lost body/finish reason unknown.
-      Nativeexit1/cleanuptrue, no report.
+    remaining_authorised_model_attempts: 46
+    live_job_id: 2db1ea1a946d4d06970bc33c19173453
+    outcome: 'Last six-call run stopped in structural critic before planner: supplied output8192, finish_reason
+      length, final JSON characters0. Native child exit1, cleanup confirmed. No report.'
     model: deepseek-v4-pro
     attempt_accounting: Actual durable dispatch reservations, including lost/invalid replies; no billing
       cost inferred.
@@ -70,6 +69,8 @@ tasks:
     live_proof_budget_readiness: READY_FOR_ONE_ADDITIONAL_BOUNDED_SUBMISSION; success remains unproven.
     independent_diagnostic_review: .novelty-harness/alpha-evidence/20261115/independentalpha-final-live-diagnostic-review.md
     additional_authority_record: .novelty-harness/alpha-evidence/20261115/additional-trial-continuation-approval.json
+    output_limit_proposal: 32,768 per call is PENDING, not authorised; current cap remains8,192. Overall111
+      and46 remaining unchanged.
 dependency_readiness:
   status: INCOMPLETE_USER_AUTHORISED_PROGRESS_BEFORE_CLOSURE
   manifest: docs/development/private-alpha-readiness.json
@@ -96,11 +97,10 @@ dependency_readiness:
 implementation_review: ORIGINAL_IMPORTANT_FINDINGS_CLOSED_CRITIC_AND_PLANNER_EXTENSIONS_INDEPENDENT_PASS
 formal_acceptance: OPEN_PHASE8_PHASE9_SYSTEM_NO_WAIVER
 next:
-- Start the reviewed corrected same-idea continuation with at most52 remaining actual dispatches and111
-  overall.
-- Start corrected sameidea trial continuation withatmost52remaining attempts/111overall; no B batching
-  or native gate change.
-- Freeze source duringactualworker; preserve honest native outcome. AWSuntouched and formalacceptanceOPEN.
+- Await explicit decision on the concrete 32,768-token opt-in proposal; no more live requests pending
+  that decision.
+- Preserve16 failed jobs and diagnostic proof, all65 actual reservations counted.
+- Keep local service available, AWS untouched, native readiness incomplete and formal acceptance OPEN.
 work_checkpoint: 0551b773f4b9127c9a5e511908f73082da26f075
 reboot_recovery:
   kernel_boot_utc: '2026-11-15T04:13:50+00:00'
@@ -183,3 +183,14 @@ planner_correction:
     private0600/O_NOFOLLOW journal.
   batching: NOT_IMPLEMENTED_DEFERRED
   live_success: UNPROVEN
+output_limit_decision:
+  status: PENDING_EXPLICIT_USER_APPROVAL_NOT_ENABLED
+  current_maximum: 8192
+  proposed_opt_in_maximum: 32768
+  default_would_remain: 8192
+  remaining_attempts: 46
+  overall_attempt_cap: 111
+  review: .novelty-harness/alpha-evidence/20261115/independentalpha-output-limit-proposal-review.md
+  review_sha256: fb44a778aa362813c12a180d8008b9429dd14e12d9a288de55be12e1186e92e4
+  review_disposition: READY_CONDITIONAL_ON_EXPLICIT_USER_DECISION
+  record: docs/development/private-alpha-output-limit-proposal-2026-11-17.md

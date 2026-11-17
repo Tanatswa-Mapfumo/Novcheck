@@ -5,14 +5,13 @@ Comprehensive Phase8/Phase9/system acceptance is open. The remaining pre-impleme
 prerequisite campaign was deferred by the user's explicit 16 November decision; it has
 not been relabelled as passed.
 
-**Live proof is incomplete.** Fifteen failed jobs are preserved, using 59 actual
-model dispatch attempts overall. The approved shared trial limit is 111, leaving 52
-attempts for the diagnosed same-idea continuation. The 17 November “continue” follows
-the explicit corrected-continuation plan; no allowance is reset. The per-call 8,192-token
-limit, 30-minute deadline and all native checks remain unchanged. The latest run passed
-reconciliation and reached research planning, then returned an invalid provider reply.
-A successful report remains unproven. The planner-only correction and safe diagnostics
-pass 139 affected development cases; that is separate from actual live report proof.
+**Live proof is incomplete.** Sixteen failed jobs are preserved, using 65 actual
+model dispatch attempts overall. The approved shared trial limit is 111, leaving 46.
+The latest run reached the 8,192-token ceiling before producing any JSON text
+(`finish_reason=length`). The current configuration still enforces that ceiling.
+An increase to 32,768 tokens per call is proposed and requires explicit approval;
+it is not enabled. All native scientific checks remain enforced. Development checks
+pass 139 affected cases, but no accepted live report has been produced.
 
 From this checkout, start the server with:
 
