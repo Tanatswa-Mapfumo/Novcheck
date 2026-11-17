@@ -390,3 +390,54 @@ async def test_explicit_larger_output_allowance_preserves_the_actual_dispatch_ca
     assert first.call.status.value == "SUCCESS"
     assert len(sent) == 1 and sent[0]["max_tokens"] == 32768
     assert second.call.failure_code == "DEEPSEEK_CALL_BUDGET"
+
+
+@pytest.mark.asyncio
+async def test_planner_accounting_guidance_preserves_native_rejection_and_role_isolation():
+    from novelty_harness.research.models import EvidenceFamilyAssessment
+    from novelty_harness.research.planning import SearchStrategist
+    from novelty_harness.runtime.semantic.structured import SemanticRunner
+    from tests.fixtures.phase1 import make_fixture
+    from tests.fixtures.phase3 import applicability_response, planning_response
+
+    fixture = make_fixture()
+    invalid = planning_response()
+    invalid["omissions"] = []
+    sent = []
+
+    def wire(request):
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json=completion(json.dumps(invalid)))
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(wire)) as client:
+        provider = provider_type()(client, api_key="recorded-key")
+        with pytest.raises(
+            ValueError, match="every plausible branch needs diverse queries and explicit omissions"
+        ):
+            await SearchStrategist(SemanticRunner(provider)).build_plan(
+                assessment_id="asm_query_accounting",
+                as_of=fixture.idea.context.temporal_cutoff,
+                idea=fixture.idea,
+                mcus=fixture.graph.mcus,
+                combinations=fixture.graph.combinations,
+                applicability=[
+                    EvidenceFamilyAssessment.model_validate(
+                        {
+                            k: v
+                            for k, v in row.items()
+                            if k not in {"exclusion_basis", "exclusion_support"}
+                        }
+                    )
+                    for row in applicability_response()["assessments"]
+                ],
+            )
+        await provider.generate_structured(
+            task="unrelated", schema={}, context=[], config=LLMCallConfig()
+        )
+    planner = sent[0]["messages"][0]["content"]
+    assert "Planner accounting contract:" in planner
+    assert "every QueryFamily" in planner
+    assert "one or more intents OR exactly one meaningful omission" in planner
+    assert "omissions may be empty only" in planner
+    assert "Do not omit meaningful queries to save space" in planner
+    assert "Planner accounting contract:" not in sent[1]["messages"][0]["content"]

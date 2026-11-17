@@ -215,6 +215,20 @@ class DeepSeekProvider:
         config: LLMCallConfig,
     ) -> StructuredResult:
         trusted = "\n\n".join(b.text for b in context if b.trusted_instruction)
+        if task == "plan_research":
+            trusted += (
+                "\nPlanner accounting contract: for EACH supplied plausible "
+                "(mcu_id, evidence_family) branch, account for every QueryFamily in the "
+                "schema with one or more intents OR exactly one meaningful omission, "
+                "never both. Each branch needs at least two distinct queried families "
+                "and two distinct query texts. The omissions may be empty only when "
+                "ALL query families have actual intents for EVERY plausible branch. "
+                "Do not omit meaningful queries to save space or budget; use an "
+                "omission only with a justified task-specific rationale. Provider "
+                "unavailability never excludes a plausible evidence family. Verify "
+                "the complete branch-by-query-family accounting before returning. "
+                "Preserve the supplied applicability and all material relationships."
+            )
         if "verbatim" in trusted.casefold():
             trusted += (
                 "\nFor any extraction this task requires to be verbatim, copy the material "
