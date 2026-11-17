@@ -5,8 +5,8 @@ Comprehensive Phase8/Phase9/system acceptance is open. The remaining pre-impleme
 prerequisite campaign was deferred by the user's explicit 16 November decision; it has
 not been relabelled as passed.
 
-**Live proof is incomplete.** Eighteen failed jobs are preserved, using 71 actual
-model dispatch attempts overall. The approved shared trial limit is 111, leaving 40.
+**Live proof is incomplete.** Nineteen failed jobs are preserved, using 80 actual
+model dispatch attempts overall. The approved shared trial limit is 111, leaving 31.
 The owner explicitly approved “32,768 tokens per call” for those remaining attempts
 after the last response reached the 8,192-token ceiling before producing any JSON.
 The ordinary default remains 8,192; this trial uses the explicit larger allowance.
@@ -44,7 +44,7 @@ metadata and missing evidence families remain limited or unsearched. This is not
 exhaustive web, patent or full-text search. Default per-assessment limits are 60 actual
 model attempts and 8,192 output tokens
 per call. The explicitly approved trial profile permits 32,768 output tokens, with
-only its remaining 40 calls available. Research limits remain 24 research HTTP attempts
+only its remaining 31 calls available. Research limits remain 24 research HTTP attempts
 including retries, 12 retrieved
 documents, one deep round, and a supervised 30-minute assessment deadline.
 

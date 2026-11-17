@@ -1,5 +1,5 @@
 schema_version: 1
-updated_utc: '2026-11-17T13:46:15.820950+00:00'
+updated_utc: '2026-11-17T14:10:51.239398+00:00'
 scope: Approved private local browser alpha; no public hosting or wider Phase9 work.
 branch: release/private-browser-alpha-20261114
 restored_checkpoint: 6e8dfc0a146d68cd91f6d1ca10c9f01ca999130e
@@ -22,7 +22,7 @@ environment:
   dependencies: Existing uv.lock unchanged; restored native Mac environment.
   memory: Unrestricted under ADR-042; no memory caps, pressure/paging/headroom vetoes.
   execution: Finite deadlines, exclusive global resource lock, sequential demanding runs.
-stage: REVIEWED_SSE_TRANSPORT_READY_WITH_REMAINING_40_ATTEMPTS
+stage: DELEGATED_MINIMAL_BASELINE_SELECTION_WITH_REMAINING_31
 tasks:
   task1_deepseek_transport_config:
     status: COMMITTED_RECORDED_20_PASS
@@ -48,18 +48,18 @@ tasks:
       hashed.
     independent_review: ../local-alpha-evidence/continuation-0551b77-closed-evidence/independent-mac-batch-remediation-review.md
   task4_live_trial_and_service:
-    status: EIGHTEEN_FAILED_JOBS_PRESERVED_TRANSPORT_MITIGATION_PENDING
+    status: NINETEEN_FAILED_JOBS_PRESERVED_MINIMAL_BASELINE_SELECTED
     api_key_configured: PROTECTED_LOCAL_CONFIG_READY_NO_SECRET_VALUES_DISPLAYED
-    paid_calls: 71
+    paid_calls: 80
     authorised_trial: Original60plus directlyapproved additional60attempts now/111overall includingall59prior;
       latest17Novembercontinue supports diagnosed sameidea continuation within52remaining, no budget reset.
-    trial_idea: A permanent magnet uses magnetic attraction to hold a sheet of paper against a steel refrigerator
-      door.
+    trial_idea: A permanent magnet attracts iron.
     config: .novelty-harness/alpha-private/alpha.env
-    remaining_authorised_model_attempts: 40
-    live_job_id: c63f7079b0ae443d8a23c47f32947470
-    outcome: Two consecutive decompose_a transport failures at60.514814/60.526598seconds; exact cause
-      unknown. Both exit1/cleanuptrue. Last run used3calls. No report.
+    remaining_authorised_model_attempts: 31
+    live_job_id: 381569d62db44d188723bb43363d4ba5
+    outcome: SSE run passed native preparation/reconciliation and family applicability; full36-branch
+      plan returned providerTIMEOUT. Actualexit1/cleanuptrue756.111monotonicseconds; wallclock observer
+      elapsed differs, not a worker deadline breach. No report.
     model: deepseek-v4-pro
     attempt_accounting: Actual durable dispatch reservations, including lost/invalid replies; no billing
       cost inferred.
@@ -97,10 +97,11 @@ dependency_readiness:
 implementation_review: ORIGINAL_IMPORTANT_FINDINGS_CLOSED_CRITIC_AND_PLANNER_EXTENSIONS_INDEPENDENT_PASS
 formal_acceptance: OPEN_PHASE8_PHASE9_SYSTEM_NO_WAIVER
 next:
-- Start the same-idea continuation with reviewed SSE transport,40 remaining attempts and32768 output tokens;
-  all native gates unchanged.
-- Keep32768-token cap,111overall,1800seconds, all native gates and no hidden retry.
-- Preserve all18 failed jobs; AWS untouched, readiness incomplete and formal acceptance OPEN.
+- Use the delegated minimal baseline without code, profile, search-policy or gate changes; all80prior
+  attempts count toward111.
+- Preserve failed original ideas separately; a baseline proof does not establish their capability.
+- Keep source frozen in the next worker, AWS untouched, native readiness incomplete and formal acceptance
+  OPEN.
 work_checkpoint: 0551b773f4b9127c9a5e511908f73082da26f075
 reboot_recovery:
   kernel_boot_utc: '2026-11-15T04:13:50+00:00'
@@ -188,7 +189,7 @@ output_limit_decision:
   current_maximum: 32768
   proposed_opt_in_maximum: 32768
   default_would_remain: 8192
-  remaining_attempts: 40
+  remaining_attempts: 31
   overall_attempt_cap: 111
   review: .novelty-harness/alpha-evidence/20261115/independentalpha-output-limit-proposal-review.md
   review_sha256: fb44a778aa362813c12a180d8008b9429dd14e12d9a288de55be12e1186e92e4
@@ -207,3 +208,13 @@ transport_mitigation:
   native_contracts: unchanged
   implementation_review: .novelty-harness/alpha-evidence/20261115/independentalpha-stream-transport-implementation-review.md
   implementation_review_sha256: 9abaf36d6cbdd5e9d309a0589dff1f03a0c713e4fa7965804c842df78b7cb5cc
+baseline_selection:
+  input: A permanent magnet attracts iron.
+  authority: Original user delegated choosing a short non-confidential proof idea.
+  prior_cases: All19 failed jobs remain preserved. New baseline is separate and cannot establish earlier-case
+    success.
+  scope_review: .novelty-harness/alpha-evidence/20261115/independentalpha-minimal-proof-selection-review.md
+  scope_review_sha256: 8626ebda784d44c681667bd37b09209c0385ba589d0d30e9f55a7aa477a74c0b
+  remaining_attempts: 31
+  overall_cap: 111
+  code_and_gates: unchanged
