@@ -1,5 +1,5 @@
 schema_version: 1
-updated_utc: '2026-11-17T08:16:55.015561+00:00'
+updated_utc: '2026-11-17T08:23:42.876301+00:00'
 scope: Approved private local browser alpha; no public hosting or wider Phase9 work.
 branch: release/private-browser-alpha-20261114
 restored_checkpoint: 6e8dfc0a146d68cd91f6d1ca10c9f01ca999130e
@@ -22,7 +22,7 @@ environment:
   dependencies: Existing uv.lock unchanged; restored native Mac environment.
   memory: Unrestricted under ADR-042; no memory caps, pressure/paging/headroom vetoes.
   execution: Finite deadlines, exclusive global resource lock, sequential demanding runs.
-stage: APPROVED_OUTPUT_PROFILE_READY_FOR_REMAINING_46_ATTEMPTS
+stage: APPROVED_PROFILE_TRANSPORT_FAILURE_PRESERVED_READY_WITH_REMAINING_43
 tasks:
   task1_deepseek_transport_config:
     status: COMMITTED_RECORDED_20_PASS
@@ -48,18 +48,19 @@ tasks:
       hashed.
     independent_review: ../local-alpha-evidence/continuation-0551b77-closed-evidence/independent-mac-batch-remediation-review.md
   task4_live_trial_and_service:
-    status: SIXTEEN_FAILED_JOBS_PRESERVED_TOKEN_LIMIT_DECISION_PENDING
+    status: SEVENTEEN_FAILED_JOBS_PRESERVED_CONNECTIVITY_CONFIRMED
     api_key_configured: PROTECTED_LOCAL_CONFIG_READY_NO_SECRET_VALUES_DISPLAYED
-    paid_calls: 65
+    paid_calls: 68
     authorised_trial: Original60plus directlyapproved additional60attempts now/111overall includingall59prior;
       latest17Novembercontinue supports diagnosed sameidea continuation within52remaining, no budget reset.
     trial_idea: A permanent magnet uses magnetic attraction to hold a sheet of paper against a steel refrigerator
       door.
     config: .novelty-harness/alpha-private/alpha.env
-    remaining_authorised_model_attempts: 46
-    live_job_id: 2db1ea1a946d4d06970bc33c19173453
-    outcome: 'Last six-call run stopped in structural critic before planner: supplied output8192, finish_reason
-      length, final JSON characters0. Native child exit1, cleanup confirmed. No report.'
+    remaining_authorised_model_attempts: 43
+    live_job_id: f1c9611fe4b04b9ab54023fcb8c4dac3
+    outcome: Latest run returned normalization and sufficiency, then decompose_a had DEEPSEEK_TRANSPORT_FAILURE
+      with no response/usage metadata. Actualexit1/cleanuptrue170.339seconds. Follow-up model-list HTTP200
+      confirms access; no inference in probe.
     model: deepseek-v4-pro
     attempt_accounting: Actual durable dispatch reservations, including lost/invalid replies; no billing
       cost inferred.
@@ -97,9 +98,9 @@ dependency_readiness:
 implementation_review: ORIGINAL_IMPORTANT_FINDINGS_CLOSED_CRITIC_AND_PLANNER_EXTENSIONS_INDEPENDENT_PASS
 formal_acceptance: OPEN_PHASE8_PHASE9_SYSTEM_NO_WAIVER
 next:
-- Run the same-idea continuation with approved32,768-token cap and at most46 remaining actual dispatches/111overall.
-- Freeze source during the actual native worker and preserve actual outcome.
-- Keep AWS untouched, dependency readiness incomplete and formal acceptance OPEN.
+- Continue the same approved trial within43 remaining actual attempts,32,768 output tokens and111 overall.
+- No code change for isolated transport failure; preserve every attempt and native outcome.
+- Keep AWS untouched, native readiness incomplete and formal acceptance OPEN.
 work_checkpoint: 0551b773f4b9127c9a5e511908f73082da26f075
 reboot_recovery:
   kernel_boot_utc: '2026-11-15T04:13:50+00:00'
@@ -187,7 +188,7 @@ output_limit_decision:
   current_maximum: 32768
   proposed_opt_in_maximum: 32768
   default_would_remain: 8192
-  remaining_attempts: 46
+  remaining_attempts: 43
   overall_attempt_cap: 111
   review: .novelty-harness/alpha-evidence/20261115/independentalpha-output-limit-proposal-review.md
   review_sha256: fb44a778aa362813c12a180d8008b9429dd14e12d9a288de55be12e1186e92e4
