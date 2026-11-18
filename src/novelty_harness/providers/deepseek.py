@@ -245,6 +245,27 @@ class DeepSeekProvider:
                 "terms, or omit meaningful query families to evade these checks. "
                 "The independent critic still judges semantic faithfulness."
             )
+        if task == "criticize_search":
+            trusted += (
+                "\nCritic grounding contract: independently examine the actual queries "
+                "across the whole supplied plan before claiming a term, relationship "
+                "or perspective is absent. Identify the specific uncovered perspective "
+                "and explain why existing queries do not cover it; related words alone "
+                "do not prove equivalent coverage. Distinguish an actual search defect "
+                "from a merely optional additional phrasing. Examine all checklist "
+                "categories and return each category exactly once in checked_categories. "
+                "That field records examination; do not invent an issue per category, "
+                "query or branch merely to show coverage. Retain every distinct MATERIAL, "
+                "WARNING and INFO problem with faithful severity. Do not force PASS, "
+                "suppress a real issue or lower its severity for brevity or budget. "
+                "Group only genuinely identical problems when category, severity, scope "
+                "and correction remain faithful, retaining all affected actual query IDs. "
+                "Keep distinct or branch-specific problems separate when their scope "
+                "cannot be represented faithfully together. Give concise, concrete "
+                "explanations and actionable corrections without repeating the full plan "
+                "or omitting substantive problems, qualifiers or references. Preserve "
+                "independent critical review; do not reason about novelty."
+            )
         if "verbatim" in trusted.casefold():
             trusted += (
                 "\nFor any extraction this task requires to be verbatim, copy the material "

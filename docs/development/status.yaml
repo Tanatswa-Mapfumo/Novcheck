@@ -1,7 +1,7 @@
 schema_version: 1
-updated_utc: '2026-11-16T21:38:49.308594+00:00'
+updated_utc: '2026-11-18T20:28:31.573156+00:00'
 current_activity:
-  status: PRIVATE_ALPHA_REVIEWED_NATIVE_PLANNER_CONTRACT_CONTINUATION
+  status: PRIVATE_ALPHA_CRITIC_GUIDANCE_CHECKED_NO_FURTHER_PAID_ALLOWANCE
   record: docs/development/private-alpha-status.yaml
   branch: release/private-browser-alpha-20261114
   restored_checkpoint: 6e8dfc0a146d68cd91f6d1ca10c9f01ca999130e

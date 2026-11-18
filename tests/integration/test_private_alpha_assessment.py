@@ -114,6 +114,8 @@ async def test_live_composition_supplies_real_exclusive_native_components(tmp_pa
         call["phase7"].judge._runner,
         call["phase8"].ports.writer._template,
         call["research"].strategist.runner,
+        call["research"].critic.runner,
+        call["research"].reviser.runner,
     ]
     later_runners.extend(role.prosecutor._runner for role in call["phase7"].target_roles.values())
     assert all(
