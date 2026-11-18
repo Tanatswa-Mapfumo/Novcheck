@@ -1,5 +1,5 @@
 schema_version: 1
-updated_utc: '2026-11-18T21:34:40.445269+00:00'
+updated_utc: '2026-11-18T21:43:42.279477+00:00'
 scope: Approved private local browser alpha; no public hosting or wider Phase9 work.
 branch: release/private-browser-alpha-20261114
 restored_checkpoint: 6e8dfc0a146d68cd91f6d1ca10c9f01ca999130e
@@ -22,7 +22,7 @@ environment:
   dependencies: Existing uv.lock unchanged; restored native Mac environment.
   memory: Unrestricted under ADR-042; no memory caps, pressure/paging/headroom vetoes.
   execution: Finite deadlines, exclusive global resource lock, sequential demanding runs.
-stage: CRITIC_GROUNDING_REVIEWED_ONE_FRESH_TRIAL_APPROVED_169_OVERALL
+stage: REVISER_CONTRACT_INDEPENDENT_PASS_NO_SECOND_TRIAL_AUTHORITY
 tasks:
   task1_deepseek_transport_config:
     status: COMMITTED_RECORDED_20_PASS
@@ -31,7 +31,8 @@ tasks:
     status: CURRENT_DARWIN_FOCUSED_PASS_RESTART_RECOVERY_PROOF_AND_CROSS_SESSION_DENIAL
   task2_native_composition:
     status: IMPLEMENTED_RECORDED_COMPOSITION_CHECKS_PASS
-    tests: 228complete affected alpha/provider/browser/native research cases pass; no actual live report proof.
+    tests: 235complete affected alpha/provider/browser/native research cases pass; real live report remains
+      unproven.
   darwin_pytest_supervisor:
     status: FIXED_PYTEST_AND_PRODUCTION_WORKER_ENTRY_IMPLEMENTED
     controls: 26 complete native guard/supervisor controls passed after final relevant source correction.
@@ -46,29 +47,31 @@ tasks:
     exclusions: Per-exec launchd XPC_SERVICE_NAME is process observation; execution environment remains hashed.
     independent_review: ../local-alpha-evidence/continuation-0551b77-closed-evidence/independent-mac-batch-remediation-review.md
   task4_live_trial_and_service:
-    status: ONE_FRESH_TRIAL_EXPLICITLY_APPROVED_NOT_YET_SUBMITTED
+    status: TWENTY_THREE_FAILED_JOBS_SINGLE_SUBMISSION_AUTHORIZATION_CONSUMED
     api_key_configured: PROTECTED_LOCAL_CONFIG_READY_NO_SECRET_VALUES_DISPLAYED
-    paid_calls: 109
+    paid_calls: 119
     authorised_trial: '18November exact approval: one fresh trial, up to60further calls/169overall includingall109prior,32768outputtokens/call,1800seconds,nativechecksunchanged.
       No second submission inferred.'
     trial_idea: A permanent magnet attracts iron.
     config: .novelty-harness/alpha-private/alpha.env
-    remaining_authorised_model_attempts: 60
-    live_job_id: 60a890dd675d48f2b6dc4e409cfc533a
-    outcome: Job22 passed native strategy checks for the initial plan and two revisions. Two independent critiques
-      requested REVISE; final critique reached32768 output tokens and was rejected incomplete. Actualexit1/cleanuptrue1013.044848seconds.
-      No accepted report or exports.
+    remaining_authorised_model_attempts: 50
+    live_job_id: a6de36906dca40d8a47f669b9bd326e9
+    outcome: Job23 used10calls. Initialplan andcriticschemaVALIDATED; revision90intents9omissions/schema+referencesVALIDATED
+      but nativehistoricalperspectiveguardfailed in3branches. Actualexit1/cleanuptrue275.098181seconds. No
+      report.
     model: deepseek-v4-pro
     attempt_accounting: Actual durable dispatch reservations, including lost/invalid replies; no billing cost
       inferred.
     proof_case_selection: User delegated non-confidential idea choice. Original plant-pot case and all thirteen
       failed jobs retained; magnet case explicitly selected for final software proof.
-    evidence: .novelty-harness/alpha-evidence/20261115/job22-terminal-reconciliation.json
-    live_proof_budget_readiness: ONE_FRESH_SUBMISSION_APPROVED_SUCCESS_UNPROVEN
+    evidence: .novelty-harness/alpha-evidence/20261115/job23-terminal-reconciliation.json
+    live_proof_budget_readiness: NO_SECOND_SUBMISSION_AUTHORIZED_UNUSED_CAPACITY_50
     independent_diagnostic_review: .novelty-harness/alpha-evidence/20261115/independentalpha-final-live-diagnostic-review.md
     additional_authority_record: .novelty-harness/alpha-evidence/20261115/critic-grounding-next-trial-approval.json
     output_limit_proposal: Explicitly approved32768tokens/call and implemented; default8192. Overall111 remains
       unchanged. No new allowance.
+    new_submissions_authorised: 0
+    unused_attempt_capacity: 50
 dependency_readiness:
   status: INCOMPLETE_USER_AUTHORISED_PROGRESS_BEFORE_CLOSURE
   manifest: docs/development/private-alpha-readiness.json
@@ -92,16 +95,16 @@ dependency_readiness:
   execution_override: docs/development/private-alpha-gate-override-2026-11-16.md
   compiler_evidence: .novelty-harness/alpha-evidence/20261115/prerequisite-owner-07-01/batch.json
   native_ready_granted: false
-implementation_review: CRITIC_GROUNDING_INDEPENDENT_PASS_CRITICAL_ZERO_IMPORTANT_ZERO
+implementation_review: REVISER_CONTRACT_INDEPENDENT_PASS_CRITICAL_ZERO_IMPORTANT_ZERO
 formal_acceptance: OPEN_PHASE8_PHASE9_SYSTEM_NO_WAIVER
 next:
-- Perform the single expressly approved fresh baseline trial with at most60calls/169overall includingall109prior,32768outputtokens/call,1800seconddeadline
-  and all native gates.
-- Keep checked source frozen while active; preserve all22failed jobs and actual journals. No automatic second
-  trial after failure.
-- If successful, require real accepted native report/load and all three exports plus actual worker exit/cleanup
-  before claiming live proof.
-- AWS untouched; original dependency readiness and formal acceptance OPEN.
+- The single approved fresh trial failed;119actualcalls/169overall and50unused capacity remain. No second paid
+  submission authorized.
+- One-line existingcontract guidance scope extension to revise_search complete;235affected cases/staticPASS
+  and independentimplementationPASS. Liveeffectunproven.
+- Preserve clean checked source/restore backup; request one additional fresh submission only if user elects,
+  within remaining50/169overall/32768tokens/1800seconds/allnativegates.
+- AWS untouched; dependency readiness and formal acceptance OPEN.
 work_checkpoint: 0551b773f4b9127c9a5e511908f73082da26f075
 reboot_recovery:
   kernel_boot_utc: '2026-11-15T04:13:50+00:00'
@@ -134,11 +137,11 @@ native_trace_correction:
   - .novelty-harness/alpha-evidence/20261115/trace-green-01-owner-01/batch.json
   independent_closure: .novelty-harness/alpha-evidence/20261115/independent-native-trace-correction-closure-review.md
 focused_implementation_checks:
-  receipt: .novelty-harness/alpha-evidence/20261115/critic-grounding-full-green-01/receipt.json
-  tests: 228
+  receipt: .novelty-harness/alpha-evidence/20261115/reviser-contract-full-green-01/receipt.json
+  tests: 235
   actual_exit: 0
   source_unchanged: true
-  static: .novelty-harness/alpha-evidence/20261115/critic-grounding-static-final.json
+  static: .novelty-harness/alpha-evidence/20261115/reviser-contract-static-final.json
   scope: Development checks only; original prerequisite readiness incomplete.
   provider_final: .novelty-harness/alpha-evidence/20261115/provider-final-green-02/receipt.json
   final_affected_owners: .novelty-harness/alpha-evidence/20261115/alpha-recovery-v2-final-green/receipt.json
@@ -188,7 +191,7 @@ output_limit_decision:
   current_maximum: 32768
   proposed_opt_in_maximum: 32768
   default_would_remain: 8192
-  remaining_attempts: 60
+  remaining_attempts: 50
   overall_attempt_cap: 169
   review: .novelty-harness/alpha-evidence/20261115/independentalpha-output-limit-proposal-review.md
   review_sha256: fb44a778aa362813c12a180d8008b9429dd14e12d9a288de55be12e1186e92e4
@@ -203,7 +206,7 @@ transport_mitigation:
   design_review: .novelty-harness/alpha-evidence/20261115/independentalpha-stream-transport-design-review.md
   status: INDEPENDENT_IMPLEMENTATION_PASS_LIVE_EFFECT_UNPROVEN
   root_cause: Unconfirmed; repeated fixed-duration transport failures motivate mitigation.
-  same_trial_remaining_attempts: 60
+  same_trial_remaining_attempts: 50
   native_contracts: unchanged
   implementation_review: .novelty-harness/alpha-evidence/20261115/independentalpha-stream-transport-implementation-review.md
   implementation_review_sha256: 9abaf36d6cbdd5e9d309a0589dff1f03a0c713e4fa7965804c842df78b7cb5cc
@@ -214,7 +217,7 @@ baseline_selection:
     success.
   scope_review: .novelty-harness/alpha-evidence/20261115/independentalpha-minimal-proof-selection-review.md
   scope_review_sha256: 8626ebda784d44c681667bd37b09209c0385ba589d0d30e9f55a7aa477a74c0b
-  remaining_attempts: 60
+  remaining_attempts: 50
   overall_cap: 169
   code_and_gates: unchanged
 planner_accounting_guidance:
@@ -239,3 +242,13 @@ revision_shape_proposal:
   authority: "Scoped Tasks1\u20132 implementation under continue; separate18November explicitnumericalapproval169overall/onefreshtrial\
     \ preserved."
   live_effect: UNPROVEN
+reviser_contract_correction:
+  status: IMPLEMENTED_235_PASS_INDEPENDENT_IMPLEMENTATION_PASS
+  record: docs/development/private-alpha-reviser-contract-2026-11-18.md
+  design_review: .novelty-harness/alpha-evidence/20261115/independentalpha-reviser-contract-design-review.md
+  design_review_sha256: 61bda325dce36c96fd742a43f48ef782f11eb4353a2f08c6b6777873a8e49521
+  scope: Existing fullnativecontract guidance applies to exactplan/revisetasks; sameinstructiontext/nativegates/defaultrevisermode.
+  live_effect: UNPROVEN
+  paid_submission_authority: NONE_SECOND_SUBMISSION_REQUIRES_EXPLICIT_DECISION
+  implementation_review: .novelty-harness/alpha-evidence/20261115/independentalpha-reviser-contract-implementation-review.md
+  implementation_review_sha256: fe3274445242f5f148938c382bdaad7d2c761fa0254e508d7edabfc6515397c6

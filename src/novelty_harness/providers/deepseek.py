@@ -215,7 +215,7 @@ class DeepSeekProvider:
         config: LLMCallConfig,
     ) -> StructuredResult:
         trusted = "\n\n".join(b.text for b in context if b.trusted_instruction)
-        if task == "plan_research":
+        if task in {"plan_research", "revise_search"}:
             trusted += (
                 "\nPlanner accounting contract: for EACH supplied plausible "
                 "(mcu_id, evidence_family) branch, account for every QueryFamily in the "

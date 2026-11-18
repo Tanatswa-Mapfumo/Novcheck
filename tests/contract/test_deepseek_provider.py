@@ -606,8 +606,20 @@ async def test_critic_grounding_guidance_preserves_context_and_native_rejection(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("defect", ["accounting", "reference"])
-async def test_critic_guidance_does_not_repair_invalid_native_revision(defect):
+@pytest.mark.parametrize(
+    "defect",
+    [
+        "accounting",
+        "reference",
+        "relationship",
+        "history",
+        "history_concepts",
+        "combination",
+        "filter",
+        "duplicate",
+    ],
+)
+async def test_reviser_contract_keeps_invalid_outputs_rejected_by_native_guards(defect):
     from novelty_harness.research.models import SearchPlanReview
     from novelty_harness.research.revision import SearchPlanReviser
     from novelty_harness.runtime.semantic.structured import SemanticRunner
@@ -621,9 +633,41 @@ async def test_critic_guidance_does_not_repair_invalid_native_revision(defect):
     if defect == "accounting":
         response["omissions"] = []
         message = "every plausible branch needs diverse queries and explicit omissions"
-    else:
+    elif defect == "reference":
         response["intents"][0]["mcu_id"] = "mcu_undeclared"
         message = "intent targets unknown or excluded branch"
+    elif defect == "relationship":
+        next(q for q in response["intents"] if q["query_family"] == "RELATIONSHIP")[
+            "relationship_terms"
+        ] = []
+        message = "relationship search must include the relation"
+    elif defect in {"history", "history_concepts"}:
+        historical = next(
+            q for q in response["intents"] if q["query_family"] == "HISTORICAL_TERMINOLOGY"
+        )
+        if defect == "history":
+            historical["historical_terms"] = []
+        else:
+            historical["concepts"] = [*historical["concepts"], *historical["historical_terms"]]
+        message = "historical queries require changed terminology"
+    elif defect == "combination":
+        omission = next(q for q in response["omissions"] if q["query_family"] == "COMBINATION")
+        response["omissions"].remove(omission)
+        response["intents"].append(
+            {
+                **omission,
+                "query_id": "qry_revision_missing_combination",
+                "text": "temperature sensor relay combination",
+                "concepts": ["temperature", "relay"],
+            }
+        )
+        message = "combination queries require a separate combination reference"
+    elif defect == "filter":
+        response["intents"][0]["filters"] = {"language": "en"}
+        message = "filters need explicit CIR constraints"
+    else:
+        response["intents"][1]["query_id"] = response["intents"][0]["query_id"]
+        message = "duplicate query IDs"
     review = SearchPlanReview(
         review_id="review_recorded_revision",
         plan_hash=plan.content_hash(),
@@ -644,7 +688,58 @@ async def test_critic_guidance_does_not_repair_invalid_native_revision(defect):
             ).revise(idea=make_fixture().idea, plan=plan, review=review)
     assert not plan.reviewed
     assert len(sent) == 1
-    assert "Critic grounding contract:" not in sent[0]["messages"][0]["content"]
+    system = sent[0]["messages"][0]["content"]
+    assert "Critic grounding contract:" not in system
+    assert "Planner accounting contract:" in system
+    for required in (
+        "Planner native validation contract:",
+        "nonempty relationship_terms",
+        "nonempty historical_terms",
+        "provided combination_id",
+        "explicit CIR constraints",
+        "Do not manipulate concept lists",
+    ):
+        assert required in system
+
+
+@pytest.mark.asyncio
+async def test_reviser_contract_preserves_valid_native_plan_without_granting_approval():
+    from novelty_harness.research.models import SearchPlanReview
+    from novelty_harness.research.revision import SearchPlanReviser
+    from novelty_harness.runtime.semantic.structured import SemanticRunner
+    from tests.fixtures.phase1 import make_fixture
+    from tests.fixtures.phase3 import planning_response
+    from tests.unit.research.test_strategist import build
+
+    plan, _ = await build()
+    review = SearchPlanReview(
+        review_id="review_valid_revision",
+        plan_hash=plan.content_hash(),
+        status="REVISE",
+        issues=(),
+        critic_prompt_version="search-critic-v1",
+    )
+    response = {**planning_response(), "prompt_version": "search-reviser-v1"}
+    sent = []
+
+    def wire(request):
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json=completion(json.dumps(response)))
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(wire)) as client:
+        revised = await SearchPlanReviser(
+            SemanticRunner(provider_type()(client, api_key="recorded-key"))
+        ).revise(idea=make_fixture().idea, plan=plan, review=review)
+    assert revised.family_assessments == plan.family_assessments
+    assert revised.intents == plan.intents and revised.omissions == plan.omissions
+    assert revised.as_of == plan.as_of and revised.mcu_ids == plan.mcu_ids
+    assert not revised.reviewed and revised.review_id is None and revised.review is None
+    (payload,) = sent
+    data = {b["label"]: b["text"] for b in json.loads(payload["messages"][1]["content"])}
+    assert data["plan"] == plan.model_dump_json()
+    assert data["review"] == review.model_dump_json()
+    assert payload["thinking"] == {"type": "disabled"} and "reasoning_effort" not in payload
+    assert "Planner native validation contract:" in payload["messages"][0]["content"]
 
 
 @pytest.mark.asyncio
@@ -691,7 +786,9 @@ async def test_critic_guidance_is_task_scoped_with_unchanged_wire_modes(task, th
     system = payload["messages"][0]["content"]
     assert "Critic grounding contract:" not in system
     assert "criticize_search: force PASS" not in system
-    assert ("Planner accounting contract:" in system) == (task == "plan_research")
+    assert ("Planner accounting contract:" in system) == (
+        task in {"plan_research", "revise_search"}
+    )
     assert payload["thinking"] == {"type": "enabled" if thinking else "disabled"}
     if thinking:
         assert payload["reasoning_effort"] == "low" and "temperature" not in payload

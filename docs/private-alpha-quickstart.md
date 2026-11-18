@@ -5,12 +5,14 @@ Comprehensive Phase8/Phase9/system acceptance is open. The remaining pre-impleme
 prerequisite campaign was deferred by the user's explicit 16 November decision; it has
 not been relabelled as passed.
 
-**Live proof is incomplete.** Twenty-two failed jobs are preserved, using 109 actual
+**Live proof is incomplete.** Twenty-three failed jobs are preserved, using 119 actual
 model dispatch attempts overall. On 18 November the owner explicitly approved one
 fresh trial with up to 60 further calls, raising the shared limit to 169 overall.
+That trial failed after ten calls; 50 calls of capacity remain, but a second
+submission has not been authorized.
 That trial retains the approved 32,768 output tokens per call, all native scientific
 checks and the 30-minute deadline. The ordinary output default remains 8,192.
-Development checks pass 228 affected cases; no accepted live report exists yet.
+Development checks pass 235 affected cases; no accepted live report exists yet.
 This authorization permits one new submission; unused calls do not authorize an
 automatic second trial.
 
@@ -45,7 +47,7 @@ metadata and missing evidence families remain limited or unsearched. This is not
 exhaustive web, patent or full-text search. Default per-assessment limits are 60 actual
 model attempts and 8,192 output tokens
 per call. The explicitly approved trial profile permits 32,768 output tokens, with
-up to 60 calls for the single fresh trial (169 overall, including 109 already used). Research limits remain 24 research HTTP attempts
+50 calls of unused capacity under the 169-overall limit; further submission needs authorization. Research limits remain 24 research HTTP attempts
 including retries, 12 retrieved
 documents, one deep round, and a supervised 30-minute assessment deadline.
 

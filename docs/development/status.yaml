@@ -1,7 +1,7 @@
 schema_version: 1
 updated_utc: '2026-11-18T20:28:31.573156+00:00'
 current_activity:
-  status: PRIVATE_ALPHA_CRITIC_GUIDANCE_REVIEWED_ONE_FRESH_TRIAL_APPROVED
+  status: PRIVATE_ALPHA_REVISER_CONTRACT_REVIEWED_NO_SECOND_TRIAL_AUTHORITY
   record: docs/development/private-alpha-status.yaml
   branch: release/private-browser-alpha-20261114
   restored_checkpoint: 6e8dfc0a146d68cd91f6d1ca10c9f01ca999130e
