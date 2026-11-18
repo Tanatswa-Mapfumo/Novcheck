@@ -5,16 +5,14 @@ Comprehensive Phase8/Phase9/system acceptance is open. The remaining pre-impleme
 prerequisite campaign was deferred by the user's explicit 16 November decision; it has
 not been relabelled as passed.
 
-**Live proof is incomplete.** Twenty-three failed jobs are preserved, using 119 actual
-model dispatch attempts overall. On 18 November the owner explicitly approved one
-fresh trial with up to 60 further calls, raising the shared limit to 169 overall.
-That trial failed after ten calls. The owner subsequently approved one more
-fresh trial within the remaining 50 calls, keeping the 169-overall cap.
-That trial retains the approved 32,768 output tokens per call, all native scientific
-checks and the 30-minute deadline. The ordinary output default remains 8,192.
-Development checks pass 235 affected cases; no accepted live report exists yet.
-This authorization permits one new submission; unused calls do not authorize an
-automatic second trial.
+**Live proof is incomplete.** Twenty-four failed jobs are preserved, using 126 actual
+model dispatch attempts overall. The shared limit remains 169 overall, leaving
+43 unused calls. The last explicitly approved trial failed after seven calls when
+the native validator rejected the plan. No further submission is authorized.
+The approved output ceiling remains 32,768 tokens per call; the ordinary default
+is 8,192. The 30-minute deadline and all native scientific checks remain enforced.
+Development checks pass 235 affected cases; no accepted live report exists.
+Paid work is stopped while repeated native-invalid model output is investigated.
 
 From this checkout, start the server with:
 
@@ -47,7 +45,7 @@ metadata and missing evidence families remain limited or unsearched. This is not
 exhaustive web, patent or full-text search. Default per-assessment limits are 60 actual
 model attempts and 8,192 output tokens
 per call. The explicitly approved trial profile permits 32,768 output tokens, with
-up to 50 calls for the expressly approved fresh trial within the 169-overall limit. Research limits remain 24 research HTTP attempts
+43 calls of unused capacity within the 169-overall limit; no new submission is authorized. Research limits remain 24 research HTTP attempts
 including retries, 12 retrieved
 documents, one deep round, and a supervised 30-minute assessment deadline.
 
