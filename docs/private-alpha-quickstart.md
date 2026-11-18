@@ -8,8 +8,8 @@ not been relabelled as passed.
 **Live proof is incomplete.** Twenty-three failed jobs are preserved, using 119 actual
 model dispatch attempts overall. On 18 November the owner explicitly approved one
 fresh trial with up to 60 further calls, raising the shared limit to 169 overall.
-That trial failed after ten calls; 50 calls of capacity remain, but a second
-submission has not been authorized.
+That trial failed after ten calls. The owner subsequently approved one more
+fresh trial within the remaining 50 calls, keeping the 169-overall cap.
 That trial retains the approved 32,768 output tokens per call, all native scientific
 checks and the 30-minute deadline. The ordinary output default remains 8,192.
 Development checks pass 235 affected cases; no accepted live report exists yet.
@@ -47,7 +47,7 @@ metadata and missing evidence families remain limited or unsearched. This is not
 exhaustive web, patent or full-text search. Default per-assessment limits are 60 actual
 model attempts and 8,192 output tokens
 per call. The explicitly approved trial profile permits 32,768 output tokens, with
-50 calls of unused capacity under the 169-overall limit; further submission needs authorization. Research limits remain 24 research HTTP attempts
+up to 50 calls for the expressly approved fresh trial within the 169-overall limit. Research limits remain 24 research HTTP attempts
 including retries, 12 retrieved
 documents, one deep round, and a supervised 30-minute assessment deadline.
 

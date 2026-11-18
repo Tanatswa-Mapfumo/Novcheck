@@ -116,3 +116,13 @@ contacted nor restarted.
 Files changed for this correction: `src/novelty_harness/providers/deepseek.py`,
 `tests/contract/test_deepseek_provider.py`, this record, maintained development
 and alpha status, and the quickstart. No dependency or persisted schema changed.
+
+## Subsequent explicit trial decision
+
+The owner answered the concrete follow-up proposal: “Approve one more trial
+within the remaining 50 calls”. Exact question/answer are preserved in
+`reviser-contract-one-retrial-approval.json`. This authorizes exactly one fresh
+submission at the reviewed correction, retaining all119prior actual calls within
+169overall,32,768outputtokens/call,the1,800seconddeadline and every native gate.
+It supersedes the earlier no-second-submission state; it does not authorize an
+automatic third submission or increase the existing overall allowance.
