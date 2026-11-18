@@ -176,3 +176,13 @@ the owner's pre-implementation bypass does not mark them passed. Implementation
 review at `f5bf0b2` remains scoped to that checked code. Native dependency readiness
 and Phase 8/9/system formal acceptance remain OPEN. No new ADR, wider phase work,
 AWS access, or restart of the historical prerequisite campaign is authorized here.
+
+## Explicit additional usage decision, 18 November
+
+The owner answered the concrete proposal: “Approve one trial: up to 60 further
+calls, 169 overall”. Exact question/answer are preserved in
+`critic-grounding-next-trial-approval.json`. This supersedes the earlier stopped
+111-overall state for exactly one fresh operation, retaining all 109 prior actual
+calls, the 32,768 output-token ceiling, 1,800-second deadline and every native
+check. No paid call was made before this answer. No second fresh submission or
+scientific gate waiver is inferred. The earlier stopped records remain intact.
