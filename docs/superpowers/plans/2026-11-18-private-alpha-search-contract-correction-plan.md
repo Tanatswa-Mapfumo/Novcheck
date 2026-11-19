@@ -116,3 +116,12 @@ using actual preparation/context/HTTP/limits, stopped before adjudication/report
 Only after it passes, run one final native full-workflow proof at final source.
 The full case keeps all report/provider assertions and the original recording.
 No paid calls. Existing partial receipts retain original source/exit identities.
+
+Final historical boundary amendment7e3fcce4: observe quoted/punctuated unchanged
+terms failing before patch; tokenize historical baseline/terms consistently using
+Unicode words, retain genuine positives and no-canonical negatives, exercise real
+native planner/optimistic critic, then complete affected owners/static checks.
+Retain successful report proof only with reviewed unchanged actual predicate
+outcomes/plan-review hashes and unchanged downstream code; preserve its true
+source identity. No redundant third heavy report run is required under those
+explicit applicability conditions.

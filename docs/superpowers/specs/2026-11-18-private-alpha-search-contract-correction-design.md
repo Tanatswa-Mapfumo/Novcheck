@@ -116,3 +116,11 @@ exact legacy predicate. Malformed/foreign/duplicate/unresolved context fails bef
 this fallback. Any declared edge uses the contextual predicate; a query missing
 its endpoints cannot fall back. Metadata invariance is claimed only with usable
 native edge context. Legacy True and False controls must both remain unchanged.
+
+Final independent amendment7e3fcce4: historical baseline and term words use the
+same case-folded Unicode word tokenizer, including the no-canonical concept
+fallback. Quotes and punctuation do not create a new historical perspective.
+Relationship rules remain unchanged. Exact recorded native-query outcomes and
+hashes are compared before retaining the earlier successful native report proof
+at its original identity; only fresh affected lexical/native-owner regressions
+and final static checks are required when those inputs/outcomes are unchanged.

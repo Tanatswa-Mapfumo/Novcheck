@@ -144,6 +144,85 @@ def test_historical_overlap_is_compared_to_same_branch_canonical_words():
     assert not terms_add_perspective(historical, [foreign, other_family])
 
 
+@pytest.mark.parametrize(
+    "canonical_text",
+    [
+        '"permanent magnet" attracts "iron"',
+        "permanent magnet attracts (iron)",
+        "PERMANENT magnet attracts iron.",
+    ],
+)
+@pytest.mark.parametrize("term,expected", [("iron", False), ("lodestone", True)])
+def test_historical_token_punctuation_is_not_a_new_perspective(canonical_text, term, expected):
+    canonical = relation_query(
+        query_family="DIRECT_CANONICAL", text=canonical_text, relationship_terms=[]
+    )
+    historical = relation_query(
+        query_family="HISTORICAL_TERMINOLOGY",
+        text=term,
+        concepts=[term],
+        historical_terms=[term],
+        relationship_terms=[],
+    )
+    assert terms_add_perspective(historical, [canonical]) is expected
+
+
+def test_historical_no_canonical_baseline_also_normalizes_word_boundaries():
+    historical = relation_query(
+        query_family="HISTORICAL_TERMINOLOGY",
+        text="iron",
+        concepts=['"iron"'],
+        historical_terms=["iron"],
+        relationship_terms=[],
+    )
+    assert not terms_add_perspective(historical, [])
+
+
+@pytest.mark.asyncio
+async def test_native_planner_and_critic_reject_quoted_unchanged_historical_terms():
+    from novelty_harness.research.models import ResearchPlan
+    from tests.fixtures.phase1 import make_fixture
+    from tests.fixtures.phase3 import applicability_response, planning_response
+    from tests.unit.research.test_search_critique import critique
+    from tests.unit.research.test_strategist import build
+
+    data = planning_response()
+    historical = next(q for q in data["intents"] if q["query_family"] == "HISTORICAL_TERMINOLOGY")
+    for q in data["intents"]:
+        if q["query_family"] == "DIRECT_CANONICAL" and (q["mcu_id"], q["evidence_family"]) == (
+            historical["mcu_id"],
+            historical["evidence_family"],
+        ):
+            q["text"] = q["text"].replace("temperature", '"temperature"')
+    historical.update(
+        text="temperature", concepts=["temperature"], historical_terms=["temperature"]
+    )
+    with pytest.raises(ValueError, match="historical queries require changed terminology"):
+        await build(data)
+    fixture = make_fixture()
+    from novelty_harness.research.models import EvidenceFamilyAssessment
+
+    plan = ResearchPlan(
+        assessment_id="asm_quote_guard",
+        as_of=fixture.idea.context.temporal_cutoff,
+        mcu_ids=tuple(m.mcu_id for m in fixture.graph.mcus),
+        combination_ids=tuple(c.combination_id for c in fixture.graph.combinations),
+        family_assessments=tuple(
+            EvidenceFamilyAssessment.model_validate(
+                {k: v for k, v in row.items() if k not in {"exclusion_basis", "exclusion_support"}}
+            )
+            for row in applicability_response()["assessments"]
+        ),
+        intents=tuple(SearchIntent.model_validate(q) for q in data["intents"]),
+        omissions=PlanProposal.model_validate(data).omissions,
+    )
+    review, _ = await critique(plan)
+    assert review.status == "REVISE"
+    assert any(
+        i.category.value == "HISTORICAL_GAP" and i.severity == "MATERIAL" for i in review.issues
+    )
+
+
 async def native_case(tmp_path):
     data = recording()
     request = AssessmentRequest(

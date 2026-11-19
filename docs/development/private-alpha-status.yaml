@@ -1,5 +1,5 @@
 schema_version: 1
-updated_utc: '2026-11-19T00:02:53.688157+00:00'
+updated_utc: '2026-11-19T00:37:11.793323+00:00'
 scope: Approved private local browser alpha; no public hosting or wider Phase9 work.
 branch: release/private-browser-alpha-20261114
 restored_checkpoint: 6e8dfc0a146d68cd91f6d1ca10c9f01ca999130e
@@ -23,7 +23,7 @@ environment:
   dependencies: Existing uv.lock unchanged; restored native Mac environment.
   memory: Unrestricted under ADR-042; no memory caps, pressure/paging/headroom vetoes.
   execution: Finite deadlines, exclusive global resource lock, sequential demanding runs.
-stage: WORKFLOW_CORRECTIONS_339_MECHANICAL_PASS_FINAL_NATIVE_PENDING
+stage: CORRECTIONS_REVIEW_PASS_RECORDED_NATIVE_WORKFLOW_PASS_LIVE_PROOF_OPEN
 tasks:
   task1_deepseek_transport_config:
     status: COMMITTED_RECORDED_20_PASS
@@ -32,8 +32,8 @@ tasks:
     status: CURRENT_DARWIN_FOCUSED_PASS_RESTART_RECOVERY_PROOF_AND_CROSS_SESSION_DENIAL
   task2_native_composition:
     status: IMPLEMENTED_RECORDED_COMPOSITION_CHECKS_PASS
-    tests: 235complete affected alpha/provider/browser/native research cases pass; real live report remains
-      unproven.
+    tests: 348distinct development cases source-reconciled across28owners; recordedrealproductionworkflowfreeze/acceptedload/all3exportsPASS,
+      no paidliveproof.
   darwin_pytest_supervisor:
     status: FIXED_PYTEST_AND_PRODUCTION_WORKER_ENTRY_IMPLEMENTED
     controls: 26 complete native guard/supervisor controls passed after final relevant source correction.
@@ -72,6 +72,7 @@ tasks:
       no newcapincrease.
     new_submissions_authorised: 0
     unused_attempt_capacity: 43
+    software_workflow_proof: PASS_RECORDED_HTTP_NATIVE_ACCEPTED_REPORT_AND_3EXPORTS_NOT_LIVE
 dependency_readiness:
   status: INCOMPLETE_USER_AUTHORISED_PROGRESS_BEFORE_CLOSURE
   manifest: docs/development/private-alpha-readiness.json
@@ -95,12 +96,13 @@ dependency_readiness:
   execution_override: docs/development/private-alpha-gate-override-2026-11-16.md
   compiler_evidence: .novelty-harness/alpha-evidence/20261115/prerequisite-owner-07-01/batch.json
   native_ready_granted: false
-implementation_review: REVISER_CONTRACT_INDEPENDENT_PASS_CRITICAL_ZERO_IMPORTANT_ZERO
+implementation_review: FINAL_SCOPED_CORRECTIONS_PASS_NO_CRITICAL_OR_IMPORTANT
 formal_acceptance: OPEN_PHASE8_PHASE9_SYSTEM_NO_WAIVER
 next:
-- One final native recorded workflow proof after339finalmechanicalPASS; mustverifyactualresearchdispatch/nativefreeze/acceptedreload/allthreeexports.
-- No extra broadtestrepeats without relevantchange/failure. Preserveallpriorfailedreceipts/source/evidence.
-- Paidcallsremain126/169with43unused/no newsubmissionauthorized. AWSuntouched; nativeprereq/formalOPEN.
+- Preserve the reviewed cleancheckpoint/restorebundle and startzero-inferenceloopbackservice atfinalsource.
+- RecordedsoftwareworkflowPASS; scientificliveidea-to-reporttrial remainsunproven. No paidcallswithoutanotherexplicitsubmissiondecision;126/169used43unused.
+- Reportlatency/size severe(26min12s/203MBJSON); weighthatbeforeanotherpaidtrial underunchanged1800deadline.
+- Originaldependency169/274incomplete/formalPhase8/9/systemOPEN/AWSuntouched.
 work_checkpoint: 0551b773f4b9127c9a5e511908f73082da26f075
 reboot_recovery:
   kernel_boot_utc: '2026-11-15T04:13:50+00:00'
@@ -133,17 +135,18 @@ native_trace_correction:
   - .novelty-harness/alpha-evidence/20261115/trace-green-01-owner-01/batch.json
   independent_closure: .novelty-harness/alpha-evidence/20261115/independent-native-trace-correction-closure-review.md
 focused_implementation_checks:
-  receipt: .novelty-harness/alpha-evidence/20261115/reviser-contract-full-green-01/receipt.json
-  tests: 235
-  actual_exit: 0
-  source_unchanged: true
-  static: .novelty-harness/alpha-evidence/20261115/reviser-contract-static-final.json
-  scope: Development checks only; original prerequisite readiness incomplete.
-  provider_final: .novelty-harness/alpha-evidence/20261115/provider-final-green-02/receipt.json
-  final_affected_owners: .novelty-harness/alpha-evidence/20261115/alpha-recovery-v2-final-green/receipt.json
-  first_full_run: critic-full-green-01 preserved:16failed/109passed/8errors caused by outer sandbox denying
-    localhost bind/native sandbox setup. Exact rerun with required permissions passed133.
-  final_formatted_owner: .novelty-harness/alpha-evidence/20261115/planner-shape-final-owner-green/receipt.json
+  status: PASS_DEVELOPMENT_ONLY_SOURCE_REUSE_INDEPENDENTLY_REVIEWED
+  reconciliation: .novelty-harness/alpha-evidence/20261115/workflow-correction-development-reconciliation.json
+  distinct_cases: 348
+  owners: 28
+  receipts:
+  - final-correction-mechanical-green-01/receipt.json
+  - native-workflow-proof-02/batch.json
+  - historical-boundary-affected-green-01/receipt.json
+  source_binding: Everyreceiptretainsoriginalsource; final159freshcases+explicitnativeactualinput/bytecomparison
+    supportsreuse, no single348-caseexecutionclaimed.
+  static: .novelty-harness/alpha-evidence/20261115/workflow-correction-static-final.json
+  formal_acceptance: false
 model_recovery:
   policy: alpha-native-reproposal-v7
   max_attempts_per_invocation: 3
@@ -249,7 +252,7 @@ reviser_contract_correction:
   implementation_review: .novelty-harness/alpha-evidence/20261115/independentalpha-reviser-contract-implementation-review.md
   implementation_review_sha256: fe3274445242f5f148938c382bdaad7d2c761fa0254e508d7edabfc6515397c6
 search_contract_decision:
-  status: INDEPENDENT_TRIAGE_COMPLETE_NO_NEW_DESIGN_OR_IMPLEMENTATION_APPROVAL
+  status: SUPERSEDED_BY_EXPLICIT_USER_FIX_INSTRUCTION_REVIEWED_CORRECTION_IMPLEMENTED
   record: docs/development/private-alpha-search-contract-decision-2026-11-18.md
   triage: .novelty-harness/alpha-evidence/20261115/independentalpha-repeated-native-plan-failure-triage.md
   triage_sha256: e353abbda92112e4b41b7670943f5e8b67f82346d6de6c587d0dc1942392f074
@@ -258,7 +261,7 @@ search_contract_decision:
   next_direction: Focused nativeconcept/perspective contract design beforelaterrecoverypolicy or paidtrials.
   reserved: Materialnative/recoverypolicy changes needexplicitdecision/ADR044stages; no furtherpaidtrial.
 search_contract_correction:
-  status: DESIGN_AND_PLAN_INDEPENDENT_READY_IMPLEMENTING_UNDER_LATEST_FIX_INSTRUCTION
+  status: IMPLEMENTED_AND_FINAL_REVIEW_PASS_WITH_NATIVE_ANCHOR_AND_HISTORICAL_TOKEN_AMENDMENTS
   design: docs/superpowers/specs/2026-11-18-private-alpha-search-contract-correction-design.md
   architectural_review: .novelty-harness/alpha-evidence/20261115/independentalpha-search-contract-correction-design-review.md
   architectural_review_sha256: 8690ba08ac8ef8ce190e62e21b6bcd0ead235583b547715851a1aa5dc68f4ed6
@@ -273,7 +276,7 @@ search_contract_correction:
   amendment_status: Awaiting independent semantic ruling for residual nominal relation query; no stemming/newdependency/outputrepair.
 workflow_correction:
   record: docs/development/private-alpha-workflow-correction-2026-11-19.md
-  status: NATIVE_ANCHOR_AND_ZERO_BUDGET_FIX_IMPLEMENTED_FINAL_NATIVE_PENDING
+  status: IMPLEMENTED_RECORDED_WORKFLOW_AND_INDEPENDENT_REVIEW_PASS
   mechanical_receipt: .novelty-harness/alpha-evidence/20261115/final-correction-mechanical-green-01/receipt.json
   mechanical_cases: 339
   mechanical_phases: 1017
@@ -282,5 +285,20 @@ workflow_correction:
   zero_budget_design_review: .novelty-harness/alpha-evidence/20261115/independentalpha-zero-budget-dimension-design-review.md
   prior_native_proof: FAILED_LAST_PROVIDER_DISPATCH_ASSERTION_ALL_REPORT_ASSERTIONS_PASSED_877SECONDS
   archive: .novelty-harness/alpha-evidence/20261115/recorded-native-report-proof-01.tar.gz
-  final_native: PENDING_ONE_EXACT_CORRECTED_WORKFLOW
+  final_native: .novelty-harness/alpha-evidence/20261115/native-workflow-proof-02/batch.json
   paid_calls_unchanged: 126
+  distinct_development_cases: 348
+  complete_affected_owners: 28
+  native_source: ea462e90a95caebac33f615a92b0dcbe393bd1c6
+  native_exit: 0
+  native_cleanup_complete: true
+  native_elapsed_seconds: 1572.0087322920153
+  current_affected_fresh_receipt: .novelty-harness/alpha-evidence/20261115/historical-boundary-affected-green-01/receipt.json
+  current_affected_fresh_cases: 159
+  native_applicability: .novelty-harness/alpha-evidence/20261115/historical-boundary-native-applicability.json
+  static: .novelty-harness/alpha-evidence/20261115/workflow-correction-static-final.json
+  final_review: .novelty-harness/alpha-evidence/20261115/workflow-correction-final-review.md
+  final_review_sha256: 84bf8e3df93f0f719f8ab35c825aff7ebdc2ec28d13c7971316260d44c29ddb2
+  proof_archive: .novelty-harness/alpha-evidence/20261115/recorded-native-report-proof-02.tar.gz
+  known_runtime_limitation: 26min12sec recordedempty-evidence workflow;203MBJSON/176.5MBYAML/6.36MBMarkdown;
+    do notclaimconvenientliveruntime.

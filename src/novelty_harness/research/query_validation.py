@@ -51,11 +51,15 @@ def terms_add_perspective(
             and (q.mcu_id, q.evidence_family) == (query.mcu_id, query.evidence_family)
         ]
         baseline = (
-            {word for q in canonical for word in normalized_query_text(q.text).split()}
+            {word for q in canonical for word in re.findall(r"\w+", normalized_query_text(q.text))}
             if canonical
-            else concepts
+            else {
+                word
+                for c in query.concepts
+                for word in re.findall(r"\w+", normalized_query_text(c))
+            }
         )
-        return any(set(normalized_query_text(t).split()) - baseline for t in terms)
+        return any(set(re.findall(r"\w+", normalized_query_text(t))) - baseline for t in terms)
     legacy = any(set(normalized_query_text(t).split()) - concepts for t in terms)
     if mcu is None:
         return legacy

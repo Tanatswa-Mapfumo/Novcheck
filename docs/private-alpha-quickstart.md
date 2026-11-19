@@ -11,8 +11,14 @@ model dispatch attempts overall. The shared limit remains 169 overall, leaving
 the native validator rejected the plan. No further submission is authorized.
 The approved output ceiling remains 32,768 tokens per call; the ordinary default
 is 8,192. The 30-minute deadline and all native scientific checks remain enforced.
-Development checks pass 235 affected cases; no accepted live report exists.
-Paid work is stopped while repeated native-invalid model output is investigated.
+Development evidence covers348distinct cases across28owners. The recorded
+production workflow passed actual research dispatch, native freeze/report acceptance,
+authoritative reload and all three exports. No accepted paid live report exists.
+Paid work remains stopped pending a further submission decision.
+
+The measured recorded workflow took26minutes12seconds, producing approximately
+203MBJSON,177MBYAML and6.4MBMarkdown. Report size and latency remain severe alpha
+limitations; real model/research work adds time within the unchanged30-minute limit.
 
 From this checkout, start the server with:
 
