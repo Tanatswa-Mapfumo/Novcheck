@@ -1,0 +1,1936 @@
+{
+  "input": "A permanent magnet attracts iron.",
+  "as_of": "2026-11-16",
+  "provenance": "Non-confidential owner-delegated baseline; credential-checked completed result.data only from job24; no response repair.",
+  "responses": {
+    "normalize_idea": {
+      "problem": null,
+      "target_users_or_context": null,
+      "domains": [],
+      "application_setting": null,
+      "mechanism": null,
+      "relationship_statements": [],
+      "extracted_claims": [
+        "A permanent magnet attracts iron."
+      ],
+      "advantage_statements": [],
+      "constraints": [],
+      "user_supplied_evidence": [],
+      "explicit_unknowns": [],
+      "ambiguities": [],
+      "source_attributions": [
+        {
+          "field_path": "extracted_claims.0",
+          "supporting_excerpt": "A permanent magnet attracts iron.",
+          "schema_version": "0.1"
+        }
+      ],
+      "prompt_version": "normalization-v1",
+      "schema_version": "0.1"
+    },
+    "assess_sufficiency": {
+      "proposed_state": "INSUFFICIENT",
+      "assessable_dimensions": [],
+      "unassessable_dimensions": [
+        "problem_definition",
+        "contribution_identification",
+        "mechanism_description",
+        "comparison_scope",
+        "relationship_structure"
+      ],
+      "missing_information": [
+        "problem statement",
+        "mechanism of attraction",
+        "comparison baseline or alternative",
+        "quantitative or causal relationship details"
+      ],
+      "consequences": [
+        "cannot assess sufficiency beyond stating a natural observation",
+        "no high-resolution assessment possible"
+      ],
+      "signals": {
+        "problem_defined": false,
+        "contribution_identifiable": false,
+        "mechanism_described": false,
+        "relationship_structure_described": false,
+        "comparison_scope_identifiable": false,
+        "contradictory_specification": false,
+        "critical_unknowns": [
+          "mechanism underlying magnetic attraction",
+          "intended problem or application",
+          "comparison baseline"
+        ],
+        "withheld_mechanism": false,
+        "schema_version": "0.1"
+      },
+      "prompt_version": "sufficiency-v1",
+      "schema_version": "0.1",
+      "source_attributions": []
+    },
+    "decompose_a": {
+      "strategy": "INDEPENDENCE_FOCUSED",
+      "prompt_version": "decomposition-a-v1",
+      "candidates": [
+        {
+          "mcu": {
+            "schema_version": "0.1",
+            "mcu_id": "mcu_1",
+            "label": "permanent magnet attracts iron",
+            "statement": "A permanent magnet attracts iron.",
+            "provenance": {
+              "schema_version": "0.1",
+              "kind": "implemented",
+              "component": "Decomposer",
+              "detail": "Extractive grounding; prompt decomposition-a-v1"
+            },
+            "features": [
+              {
+                "schema_version": "0.1",
+                "feature_id": "f1",
+                "concept": "permanent magnet"
+              },
+              {
+                "schema_version": "0.1",
+                "feature_id": "f2",
+                "concept": "iron"
+              }
+            ],
+            "relationships": [
+              {
+                "schema_version": "0.1",
+                "subject": "f1",
+                "relation": "attracts",
+                "object": "f2"
+              }
+            ]
+          },
+          "source_support": [
+            "A permanent magnet attracts iron."
+          ],
+          "rationale": "The entire statement constitutes a single irreducible contribution: the attraction relationship between a permanent magnet and iron. Splitting into objects alone would lose the relationship, which is the contribution.",
+          "unresolved_questions": []
+        }
+      ],
+      "combinations": [],
+      "global_unknowns": []
+    },
+    "decompose_b": {
+      "strategy": "RELATIONSHIP_FOCUSED",
+      "prompt_version": "decomposition-b-v1",
+      "schema_version": "0.1",
+      "candidates": [
+        {
+          "mcu": {
+            "mcu_id": "mcu_1",
+            "label": "A permanent magnet attracts iron.",
+            "statement": "A permanent magnet attracts iron.",
+            "features": [
+              {
+                "feature_id": "f1",
+                "concept": "permanent magnet",
+                "schema_version": "0.1"
+              },
+              {
+                "feature_id": "f2",
+                "concept": "iron",
+                "schema_version": "0.1"
+              }
+            ],
+            "relationships": [
+              {
+                "subject": "f1",
+                "relation": "attracts",
+                "object": "f2",
+                "schema_version": "0.1"
+              }
+            ],
+            "provenance": {
+              "kind": "implemented",
+              "component": "MCUDecomposer",
+              "detail": "Derived from supplied original_input",
+              "schema_version": "0.1"
+            },
+            "schema_version": "0.1"
+          },
+          "source_support": [
+            "A permanent magnet attracts iron."
+          ],
+          "rationale": "Single causal statement; the permanent magnet is the subject, iron the object, and attracts the relation, all verbatim present."
+        }
+      ],
+      "combinations": []
+    },
+    "criticize_mcus": {
+      "prompt_version": "structural-critic-v1",
+      "candidates": [
+        {
+          "mcu": {
+            "mcu_id": "mcu_1",
+            "label": "A permanent magnet attracts iron.",
+            "statement": "A permanent magnet attracts iron.",
+            "types": [],
+            "importance": null,
+            "purpose": null,
+            "object_or_target": null,
+            "mechanism": null,
+            "intended_effect": null,
+            "context": null,
+            "features": [
+              {
+                "feature_id": "f1",
+                "concept": "permanent magnet"
+              },
+              {
+                "feature_id": "f2",
+                "concept": "iron"
+              }
+            ],
+            "relationships": [
+              {
+                "subject": "f1",
+                "relation": "attracts",
+                "object": "f2"
+              }
+            ],
+            "provenance": {
+              "kind": "implemented",
+              "component": "ReconciliationProposal",
+              "detail": "Grounded reconciliation of decompositions a and b"
+            }
+          },
+          "source_support": [
+            "A permanent magnet attracts iron."
+          ],
+          "rationale": "The single MCU is appropriate because the attraction relationship between permanent magnet and iron is the sole contribution and cannot be split without losing the relationship. Both input decompositions converge on this representation.",
+          "unresolved_questions": []
+        }
+      ],
+      "combinations": [],
+      "resolutions": [
+        {
+          "strategy": "INDEPENDENCE_FOCUSED",
+          "input_mcu_id": "mcu_1",
+          "output_mcu_ids": [
+            "mcu_1"
+          ],
+          "disposition": "REPRESENTED",
+          "reason": "Single MCU exactly represents the entire statement; no split or merge needed."
+        },
+        {
+          "strategy": "RELATIONSHIP_FOCUSED",
+          "input_mcu_id": "mcu_1",
+          "output_mcu_ids": [
+            "mcu_1"
+          ],
+          "disposition": "REPRESENTED",
+          "reason": "Single MCU exactly represents the entire statement; no split or merge needed."
+        }
+      ],
+      "structural_tests": [
+        {
+          "test_name": "REMOVAL",
+          "mcu_ids": [
+            "mcu_1"
+          ],
+          "passed": true,
+          "severity": "INFO",
+          "explanation": "Removing this MCU removes the entire statement about attraction between a permanent magnet and iron, which is the only meaningful contribution.",
+          "source_support": [
+            "A permanent magnet attracts iron."
+          ]
+        },
+        {
+          "test_name": "INDEPENDENCE",
+          "mcu_ids": [
+            "mcu_1"
+          ],
+          "passed": true,
+          "severity": "INFO",
+          "explanation": "The MCU is a single atomic statement and is independently comparable without relying on other units.",
+          "source_support": [
+            "A permanent magnet attracts iron."
+          ]
+        },
+        {
+          "test_name": "RELATIONSHIP_PRESERVATION",
+          "mcu_ids": [
+            "mcu_1"
+          ],
+          "passed": true,
+          "severity": "INFO",
+          "explanation": "The essential link between permanent magnet and iron is preserved as an internal relationship within the MCU.",
+          "source_support": [
+            "A permanent magnet attracts iron."
+          ]
+        },
+        {
+          "test_name": "MERGE",
+          "mcu_ids": [
+            "mcu_1"
+          ],
+          "passed": true,
+          "severity": "INFO",
+          "explanation": "There is only one unit, so no independent units are improperly bundled.",
+          "source_support": [
+            "A permanent magnet attracts iron."
+          ]
+        },
+        {
+          "test_name": "PARAPHRASE_STABILITY",
+          "mcu_ids": [
+            "mcu_1"
+          ],
+          "passed": true,
+          "severity": "INFO",
+          "explanation": "The two input decompositions produce the same MCU structure, confirming that meaning is stable across independently derived views.",
+          "source_support": [
+            "A permanent magnet attracts iron."
+          ]
+        },
+        {
+          "test_name": "SPECIFICITY",
+          "mcu_ids": [
+            "mcu_1"
+          ],
+          "passed": true,
+          "severity": "INFO",
+          "explanation": "The MCU captures the specific relationship between permanent magnet and iron, which is not arbitrary contextual detail.",
+          "source_support": [
+            "A permanent magnet attracts iron."
+          ]
+        }
+      ],
+      "unresolved_disagreements": []
+    },
+    "assess_families": {
+      "prompt_version": "family-applicability-v1",
+      "assessments": [
+        {
+          "mcu_id": "mcu_1",
+          "evidence_family": "SCHOLARLY",
+          "applicability": "APPLICABLE",
+          "rationale": "The statement 'A permanent magnet attracts iron' is a fundamental physical phenomenon extensively documented in scholarly literature on magnetism and materials science.",
+          "limitations": []
+        },
+        {
+          "mcu_id": "mcu_1",
+          "evidence_family": "PATENT",
+          "applicability": "APPLICABLE",
+          "rationale": "Patents involving permanent magnets and their applications often rely on the property of attracting iron, making this family relevant.",
+          "limitations": []
+        },
+        {
+          "mcu_id": "mcu_1",
+          "evidence_family": "SOFTWARE",
+          "applicability": "POSSIBLY_APPLICABLE",
+          "rationale": "Software may simulate or model magnetic attraction, but the statement itself is not inherently software-related.",
+          "limitations": []
+        },
+        {
+          "mcu_id": "mcu_1",
+          "evidence_family": "PRODUCT",
+          "applicability": "APPLICABLE",
+          "rationale": "Products such as magnetic separators, toys, and tools utilize permanent magnets to attract iron, providing direct evidence.",
+          "limitations": []
+        },
+        {
+          "mcu_id": "mcu_1",
+          "evidence_family": "GENERAL_WEB",
+          "applicability": "APPLICABLE",
+          "rationale": "General web sources, including educational sites and encyclopedias, commonly describe this basic magnetic property.",
+          "limitations": []
+        },
+        {
+          "mcu_id": "mcu_1",
+          "evidence_family": "STANDARDS",
+          "applicability": "POSSIBLY_APPLICABLE",
+          "rationale": "Standards may reference magnetic properties for material specifications, but the statement itself is not a standard.",
+          "limitations": []
+        },
+        {
+          "mcu_id": "mcu_1",
+          "evidence_family": "REGULATORY_GOVERNMENT",
+          "applicability": "POSSIBLY_APPLICABLE",
+          "rationale": "Regulatory documents might mention magnetic attraction in safety or product regulations, but it is not a primary focus.",
+          "limitations": []
+        },
+        {
+          "mcu_id": "mcu_1",
+          "evidence_family": "GREY_LITERATURE",
+          "applicability": "APPLICABLE",
+          "rationale": "Technical reports, theses, and other grey literature often discuss magnetic properties and applications.",
+          "limitations": []
+        },
+        {
+          "mcu_id": "mcu_1",
+          "evidence_family": "HISTORICAL_ARCHIVAL",
+          "applicability": "APPLICABLE",
+          "rationale": "Historical documents record the discovery and early understanding of magnetism, including attraction of iron.",
+          "limitations": []
+        }
+      ]
+    },
+    "plan_research": {
+      "prompt_version": "search-strategist-v1",
+      "intents": [
+        {
+          "query_id": "qry_0001",
+          "mcu_id": "mcu_1",
+          "evidence_family": "SCHOLARLY",
+          "query_family": "DIRECT_CANONICAL",
+          "text": "permanent magnet attracts iron",
+          "rationale": "Direct canonical phrasing of the MCU statement for scholarly literature search.",
+          "concepts": [
+            "permanent magnet",
+            "iron"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0002",
+          "mcu_id": "mcu_1",
+          "evidence_family": "SCHOLARLY",
+          "query_family": "SYNONYM_ACRONYM",
+          "text": "magnet attracts ferrous material",
+          "rationale": "Synonyms: magnet for permanent magnet, ferrous material for iron.",
+          "concepts": [
+            "magnet",
+            "ferrous material"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0003",
+          "mcu_id": "mcu_1",
+          "evidence_family": "SCHOLARLY",
+          "query_family": "FUNCTIONAL",
+          "text": "function of permanent magnet to attract iron",
+          "rationale": "Focus on the functional property of magnetic attraction.",
+          "concepts": [
+            "permanent magnet",
+            "iron",
+            "attract"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0004",
+          "mcu_id": "mcu_1",
+          "evidence_family": "SCHOLARLY",
+          "query_family": "MECHANISM",
+          "text": "mechanism of ferromagnetic attraction permanent magnet iron",
+          "rationale": "Seek underlying physical mechanism (ferromagnetism).",
+          "concepts": [
+            "ferromagnetic attraction",
+            "permanent magnet",
+            "iron"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0005",
+          "mcu_id": "mcu_1",
+          "evidence_family": "SCHOLARLY",
+          "query_family": "RELATIONSHIP",
+          "text": "permanent magnet attracts iron magnetic force",
+          "rationale": "Explicitly capture the attracts relationship and its nature as magnetic force.",
+          "concepts": [
+            "permanent magnet",
+            "iron",
+            "attracts",
+            "magnetic force"
+          ],
+          "relationship_terms": [
+            "attracts",
+            "magnetic force"
+          ],
+          "schema_version": "0.1",
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0006",
+          "mcu_id": "mcu_1",
+          "evidence_family": "SCHOLARLY",
+          "query_family": "OUTCOME_OBJECTIVE",
+          "text": "outcome of permanent magnet attraction iron object movement",
+          "rationale": "Outcome of attraction: iron object moves towards magnet.",
+          "concepts": [
+            "permanent magnet",
+            "iron",
+            "attraction",
+            "outcome"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0007",
+          "mcu_id": "mcu_1",
+          "evidence_family": "SCHOLARLY",
+          "query_family": "HISTORICAL_TERMINOLOGY",
+          "text": "lodestone natural magnet attracts iron historical",
+          "rationale": "Historical terms lodestone and natural magnet replace permanent magnet.",
+          "concepts": [
+            "lodestone",
+            "natural magnet",
+            "iron",
+            "attracts"
+          ],
+          "historical_terms": [
+            "lodestone",
+            "natural magnet"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0008",
+          "mcu_id": "mcu_1",
+          "evidence_family": "SCHOLARLY",
+          "query_family": "ADJACENT_DOMAIN",
+          "text": "electromagnet attracts iron comparison permanent magnet",
+          "rationale": "Adjacent domain electromagnetism for comparison.",
+          "concepts": [
+            "electromagnet",
+            "iron",
+            "permanent magnet"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0009",
+          "mcu_id": "mcu_1",
+          "evidence_family": "PATENT",
+          "query_family": "DIRECT_CANONICAL",
+          "text": "permanent magnet attracts iron patent",
+          "rationale": "Direct canonical phrasing for patent search.",
+          "concepts": [
+            "permanent magnet",
+            "iron"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0010",
+          "mcu_id": "mcu_1",
+          "evidence_family": "PATENT",
+          "query_family": "SYNONYM_ACRONYM",
+          "text": "magnetic attraction ferrous metal patent",
+          "rationale": "Synonyms: magnetic attraction for attracts, ferrous metal for iron.",
+          "concepts": [
+            "magnetic attraction",
+            "ferrous metal"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0011",
+          "mcu_id": "mcu_1",
+          "evidence_family": "PATENT",
+          "query_family": "FUNCTIONAL",
+          "text": "permanent magnet iron attraction function patent",
+          "rationale": "Functional aspect in patent context.",
+          "concepts": [
+            "permanent magnet",
+            "iron",
+            "attraction"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0012",
+          "mcu_id": "mcu_1",
+          "evidence_family": "PATENT",
+          "query_family": "MECHANISM",
+          "text": "magnetic attraction mechanism permanent magnet iron patent",
+          "rationale": "Mechanism in patent descriptions.",
+          "concepts": [
+            "magnetic attraction mechanism",
+            "permanent magnet",
+            "iron"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0013",
+          "mcu_id": "mcu_1",
+          "evidence_family": "PATENT",
+          "query_family": "RELATIONSHIP",
+          "text": "permanent magnet attracts iron magnetic coupling patent",
+          "rationale": "Relationship with patent-specific term magnetic coupling.",
+          "concepts": [
+            "permanent magnet",
+            "iron",
+            "attracts",
+            "magnetic coupling"
+          ],
+          "relationship_terms": [
+            "attracts",
+            "magnetic coupling"
+          ],
+          "schema_version": "0.1",
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0014",
+          "mcu_id": "mcu_1",
+          "evidence_family": "PATENT",
+          "query_family": "OUTCOME_OBJECTIVE",
+          "text": "iron attraction by permanent magnet outcome patent application",
+          "rationale": "Outcome in patent applications.",
+          "concepts": [
+            "iron",
+            "permanent magnet",
+            "attraction",
+            "outcome"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0015",
+          "mcu_id": "mcu_1",
+          "evidence_family": "PATENT",
+          "query_family": "HISTORICAL_TERMINOLOGY",
+          "text": "lodestone attracts iron patent historical",
+          "rationale": "Historical term lodestone.",
+          "concepts": [
+            "lodestone",
+            "iron",
+            "attracts"
+          ],
+          "historical_terms": [
+            "lodestone"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0016",
+          "mcu_id": "mcu_1",
+          "evidence_family": "PATENT",
+          "query_family": "ADJACENT_DOMAIN",
+          "text": "electromagnetic attraction iron patent permanent magnet",
+          "rationale": "Adjacent domain electromagnetism in patents.",
+          "concepts": [
+            "electromagnetic attraction",
+            "iron",
+            "permanent magnet"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0017",
+          "mcu_id": "mcu_1",
+          "evidence_family": "SOFTWARE",
+          "query_family": "DIRECT_CANONICAL",
+          "text": "simulate permanent magnet attracts iron software",
+          "rationale": "Software simulation of MCU.",
+          "concepts": [
+            "simulate",
+            "permanent magnet",
+            "iron"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0018",
+          "mcu_id": "mcu_1",
+          "evidence_family": "SOFTWARE",
+          "query_family": "SYNONYM_ACRONYM",
+          "text": "magnet simulation attracts iron",
+          "rationale": "Synonym magnet.",
+          "concepts": [
+            "magnet simulation",
+            "iron"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0019",
+          "mcu_id": "mcu_1",
+          "evidence_family": "SOFTWARE",
+          "query_family": "FUNCTIONAL",
+          "text": "software function magnetic attraction iron simulation",
+          "rationale": "Functional in software context.",
+          "concepts": [
+            "software function",
+            "magnetic attraction",
+            "iron"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0020",
+          "mcu_id": "mcu_1",
+          "evidence_family": "SOFTWARE",
+          "query_family": "MECHANISM",
+          "text": "simulation mechanism magnetic attraction permanent magnet iron",
+          "rationale": "Mechanism in simulation.",
+          "concepts": [
+            "simulation mechanism",
+            "magnetic attraction",
+            "permanent magnet",
+            "iron"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0021",
+          "mcu_id": "mcu_1",
+          "evidence_family": "SOFTWARE",
+          "query_family": "RELATIONSHIP",
+          "text": "software model permanent magnet attracts iron",
+          "rationale": "Relationship in software model.",
+          "concepts": [
+            "software model",
+            "permanent magnet",
+            "iron",
+            "attracts"
+          ],
+          "relationship_terms": [
+            "attracts"
+          ],
+          "schema_version": "0.1",
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0022",
+          "mcu_id": "mcu_1",
+          "evidence_family": "SOFTWARE",
+          "query_family": "OUTCOME_OBJECTIVE",
+          "text": "outcome of magnetic attraction simulation iron",
+          "rationale": "Outcome in simulation.",
+          "concepts": [
+            "outcome",
+            "magnetic attraction",
+            "iron"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0023",
+          "mcu_id": "mcu_1",
+          "evidence_family": "SOFTWARE",
+          "query_family": "HISTORICAL_TERMINOLOGY",
+          "text": "lodestone simulation attracts iron software",
+          "rationale": "Historical term lodestone.",
+          "concepts": [
+            "lodestone",
+            "simulation",
+            "iron",
+            "attracts"
+          ],
+          "historical_terms": [
+            "lodestone"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0024",
+          "mcu_id": "mcu_1",
+          "evidence_family": "SOFTWARE",
+          "query_family": "ADJACENT_DOMAIN",
+          "text": "electromagnetic simulation iron attraction software",
+          "rationale": "Adjacent domain electromagnetism simulation.",
+          "concepts": [
+            "electromagnetic simulation",
+            "iron",
+            "attraction"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0025",
+          "mcu_id": "mcu_1",
+          "evidence_family": "PRODUCT",
+          "query_family": "DIRECT_CANONICAL",
+          "text": "product permanent magnet attracts iron",
+          "rationale": "Direct canonical phrasing for products.",
+          "concepts": [
+            "product",
+            "permanent magnet",
+            "iron"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0026",
+          "mcu_id": "mcu_1",
+          "evidence_family": "PRODUCT",
+          "query_family": "SYNONYM_ACRONYM",
+          "text": "magnet product attracts ferrous metal",
+          "rationale": "Synonyms magnet and ferrous metal.",
+          "concepts": [
+            "magnet product",
+            "ferrous metal"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0027",
+          "mcu_id": "mcu_1",
+          "evidence_family": "PRODUCT",
+          "query_family": "FUNCTIONAL",
+          "text": "permanent magnet product function attract iron",
+          "rationale": "Functional aspect of products.",
+          "concepts": [
+            "permanent magnet product",
+            "attract",
+            "iron"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0028",
+          "mcu_id": "mcu_1",
+          "evidence_family": "PRODUCT",
+          "query_family": "MECHANISM",
+          "text": "how permanent magnet product attracts iron",
+          "rationale": "Mechanism in product context.",
+          "concepts": [
+            "permanent magnet product",
+            "attracts",
+            "iron"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0029",
+          "mcu_id": "mcu_1",
+          "evidence_family": "PRODUCT",
+          "query_family": "RELATIONSHIP",
+          "text": "permanent magnet attracts iron in product",
+          "rationale": "Relationship within product.",
+          "concepts": [
+            "permanent magnet",
+            "iron",
+            "attracts",
+            "product"
+          ],
+          "relationship_terms": [
+            "attracts"
+          ],
+          "schema_version": "0.1",
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0030",
+          "mcu_id": "mcu_1",
+          "evidence_family": "PRODUCT",
+          "query_family": "OUTCOME_OBJECTIVE",
+          "text": "product outcome iron attraction by permanent magnet",
+          "rationale": "Outcome in product use.",
+          "concepts": [
+            "product outcome",
+            "iron attraction",
+            "permanent magnet"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0031",
+          "mcu_id": "mcu_1",
+          "evidence_family": "PRODUCT",
+          "query_family": "HISTORICAL_TERMINOLOGY",
+          "text": "lodestone product attracts iron",
+          "rationale": "Historical term lodestone.",
+          "concepts": [
+            "lodestone",
+            "product",
+            "iron",
+            "attracts"
+          ],
+          "historical_terms": [
+            "lodestone"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0032",
+          "mcu_id": "mcu_1",
+          "evidence_family": "PRODUCT",
+          "query_family": "ADJACENT_DOMAIN",
+          "text": "magnetic separator attracts iron product",
+          "rationale": "Adjacent domain magnetic separator.",
+          "concepts": [
+            "magnetic separator",
+            "iron",
+            "product"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0033",
+          "mcu_id": "mcu_1",
+          "evidence_family": "GENERAL_WEB",
+          "query_family": "DIRECT_CANONICAL",
+          "text": "permanent magnet attracts iron",
+          "rationale": "Direct canonical phrasing for general web.",
+          "concepts": [
+            "permanent magnet",
+            "iron"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0034",
+          "mcu_id": "mcu_1",
+          "evidence_family": "GENERAL_WEB",
+          "query_family": "SYNONYM_ACRONYM",
+          "text": "magnet attracts iron",
+          "rationale": "Synonym magnet.",
+          "concepts": [
+            "magnet",
+            "iron"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0035",
+          "mcu_id": "mcu_1",
+          "evidence_family": "GENERAL_WEB",
+          "query_family": "FUNCTIONAL",
+          "text": "what does a permanent magnet do attracts iron",
+          "rationale": "Functional query.",
+          "concepts": [
+            "permanent magnet",
+            "attracts",
+            "iron"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0036",
+          "mcu_id": "mcu_1",
+          "evidence_family": "GENERAL_WEB",
+          "query_family": "MECHANISM",
+          "text": "why does permanent magnet attract iron",
+          "rationale": "Mechanism question.",
+          "concepts": [
+            "permanent magnet",
+            "attract",
+            "iron"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0037",
+          "mcu_id": "mcu_1",
+          "evidence_family": "GENERAL_WEB",
+          "query_family": "RELATIONSHIP",
+          "text": "permanent magnet and iron attraction",
+          "rationale": "Relationship attraction.",
+          "concepts": [
+            "permanent magnet",
+            "iron",
+            "attraction"
+          ],
+          "relationship_terms": [
+            "attraction"
+          ],
+          "schema_version": "0.1",
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0038",
+          "mcu_id": "mcu_1",
+          "evidence_family": "GENERAL_WEB",
+          "query_family": "OUTCOME_OBJECTIVE",
+          "text": "result of permanent magnet attracting iron",
+          "rationale": "Outcome result.",
+          "concepts": [
+            "permanent magnet",
+            "attracting",
+            "iron",
+            "result"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0039",
+          "mcu_id": "mcu_1",
+          "evidence_family": "GENERAL_WEB",
+          "query_family": "HISTORICAL_TERMINOLOGY",
+          "text": "lodestone attracts iron history",
+          "rationale": "Historical term lodestone.",
+          "concepts": [
+            "lodestone",
+            "iron",
+            "attracts"
+          ],
+          "historical_terms": [
+            "lodestone"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0040",
+          "mcu_id": "mcu_1",
+          "evidence_family": "GENERAL_WEB",
+          "query_family": "ADJACENT_DOMAIN",
+          "text": "electromagnet vs permanent magnet attracting iron",
+          "rationale": "Adjacent domain electromagnet.",
+          "concepts": [
+            "electromagnet",
+            "permanent magnet",
+            "iron"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0041",
+          "mcu_id": "mcu_1",
+          "evidence_family": "STANDARDS",
+          "query_family": "DIRECT_CANONICAL",
+          "text": "standard permanent magnet attracts iron",
+          "rationale": "Direct canonical phrasing for standards.",
+          "concepts": [
+            "standard",
+            "permanent magnet",
+            "iron"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0042",
+          "mcu_id": "mcu_1",
+          "evidence_family": "STANDARDS",
+          "query_family": "SYNONYM_ACRONYM",
+          "text": "standard magnetic attraction ferrous material",
+          "rationale": "Synonyms.",
+          "concepts": [
+            "standard",
+            "magnetic attraction",
+            "ferrous material"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0043",
+          "mcu_id": "mcu_1",
+          "evidence_family": "STANDARDS",
+          "query_family": "FUNCTIONAL",
+          "text": "standard test permanent magnet attraction iron",
+          "rationale": "Functional test standard.",
+          "concepts": [
+            "standard test",
+            "permanent magnet",
+            "iron",
+            "attraction"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0044",
+          "mcu_id": "mcu_1",
+          "evidence_family": "STANDARDS",
+          "query_family": "MECHANISM",
+          "text": "standard mechanism magnetic attraction permanent magnet",
+          "rationale": "Mechanism in standards.",
+          "concepts": [
+            "standard mechanism",
+            "magnetic attraction",
+            "permanent magnet"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0045",
+          "mcu_id": "mcu_1",
+          "evidence_family": "STANDARDS",
+          "query_family": "RELATIONSHIP",
+          "text": "standard permanent magnet attracts iron specification",
+          "rationale": "Relationship in specification.",
+          "concepts": [
+            "standard",
+            "permanent magnet",
+            "iron",
+            "attracts"
+          ],
+          "relationship_terms": [
+            "attracts"
+          ],
+          "schema_version": "0.1",
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0046",
+          "mcu_id": "mcu_1",
+          "evidence_family": "STANDARDS",
+          "query_family": "OUTCOME_OBJECTIVE",
+          "text": "outcome standard magnetic attraction iron test",
+          "rationale": "Outcome of standard test.",
+          "concepts": [
+            "outcome",
+            "standard",
+            "magnetic attraction",
+            "iron"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0047",
+          "mcu_id": "mcu_1",
+          "evidence_family": "STANDARDS",
+          "query_family": "HISTORICAL_TERMINOLOGY",
+          "text": "lodestone standard attracts iron",
+          "rationale": "Historical term lodestone.",
+          "concepts": [
+            "lodestone",
+            "standard",
+            "iron",
+            "attracts"
+          ],
+          "historical_terms": [
+            "lodestone"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0048",
+          "mcu_id": "mcu_1",
+          "evidence_family": "STANDARDS",
+          "query_family": "ADJACENT_DOMAIN",
+          "text": "electromagnetic compatibility standard iron attraction",
+          "rationale": "Adjacent domain electromagnetic compatibility.",
+          "concepts": [
+            "electromagnetic compatibility",
+            "standard",
+            "iron",
+            "attraction"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0049",
+          "mcu_id": "mcu_1",
+          "evidence_family": "REGULATORY_GOVERNMENT",
+          "query_family": "DIRECT_CANONICAL",
+          "text": "regulation permanent magnet attracts iron",
+          "rationale": "Direct canonical phrasing for regulatory.",
+          "concepts": [
+            "regulation",
+            "permanent magnet",
+            "iron"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0050",
+          "mcu_id": "mcu_1",
+          "evidence_family": "REGULATORY_GOVERNMENT",
+          "query_family": "SYNONYM_ACRONYM",
+          "text": "regulatory magnetic attraction iron safety",
+          "rationale": "Synonyms with safety context.",
+          "concepts": [
+            "regulatory",
+            "magnetic attraction",
+            "iron",
+            "safety"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0051",
+          "mcu_id": "mcu_1",
+          "evidence_family": "REGULATORY_GOVERNMENT",
+          "query_family": "FUNCTIONAL",
+          "text": "regulatory function permanent magnet iron attraction",
+          "rationale": "Functional in regulation.",
+          "concepts": [
+            "regulatory function",
+            "permanent magnet",
+            "iron",
+            "attraction"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0052",
+          "mcu_id": "mcu_1",
+          "evidence_family": "REGULATORY_GOVERNMENT",
+          "query_family": "MECHANISM",
+          "text": "regulatory mechanism magnetic attraction permanent magnet iron",
+          "rationale": "Mechanism in regulation.",
+          "concepts": [
+            "regulatory mechanism",
+            "magnetic attraction",
+            "permanent magnet",
+            "iron"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0053",
+          "mcu_id": "mcu_1",
+          "evidence_family": "REGULATORY_GOVERNMENT",
+          "query_family": "RELATIONSHIP",
+          "text": "regulation permanent magnet attracts iron hazard",
+          "rationale": "Relationship with hazard.",
+          "concepts": [
+            "regulation",
+            "permanent magnet",
+            "iron",
+            "attracts",
+            "hazard"
+          ],
+          "relationship_terms": [
+            "attracts"
+          ],
+          "schema_version": "0.1",
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0054",
+          "mcu_id": "mcu_1",
+          "evidence_family": "REGULATORY_GOVERNMENT",
+          "query_family": "OUTCOME_OBJECTIVE",
+          "text": "regulatory outcome iron attraction by permanent magnet",
+          "rationale": "Outcome in regulation.",
+          "concepts": [
+            "regulatory outcome",
+            "iron attraction",
+            "permanent magnet"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0055",
+          "mcu_id": "mcu_1",
+          "evidence_family": "REGULATORY_GOVERNMENT",
+          "query_family": "HISTORICAL_TERMINOLOGY",
+          "text": "lodestone regulation attracts iron",
+          "rationale": "Historical term lodestone.",
+          "concepts": [
+            "lodestone",
+            "regulation",
+            "iron",
+            "attracts"
+          ],
+          "historical_terms": [
+            "lodestone"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0056",
+          "mcu_id": "mcu_1",
+          "evidence_family": "REGULATORY_GOVERNMENT",
+          "query_family": "ADJACENT_DOMAIN",
+          "text": "electromagnetic field regulation iron attraction",
+          "rationale": "Adjacent domain electromagnetic field.",
+          "concepts": [
+            "electromagnetic field",
+            "regulation",
+            "iron",
+            "attraction"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0057",
+          "mcu_id": "mcu_1",
+          "evidence_family": "GREY_LITERATURE",
+          "query_family": "DIRECT_CANONICAL",
+          "text": "permanent magnet attracts iron technical report",
+          "rationale": "Direct canonical phrasing for grey literature.",
+          "concepts": [
+            "permanent magnet",
+            "iron",
+            "technical report"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0058",
+          "mcu_id": "mcu_1",
+          "evidence_family": "GREY_LITERATURE",
+          "query_family": "SYNONYM_ACRONYM",
+          "text": "magnet attracts ferrous material grey literature",
+          "rationale": "Synonyms.",
+          "concepts": [
+            "magnet",
+            "ferrous material",
+            "grey literature"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0059",
+          "mcu_id": "mcu_1",
+          "evidence_family": "GREY_LITERATURE",
+          "query_family": "FUNCTIONAL",
+          "text": "function permanent magnet attract iron thesis",
+          "rationale": "Functional in thesis.",
+          "concepts": [
+            "function",
+            "permanent magnet",
+            "attract",
+            "iron",
+            "thesis"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0060",
+          "mcu_id": "mcu_1",
+          "evidence_family": "GREY_LITERATURE",
+          "query_family": "MECHANISM",
+          "text": "mechanism ferromagnetic attraction permanent magnet iron report",
+          "rationale": "Mechanism in report.",
+          "concepts": [
+            "mechanism",
+            "ferromagnetic attraction",
+            "permanent magnet",
+            "iron",
+            "report"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0061",
+          "mcu_id": "mcu_1",
+          "evidence_family": "GREY_LITERATURE",
+          "query_family": "RELATIONSHIP",
+          "text": "permanent magnet attracts iron magnetic force report",
+          "rationale": "Relationship with magnetic force.",
+          "concepts": [
+            "permanent magnet",
+            "iron",
+            "attracts",
+            "magnetic force",
+            "report"
+          ],
+          "relationship_terms": [
+            "attracts",
+            "magnetic force"
+          ],
+          "schema_version": "0.1",
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0062",
+          "mcu_id": "mcu_1",
+          "evidence_family": "GREY_LITERATURE",
+          "query_family": "OUTCOME_OBJECTIVE",
+          "text": "outcome permanent magnet attraction iron grey literature",
+          "rationale": "Outcome in grey literature.",
+          "concepts": [
+            "outcome",
+            "permanent magnet",
+            "attraction",
+            "iron",
+            "grey literature"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0063",
+          "mcu_id": "mcu_1",
+          "evidence_family": "GREY_LITERATURE",
+          "query_family": "HISTORICAL_TERMINOLOGY",
+          "text": "lodestone natural magnet attracts iron report",
+          "rationale": "Historical terms lodestone and natural magnet.",
+          "concepts": [
+            "lodestone",
+            "natural magnet",
+            "iron",
+            "attracts",
+            "report"
+          ],
+          "historical_terms": [
+            "lodestone",
+            "natural magnet"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0064",
+          "mcu_id": "mcu_1",
+          "evidence_family": "GREY_LITERATURE",
+          "query_family": "ADJACENT_DOMAIN",
+          "text": "electromagnetic attraction iron grey literature",
+          "rationale": "Adjacent domain electromagnetism.",
+          "concepts": [
+            "electromagnetic attraction",
+            "iron",
+            "grey literature"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0065",
+          "mcu_id": "mcu_1",
+          "evidence_family": "HISTORICAL_ARCHIVAL",
+          "query_family": "DIRECT_CANONICAL",
+          "text": "permanent magnet attracts iron historical archival",
+          "rationale": "Direct canonical phrasing for historical archival.",
+          "concepts": [
+            "permanent magnet",
+            "iron",
+            "historical archival"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0066",
+          "mcu_id": "mcu_1",
+          "evidence_family": "HISTORICAL_ARCHIVAL",
+          "query_family": "SYNONYM_ACRONYM",
+          "text": "magnet attracts iron historical document",
+          "rationale": "Synonyms.",
+          "concepts": [
+            "magnet",
+            "iron",
+            "historical document"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0067",
+          "mcu_id": "mcu_1",
+          "evidence_family": "HISTORICAL_ARCHIVAL",
+          "query_family": "FUNCTIONAL",
+          "text": "historical function permanent magnet attract iron",
+          "rationale": "Functional in historical context.",
+          "concepts": [
+            "historical function",
+            "permanent magnet",
+            "attract",
+            "iron"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0068",
+          "mcu_id": "mcu_1",
+          "evidence_family": "HISTORICAL_ARCHIVAL",
+          "query_family": "MECHANISM",
+          "text": "historical mechanism magnetic attraction iron",
+          "rationale": "Mechanism in historical records.",
+          "concepts": [
+            "historical mechanism",
+            "magnetic attraction",
+            "iron"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0069",
+          "mcu_id": "mcu_1",
+          "evidence_family": "HISTORICAL_ARCHIVAL",
+          "query_family": "RELATIONSHIP",
+          "text": "permanent magnet attracts iron historical record",
+          "rationale": "Relationship in historical record.",
+          "concepts": [
+            "permanent magnet",
+            "iron",
+            "attracts",
+            "historical record"
+          ],
+          "relationship_terms": [
+            "attracts"
+          ],
+          "schema_version": "0.1",
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0070",
+          "mcu_id": "mcu_1",
+          "evidence_family": "HISTORICAL_ARCHIVAL",
+          "query_family": "OUTCOME_OBJECTIVE",
+          "text": "historical outcome iron attraction permanent magnet",
+          "rationale": "Outcome in historical context.",
+          "concepts": [
+            "historical outcome",
+            "iron attraction",
+            "permanent magnet"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0071",
+          "mcu_id": "mcu_1",
+          "evidence_family": "HISTORICAL_ARCHIVAL",
+          "query_family": "HISTORICAL_TERMINOLOGY",
+          "text": "lodestone attracts iron historical archival",
+          "rationale": "Historical term lodestone.",
+          "concepts": [
+            "lodestone",
+            "iron",
+            "attracts",
+            "historical archival"
+          ],
+          "historical_terms": [
+            "lodestone"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "combination_id": null,
+          "filters": {}
+        },
+        {
+          "query_id": "qry_0072",
+          "mcu_id": "mcu_1",
+          "evidence_family": "HISTORICAL_ARCHIVAL",
+          "query_family": "ADJACENT_DOMAIN",
+          "text": "electromagnetism history iron attraction",
+          "rationale": "Adjacent domain electromagnetism history.",
+          "concepts": [
+            "electromagnetism history",
+            "iron",
+            "attraction"
+          ],
+          "schema_version": "0.1",
+          "relationship_terms": [],
+          "historical_terms": [],
+          "combination_id": null,
+          "filters": {}
+        }
+      ],
+      "omissions": [
+        {
+          "mcu_id": "mcu_1",
+          "evidence_family": "SCHOLARLY",
+          "query_family": "COMPONENT",
+          "rationale": "MCU does not describe a composite system with distinct components; permanent magnet and iron are conceptual entities, not components of a larger assembly.",
+          "schema_version": "0.1"
+        },
+        {
+          "mcu_id": "mcu_1",
+          "evidence_family": "SCHOLARLY",
+          "query_family": "COMBINATION",
+          "rationale": "No combination supplied in input; no combined concepts to query.",
+          "schema_version": "0.1"
+        },
+        {
+          "mcu_id": "mcu_1",
+          "evidence_family": "SCHOLARLY",
+          "query_family": "ENTITY_DISCOVERY",
+          "rationale": "No explicit entity discovery objective; the entities are already named in the MCU.",
+          "schema_version": "0.1"
+        },
+        {
+          "mcu_id": "mcu_1",
+          "evidence_family": "PATENT",
+          "query_family": "COMPONENT",
+          "rationale": "MCU does not describe a composite system with distinct components; permanent magnet and iron are conceptual entities, not components of a larger assembly.",
+          "schema_version": "0.1"
+        },
+        {
+          "mcu_id": "mcu_1",
+          "evidence_family": "PATENT",
+          "query_family": "COMBINATION",
+          "rationale": "No combination supplied in input; no combined concepts to query.",
+          "schema_version": "0.1"
+        },
+        {
+          "mcu_id": "mcu_1",
+          "evidence_family": "PATENT",
+          "query_family": "ENTITY_DISCOVERY",
+          "rationale": "No explicit entity discovery objective; the entities are already named in the MCU.",
+          "schema_version": "0.1"
+        },
+        {
+          "mcu_id": "mcu_1",
+          "evidence_family": "SOFTWARE",
+          "query_family": "COMPONENT",
+          "rationale": "MCU does not describe a composite system with distinct components; permanent magnet and iron are conceptual entities, not components of a larger assembly.",
+          "schema_version": "0.1"
+        },
+        {
+          "mcu_id": "mcu_1",
+          "evidence_family": "SOFTWARE",
+          "query_family": "COMBINATION",
+          "rationale": "No combination supplied in input; no combined concepts to query.",
+          "schema_version": "0.1"
+        },
+        {
+          "mcu_id": "mcu_1",
+          "evidence_family": "SOFTWARE",
+          "query_family": "ENTITY_DISCOVERY",
+          "rationale": "No explicit entity discovery objective; the entities are already named in the MCU.",
+          "schema_version": "0.1"
+        },
+        {
+          "mcu_id": "mcu_1",
+          "evidence_family": "PRODUCT",
+          "query_family": "COMPONENT",
+          "rationale": "MCU does not describe a composite system with distinct components; permanent magnet and iron are conceptual entities, not components of a larger assembly.",
+          "schema_version": "0.1"
+        },
+        {
+          "mcu_id": "mcu_1",
+          "evidence_family": "PRODUCT",
+          "query_family": "COMBINATION",
+          "rationale": "No combination supplied in input; no combined concepts to query.",
+          "schema_version": "0.1"
+        },
+        {
+          "mcu_id": "mcu_1",
+          "evidence_family": "PRODUCT",
+          "query_family": "ENTITY_DISCOVERY",
+          "rationale": "No explicit entity discovery objective; the entities are already named in the MCU.",
+          "schema_version": "0.1"
+        },
+        {
+          "mcu_id": "mcu_1",
+          "evidence_family": "GENERAL_WEB",
+          "query_family": "COMPONENT",
+          "rationale": "MCU does not describe a composite system with distinct components; permanent magnet and iron are conceptual entities, not components of a larger assembly.",
+          "schema_version": "0.1"
+        },
+        {
+          "mcu_id": "mcu_1",
+          "evidence_family": "GENERAL_WEB",
+          "query_family": "COMBINATION",
+          "rationale": "No combination supplied in input; no combined concepts to query.",
+          "schema_version": "0.1"
+        },
+        {
+          "mcu_id": "mcu_1",
+          "evidence_family": "GENERAL_WEB",
+          "query_family": "ENTITY_DISCOVERY",
+          "rationale": "No explicit entity discovery objective; the entities are already named in the MCU.",
+          "schema_version": "0.1"
+        },
+        {
+          "mcu_id": "mcu_1",
+          "evidence_family": "STANDARDS",
+          "query_family": "COMPONENT",
+          "rationale": "MCU does not describe a composite system with distinct components; permanent magnet and iron are conceptual entities, not components of a larger assembly.",
+          "schema_version": "0.1"
+        },
+        {
+          "mcu_id": "mcu_1",
+          "evidence_family": "STANDARDS",
+          "query_family": "COMBINATION",
+          "rationale": "No combination supplied in input; no combined concepts to query.",
+          "schema_version": "0.1"
+        },
+        {
+          "mcu_id": "mcu_1",
+          "evidence_family": "STANDARDS",
+          "query_family": "ENTITY_DISCOVERY",
+          "rationale": "No explicit entity discovery objective; the entities are already named in the MCU.",
+          "schema_version": "0.1"
+        },
+        {
+          "mcu_id": "mcu_1",
+          "evidence_family": "REGULATORY_GOVERNMENT",
+          "query_family": "COMPONENT",
+          "rationale": "MCU does not describe a composite system with distinct components; permanent magnet and iron are conceptual entities, not components of a larger assembly.",
+          "schema_version": "0.1"
+        },
+        {
+          "mcu_id": "mcu_1",
+          "evidence_family": "REGULATORY_GOVERNMENT",
+          "query_family": "COMBINATION",
+          "rationale": "No combination supplied in input; no combined concepts to query.",
+          "schema_version": "0.1"
+        },
+        {
+          "mcu_id": "mcu_1",
+          "evidence_family": "REGULATORY_GOVERNMENT",
+          "query_family": "ENTITY_DISCOVERY",
+          "rationale": "No explicit entity discovery objective; the entities are already named in the MCU.",
+          "schema_version": "0.1"
+        },
+        {
+          "mcu_id": "mcu_1",
+          "evidence_family": "GREY_LITERATURE",
+          "query_family": "COMPONENT",
+          "rationale": "MCU does not describe a composite system with distinct components; permanent magnet and iron are conceptual entities, not components of a larger assembly.",
+          "schema_version": "0.1"
+        },
+        {
+          "mcu_id": "mcu_1",
+          "evidence_family": "GREY_LITERATURE",
+          "query_family": "COMBINATION",
+          "rationale": "No combination supplied in input; no combined concepts to query.",
+          "schema_version": "0.1"
+        },
+        {
+          "mcu_id": "mcu_1",
+          "evidence_family": "GREY_LITERATURE",
+          "query_family": "ENTITY_DISCOVERY",
+          "rationale": "No explicit entity discovery objective; the entities are already named in the MCU.",
+          "schema_version": "0.1"
+        },
+        {
+          "mcu_id": "mcu_1",
+          "evidence_family": "HISTORICAL_ARCHIVAL",
+          "query_family": "COMPONENT",
+          "rationale": "MCU does not describe a composite system with distinct components; permanent magnet and iron are conceptual entities, not components of a larger assembly.",
+          "schema_version": "0.1"
+        },
+        {
+          "mcu_id": "mcu_1",
+          "evidence_family": "HISTORICAL_ARCHIVAL",
+          "query_family": "COMBINATION",
+          "rationale": "No combination supplied in input; no combined concepts to query.",
+          "schema_version": "0.1"
+        },
+        {
+          "mcu_id": "mcu_1",
+          "evidence_family": "HISTORICAL_ARCHIVAL",
+          "query_family": "ENTITY_DISCOVERY",
+          "rationale": "No explicit entity discovery objective; the entities are already named in the MCU.",
+          "schema_version": "0.1"
+        }
+      ],
+      "schema_version": "0.1"
+    }
+  }
+}

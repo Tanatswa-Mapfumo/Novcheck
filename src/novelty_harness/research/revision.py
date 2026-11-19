@@ -27,7 +27,12 @@ class SearchPlanReviser:
         self.runner = runner
 
     async def revise(
-        self, *, idea: CanonicalIdeaRepresentation, plan: ResearchPlan, review: SearchPlanReview
+        self,
+        *,
+        idea: CanonicalIdeaRepresentation,
+        plan: ResearchPlan,
+        review: SearchPlanReview,
+        mcus: Sequence[MCU] | None = None,
     ) -> ResearchPlan:
         if review.plan_hash != plan.content_hash() or review.status != "REVISE":
             raise ValueError("revision requires this plan's REVISE review")
@@ -39,6 +44,16 @@ class SearchPlanReviser:
                 ContextBlock(label="idea", text=idea.model_dump_json()),
                 ContextBlock(label="plan", text=plan.model_dump_json()),
                 ContextBlock(label="review", text=review.model_dump_json()),
+                *(
+                    [
+                        ContextBlock(
+                            label="mcus",
+                            text="[" + ",".join(m.model_dump_json() for m in mcus) + "]",
+                        )
+                    ]
+                    if mcus is not None
+                    else []
+                ),
             ],
         )
         revised = ResearchPlan.model_validate(
@@ -51,7 +66,7 @@ class SearchPlanReviser:
                 "review": None,
             }
         )
-        validate_strategy(revised, idea)
+        validate_strategy(revised, idea, mcus=mcus)
         return revised
 
 
@@ -79,5 +94,5 @@ async def review_and_revise(
                 {**review.model_dump(), "status": "BLOCKED"}
             )
             return plan, tuple(reviews)
-        plan = await reviser.revise(idea=idea, plan=plan, review=review)
+        plan = await reviser.revise(idea=idea, plan=plan, review=review, mcus=mcus)
     raise AssertionError("bounded review loop must return")

@@ -201,6 +201,8 @@ async def run_adaptive_research(
     def guard() -> None:
         nonlocal usage
         elapsed()
+        if documents_remaining() == 0:
+            raise BudgetExhausted("Hard document budget prevents another retrieval request")
         wire_limits = budget_limits.model_copy(update={"max_deep_search_rounds": None})
         decision = budget_controller.permit(usage, wire_limits, BudgetUsage(provider_calls=1))
         if not decision.allowed:
@@ -302,7 +304,10 @@ async def run_adaptive_research(
         provider = providers.get(action.provider_name)
         elapsed()
         cost = BudgetUsage(deep_search_rounds=0 if screening else 1)
-        if not budget_controller.permit(usage, budget_limits, cost).allowed:
+        if (
+            documents_remaining() == 0
+            or not budget_controller.permit(usage, budget_limits, cost).allowed
+        ):
             states[key] = state.model_copy(update={"budget_stopped": True})
             return
         usage = usage.model_copy(

@@ -56,7 +56,12 @@ class BudgetController:
             used: float | int = getattr(usage, dim)
             extra: float | int = getattr(cost, dim) if cost is not None else 0
             remaining[dim] = None if limit is None else max(0, limit - used)
-            if limit is not None and (used >= limit or used + extra > limit):
+            exhausted_at_boundary = used >= limit if limit is not None else False
+            if cost is not None and dim != "elapsed_seconds":
+                exhausted_at_boundary = False
+            if limit is not None and (
+                exhausted_at_boundary or used > limit or used + extra > limit
+            ):
                 exhausted.append(dim)
         return BudgetDecision(
             allowed=not exhausted, exhausted_dimensions=tuple(exhausted), remaining=remaining

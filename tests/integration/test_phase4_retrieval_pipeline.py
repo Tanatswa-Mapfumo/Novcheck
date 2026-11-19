@@ -168,3 +168,26 @@ async def test_document_limit_is_compiled_as_actual_page_size_and_stops_followup
     assert result.request_events[0].compiled_query.params["per_page"] == 1
     assert result.budget_usage.retrieved_documents == 1
     assert any(s.reason.value == "BUDGET_STOPPED" for s in result.stop_assessments)
+
+
+async def test_alpha_zero_fulltext_profile_still_dispatches_real_search_requests():
+    requests = []
+
+    def respond(request):
+        requests.append(request)
+        return wire(request)
+
+    limits = BudgetLimits(
+        max_provider_calls=24,
+        max_retrieved_documents=12,
+        max_deep_search_rounds=1,
+        max_full_text_fetches=0,
+        max_elapsed_seconds=1800,
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        result, runtime, _ = await run(client, limits=limits)
+    assert requests and len(requests) == len(runtime.attempts) == result.budget_usage.provider_calls
+    assert result.budget_usage.provider_calls <= 24
+    assert result.budget_usage.retrieved_documents <= 12
+    assert result.budget_usage.deep_search_rounds <= 1
+    assert result.budget_usage.full_text_fetches == 0

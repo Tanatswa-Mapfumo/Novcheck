@@ -613,7 +613,6 @@ async def test_critic_grounding_guidance_preserves_context_and_native_rejection(
         "reference",
         "relationship",
         "history",
-        "history_concepts",
         "combination",
         "filter",
         "duplicate",
@@ -641,14 +640,11 @@ async def test_reviser_contract_keeps_invalid_outputs_rejected_by_native_guards(
             "relationship_terms"
         ] = []
         message = "relationship search must include the relation"
-    elif defect in {"history", "history_concepts"}:
+    elif defect == "history":
         historical = next(
             q for q in response["intents"] if q["query_family"] == "HISTORICAL_TERMINOLOGY"
         )
-        if defect == "history":
-            historical["historical_terms"] = []
-        else:
-            historical["concepts"] = [*historical["concepts"], *historical["historical_terms"]]
+        historical["historical_terms"] = []
         message = "historical queries require changed terminology"
     elif defect == "combination":
         omission = next(q for q in response["omissions"] if q["query_family"] == "COMBINATION")
@@ -703,8 +699,11 @@ async def test_reviser_contract_keeps_invalid_outputs_rejected_by_native_guards(
 
 
 @pytest.mark.asyncio
-async def test_reviser_contract_preserves_valid_native_plan_without_granting_approval():
-    from novelty_harness.research.models import SearchPlanReview
+@pytest.mark.parametrize("historical_metadata_overlap", [False, True])
+async def test_reviser_contract_preserves_valid_native_plan_without_granting_approval(
+    historical_metadata_overlap,
+):
+    from novelty_harness.research.models import SearchIntent, SearchPlanReview
     from novelty_harness.research.revision import SearchPlanReviser
     from novelty_harness.runtime.semantic.structured import SemanticRunner
     from tests.fixtures.phase1 import make_fixture
@@ -720,6 +719,10 @@ async def test_reviser_contract_preserves_valid_native_plan_without_granting_app
         critic_prompt_version="search-critic-v1",
     )
     response = {**planning_response(), "prompt_version": "search-reviser-v1"}
+    if historical_metadata_overlap:
+        for query in response["intents"]:
+            if query["query_family"] == "HISTORICAL_TERMINOLOGY":
+                query["concepts"] = [*query["concepts"], *query["historical_terms"]]
     sent = []
 
     def wire(request):
@@ -731,7 +734,8 @@ async def test_reviser_contract_preserves_valid_native_plan_without_granting_app
             SemanticRunner(provider_type()(client, api_key="recorded-key"))
         ).revise(idea=make_fixture().idea, plan=plan, review=review)
     assert revised.family_assessments == plan.family_assessments
-    assert revised.intents == plan.intents and revised.omissions == plan.omissions
+    assert revised.intents == tuple(SearchIntent.model_validate(q) for q in response["intents"])
+    assert revised.omissions == plan.omissions
     assert revised.as_of == plan.as_of and revised.mcu_ids == plan.mcu_ids
     assert not revised.reviewed and revised.review_id is None and revised.review is None
     (payload,) = sent

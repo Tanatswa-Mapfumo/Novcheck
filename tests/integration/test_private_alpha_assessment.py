@@ -10,6 +10,211 @@ from tests.fixtures.phase2 import RecordedLLM, understanding_responses
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "research_only", [True, False], ids=["research-preflight", "full-native-report"]
+)
+async def test_recorded_production_workflow_freezes_accepts_reloads_and_exports(
+    tmp_path, monkeypatch, research_only
+):
+    import json
+    import re
+    from datetime import date
+    from pathlib import Path
+
+    import yaml
+
+    from novelty_harness.application.evidence_phase5 import GRAPH_REF
+    from novelty_harness.domain.assessment import AssessmentRequest
+    from novelty_harness.evidence.graph.sqlalchemy_repository import (
+        SqlAlchemyEvidenceGraphRepository,
+    )
+    from tests.unit.research.test_search_critique import critic_response
+
+    recorded = json.loads(
+        (Path(__file__).parents[1] / "fixtures/alpha_magnet_recording.json").read_text()
+    )
+    tasks, urls = [], []
+
+    def wire(request):
+        urls.append(str(request.url))
+        if request.url.host == "api.openalex.org":
+            return httpx.Response(
+                200, json={"meta": {"count": 0, "next_cursor": None}, "results": []}
+            )
+        if request.url.host == "api.crossref.org":
+            return httpx.Response(200, json={"status": "ok", "message": {"items": []}})
+        assert str(request.url) == "https://api.deepseek.com/chat/completions"
+        payload = json.loads(request.content)
+        task = re.search(r"Task: ([^\n]+)\nJSON schema:", payload["messages"][0]["content"]).group(
+            1
+        )
+        tasks.append(task)
+        if task in recorded["responses"]:
+            response = recorded["responses"][task]
+        elif task == "criticize_search":
+            response = critic_response()
+        elif task in {"phase7_prosecutor", "phase7_defender", "phase7_judge"}:
+            blocks = {
+                b["label"]: json.loads(b["text"])
+                for b in json.loads(payload["messages"][1]["content"])
+            }
+            packet = blocks["case_packet"]
+            target_id = blocks.get("selected_target", packet["phase6_view"]["targets"][0])[
+                "target_id"
+            ]
+            scope = {
+                k: packet[k]
+                for k in ("assessment_id", "assessment_context_id", "phase6_snapshot_id")
+            }
+            scope["target_id"] = target_id
+            if task == "phase7_prosecutor":
+                response = {**scope, "case_id": "p7pro_recorded_" + target_id, "challenges": []}
+            elif task == "phase7_defender":
+                response = {**scope, "case_id": "p7def_recorded_" + target_id, "points": []}
+            else:
+                response = {
+                    **scope,
+                    "finding_id": "p7judge_recorded_" + target_id,
+                    "uncertain_challenge_ids": [
+                        x["argument"]["argument_id"] for x in blocks["blinded_arguments"]
+                    ],
+                    "proposed_gate_c": "UNASSESSABLE",
+                    "proposed_gate_d": "UNRESOLVED",
+                    "reason": "Recorded empty evidence supports no stronger conclusion.",
+                }
+        else:
+            pytest.fail("Unexpected production model task: " + task)
+        return httpx.Response(
+            200,
+            json={
+                "id": "recorded-workflow-" + str(len(tasks)),
+                "model": "deepseek-v4-pro",
+                "choices": [
+                    {"finish_reason": "stop", "message": {"content": json.dumps(response)}}
+                ],
+            },
+        )
+
+    settings = AlphaSettings.model_validate(
+        {
+            "DEEPSEEK_API_KEY": "recorded-only-key",
+            "password": "recorded-test-password",
+            "model": "deepseek-v4-pro",
+            "max_report_calls": 0,
+            "max_model_calls": 43,
+            "max_output_tokens": 32768,
+        }
+    )
+    request = AssessmentRequest(
+        idea_id="idea_workflow_recorded",
+        input_text=recorded["input"],
+        as_of=date.fromisoformat(recorded["as_of"]),
+    )
+    stages = []
+    research_results = []
+
+    class ResearchPreflightComplete(Exception):
+        pass
+
+    if research_only:
+        from novelty_harness.domain.assessment import AssessmentRecord
+        from novelty_harness.domain.base import utc_now
+        from novelty_harness.runtime.artifacts.writer import RunArtifactWriter
+        from novelty_harness.runtime.tracing.sinks import InMemoryTraceSink
+
+        async def preflight(**kwargs):
+            actual_request = kwargs["request"]
+            prepared = kwargs["components"].normalizer
+            idea = await prepared.normalize(actual_request)
+            prepared.drain_understanding_update()
+            await prepared.analyze(idea)
+            prepared.drain_understanding_update()
+            candidates = await prepared.decompose(idea)
+            prepared.drain_understanding_update()
+            graph = await prepared.reconcile(idea, candidates)
+            final_update = prepared.drain_understanding_update()
+            idea = final_update.finalized_idea or idea
+            assert kwargs.get("fixture_continuation") is None
+            writer = RunArtifactWriter(tmp_path / "research-preflight")
+            sink = InMemoryTraceSink()
+            record = AssessmentRecord(
+                assessment_id="asm_research_preflight",
+                request=actual_request,
+                created_at=utc_now(),
+                updated_at=utc_now(),
+            )
+            prepared_research = await kwargs["research"].prepare(
+                assessment_id=record.assessment_id, idea=idea, graph=graph, writer=writer
+            )
+            result = await kwargs["adaptive_research"].execute(
+                assessment=record,
+                mcus=graph.mcus,
+                plan=prepared_research.plan,
+                trace_sink=sink,
+                writer=writer,
+            )
+            research_results.append(result)
+            raise ResearchPreflightComplete
+
+        monkeypatch.setattr(assessment, "run_vertical_slice", preflight)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(wire)) as client:
+        if research_only:
+            with pytest.raises(ResearchPreflightComplete):
+                await assessment._run_with_clients(
+                    request,
+                    settings=settings,
+                    data_dir=tmp_path,
+                    progress=stages.append,
+                    model_client=client,
+                    research_client=client,
+                )
+        else:
+            result = await assessment._run_with_clients(
+                request,
+                settings=settings,
+                data_dir=tmp_path,
+                progress=stages.append,
+                model_client=client,
+                research_client=client,
+            )
+    if research_only:
+        assert any("api.openalex.org" in url for url in urls)
+        (researched,) = research_results
+        assert 0 < researched.budget_usage.provider_calls <= 24
+        assert researched.budget_usage.retrieved_documents == 0
+        assert researched.budget_usage.full_text_fetches == 0
+        assert researched.budget_usage.deep_search_rounds <= 1
+        assert (
+            len([url for url in urls if "api.deepseek.com" not in url])
+            == researched.budget_usage.provider_calls
+        )
+        return  # Deliberately research-only; the separate case proves native reporting.
+    assert set(result.outputs) == {"md", "json", "yaml"}
+    exported = json.loads(result.outputs["json"].read_text())
+    assert yaml.safe_load(result.outputs["yaml"].read_text()) == exported
+    assert [s["question_id"] for s in exported["ir"]["sections"]] == list(range(1, 10))
+    assert exported["ir"]["overall_finding"]["verdict"] == "UNASSESSABLE"
+    assert exported["ir"]["report_limitations"]
+    markdown = result.outputs["md"].read_text()
+    assert all(s["question_label"] in markdown for s in exported["ir"]["sections"])
+    run_dir = tmp_path / "runs" / result.assessment_id
+    assert json.loads((run_dir / "request.json").read_text())["input_text"] == recorded["input"]
+    repo = SqlAlchemyEvidenceGraphRepository(run_dir / GRAPH_REF)
+    try:
+        accepted = repo.load_compiled_report(result.assessment_id, report_id=result.report_id)
+        assert accepted.report_id == result.report_id
+        frozen = repo.load_frozen_adjudication(
+            result.assessment_id, adjudication_id=accepted.scope.adjudication_id
+        )
+        assert frozen.overall_finding.verdict.value == "UNASSESSABLE"
+    finally:
+        repo.close()
+    assert "phase7_prosecutor" in tasks and "phase7_defender" in tasks
+    assert any("api.openalex.org" in url for url in urls)
+    assert all(not task.startswith("phase8-") for task in tasks)
+
+
+@pytest.mark.asyncio
 async def test_real_provider_shape_diagnostics_persist_after_native_preparation_failure(tmp_path):
     import json
 

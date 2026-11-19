@@ -18,7 +18,11 @@ from novelty_harness.research.models import (
     SearchPlanIssueCategory as Category,
 )
 from novelty_harness.research.query_taxonomy import QueryFamily
-from novelty_harness.research.query_validation import distinct_query_texts, terms_add_perspective
+from novelty_harness.research.query_validation import (
+    distinct_query_texts,
+    terms_add_perspective,
+    validate_mcu_context,
+)
 from novelty_harness.runtime.semantic.structured import SemanticRunner, SemanticTaskSpec
 from novelty_harness.runtime.tracing.hashing import canonical_hash, canonical_json
 
@@ -45,6 +49,7 @@ def deterministic_issues(
     mcus: Sequence[MCU],
     applicability: Sequence[EvidenceFamilyAssessment],
 ) -> list[SearchPlanIssue]:
+    validate_mcu_context(plan, mcus)
     issues: list[SearchPlanIssue] = []
 
     def add(
@@ -128,7 +133,8 @@ def deterministic_issues(
                         a.evidence_family,
                     )
             if mcu.relationships and not any(
-                q.query_family == QueryFamily.RELATIONSHIP and terms_add_perspective(q, canonical)
+                q.query_family == QueryFamily.RELATIONSHIP
+                and terms_add_perspective(q, canonical, mcu=mcu)
                 for q in queries
             ):
                 add(
@@ -162,6 +168,7 @@ class SearchPlanCritic:
         applicability: Sequence[EvidenceFamilyAssessment],
         plan: ResearchPlan,
     ) -> SearchPlanReview:
+        validate_mcu_context(plan, mcus)
         proposal = await self.runner.run(
             SemanticTaskSpec("criticize_search", CRITIC_VERSION, CriticProposal),
             CRITIC,

@@ -16,7 +16,11 @@ from novelty_harness.research.models import (
 )
 from novelty_harness.research.prompts import STRATEGIST, STRATEGIST_VERSION
 from novelty_harness.research.query_taxonomy import QueryFamily
-from novelty_harness.research.query_validation import distinct_query_texts, terms_add_perspective
+from novelty_harness.research.query_validation import (
+    distinct_query_texts,
+    terms_add_perspective,
+    validate_mcu_context,
+)
 from novelty_harness.runtime.semantic.structured import SemanticRunner, SemanticTaskSpec
 from novelty_harness.runtime.tracing.hashing import canonical_json
 
@@ -27,7 +31,10 @@ class PlanProposal(ContractModel):
     omissions: tuple[QueryOmission, ...]
 
 
-def validate_strategy(plan: ResearchPlan, idea: CanonicalIdeaRepresentation) -> None:
+def validate_strategy(
+    plan: ResearchPlan, idea: CanonicalIdeaRepresentation, *, mcus: Sequence[MCU] | None = None
+) -> None:
+    by_id = validate_mcu_context(plan, mcus) if mcus is not None else {}
     for branch in plan.family_assessments:
         if branch.applicability == FamilyApplicability.NOT_APPLICABLE:
             continue
@@ -59,7 +66,9 @@ def validate_strategy(plan: ResearchPlan, idea: CanonicalIdeaRepresentation) -> 
             if c.query_family == QueryFamily.DIRECT_CANONICAL
             and (c.mcu_id, c.evidence_family) == (q.mcu_id, q.evidence_family)
         ]
-        if q.query_family == QueryFamily.RELATIONSHIP and not terms_add_perspective(q, canonical):
+        if q.query_family == QueryFamily.RELATIONSHIP and not terms_add_perspective(
+            q, canonical, mcu=by_id.get(str(q.mcu_id))
+        ):
             raise ValueError("relationship search must include the relation, not only nouns")
         if q.query_family == QueryFamily.HISTORICAL_TERMINOLOGY and not terms_add_perspective(
             q, canonical
@@ -98,7 +107,7 @@ class SearchStrategist:
             intents=proposal.intents,
             omissions=proposal.omissions,
         )
-        validate_strategy(plan, idea)
+        validate_strategy(plan, idea, mcus=mcus)
         return plan
 
 

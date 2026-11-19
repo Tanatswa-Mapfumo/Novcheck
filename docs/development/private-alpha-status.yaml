@@ -1,12 +1,13 @@
 schema_version: 1
-updated_utc: '2026-11-18T22:19:03.815444+00:00'
+updated_utc: '2026-11-19T00:02:53.688157+00:00'
 scope: Approved private local browser alpha; no public hosting or wider Phase9 work.
 branch: release/private-browser-alpha-20261114
 restored_checkpoint: 6e8dfc0a146d68cd91f6d1ca10c9f01ca999130e
 source_binding: Current Git HEAD plus source byte/mode manifests in each execution receipt.
 authority:
-  current_instruction: 16 November explicit permission to bypass remaining pre-implementation prerequisite
-    gate and finish approved local alpha; preserve evidence; AWS stopped.
+  current_instruction: 'Latest18November: fix this and all workflow issues ASAP with proportionate test resources;
+    preservework/evidence/AWSstopped. Currentfixscope overrides prior design-onlypending pointer; independentreviews/scientificgates
+    retained; no newpaidtrialinferred.'
   handoff: ../local-alpha-evidence/continuation-0551b77-closed-evidence/governing-handoffs/NOVCHECK-CONTINUE-LOCAL-ALPHA.md
   design: docs/superpowers/specs/2026-11-14-novcheck-private-browser-alpha-design.md
   plan: docs/superpowers/plans/2026-11-14-novcheck-private-browser-alpha-plan.md
@@ -22,7 +23,7 @@ environment:
   dependencies: Existing uv.lock unchanged; restored native Mac environment.
   memory: Unrestricted under ADR-042; no memory caps, pressure/paging/headroom vetoes.
   execution: Finite deadlines, exclusive global resource lock, sequential demanding runs.
-stage: PAID_STOPPED_NATIVE_SEARCH_CONTRACT_AMBIGUITY_REQUIRES_SCOPE_DECISION
+stage: WORKFLOW_CORRECTIONS_339_MECHANICAL_PASS_FINAL_NATIVE_PENDING
 tasks:
   task1_deepseek_transport_config:
     status: COMMITTED_RECORDED_20_PASS
@@ -97,11 +98,9 @@ dependency_readiness:
 implementation_review: REVISER_CONTRACT_INDEPENDENT_PASS_CRITICAL_ZERO_IMPORTANT_ZERO
 formal_acceptance: OPEN_PHASE8_PHASE9_SYSTEM_NO_WAIVER
 next:
-- Paidcalls stopped126/169/43unused; all24failedjobs cleanupconfirmed, no newsubmissionauthorized.
-- Independenttriage identifies potentialnativeconcept/relationship metadatafalsepositive. Resolvecontract beforeaddingreproposal;
-  donotspendaroundpossiblybadcontract.
-- Focusednativecontract design requires explicit scope decision beyond currentwebinstruction fixes; no coreguard/recoverychangeimplemented.
-- Preserve235casechecked application/allnativeguards/audits/evidence; AWSuntouched/dependencyreadiness/formalOPEN.
+- One final native recorded workflow proof after339finalmechanicalPASS; mustverifyactualresearchdispatch/nativefreeze/acceptedreload/allthreeexports.
+- No extra broadtestrepeats without relevantchange/failure. Preserveallpriorfailedreceipts/source/evidence.
+- Paidcallsremain126/169with43unused/no newsubmissionauthorized. AWSuntouched; nativeprereq/formalOPEN.
 work_checkpoint: 0551b773f4b9127c9a5e511908f73082da26f075
 reboot_recovery:
   kernel_boot_utc: '2026-11-15T04:13:50+00:00'
@@ -258,3 +257,30 @@ search_contract_decision:
     scientificdeficiencynotestablished.
   next_direction: Focused nativeconcept/perspective contract design beforelaterrecoverypolicy or paidtrials.
   reserved: Materialnative/recoverypolicy changes needexplicitdecision/ADR044stages; no furtherpaidtrial.
+search_contract_correction:
+  status: DESIGN_AND_PLAN_INDEPENDENT_READY_IMPLEMENTING_UNDER_LATEST_FIX_INSTRUCTION
+  design: docs/superpowers/specs/2026-11-18-private-alpha-search-contract-correction-design.md
+  architectural_review: .novelty-harness/alpha-evidence/20261115/independentalpha-search-contract-correction-design-review.md
+  architectural_review_sha256: 8690ba08ac8ef8ce190e62e21b6bcd0ead235583b547715851a1aa5dc68f4ed6
+  plan: docs/superpowers/plans/2026-11-18-private-alpha-search-contract-correction-plan.md
+  plan_review: .novelty-harness/alpha-evidence/20261115/independentalpha-search-contract-correction-plan-review.md
+  plan_review_sha256: b3786f56af97dd96464fa59f6bd55c65138256128431b1cce30cc1620bff780a
+  authority_record: .novelty-harness/alpha-evidence/20261115/search-contract-correction-current-authority.json
+  red: .novelty-harness/alpha-evidence/20261115/perspective-contract-red-01/receipt.json
+  first_full: .novelty-harness/alpha-evidence/20261115/perspective-contract-full-green-01/receipt.json
+  first_full_outcome: 249passed/6failed;5testfixtureaccessorerrors corrected,1strictnativeattracts/attractionfullworkflowfailureunderreview.
+    NofailedchecksrelabeledPASS.
+  amendment_status: Awaiting independent semantic ruling for residual nominal relation query; no stemming/newdependency/outputrepair.
+workflow_correction:
+  record: docs/development/private-alpha-workflow-correction-2026-11-19.md
+  status: NATIVE_ANCHOR_AND_ZERO_BUDGET_FIX_IMPLEMENTED_FINAL_NATIVE_PENDING
+  mechanical_receipt: .novelty-harness/alpha-evidence/20261115/final-correction-mechanical-green-01/receipt.json
+  mechanical_cases: 339
+  mechanical_phases: 1017
+  collection: .novelty-harness/alpha-evidence/20261115/final-correction-collection-01/batch.json
+  complete_planned_cases: 340
+  zero_budget_design_review: .novelty-harness/alpha-evidence/20261115/independentalpha-zero-budget-dimension-design-review.md
+  prior_native_proof: FAILED_LAST_PROVIDER_DISPATCH_ASSERTION_ALL_REPORT_ASSERTIONS_PASSED_877SECONDS
+  archive: .novelty-harness/alpha-evidence/20261115/recorded-native-report-proof-01.tar.gz
+  final_native: PENDING_ONE_EXACT_CORRECTED_WORKFLOW
+  paid_calls_unchanged: 126
