@@ -165,8 +165,17 @@ _GROUNDING_NOTES = {
     ),
     "material field attributions must match exactly": (
         "EXACT_ATTRIBUTION_REQUIRED",
-        "Provide exactly one attribution per populated material field/array item using "
-        "numeric dot paths, no attribution for absent/null material values.",
+        "Normalization source_attributions cover only these material scalar fields: "
+        "problem, target_users_or_context, application_setting, mechanism; and these material "
+        "array fields: domains, relationship_statements, extracted_claims, advantage_statements, "
+        "constraints, user_supplied_evidence. Provide exactly one attribution per populated "
+        "scalar or array item using its field_path and numeric dot paths for actual item indices. "
+        "Each supporting_excerpt must equal that field value character-for-character and occur "
+        "verbatim in original_input. No attribution for absent/null scalars or empty arrays. "
+        "Do not add attributions for explicit_unknowns, ambiguities, prompt_version, "
+        "schema_version or source_attributions itself, even when an unknown quotes input text. "
+        "Preserve unknown and ambiguous content in its separate fields; do not delete "
+        "uncertainty to satisfy attribution validation.",
     ),
 }
 

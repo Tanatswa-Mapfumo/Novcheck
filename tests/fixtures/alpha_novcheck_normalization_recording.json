@@ -1,0 +1,211 @@
+{
+  "input": "Novcheck, the Novelty Assessment Harness, is a proposed personal, general-purpose harness for evidence-grounded novelty assessment across research, software, engineering, products and processes. It orchestrates replaceable language-model components, search providers, evidence-processing stages and deterministic validators through explicit data contracts. Its purpose is to help establish what already exists, what meaningfully differs, what can defensibly be claimed, and what remains uncertain.\n\nThe harness preserves the original proposal and constructs a canonical idea representation. It decomposes the proposal into Meaningful Contribution Units that preserve functional, causal or architectural relationships, together with meaningful combinations of those units. These representations connect the proposed contribution to search objectives, evidence comparisons and eventual findings.\n\nA shared research pipeline assesses relevant evidence families, builds diverse search strategies, independently criticizes the plan and adapts searches to unresolved coverage. A provenance-aware evidence graph links contribution units and comparisons to sources, versions and supporting passages. The workflow distinguishes direct precedent, partial precedent, known components and analogy; duplicated sources and independent evidence; and exhausted search budgets and search saturation.\n\nSeparate prosecution, defense and judging components challenge the contribution claims. Deterministic permission gates constrain conclusions using input sufficiency, research sufficiency, resolved equivalence and contribution significance. Validated, scoped structured outputs and retained execution traces support auditing across stages. Unresolved evidence or missing detail can require abstention. Novelty, differentiation, value, feasibility and evidence maturity remain separate.\n\nAdjudicated findings are frozen before a separate report compiler produces the canonical nine-question assessment, with traceable evidence, limitations and consistent Markdown, JSON and YAML outputs. The compiler operates within the conclusions and permissions established by adjudication.\n\nThe assessment target is the harness architecture and its coordinated configuration: relationship-preserving contribution representations carried through adaptive research, evidence verification, adversarial assessment, deterministic conclusion permissions and frozen-findings reporting. Assess the constituent mechanisms and their integration against earlier work. Reliability and auditability are intended benefits; comparative improvement has not been established. The current private browser alpha exposes a limited instance of the harness using OpenAlex and Crossref metadata and abstracts. Broader web, software-product and patent coverage remains outside that alpha, and findings must reflect those search limitations.",
+  "normalization": {
+    "advantage_statements": [
+      "Reliability and auditability are intended benefits"
+    ],
+    "ambiguities": [],
+    "application_setting": "The current private browser alpha exposes a limited instance of the harness using OpenAlex and Crossref metadata and abstracts.",
+    "constraints": [
+      "Deterministic permission gates constrain conclusions using input sufficiency, research sufficiency, resolved equivalence and contribution significance.",
+      "Unresolved evidence or missing detail can require abstention.",
+      "The compiler operates within the conclusions and permissions established by adjudication.",
+      "Broader web, software-product and patent coverage remains outside that alpha, and findings must reflect those search limitations."
+    ],
+    "domains": [
+      "research",
+      "software",
+      "engineering",
+      "products",
+      "processes"
+    ],
+    "explicit_unknowns": [
+      "comparative improvement has not been established",
+      "Broader web, software-product and patent coverage remains outside that alpha, and findings must reflect those search limitations."
+    ],
+    "extracted_claims": [
+      "Novcheck, the Novelty Assessment Harness, is a proposed personal, general-purpose harness for evidence-grounded novelty assessment across research, software, engineering, products and processes.",
+      "The current private browser alpha exposes a limited instance of the harness using OpenAlex and Crossref metadata and abstracts.",
+      "Broader web, software-product and patent coverage remains outside that alpha, and findings must reflect those search limitations."
+    ],
+    "mechanism": "It orchestrates replaceable language-model components, search providers, evidence-processing stages and deterministic validators through explicit data contracts.",
+    "problem": "Its purpose is to help establish what already exists, what meaningfully differs, what can defensibly be claimed, and what remains uncertain.",
+    "prompt_version": "normalization-v1",
+    "relationship_statements": [
+      "The harness preserves the original proposal and constructs a canonical idea representation.",
+      "It decomposes the proposal into Meaningful Contribution Units that preserve functional, causal or architectural relationships, together with meaningful combinations of those units.",
+      "These representations connect the proposed contribution to search objectives, evidence comparisons and eventual findings.",
+      "A shared research pipeline assesses relevant evidence families, builds diverse search strategies, independently criticizes the plan and adapts searches to unresolved coverage.",
+      "A provenance-aware evidence graph links contribution units and comparisons to sources, versions and supporting passages.",
+      "The workflow distinguishes direct precedent, partial precedent, known components and analogy; duplicated sources and independent evidence; and exhausted search budgets and search saturation.",
+      "Separate prosecution, defense and judging components challenge the contribution claims.",
+      "Deterministic permission gates constrain conclusions using input sufficiency, research sufficiency, resolved equivalence and contribution significance.",
+      "Validated, scoped structured outputs and retained execution traces support auditing across stages.",
+      "Unresolved evidence or missing detail can require abstention.",
+      "Novelty, differentiation, value, feasibility and evidence maturity remain separate.",
+      "Adjudicated findings are frozen before a separate report compiler produces the canonical nine-question assessment, with traceable evidence, limitations and consistent Markdown, JSON and YAML outputs.",
+      "The compiler operates within the conclusions and permissions established by adjudication.",
+      "The assessment target is the harness architecture and its coordinated configuration: relationship-preserving contribution representations carried through adaptive research, evidence verification, adversarial assessment, deterministic conclusion permissions and frozen-findings reporting."
+    ],
+    "schema_version": "0.1",
+    "source_attributions": [
+      {
+        "field_path": "problem",
+        "supporting_excerpt": "Its purpose is to help establish what already exists, what meaningfully differs, what can defensibly be claimed, and what remains uncertain."
+      },
+      {
+        "field_path": "target_users_or_context",
+        "supporting_excerpt": "personal, general-purpose harness for evidence-grounded novelty assessment across research, software, engineering, products and processes"
+      },
+      {
+        "field_path": "domains.0",
+        "supporting_excerpt": "research"
+      },
+      {
+        "field_path": "domains.1",
+        "supporting_excerpt": "software"
+      },
+      {
+        "field_path": "domains.2",
+        "supporting_excerpt": "engineering"
+      },
+      {
+        "field_path": "domains.3",
+        "supporting_excerpt": "products"
+      },
+      {
+        "field_path": "domains.4",
+        "supporting_excerpt": "processes"
+      },
+      {
+        "field_path": "application_setting",
+        "supporting_excerpt": "The current private browser alpha exposes a limited instance of the harness using OpenAlex and Crossref metadata and abstracts."
+      },
+      {
+        "field_path": "mechanism",
+        "supporting_excerpt": "It orchestrates replaceable language-model components, search providers, evidence-processing stages and deterministic validators through explicit data contracts."
+      },
+      {
+        "field_path": "relationship_statements.0",
+        "supporting_excerpt": "The harness preserves the original proposal and constructs a canonical idea representation."
+      },
+      {
+        "field_path": "relationship_statements.1",
+        "supporting_excerpt": "It decomposes the proposal into Meaningful Contribution Units that preserve functional, causal or architectural relationships, together with meaningful combinations of those units."
+      },
+      {
+        "field_path": "relationship_statements.2",
+        "supporting_excerpt": "These representations connect the proposed contribution to search objectives, evidence comparisons and eventual findings."
+      },
+      {
+        "field_path": "relationship_statements.3",
+        "supporting_excerpt": "A shared research pipeline assesses relevant evidence families, builds diverse search strategies, independently criticizes the plan and adapts searches to unresolved coverage."
+      },
+      {
+        "field_path": "relationship_statements.4",
+        "supporting_excerpt": "A provenance-aware evidence graph links contribution units and comparisons to sources, versions and supporting passages."
+      },
+      {
+        "field_path": "relationship_statements.5",
+        "supporting_excerpt": "The workflow distinguishes direct precedent, partial precedent, known components and analogy; duplicated sources and independent evidence; and exhausted search budgets and search saturation."
+      },
+      {
+        "field_path": "relationship_statements.6",
+        "supporting_excerpt": "Separate prosecution, defense and judging components challenge the contribution claims."
+      },
+      {
+        "field_path": "relationship_statements.7",
+        "supporting_excerpt": "Deterministic permission gates constrain conclusions using input sufficiency, research sufficiency, resolved equivalence and contribution significance."
+      },
+      {
+        "field_path": "relationship_statements.8",
+        "supporting_excerpt": "Validated, scoped structured outputs and retained execution traces support auditing across stages."
+      },
+      {
+        "field_path": "relationship_statements.9",
+        "supporting_excerpt": "Unresolved evidence or missing detail can require abstention."
+      },
+      {
+        "field_path": "relationship_statements.10",
+        "supporting_excerpt": "Novelty, differentiation, value, feasibility and evidence maturity remain separate."
+      },
+      {
+        "field_path": "relationship_statements.11",
+        "supporting_excerpt": "Adjudicated findings are frozen before a separate report compiler produces the canonical nine-question assessment, with traceable evidence, limitations and consistent Markdown, JSON and YAML outputs."
+      },
+      {
+        "field_path": "relationship_statements.12",
+        "supporting_excerpt": "The compiler operates within the conclusions and permissions established by adjudication."
+      },
+      {
+        "field_path": "relationship_statements.13",
+        "supporting_excerpt": "The assessment target is the harness architecture and its coordinated configuration: relationship-preserving contribution representations carried through adaptive research, evidence verification, adversarial assessment, deterministic conclusion permissions and frozen-findings reporting."
+      },
+      {
+        "field_path": "extracted_claims.0",
+        "supporting_excerpt": "Novcheck, the Novelty Assessment Harness, is a proposed personal, general-purpose harness for evidence-grounded novelty assessment across research, software, engineering, products and processes."
+      },
+      {
+        "field_path": "extracted_claims.1",
+        "supporting_excerpt": "The current private browser alpha exposes a limited instance of the harness using OpenAlex and Crossref metadata and abstracts."
+      },
+      {
+        "field_path": "extracted_claims.2",
+        "supporting_excerpt": "Broader web, software-product and patent coverage remains outside that alpha, and findings must reflect those search limitations."
+      },
+      {
+        "field_path": "advantage_statements.0",
+        "supporting_excerpt": "Reliability and auditability are intended benefits"
+      },
+      {
+        "field_path": "constraints.0",
+        "supporting_excerpt": "Deterministic permission gates constrain conclusions using input sufficiency, research sufficiency, resolved equivalence and contribution significance."
+      },
+      {
+        "field_path": "constraints.1",
+        "supporting_excerpt": "Unresolved evidence or missing detail can require abstention."
+      },
+      {
+        "field_path": "constraints.2",
+        "supporting_excerpt": "The compiler operates within the conclusions and permissions established by adjudication."
+      },
+      {
+        "field_path": "constraints.3",
+        "supporting_excerpt": "Broader web, software-product and patent coverage remains outside that alpha, and findings must reflect those search limitations."
+      },
+      {
+        "field_path": "user_supplied_evidence.0",
+        "supporting_excerpt": "The current private browser alpha exposes a limited instance of the harness using OpenAlex and Crossref metadata and abstracts."
+      },
+      {
+        "field_path": "user_supplied_evidence.1",
+        "supporting_excerpt": "Broader web, software-product and patent coverage remains outside that alpha, and findings must reflect those search limitations."
+      },
+      {
+        "field_path": "user_supplied_evidence.2",
+        "supporting_excerpt": "comparative improvement has not been established"
+      },
+      {
+        "field_path": "explicit_unknowns.0",
+        "supporting_excerpt": "comparative improvement has not been established"
+      },
+      {
+        "field_path": "explicit_unknowns.1",
+        "supporting_excerpt": "Broader web, software-product and patent coverage remains outside that alpha, and findings must reflect those search limitations."
+      }
+    ],
+    "target_users_or_context": "personal, general-purpose harness for evidence-grounded novelty assessment across research, software, engineering, products and processes",
+    "user_supplied_evidence": [
+      "The current private browser alpha exposes a limited instance of the harness using OpenAlex and Crossref metadata and abstracts.",
+      "Broader web, software-product and patent coverage remains outside that alpha, and findings must reflect those search limitations.",
+      "comparative improvement has not been established"
+    ]
+  },
+  "provenance": {
+    "job_id": "9925bc3bf76749a1bd39da8332e3a879",
+    "response_number": 3,
+    "native_outcome": "REJECTED_EXACT_ATTRIBUTION_REQUIRED",
+    "source": "26014d1392e68584b43ce1d36a4fd4fef5d0e2ca",
+    "structured_data_sha256": "a8d037d537642a14c9091738fa602d9c201d7426ee0ee9db09a1fa512c0caaa9"
+  }
+}
