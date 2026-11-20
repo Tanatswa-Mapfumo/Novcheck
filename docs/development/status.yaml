@@ -1,12 +1,12 @@
 schema_version: 1
-updated_utc: '2026-11-20T16:51:58.795410+00:00'
+updated_utc: '2026-11-20T19:55:23.913772+00:00'
 current_activity:
-  status: PRIVATE_ALPHA_SELF_ASSESSMENT_FAILED_LOCAL_NORMALIZATION_GUIDANCE_PASS
+  status: PRIVATE_ALPHA_FRESH_HARNESS_TRIAL_FAILED_RECONCILIATION_PAID_PAUSED
   record: docs/development/private-alpha-status.yaml
   branch: release/private-browser-alpha-20261114
   restored_checkpoint: 6e8dfc0a146d68cd91f6d1ca10c9f01ca999130e
-  source: Implementation89b4fd144483c372e5b703ecb399c984c633df90 plus documentation-only handoff; source byte/mode reconciliation in the private alpha record.
-  authority: Exact revised-harness single paid assessment approved and consumed; standing local workflow correction authority retained, no further paid trial authorized.
+  source: Triala360ece84a02d36bc49dc57db5635e7bab33c2ff includes implementation89b4fd1; current handoff is documentation-only and application bytes remain unchanged.
+  authority: Exact one fresh same-input harness trial within40remaining calls approved and consumed after7calls; no further paid submission or material architecture change authorized.
   aws: USER_CONFIRMED_STOPPED_DO_NOT_RECONNECT_OR_RESTART
   scope: Approved private browser alpha only; Phase9 expansion and formal acceptance remain open.
   historical_checkpoint_note: The active_checkpoint below is the preserved October Phase9 record, not

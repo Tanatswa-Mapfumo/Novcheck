@@ -5,13 +5,15 @@ Comprehensive Phase8/Phase9/system acceptance is open. The remaining pre-impleme
 prerequisite campaign was deferred by the user's explicit 16 November decision; it has
 not been relabelled as passed.
 
-**Live proof is incomplete.** Twenty-five failed jobs are preserved, using 129 actual
+**Live proof is incomplete.** Twenty-six failed jobs are preserved, using 136 actual
 model dispatch attempts overall. The shared limit remains 169 overall, leaving
-40 unused calls. The approved Novcheck harness self-assessment failed after three calls when
-normalization added attribution paths for unknown fields outside the native material set.
-An instruction-only clarification passed50targeted checks and independent review;
-no live research or novelty verdict completed. See
-[the trial receipt](development/private-alpha-novcheck-self-assessment-2026-11-20.md). No further submission is authorized.
+33 unused calls. The fresh Novcheck harness assessment passed normalization, sufficiency and both
+independent decompositions, then failed reconciliation after seven calls. No research
+or novelty verdict completed. Its returned unaccepted graphs would require54or72
+Phase7first-pass calls alone, exceeding33unused capacity. Reliable reconciliation,
+contribution granularity and call scaling need review before more paid testing. See
+[the fresh trial receipt](development/private-alpha-novcheck-harness-retrial-2026-11-20.md).
+No further submission is authorized.
 The approved output ceiling remains 32,768 tokens per call; the ordinary default
 is 8,192. The 30-minute deadline and all native scientific checks remain enforced.
 Development evidence covers348distinct cases across28owners. The recorded
@@ -55,7 +57,7 @@ metadata and missing evidence families remain limited or unsearched. This is not
 exhaustive web, patent or full-text search. Default per-assessment limits are 60 actual
 model attempts and 8,192 output tokens
 per call. The explicitly approved trial profile permits 32,768 output tokens, with
-40 calls of unused capacity within the 169-overall limit; no new submission is authorized. Research limits remain 24 research HTTP attempts
+33 calls of unused capacity within the 169-overall limit; no new submission is authorized. Research limits remain 24 research HTTP attempts
 including retries, 12 retrieved
 documents, one deep round, and a supervised 30-minute assessment deadline.
 

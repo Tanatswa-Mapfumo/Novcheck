@@ -1,11 +1,11 @@
 schema_version: 1
-updated_utc: '2026-11-20T16:51:58.795410+00:00'
+updated_utc: '2026-11-20T19:55:23.913772+00:00'
 scope: Approved private local browser alpha; no public hosting or wider Phase9 work.
 branch: release/private-browser-alpha-20261114
 restored_checkpoint: 6e8dfc0a146d68cd91f6d1ca10c9f01ca999130e
 source_binding: Current Git HEAD plus source byte/mode manifests in each execution receipt.
 authority:
-  current_instruction: '20November owner explicitly approved revised harness input and one paid assessment; job25used3calls and failed. Standing fix-all-workflow-issues-ASAP authority covers the reviewed local instruction correction. No further paid submission; preserve evidence/AWS stopped.'
+  current_instruction: '20November fresh same-input harness assessment explicitly approved once and consumed; job26failed reconciliation after7calls. No further paid submission. Read-only native diagnosis and source-bound feasibility review complete; preserve evidence/AWS stopped.'
   handoff: ../local-alpha-evidence/continuation-0551b77-closed-evidence/governing-handoffs/NOVCHECK-CONTINUE-LOCAL-ALPHA.md
   design: docs/superpowers/specs/2026-11-14-novcheck-private-browser-alpha-design.md
   plan: docs/superpowers/plans/2026-11-14-novcheck-private-browser-alpha-plan.md
@@ -21,7 +21,7 @@ environment:
   dependencies: Existing uv.lock unchanged; restored native Mac environment.
   memory: Unrestricted under ADR-042; no memory caps, pressure/paging/headroom vetoes.
   execution: Finite deadlines, exclusive global resource lock, sequential demanding runs.
-stage: NOVCHECK_LIVE_TRIAL_FAILED_NORMALIZATION_LOCAL_GUIDANCE_REVIEW_PASS_PAID_PAUSED
+stage: NOVCHECK_HARNESS_RETRIAL_FAILED_RECONCILIATION_AND_BUDGET_FIT_PAID_PAUSED
 tasks:
   task1_deepseek_transport_config:
     status: COMMITTED_RECORDED_20_PASS
@@ -46,32 +46,33 @@ tasks:
     exclusions: Per-exec launchd XPC_SERVICE_NAME is process observation; execution environment remains hashed.
     independent_review: ../local-alpha-evidence/continuation-0551b77-closed-evidence/independent-mac-batch-remediation-review.md
   task4_live_trial_and_service:
-    status: TWENTY_FIVE_FAILED_JOBS_NOVCHECK_SELF_ASSESSMENT_FAILED_NORMALIZATION
+    status: TWENTY_SIX_FAILED_JOBS_FRESH_HARNESS_TRIAL_FAILED_RECONCILIATION
     api_key_configured: PROTECTED_LOCAL_CONFIG_READY_NO_SECRET_VALUES_DISPLAYED
-    paid_calls: 129
-    authorised_trial: '20November exact answer: Approve revised harness input and one paid assessment. Exact343wordv2
-      harness input; one submission,126prior+43max=169overall,32768tokens/call,1800seconds. Submission consumed.'
+    paid_calls: 136
+    authorised_trial: '20November exact answer: Approve one fresh assessment within the remaining 40 calls.
+      Same343wordharness input;129prior+40max=169overall,32768tokens/call,1800seconds. One submission consumed
+      after7calls.'
     trial_idea: Novcheck, the Novelty Assessment Harness; exact343word input-v2-harness.txt.
     config: .novelty-harness/alpha-private/alpha.env
-    remaining_authorised_model_attempts: 40
-    live_job_id: 9925bc3bf76749a1bd39da8332e3a879
-    outcome: Job25failed normalization after3calls; all verbatim material fields grounded, but2extraexplicit_unknownsattributionpaths
-      rejected. Nativeexit1/cleanuptrue342.300283s. No research/verdict/report. Local instruction-only correction
-      reviewed and50checksPASS; live compliance unproven.
+    remaining_authorised_model_attempts: 33
+    live_job_id: df8fd135e9d84c039e173966dc652504
+    outcome: Job26passed normalization/sufficiency/bothdecompositions; threecriticproposals failedcombination/material/featurepreservation.7calls/645.693680s/nativeexit1/cleanuptrue/no
+      timeout. No research/verdict/report. Returnedunacceptedgraphs27/36/36targets haveconditional54/72/72minimumfirstpassrolecalls
+      >33unused.
     model: deepseek-v4-pro
     attempt_accounting: Actual durable dispatch reservations, including lost/invalid replies; no billing
       cost inferred.
     proof_case_selection: Owner requested novelty of Novcheck, clarified harness scope, then explicitly
       approved exact revised343wordinput and one paid assessment. All earlier plant-pot/paper/magnet jobs
       and both input versions preserved.
-    evidence: .novelty-harness/alpha-evidence/20261115/novcheck-self-assessment-20261120/terminal-reconciliation.json
-    live_proof_budget_readiness: PAID_STOPPED_NO_NEW_SUBMISSION_AUTHORITY_40_UNUSED
-    independent_diagnostic_review: .novelty-harness/alpha-evidence/20261115/independentalpha-final-live-diagnostic-review.md
-    additional_authority_record: .novelty-harness/alpha-evidence/20261115/novcheck-self-assessment-20261120/live-submission-approval.json
-    output_limit_proposal: 32768tokens/call explicitlyapproved;default8192.169overall/129actual/40unused;
+    evidence: .novelty-harness/alpha-evidence/20261115/novcheck-harness-retrial-20261120/terminal-reconciliation.json
+    live_proof_budget_readiness: PAID_STOPPED_RECONCILIATION_AND_CONDITIONAL_BUDGET_FIT_UNRESOLVED_33_UNUSED
+    independent_diagnostic_review: .novelty-harness/alpha-evidence/20261115/novcheck-harness-retrial-20261120/independent-reconciliation-diagnostic-review.md
+    additional_authority_record: .novelty-harness/alpha-evidence/20261115/novcheck-harness-retrial-20261120/live-submission-approval.json
+    output_limit_proposal: 32768tokens/call explicitlyapproved;default8192.169overall/136actual/33unused,
       no cap increase.
     new_submissions_authorised: 0
-    unused_attempt_capacity: 40
+    unused_attempt_capacity: 33
     software_workflow_proof: PASS_RECORDED_HTTP_NATIVE_ACCEPTED_REPORT_AND_3EXPORTS_NOT_LIVE
 dependency_readiness:
   status: INCOMPLETE_USER_AUTHORISED_PROGRESS_BEFORE_CLOSURE
@@ -99,10 +100,10 @@ dependency_readiness:
 implementation_review: FINAL_SCOPED_CORRECTIONS_LATENCY_AND_NORMALIZATION_GUIDANCE_PASS
 formal_acceptance: OPEN_PHASE8_PHASE9_SYSTEM_NO_WAIVER
 next:
-- Reviewed local normalization instruction correction is running on loopback; all50targetedcases and static checksPASS.
-- Novcheck self-assessment failed before research; no novelty verdict or live accepted report.
-- A fresh same-input paid assessment requires a new explicit one-submission decision;129/169used40unused.
-- Original prerequisite169/274incomplete/formalPhase8/9/systemOPEN; AWSuntouched, no historical campaign restart.
+- Paid calls paused at136/169;33unused, zero new submission authority.
+- Review reliable reconciliation, contribution granularity and per-target call scaling before another paid test.
+- The unaccepted graph proposals needconditional54or72firstpassrolecalls alone; none fits33unused atcurrentcomposition. No arbitrarytargetcap or scientificgate weakening authorized.
+- No novelty verdict/report; original prerequisite169/274/formalPhase8/9/systemOPEN/AWSuntouched.
 work_checkpoint: 0551b773f4b9127c9a5e511908f73082da26f075
 reboot_recovery:
   kernel_boot_utc: '2026-11-15T04:13:50+00:00'
@@ -330,7 +331,7 @@ report_latency_correction:
   local_service_receipt: .novelty-harness/alpha-evidence/20261115/local-service-report-latency-proof.json
 
 normalization_attribution_guidance:
-  status: LOCAL_SCOPED_DEVELOPMENT_PASS_LIVE_COMPLIANCE_UNPROVEN
+  status: LOCAL_SCOPED_DEVELOPMENT_PASS_ONE_LIVE_NORMALIZATION_CONFIRMED
   implementation_commit: 89b4fd144483c372e5b703ecb399c984c633df90
   receipt: docs/development/private-alpha-novcheck-self-assessment-2026-11-20.md
   design: docs/superpowers/specs/2026-11-20-private-alpha-normalization-attribution-design.md
@@ -350,8 +351,29 @@ normalization_attribution_guidance:
   new_paid_submissions_authorized: 0
   formal_acceptance: OPEN
 current_loopback_service:
-  pid: 47163
-  code_commit: 89b4fd144483c372e5b703ecb399c984c633df90
+  pid: 48174
+  code_commit: a360ece84a02d36bc49dc57db5635e7bab33c2ff
   address: 127.0.0.1:8765
   new_inference_calls_in_refresh: 0
-  receipt: .novelty-harness/alpha-evidence/20261115/local-service-normalization-guidance-proof.json
+  receipt: .novelty-harness/alpha-evidence/20261115/local-service-novcheck-retrial-terminal-proof.json
+
+novcheck_harness_retrial:
+  status: FAILED_BEFORE_RESEARCH_NO_NOVELTY_VERDICT
+  source: a360ece84a02d36bc49dc57db5635e7bab33c2ff
+  receipt: docs/development/private-alpha-novcheck-harness-retrial-2026-11-20.md
+  actual_calls_in_trial: 7
+  actual_calls_overall: 136
+  unused_capacity: 33
+  new_paid_submissions_authorized: 0
+  native_exit: 1
+  cleanup_complete: true
+  timed_out: false
+  elapsed_seconds: 645.6936796249938
+  independent_diagnostic_review: SUPPORTED_NO_VALIDATOR_BUG_OR_BYPASS_INFERRED
+  review_sha256: 379b3eadcf07a9d8151d7276856a10d74e3d13fccff63e7ac63764e1398b60ca
+  conditional_unaccepted_target_counts: [27, 36, 36]
+  conditional_minimum_firstpass_calls: [54, 72, 72]
+  projection_limit: Not accepted graphs, executed calls, or a minimum for a different valid decomposition/design.
+  application_changes_in_trial: NONE
+  scientific_self_assessment_readiness: NOT_ESTABLISHED
+  formal_acceptance: OPEN
