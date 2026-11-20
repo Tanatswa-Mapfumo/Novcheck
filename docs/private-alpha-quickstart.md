@@ -5,10 +5,13 @@ Comprehensive Phase8/Phase9/system acceptance is open. The remaining pre-impleme
 prerequisite campaign was deferred by the user's explicit 16 November decision; it has
 not been relabelled as passed.
 
-**Live proof is incomplete.** Twenty-four failed jobs are preserved, using 126 actual
+**Live proof is incomplete.** Twenty-five failed jobs are preserved, using 129 actual
 model dispatch attempts overall. The shared limit remains 169 overall, leaving
-43 unused calls. The last explicitly approved trial failed after seven calls when
-the native validator rejected the plan. No further submission is authorized.
+40 unused calls. The approved Novcheck harness self-assessment failed after three calls when
+normalization added attribution paths for unknown fields outside the native material set.
+An instruction-only clarification passed50targeted checks and independent review;
+no live research or novelty verdict completed. See
+[the trial receipt](development/private-alpha-novcheck-self-assessment-2026-11-20.md). No further submission is authorized.
 The approved output ceiling remains 32,768 tokens per call; the ordinary default
 is 8,192. The 30-minute deadline and all native scientific checks remain enforced.
 Development evidence covers348distinct cases across28owners. The recorded
@@ -16,9 +19,10 @@ production workflow passed actual research dispatch, native freeze/report accept
 authoritative reload and all three exports. No accepted paid live report exists.
 Paid work remains stopped pending a further submission decision.
 
-The measured recorded workflow took26minutes12seconds, producing approximately
+The original recorded workflow took26minutes12seconds, producing approximately
 203MBJSON,177MBYAML and6.4MBMarkdown. Report size and latency remain severe alpha
-limitations; real model/research work adds time within the unchanged30-minute limit.
+limitations. Later lossless YAML optimization reduced the profiled saved-report reload
+from446.9to182.8seconds; complete live workflow latency remains unproven within30minutes.
 
 From this checkout, start the server with:
 
@@ -51,7 +55,7 @@ metadata and missing evidence families remain limited or unsearched. This is not
 exhaustive web, patent or full-text search. Default per-assessment limits are 60 actual
 model attempts and 8,192 output tokens
 per call. The explicitly approved trial profile permits 32,768 output tokens, with
-43 calls of unused capacity within the 169-overall limit; no new submission is authorized. Research limits remain 24 research HTTP attempts
+40 calls of unused capacity within the 169-overall limit; no new submission is authorized. Research limits remain 24 research HTTP attempts
 including retries, 12 retrieved
 documents, one deep round, and a supervised 30-minute assessment deadline.
 

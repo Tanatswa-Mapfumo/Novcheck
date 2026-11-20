@@ -1,12 +1,12 @@
 schema_version: 1
-updated_utc: '2026-11-20T00:57:11.614654+00:00'
+updated_utc: '2026-11-20T16:51:58.795410+00:00'
 current_activity:
-  status: PRIVATE_ALPHA_REPORT_LATENCY_CORRECTION_PASS_LIVE_PROOF_OPEN
+  status: PRIVATE_ALPHA_SELF_ASSESSMENT_FAILED_LOCAL_NORMALIZATION_GUIDANCE_PASS
   record: docs/development/private-alpha-status.yaml
   branch: release/private-browser-alpha-20261114
   restored_checkpoint: 6e8dfc0a146d68cd91f6d1ca10c9f01ca999130e
-  source: Implementation20e9e4ea4931268b1cc54925b6948833b929e361 plus current documentation-only handoff; exact byte/mode reconciliation in the private alpha record.
-  authority: Owner okay do it authorizes local report-latency correction and targeted verification; earlier development prerequisite override retained, no new paid trial.
+  source: Implementation89b4fd144483c372e5b703ecb399c984c633df90 plus documentation-only handoff; source byte/mode reconciliation in the private alpha record.
+  authority: Exact revised-harness single paid assessment approved and consumed; standing local workflow correction authority retained, no further paid trial authorized.
   aws: USER_CONFIRMED_STOPPED_DO_NOT_RECONNECT_OR_RESTART
   scope: Approved private browser alpha only; Phase9 expansion and formal acceptance remain open.
   historical_checkpoint_note: The active_checkpoint below is the preserved October Phase9 record, not
