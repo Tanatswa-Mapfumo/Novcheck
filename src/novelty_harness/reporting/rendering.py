@@ -22,6 +22,7 @@ from novelty_harness.reporting.ir import (
     snapshot_compiled_report,
 )
 from novelty_harness.reporting.models import ReportProposalError, ReportScope
+from novelty_harness.reporting.yaml_io import dump_report_yaml, load_report_yaml
 from novelty_harness.runtime.tracing.hashing import canonical_hash, canonical_json
 
 
@@ -364,14 +365,12 @@ def _rendition_payload(report: CompiledAssessmentReport, json_text: str) -> Json
 
 
 def _yaml_text(payload: JsonValue) -> str:
-    # Use the same SafeDumper and options. Its nodes/emitter are disposed before
+    # Use the same safe Python emitter and options. Its nodes are disposed before
     # reading the completed output, so a complete StringIO and the final text
     # do not coexist with those temporary representations. The private unnamed
     # file closes on emission, I/O or read failure; no rendition path is exposed.
     with TemporaryFile(mode="w+t", encoding="utf-16-le", newline="") as stream:
-        yaml.safe_dump(
-            payload, stream=stream, allow_unicode=True, sort_keys=True, default_flow_style=False
-        )
+        dump_report_yaml(payload, stream)
         stream.flush()
         # Decode the read-only buffer directly. The private UTF-16 code units
         # avoid a complete UTF-8 bytes buffer and its variable-width decoder
@@ -501,7 +500,7 @@ def validate_rendition_parity(
     # mandatory even when an earlier byte/digest/metadata comparison differed.
     try:
         json_value = json.loads(renditions.json)
-        yaml_value = yaml.safe_load(renditions.yaml)
+        yaml_value = load_report_yaml(renditions.yaml)
     except (ValueError, yaml.YAMLError) as error:
         raise ReportProposalError(
             "report rendition is not safe structured serialization"

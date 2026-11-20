@@ -61,7 +61,7 @@ def test_yaml_output_closes_private_stream_on_emitter_failure(monkeypatch):
         streams.append(stream)
         raise OSError("controlled emitter failure")
 
-    monkeypatch.setattr(yaml, "safe_dump", fail)
+    monkeypatch.setattr(yaml, "dump", fail)
     with pytest.raises(OSError, match="controlled emitter failure"):
         _yaml_text({"text": "shape only"})
     assert streams[0].closed
