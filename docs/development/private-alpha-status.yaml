@@ -1,13 +1,11 @@
 schema_version: 1
-updated_utc: '2026-11-19T00:37:11.793323+00:00'
+updated_utc: '2026-11-20T00:57:11.614654+00:00'
 scope: Approved private local browser alpha; no public hosting or wider Phase9 work.
 branch: release/private-browser-alpha-20261114
 restored_checkpoint: 6e8dfc0a146d68cd91f6d1ca10c9f01ca999130e
 source_binding: Current Git HEAD plus source byte/mode manifests in each execution receipt.
 authority:
-  current_instruction: 'Latest18November: fix this and all workflow issues ASAP with proportionate test resources;
-    preservework/evidence/AWSstopped. Currentfixscope overrides prior design-onlypending pointer; independentreviews/scientificgates
-    retained; no newpaidtrialinferred.'
+  current_instruction: 'Owner okay do it authorizes local report profiling, performance correction and targeted checks; earlier ASAP workflow correction remains approved. Preserve all work/evidence; AWS stopped; paid calls paused. Independent reviews and scientific gates retained.'
   handoff: ../local-alpha-evidence/continuation-0551b77-closed-evidence/governing-handoffs/NOVCHECK-CONTINUE-LOCAL-ALPHA.md
   design: docs/superpowers/specs/2026-11-14-novcheck-private-browser-alpha-design.md
   plan: docs/superpowers/plans/2026-11-14-novcheck-private-browser-alpha-plan.md
@@ -23,7 +21,7 @@ environment:
   dependencies: Existing uv.lock unchanged; restored native Mac environment.
   memory: Unrestricted under ADR-042; no memory caps, pressure/paging/headroom vetoes.
   execution: Finite deadlines, exclusive global resource lock, sequential demanding runs.
-stage: CORRECTIONS_REVIEW_PASS_RECORDED_NATIVE_WORKFLOW_PASS_LIVE_PROOF_OPEN
+stage: REPORT_LATENCY_REVIEW_PASS_RECORDED_NATIVE_COMPATIBILITY_PASS_LIVE_PROOF_OPEN
 tasks:
   task1_deepseek_transport_config:
     status: COMMITTED_RECORDED_20_PASS
@@ -96,13 +94,13 @@ dependency_readiness:
   execution_override: docs/development/private-alpha-gate-override-2026-11-16.md
   compiler_evidence: .novelty-harness/alpha-evidence/20261115/prerequisite-owner-07-01/batch.json
   native_ready_granted: false
-implementation_review: FINAL_SCOPED_CORRECTIONS_PASS_NO_CRITICAL_OR_IMPORTANT
+implementation_review: FINAL_SCOPED_CORRECTIONS_AND_REPORT_LATENCY_PASS
 formal_acceptance: OPEN_PHASE8_PHASE9_SYSTEM_NO_WAIVER
 next:
-- Preserve the reviewed cleancheckpoint/restorebundle and startzero-inferenceloopbackservice atfinalsource.
-- RecordedsoftwareworkflowPASS; scientificliveidea-to-reporttrial remainsunproven. No paidcallswithoutanotherexplicitsubmissiondecision;126/169used43unused.
-- Reportlatency/size severe(26min12s/203MBJSON); weighthatbeforeanotherpaidtrial underunchanged1800deadline.
-- Originaldependency169/274incomplete/formalPhase8/9/systemOPEN/AWSuntouched.
+- Reviewed local service is running at 127.0.0.1:8765; service/source/evidence receipts preserve the exact implementation checkpoint.
+- A fresh live assessment still requires a new explicit submission decision; paid126/169used43unused, no inference authorized now.
+- Profiled saved-report reload improved59.09percent; payload203MBJSON unchanged and full live end-to-end latency unproven.
+- Original prerequisite169/274incomplete and formalPhase8/9/systemOPEN; AWSuntouched, do not restart historical campaigns.
 work_checkpoint: 0551b773f4b9127c9a5e511908f73082da26f075
 reboot_recovery:
   kernel_boot_utc: '2026-11-15T04:13:50+00:00'
@@ -302,3 +300,29 @@ workflow_correction:
   proof_archive: .novelty-harness/alpha-evidence/20261115/recorded-native-report-proof-02.tar.gz
   known_runtime_limitation: 26min12sec recordedempty-evidence workflow;203MBJSON/176.5MBYAML/6.36MBMarkdown;
     do notclaimconvenientliveruntime.
+
+report_latency_correction:
+  status: SCOPED_DEVELOPMENT_PASS_NATIVE_EXACT_OUTPUT_COMPATIBILITY
+  implementation_commit: 20e9e4ea4931268b1cc54925b6948833b929e361
+  receipt: docs/development/private-alpha-report-latency-2026-11-20.md
+  design: docs/superpowers/specs/2026-11-19-private-alpha-report-latency-design.md
+  plan: docs/superpowers/plans/2026-11-19-private-alpha-report-latency-plan.md
+  evidence: .novelty-harness/alpha-evidence/20261115/latency-profile-20261119
+  independent_implementation_review: PASS_NO_CRITICAL_OR_IMPORTANT
+  review_sha256: ab09552cab3afc92611ae3d17752d6938fc4223ce88fd1417724ce614a565508
+  unique_cases: 122
+  phases: 366
+  affected_complete_owners: 7
+  additional_native_authority_controls: 3
+  saved_native_proof_cases: 1
+  profiled_reload_seconds_before: 446.89867029199377
+  profiled_reload_seconds_after: 182.81358433398418
+  percent_less_profiled_time: 59.092833233417814
+  output_bytes_and_authority_unchanged: true
+  static: RUFF_FORMAT_STRICT_PYRIGHT_NODE_CHECK_PASS
+  formal_acceptance: OPEN
+  full_live_workflow_proof: OPEN
+  new_paid_calls: 0
+  local_service_pid: 34004
+  local_service_code_commit: 20e9e4ea4931268b1cc54925b6948833b929e361
+  local_service_receipt: .novelty-harness/alpha-evidence/20261115/local-service-report-latency-proof.json
