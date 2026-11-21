@@ -1,11 +1,11 @@
 schema_version: 1
-updated_utc: '2026-11-20T23:50:19.460739+00:00'
+updated_utc: '2026-11-21T11:18:19.677095+00:00'
 scope: Approved private local browser alpha; no public hosting or wider Phase9 work.
 branch: release/private-browser-alpha-20261114
 restored_checkpoint: 6e8dfc0a146d68cd91f6d1ca10c9f01ca999130e
 source_binding: Current Git HEAD plus source byte/mode manifests in each execution receipt.
 authority:
-  current_instruction: 'Owner go ahead authorizes local correction design, test plan and independent review only. Reviewed package READY for owner decision; no implementation, migration or paid submission. Preserve all work/evidence/AWS stopped.'
+  current_instruction: 21November owner approved reviewed design and ADR048 for implementation planning. Detailed plan independently READY for owner decision; no execution, migration, paid submission or AWS action authorized.
   handoff: ../local-alpha-evidence/continuation-0551b77-closed-evidence/governing-handoffs/NOVCHECK-CONTINUE-LOCAL-ALPHA.md
   design: docs/superpowers/specs/2026-11-14-novcheck-private-browser-alpha-design.md
   plan: docs/superpowers/plans/2026-11-14-novcheck-private-browser-alpha-plan.md
@@ -21,7 +21,7 @@ environment:
   dependencies: Existing uv.lock unchanged; restored native Mac environment.
   memory: Unrestricted under ADR-042; no memory caps, pressure/paging/headroom vetoes.
   execution: Finite deadlines, exclusive global resource lock, sequential demanding runs.
-stage: LOCAL_CORRECTION_DESIGN_AND_VALIDATION_READY_FOR_OWNER_REVIEW
+stage: LOCAL_CORRECTION_IMPLEMENTATION_PLAN_REVIEWED_AWAITING_OWNER_EXECUTION_DECISION
 tasks:
   task1_deepseek_transport_config:
     status: COMMITTED_RECORDED_20_PASS
@@ -100,10 +100,9 @@ dependency_readiness:
 implementation_review: FINAL_SCOPED_CORRECTIONS_LATENCY_AND_NORMALIZATION_GUIDANCE_PASS
 formal_acceptance: OPEN_PHASE8_PHASE9_SYSTEM_NO_WAIVER
 next:
-- Owner review of the independently checked correction design, validation plan and PROPOSED ADR048.
-- After design decision, write and independently review the task-gated implementation plan; no implementation authorized now.
-- Native new-profile dependency readiness, recorded full workflow and protocol/budget fit are required before any separate paid proposal.
-- Paid136/169used33unused, zero new submission authority; AWSuntouched and original prerequisite/formal acceptanceOPEN.
+- Owner review/approval of detailed implementation plan and explicit inline executing-plans authorization; no implementation has started.
+- T0 must verify named dependencies; T8/T9 retain explicit runner/platform prerequisites and required fresh native proofs. No runner redesign or gate waiver authorized.
+- Paid136/169used33unused; zero new paid submission authority; AWS stopped/untouched; formal acceptance OPEN.
 work_checkpoint: 0551b773f4b9127c9a5e511908f73082da26f075
 reboot_recovery:
   kernel_boot_utc: '2026-11-15T04:13:50+00:00'
@@ -379,8 +378,8 @@ novcheck_harness_retrial:
   formal_acceptance: OPEN
 
 local_workflow_redesign:
-  status: INDEPENDENT_ARCHITECTURE_READY_FOR_OWNER_DESIGN_REVIEW
-  authorization: Owner go ahead to proposed local design, test plan and independent review.
+  status: OWNER_DESIGN_APPROVED_IMPLEMENTATION_PLAN_READY_FOR_OWNER_REVIEW
+  authorization: 21November owner approved reviewed design/ADR048 for implementation planning and independent plan review only.
   baseline_commit: f9ba7944f4be2ce25d3228c31c3a95f9723376ce
   application_implementation: 89b4fd144483c372e5b703ecb399c984c633df90
   receipt: docs/development/private-alpha-workflow-redesign-2026-11-20.md
@@ -389,11 +388,11 @@ local_workflow_redesign:
   validation_plan: docs/superpowers/plans/2026-11-20-private-alpha-reconciliation-and-call-planning-validation-plan.md
   validation_plan_sha256: 2d093cd97d8c4a048fbb86c628697fa07da9f2fa4f157c1495b000063d46f286
   adr: docs/architecture/decisions/ADR-048-private-alpha-reconciliation-and-batch-provenance.md
-  adr_status: PROPOSED_NOT_ACCEPTED
+  adr_status: ACCEPTED_FOR_IMPLEMENTATION_PLANNING
   independent_review: .novelty-harness/alpha-evidence/20261115/local-workflow-redesign-20261120/architectural-builder-review.md
   independent_review_sha256: 02971c3478bd010133546bee023832745f24d8dfa1e5f296b1305b83a8d31d56
-  owner_design_approval: PENDING
-  implementation_plan: NOT_YET_AUTHORIZED_OR_WRITTEN
+  owner_design_approval: APPROVED_2026_11_21
+  implementation_plan: WRITTEN_INDEPENDENT_READY_OWNER_APPROVAL_PENDING
   implementation: NOT_STARTED
   dependency_readiness: NEW_PROFILE_OPEN_NOT_GRANTED
   tests_run_in_design_task: 0
@@ -403,4 +402,37 @@ local_workflow_redesign:
   new_paid_submissions_authorized: 0
   application_and_legacy_data_changes: NONE
   provider_capacity_and_full_scale_deadline_fit: UNPROVEN
+  formal_acceptance: OPEN
+  approval_evidence: .novelty-harness/alpha-evidence/20261115/workflow-implementation-planning-20261121/owner-design-approval.json
+
+workflow_correction_planning:
+  status: INDEPENDENT_PLAN_READY_OWNER_PLAN_AND_EXECUTION_DECISION_PENDING
+  client_date: '2026-11-21'
+  baseline_commit: 358e962191ee8bb8c259f349012bdad752f4ada2
+  application_implementation: 89b4fd144483c372e5b703ecb399c984c633df90
+  owner_design_approval: APPROVED
+  approval_evidence: .novelty-harness/alpha-evidence/20261115/workflow-implementation-planning-20261121/owner-design-approval.json
+  adr_048: ACCEPTED_FOR_PLANNING_NOT_IMPLEMENTED
+  plan: docs/superpowers/plans/2026-11-21-private-alpha-workflow-correction-implementation-plan.md
+  plan_sha256: 10309a0f3466a2dc76fcf7ecb98b83577f13d838a0caef0a2d0262b474e959f2
+  independent_review: .novelty-harness/alpha-evidence/20261115/workflow-implementation-planning-20261121/independent-plan-review.md
+  independent_review_sha256: d4fdad51be6814921de5ff521d4f572b78d90a4198ae401aa85099cf62aadba3
+  important_findings: R1_R6_CLOSED_AT_PLAN_LEVEL
+  receipt: docs/development/private-alpha-workflow-planning-2026-11-21.md
+  owner_plan_approval: PENDING
+  execution_authorization: NONE
+  implementation: NOT_STARTED
+  dependency_readiness: OPEN_NAMED_SCOPE_AND_RUNNER_PLATFORM_PREREQUISITES
+  blocked_native_scope:
+  - T8_report_cross_process_route_and_new_v3_identity_proof
+  - T9_changed_Darwin_worker_launch_route_and_fresh_typed_failure_proof
+  - Linux_run_job_owner_exact_unchanged_dependency_applicability_or_qualified_platform_route
+  new_profile_method_protocol_and_scale_fit: UNPROVEN
+  tests_run: 0
+  test_collection_run: 0
+  model_or_research_calls_run: 0
+  paid_calls_overall: 136
+  unused_capacity: 33
+  new_paid_authority: 0
+  service_actions: 0
   formal_acceptance: OPEN

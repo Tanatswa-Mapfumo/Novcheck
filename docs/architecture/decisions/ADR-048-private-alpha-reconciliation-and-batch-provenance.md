@@ -1,6 +1,6 @@
 # ADR-048: Reference reconciliation and truthful batched-role provenance
 
-- Status: PROPOSED — not accepted, implemented or authorized for execution
+- Status: ACCEPTED for implementation planning — owner approved 21 November 2026; not implemented or authorized for execution
 - Date: 20 November 2026
 - Scope: private-alpha correction design; does not expand hosting/providers/spend
 
@@ -52,3 +52,13 @@ Acceptance requires the owner's explicit design decision, independently reviewed
 implementation plan and separately authorized execution under AGENTS/ADR044.
 Paid submissions, expanded call allowances, new providers, arbitrary MCU caps,
 combined opposing roles and relaxed legacy validators are not authorized here.
+
+## Owner approval provenance
+
+On 21 November 2026 the owner answered “approved” to the explicit request to
+approve this reviewed design and proposed ADR048 for implementation planning. The
+approved ADR bytes had SHA256 `be916240aac78769cbfea50371deb32875135176971ba09e7f47b56efd21a31d`.
+The exact decision and reviewed design/validation hashes are preserved in
+`.novelty-harness/alpha-evidence/20261115/workflow-implementation-planning-20261121/owner-design-approval.json`.
+This accepts the decision for planning; plan approval, execution, migration and paid
+submission remain separate. The technical decision above is unchanged.
