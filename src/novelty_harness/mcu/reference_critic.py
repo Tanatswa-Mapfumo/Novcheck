@@ -1,0 +1,217 @@
+"""Independent scoped structural review; construction is never model-rewritten."""
+
+import json
+from collections.abc import Callable
+from typing import Literal
+
+from pydantic import JsonValue
+
+from novelty_harness.domain.base import ContractModel
+from novelty_harness.domain.idea import CanonicalIdeaRepresentation, NonBlankText
+from novelty_harness.mcu.alignment import DecompositionAlignment
+from novelty_harness.mcu.critic import (
+    ReconciliationProposal,
+    StructuralTestResult,
+    validate_criticism,
+)
+from novelty_harness.mcu.models import MCUDecomposition
+from novelty_harness.mcu.prompts import CRITIC_VERSION
+from novelty_harness.mcu.reconciliation import ReconciliationResult, derive_reconciliation_result
+from novelty_harness.mcu.reference_models import (
+    ReconciliationConstructionV1,
+    ReconciliationPlanV1,
+    ReferenceContract,
+    ResolvedContextBindingV1,
+)
+from novelty_harness.mcu.reference_prompts import (
+    REFERENCE_PLAN_INSTRUCTION,
+    REFERENCE_PLAN_VERSION,
+    REFERENCE_REVIEW_INSTRUCTION,
+    REFERENCE_REVIEW_VERSION,
+)
+from novelty_harness.mcu.reference_reconciliation import construct_reconciliation
+from novelty_harness.mcu.source_inventory import build_source_inventory
+from novelty_harness.ports.models import ContextBlock
+from novelty_harness.runtime.semantic.structured import (
+    SemanticCallAudit,
+    SemanticRunner,
+    SemanticTaskSpec,
+)
+from novelty_harness.runtime.tracing.hashing import canonical_hash
+
+
+class ContextScopeJudgmentV1(ReferenceContract):
+    binding_id: NonBlankText
+    disposition: Literal["VALID", "INVALID", "UNKNOWN"]
+    scope: Literal["GLOBAL", "TARGET"]
+    target_ids: tuple[NonBlankText, ...]
+    explanation: NonBlankText
+    source_support: tuple[NonBlankText, ...] = ()
+
+
+class StructuralReviewV2(ReferenceContract):
+    prompt_version: Literal["mcu-structural-review-v2"] = "mcu-structural-review-v2"
+    inventory_digest: NonBlankText
+    plan_digest: NonBlankText
+    construction_digest: NonBlankText
+    structural_tests: tuple[StructuralTestResult, ...]
+    context_binding_reviews: tuple[ContextScopeJudgmentV1, ...]
+    unresolved_disagreements: tuple[NonBlankText, ...]
+
+
+class ReferenceArtifactRefV1(ReferenceContract):
+    name: NonBlankText
+    digest: NonBlankText
+
+
+class ReconciliationResultV2(ReconciliationResult):
+    contract_kind: Literal["mcu-reconciliation-result-v2"] = "mcu-reconciliation-result-v2"
+    prompt_version: NonBlankText = REFERENCE_REVIEW_VERSION
+    inventory_digest: NonBlankText
+    plan_digest: NonBlankText
+    construction_digest: NonBlankText
+    review_digest: NonBlankText
+    context_bindings: tuple[ResolvedContextBindingV1, ...]
+    artifact_refs: tuple[ReferenceArtifactRefV1, ...]
+    source_audits: tuple[SemanticCallAudit, ...]
+
+
+async def review_constructed_reconciliation(
+    idea: CanonicalIdeaRepresentation,
+    left: MCUDecomposition,
+    right: MCUDecomposition,
+    alignment: DecompositionAlignment,
+    plan: ReconciliationPlanV1,
+    construction: ReconciliationConstructionV1,
+    *,
+    runner: SemanticRunner,
+) -> StructuralReviewV2:
+    """Return a schema-valid proposal; native scope/conservation validation follows."""
+    return await runner.run(
+        SemanticTaskSpec("review_mcu_structure", REFERENCE_REVIEW_VERSION, StructuralReviewV2),
+        REFERENCE_REVIEW_INSTRUCTION,
+        (
+            ContextBlock(label="canonical_idea", text=idea.model_dump_json()),
+            ContextBlock(label="decomposition_a", text=left.model_dump_json()),
+            ContextBlock(label="decomposition_b", text=right.model_dump_json()),
+            ContextBlock(label="alignment", text=alignment.model_dump_json()),
+            ContextBlock(label="reference_plan", text=plan.model_dump_json()),
+            ContextBlock(label="construction", text=construction.model_dump_json()),
+        ),
+    )
+
+
+def _validate_review(
+    idea: CanonicalIdeaRepresentation,
+    left: MCUDecomposition,
+    right: MCUDecomposition,
+    construction: ReconciliationConstructionV1,
+    review: StructuralReviewV2,
+) -> ReconciliationProposal:
+    if (
+        review.inventory_digest != construction.inventory_digest
+        or review.plan_digest != construction.plan_digest
+        or review.construction_digest != canonical_hash(construction)
+    ):
+        raise ValueError("structural review is bound to foreign source/plan/construction")
+    expected = {b.binding_id: b for b in construction.context_bindings}
+    supplied = {j.binding_id: j for j in review.context_binding_reviews}
+    if len(supplied) != len(review.context_binding_reviews) or set(supplied) != set(expected):
+        raise ValueError("every context binding requires exactly one independent scope judgment")
+    for identity, binding in expected.items():
+        judgment = supplied[identity]
+        if (
+            judgment.disposition != "VALID"
+            or judgment.scope != binding.scope
+            or judgment.target_ids != binding.target_ids
+            or not judgment.source_support
+            or any(s not in idea.original_input for s in judgment.source_support)
+            or not any(binding.source_value in excerpt for excerpt in judgment.source_support)
+        ):
+            raise ValueError(
+                "context applicability/scope is unresolved; do not publish context-only graph"
+            )
+    # This newly constructed view reuses unchanged native conservation/tests.
+    # It is not a legacy model response, nor an edited saved failed proposal.
+    proposal = ReconciliationProposal(
+        prompt_version=CRITIC_VERSION,
+        candidates=construction.candidates,
+        combinations=construction.combinations,
+        resolutions=construction.resolutions,
+        structural_tests=review.structural_tests,
+        unresolved_disagreements=tuple(
+            dict.fromkeys(
+                (*construction.plan.unresolved_disagreements, *review.unresolved_disagreements)
+            )
+        ),
+    )
+    validate_criticism(proposal, idea, left, right)
+    return proposal
+
+
+async def reconcile_reference_decompositions(
+    idea: CanonicalIdeaRepresentation,
+    left: MCUDecomposition,
+    right: MCUDecomposition,
+    alignment: DecompositionAlignment,
+    *,
+    runner: SemanticRunner,
+    on_artifact: Callable[[str, ContractModel], None] | None = None,
+) -> ReconciliationResultV2:
+    """Build mechanically first, then independently review with no gate waiver.
+
+    The optional sink preserves actual partial proposals before rejection; it has
+    no provider or graph-rewrite authority. Persisted refs bind these same bytes.
+    """
+    artifacts: list[ReferenceArtifactRefV1] = []
+
+    def emit(name: str, value: ContractModel) -> None:
+        artifacts.append(ReferenceArtifactRefV1(name=name, digest=canonical_hash(value)))
+        if on_artifact is not None:
+            on_artifact(name, value)
+
+    start = len(runner.audits)
+    inventory = build_source_inventory(idea, left, right)
+    emit("mcu_source_inventory_v1.json", inventory)
+    plan = await runner.run(
+        SemanticTaskSpec("plan_mcu_reconciliation", REFERENCE_PLAN_VERSION, ReconciliationPlanV1),
+        REFERENCE_PLAN_INSTRUCTION,
+        (
+            ContextBlock(label="source_inventory", text=inventory.model_dump_json()),
+            ContextBlock(label="alignment", text=alignment.model_dump_json()),
+        ),
+    )
+    emit("mcu_reconciliation_plan_v1.json", plan)
+    construction = construct_reconciliation(idea, inventory, plan)
+    emit("mcu_reconciliation_construction_v1.json", construction)
+    review = await review_constructed_reconciliation(
+        idea, left, right, alignment, plan, construction, runner=runner
+    )
+    emit("mcu_structural_review_v2.json", review)
+    native = _validate_review(idea, left, right, construction, review)
+    common = derive_reconciliation_result(left, right, alignment, native)
+    return ReconciliationResultV2.model_validate(
+        {
+            **common.model_dump(),
+            "prompt_version": REFERENCE_REVIEW_VERSION,
+            "inventory_digest": construction.inventory_digest,
+            "plan_digest": construction.plan_digest,
+            "construction_digest": canonical_hash(construction),
+            "review_digest": canonical_hash(review),
+            "context_bindings": construction.context_bindings,
+            "artifact_refs": tuple(artifacts),
+            "source_audits": runner.audits[start:],
+        }
+    )
+
+
+def parse_reconciliation_result(document: str) -> ReconciliationResult:
+    data: JsonValue = json.loads(document)
+    if not isinstance(data, dict):
+        raise ValueError("reconciliation result must be a versioned object")
+    version = data.get("contract_kind")
+    if version is None:
+        return ReconciliationResult.model_validate_json(document, strict=True)
+    if version == "mcu-reconciliation-result-v2":
+        return ReconciliationResultV2.model_validate_json(document, strict=True)
+    raise ValueError("unsupported reconciliation result version")

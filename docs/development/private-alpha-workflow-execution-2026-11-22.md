@@ -99,3 +99,47 @@ AGENTS7/8. It is not whole implementation review, native batch/report readiness 
 formal acceptance. T2andT3may consume only their independently granted prerequisites;
 T4/T8/T9retain their explicit blockers. No live call, service/config/schema/AWS action
 occurred; usage136/169,33unused and all26failed jobs remain.
+
+
+## T2: independent review and explicit understanding profile
+
+Added mcu/reference_prompts.py and reference_critic.py, and explicit integration in
+mcu/decomposition.py, mcu/reconciliation.py, intake/pipeline.py and web/semantic.py.
+New source-reference planning and structural criticism are separate calls. A critic
+cannot replace graph bytes or clear mechanical rejection. It must bind the actual
+inventory/plan/construction, run all six existing tests and independently justify
+every context scope with a quote containing the retained fact. Null/material or
+source disagreement retains existing ceilings; unclear context handoffs reject.
+Final CIR/graph destinations are checked again after MCUVersion construction.
+
+The new UnderstandingComponents profile is explicitly opt-in. Original v1 prompts,
+class interfaces/defaults and legacy result serialization remain. New v2 decomposer
+subclasses keep independent CIR-only inputs; alpha native recovery pins the selected
+v2identity while retaining existing retry/terminal rules. Version dispatch preserves
+old canonical bytes. A typed optional artifact callback preserves actual partial
+inventory/plan/construction/review proposals before native failure. New accepted
+result digests bind artifact refs and actual semantic audits, never fabricated calls.
+
+Added26cases in tests/unit/mcu/test_reference_understanding.py. The initial24missing-
+API REDs preceded implementation. A further context-support regression observed
+DIDNOTRAISE with an unrelated real quote, alongside a passing valid-context control;
+the new deterministic gate now requires support quoting the actual retained fact.
+One initial GREEN failure was a test-only Python-mode datetime serialization error;
+using the actual JSON-mode artifact fixed its precondition. Two initial strict-type
+errors in JSON version dispatch were resolved with the existing JsonValue contract.
+
+Final194unique cases/582phases across16complete new/MCU/alpha understanding owners
+passed, every native exit0/cleanup complete/no timeout. This includes the prior127
+and is not added to it. Full Ruff and format517files plus configured whole strict
+Pyright246files passed with0errors/warnings/information after the final change.
+Evidence: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/T2/;
+final-green-01/result.json binds exact owner/selected node/source/configuration and
+all supervision/phase receipts; pyright-final.json records typing. The exact final
+command is the reviewed run_checks.py operator with all16owners in that job.json/
+inventory; no application network or native report campaign was run.
+
+This implements design §§4/5 and FR-MCU001–007/Master12/INV05/12 at the understanding
+boundary. Current production configuration still selects the legacy profile.
+Whole implementation review, new batch/report dependency readiness and formal
+acceptance remain OPEN. T3 is next; T4/T8/T9 prerequisite blocks remain. No paid,
+service/configuration/migration or AWS action occurred; usage136/169,33unused.

@@ -1,6 +1,7 @@
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Literal
 
 from novelty_harness.application.understanding import UnderstandingUpdate
 from novelty_harness.domain.assessment import AssessmentRequest
@@ -16,13 +17,18 @@ from novelty_harness.intake.models import NormalizationResult
 from novelty_harness.intake.normalization import FaithfulIdeaNormalizer
 from novelty_harness.intake.sufficiency import StructuralSufficiencyAnalyzer, lower_resolution
 from novelty_harness.mcu.alignment import align_decompositions
+from novelty_harness.mcu.context_retention import validate_context_retention
 from novelty_harness.mcu.decomposition import (
     IndependenceFocusedDecomposer,
+    ReferenceIndependenceFocusedDecomposer,
+    ReferenceRelationshipFocusedDecomposer,
     RelationshipFocusedDecomposer,
 )
 from novelty_harness.mcu.models import MCUDecomposition
 from novelty_harness.mcu.overrides import MCUVersion, create_mcu_version
 from novelty_harness.mcu.reconciliation import ReconciliationResult, reconcile_decompositions
+from novelty_harness.mcu.reference_critic import reconcile_reference_decompositions
+from novelty_harness.mcu.reference_models import ReconciliationConstructionV1
 from novelty_harness.runtime.artifacts.writer import RunArtifactWriter
 from novelty_harness.runtime.semantic.structured import SemanticRunner
 from novelty_harness.runtime.tracing.hashing import canonical_hash
@@ -64,7 +70,16 @@ def cap_understanding_sufficiency(
 class UnderstandingComponents:
     """One request-scoped understanding session behind the four existing async ports."""
 
-    def __init__(self, runner: SemanticRunner, *, clock: Callable[[], datetime] = utc_now) -> None:
+    def __init__(
+        self,
+        runner: SemanticRunner,
+        *,
+        clock: Callable[[], datetime] = utc_now,
+        reconciliation_profile: Literal["legacy-v1", "mcu-reference-plan-v1"] = "legacy-v1",
+    ) -> None:
+        if reconciliation_profile not in {"legacy-v1", "mcu-reference-plan-v1"}:
+            raise ValueError("unsupported reconciliation profile")
+        self.reconciliation_profile = reconciliation_profile
         self.runner = runner
         self.clock = clock
         self.normalization: NormalizationResult | None = None
@@ -114,11 +129,21 @@ class UnderstandingComponents:
         if self.sufficiency is None or self.decomposition_a is not None:
             raise ValueError("decomposition requires initial sufficiency and a fresh session")
         # Each strategy receives only a defensive CIR copy, never the other result.
-        self.decomposition_a = await IndependenceFocusedDecomposer(self.runner).decompose_result(
+        decomposer_a = (
+            ReferenceIndependenceFocusedDecomposer
+            if self.reconciliation_profile == "mcu-reference-plan-v1"
+            else IndependenceFocusedDecomposer
+        )
+        decomposer_b = (
+            ReferenceRelationshipFocusedDecomposer
+            if self.reconciliation_profile == "mcu-reference-plan-v1"
+            else RelationshipFocusedDecomposer
+        )
+        self.decomposition_a = await decomposer_a(self.runner).decompose_result(
             idea.model_copy(deep=True)
         )
         self._pending.append(("mcu_candidates_A.json", self.decomposition_a))
-        self.decomposition_b = await RelationshipFocusedDecomposer(self.runner).decompose_result(
+        self.decomposition_b = await decomposer_b(self.runner).decompose_result(
             idea.model_copy(deep=True)
         )
         self._pending.append(("mcu_candidates_B.json", self.decomposition_b))
@@ -135,7 +160,18 @@ class UnderstandingComponents:
             raise ValueError("reconciliation candidate snapshot mismatch")
         aligned = await align_decompositions(left, right, runner=self.runner)
         self._pending.append(("mcu_alignment.json", aligned))
-        reconciled = await reconcile_decompositions(idea, left, right, aligned, runner=self.runner)
+        if self.reconciliation_profile == "mcu-reference-plan-v1":
+
+            def record_reference(name: str, value: ContractModel) -> None:
+                self._pending.append((name, value))
+
+            reconciled = await reconcile_reference_decompositions(
+                idea, left, right, aligned, runner=self.runner, on_artifact=record_reference
+            )
+        else:
+            reconciled = await reconcile_decompositions(
+                idea, left, right, aligned, runner=self.runner
+            )
         self.reconciliation = reconciled
         version = create_mcu_version(
             mcus=reconciled.mcus,
@@ -163,6 +199,15 @@ class UnderstandingComponents:
                 "combination_ids": tuple(c.combination_id for c in graph.combinations),
             }
         )
+        if self.reconciliation_profile == "mcu-reference-plan-v1":
+            constructions = [
+                artifact
+                for _, artifact in self._pending
+                if isinstance(artifact, ReconciliationConstructionV1)
+            ]
+            if len(constructions) != 1:
+                raise ValueError("actual reference construction artifact is missing or ambiguous")
+            validate_context_retention(final_idea, graph, constructions[0])
         self.result = UnderstandingResult(
             final_idea,
             cap_understanding_sufficiency(self.sufficiency, reconciled),

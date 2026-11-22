@@ -22,6 +22,7 @@ from novelty_harness.mcu.prompts import (
     DECOMPOSITION_A_VERSION,
     DECOMPOSITION_B_VERSION,
 )
+from novelty_harness.mcu.reference_prompts import REFERENCE_A_VERSION, REFERENCE_B_VERSION
 from novelty_harness.ports.llm import LLMProvider
 from novelty_harness.ports.models import ContextBlock, LLMCallConfig, StructuredResult
 from novelty_harness.runtime.semantic.structured import (
@@ -243,7 +244,13 @@ def _safe_schema_issues(
     return result
 
 
-def _check_native_grounding(task: str, model: BaseModel, context: Sequence[ContextBlock]) -> None:
+def _check_native_grounding(
+    task: str,
+    model: BaseModel,
+    context: Sequence[ContextBlock],
+    *,
+    prompt_version: str | None = None,
+) -> None:
     if task == "normalize_idea" and type(model) is NormalizationDraft:
         if model.prompt_version != NORMALIZATION_VERSION:
             return  # The actual native component owns its terminal version check.
@@ -253,6 +260,9 @@ def _check_native_grounding(task: str, model: BaseModel, context: Sequence[Conte
         validate_extractive_grounding(model, originals[0])
     elif task in {"decompose_a", "decompose_b"} and type(model) is MCUDecomposition:
         version = DECOMPOSITION_A_VERSION if task == "decompose_a" else DECOMPOSITION_B_VERSION
+        reference = REFERENCE_A_VERSION if task == "decompose_a" else REFERENCE_B_VERSION
+        if prompt_version == reference:
+            version = reference
         strategy = "INDEPENDENCE_FOCUSED" if task == "decompose_a" else "RELATIONSHIP_FOCUSED"
         if model.prompt_version != version or model.strategy != strategy:
             return  # Native strategy/version mismatches must not trigger recovery.
@@ -360,6 +370,11 @@ class AlphaSemanticRunner(SemanticRunner):
                 if spec.task_name == "decompose_a"
                 else DECOMPOSITION_B_VERSION
             )
+            reference = (
+                REFERENCE_A_VERSION if spec.task_name == "decompose_a" else REFERENCE_B_VERSION
+            )
+            if spec.prompt_version == reference:
+                version = reference
             strategy = (
                 "INDEPENDENCE_FOCUSED"
                 if spec.task_name == "decompose_a"
@@ -401,7 +416,9 @@ class AlphaSemanticRunner(SemanticRunner):
                 result = await super().run(
                     spec, instruction + contract + feedback + identity, blocks
                 )
-                _check_native_grounding(spec.task_name, result, context)
+                _check_native_grounding(
+                    spec.task_name, result, context, prompt_version=spec.prompt_version
+                )
                 return result
             except (
                 SemanticOutputValidationError,

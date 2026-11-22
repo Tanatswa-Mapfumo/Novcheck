@@ -10,6 +10,7 @@ from novelty_harness.domain.mcu import MCU, MCUCombination
 from novelty_harness.mcu.alignment import DecompositionAlignment, normalized
 from novelty_harness.mcu.critic import (
     CandidateResolution,
+    ReconciliationProposal,
     StructuralTestResult,
     criticize_structure,
 )
@@ -41,6 +42,16 @@ async def reconcile_decompositions(
     runner: SemanticRunner,
 ) -> ReconciliationResult:
     proposal = await criticize_structure(idea, left, right, alignment, runner=runner)
+    return derive_reconciliation_result(left, right, alignment, proposal)
+
+
+def derive_reconciliation_result(
+    left: MCUDecomposition,
+    right: MCUDecomposition,
+    alignment: DecompositionAlignment,
+    proposal: ReconciliationProposal,
+) -> ReconciliationResult:
+    """Derive conservative ceilings from a separately native-validated proposal."""
     unresolved = list(proposal.unresolved_disagreements)
     affected: set[str] = set()
     outputs = {c.mcu.mcu_id for c in proposal.candidates}

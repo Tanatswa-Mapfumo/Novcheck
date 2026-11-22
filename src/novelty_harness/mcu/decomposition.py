@@ -10,6 +10,12 @@ from novelty_harness.mcu.prompts import (
     DECOMPOSITION_B_INSTRUCTION,
     DECOMPOSITION_B_VERSION,
 )
+from novelty_harness.mcu.reference_prompts import (
+    REFERENCE_A_INSTRUCTION,
+    REFERENCE_A_VERSION,
+    REFERENCE_B_INSTRUCTION,
+    REFERENCE_B_VERSION,
+)
 from novelty_harness.ports.models import ContextBlock
 from novelty_harness.runtime.semantic.structured import SemanticRunner, SemanticTaskSpec
 
@@ -148,13 +154,28 @@ class RelationshipFocusedDecomposer:
         return tuple(c.mcu for c in (await self.decompose_result(idea)).candidates)
 
 
+class ReferenceIndependenceFocusedDecomposer(IndependenceFocusedDecomposer):
+    async def decompose_result(self, idea: CanonicalIdeaRepresentation) -> MCUDecomposition:
+        return await _decompose(self.runner, idea, "a", reference=True)
+
+
+class ReferenceRelationshipFocusedDecomposer(RelationshipFocusedDecomposer):
+    async def decompose_result(self, idea: CanonicalIdeaRepresentation) -> MCUDecomposition:
+        return await _decompose(self.runner, idea, "b", reference=True)
+
+
 async def _decompose(
     runner: SemanticRunner,
     idea: CanonicalIdeaRepresentation,
     strategy: str,
+    *,
+    reference: bool = False,
 ) -> MCUDecomposition:
     version = DECOMPOSITION_A_VERSION if strategy == "a" else DECOMPOSITION_B_VERSION
     instruction = DECOMPOSITION_A_INSTRUCTION if strategy == "a" else DECOMPOSITION_B_INSTRUCTION
+    if reference:
+        version = REFERENCE_A_VERSION if strategy == "a" else REFERENCE_B_VERSION
+        instruction = REFERENCE_A_INSTRUCTION if strategy == "a" else REFERENCE_B_INSTRUCTION
     result = await runner.run(
         SemanticTaskSpec("decompose_" + strategy, version, MCUDecomposition),
         instruction + f"\nprompt_version: {version}",
