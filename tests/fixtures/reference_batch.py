@@ -45,3 +45,83 @@ def load_saved_harness_case() -> SavedHarnessCase:
         ),
         provenance_sha256=payload["provenance_sha256"],
     )
+
+
+def reference_inputs():
+    """Small supported graph with repeated local IDs and a shared qualifier."""
+    from novelty_harness.domain.idea import CanonicalIdeaRepresentation
+    from tests.fixtures.phase1 import make_fixture
+    from tests.fixtures.phase2 import candidate, decomposition
+
+    text = "Sensor controls relay. Timer controls lamp. Sensor enables Timer. Only indoors."
+    idea = CanonicalIdeaRepresentation.model_validate(
+        {
+            **make_fixture().idea.model_dump(),
+            "original_input": text,
+            "constraints": ["Only indoors."],
+        }
+    )
+    first = candidate()
+    second = candidate("mcu_timer", "Timer controls lamp.")
+    second["mcu"]["features"] = [
+        {"feature_id": "F1", "concept": "Timer"},
+        {"feature_id": "F2", "concept": "lamp"},
+    ]
+    for item in (first, second):
+        item["mcu"]["context"] = "Only indoors."
+        item["source_support"] = [text]
+    combo = {
+        "combination": {
+            "combination_id": "combo_shared",
+            "label": "Control configuration",
+            "statement": "Sensor enables Timer.",
+            "member_ids": ["mcu_control", "mcu_timer"],
+            "relationships": [
+                {"subject": "mcu_control", "relation": "ENABLES", "object": "mcu_timer"}
+            ],
+            "provenance": first["mcu"]["provenance"],
+        },
+        "source_support": [text],
+    }
+    return (
+        idea,
+        MCUDecomposition.model_validate(
+            decomposition("INDEPENDENCE_FOCUSED", [first, second], combinations=[combo])
+        ),
+        MCUDecomposition.model_validate(
+            decomposition("RELATIONSHIP_FOCUSED", [first, second], combinations=[combo])
+        ),
+    )
+
+
+def identity_reference_plan(inventory):
+    """New hand-authored preservation plan; never a modified live response."""
+    groups, resolutions = [], []
+    for ref in inventory.references:
+        if ref.kind != "CANDIDATE":
+            continue
+        owned = [
+            r
+            for r in inventory.references
+            if r.strategy == ref.strategy and r.owner_id == ref.owner_id and r.owner_kind == "MCU"
+        ]
+        group = "group_" + str(len(groups))
+        groups.append(
+            {
+                "group_id": group,
+                "label_ref": next(r.ref_id for r in owned if r.kind == "LABEL"),
+                "materials": [
+                    {"field": r.path[0], "source": {"kind": "SOURCE_FIELD", "ref_id": r.ref_id}}
+                    for r in owned
+                    if r.kind == "MATERIAL"
+                ],
+            }
+        )
+        resolutions.append(
+            {
+                "source_ref_id": ref.ref_id,
+                "output_group_ids": [group],
+                "reason": "Retain original supported contribution without semantic merge.",
+            }
+        )
+    return {"inventory_id": inventory.inventory_id, "groups": groups, "resolutions": resolutions}
