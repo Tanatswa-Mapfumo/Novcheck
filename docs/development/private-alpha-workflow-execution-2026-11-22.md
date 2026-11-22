@@ -143,3 +143,52 @@ boundary. Current production configuration still selects the legacy profile.
 Whole implementation review, new batch/report dependency readiness and formal
 acceptance remain OPEN. T3 is next; T4/T8/T9 prerequisite blocks remain. No paid,
 service/configuration/migration or AWS action occurred; usage136/169,33unused.
+
+
+## T3: actual reservations and early budget admission
+
+Added ports/execution_budget.py and application/execution_budget.py, extended
+web/assessment.py and added the complete test_assessment_budget_preflight.py owner.
+The pure versioned plan binds exact native MCU/combination target IDs, sorted
+partitions, protocol measurements, actual locked journal reservations, outstanding
+role/retry/tail obligations and scoped completion receipts. Unknown capability and
+unknown contingencies remain explicit; feasibility is no completion guarantee.
+The existing legacy composition uses its real 2N floor plus three known research
+calls and zero required report-model calls. It saves the plan after actual prepared
+understanding and stops a known infeasible operation before research. New batching
+and the opt-in understanding profile remain disabled. Real repository-derived
+receipt production and subsequent-stage hooks remain mandatory T6/T9 work.
+
+The 26 initial RED cases reproduced missing APIs and two existing bugs: a complete
+JSON journal row without its final newline could be corrupted by append, and raw
+combination IDs differed from native comparison-profile target IDs. Strict read-only
+snapshot and dispatch now reject malformed tails without repair/refund, and configured
+roles use the native IDs. A later protocol-capacity regression failed DIDNOTRAISE
+before the minimal model-level bound check; the one-remaining-call positive control
+passed and dispatched exactly once. All failed receipts remain. A misspelled critic
+owner in final-green-01 caused no collection; final-green-02 uses the actual owner.
+
+Final development verification: 74unique/222phases across six complete new/affected
+unit owners, plus three exact existing integration controls/9phases, all passed
+with actual native exits0, no timeout and complete cleanup. The full heavyweight
+integration owner is not claimed here and remains T9 final-source work. Full Ruff
+check, format (520files) and configured strict Pyright (248files, zero diagnostics)
+passed after the final relevant change. The pre-research hook proof is a controlled
+unit composition; it is not the later full native failed-job transport proof.
+
+Exact commands (evidence root is .novelty-harness/alpha-evidence/20261115/):
+
+~~~text
+.venv/bin/python .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/run_checks.py .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/T3/final-green-02 tests/unit/web/test_assessment_budget_preflight.py tests/unit/web/test_assessment_wiring.py tests/unit/web/test_config.py tests/unit/web/test_semantic_recovery.py tests/unit/web/test_normalization_attribution_guidance.py tests/unit/web/test_critic_recovery.py
+.venv/bin/python .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/run_checks.py .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/T3/counter-green-01 tests/integration/test_private_alpha_assessment.py::test_wire_budget_reserves_before_dispatch_and_survives_restart tests/integration/test_private_alpha_assessment.py::test_model_budget_denial_cannot_publish_even_after_native_report_fallback tests/integration/test_private_alpha_assessment.py::test_live_composition_supplies_real_exclusive_native_components
+.venv/bin/ruff check .
+.venv/bin/ruff format --check .
+.venv/bin/pyright --outputjson
+~~~
+
+Implements design §7/G6 and the T3 portion of operational call accounting; no
+scientific verdict or native authority is created by a budget plan. Existing wire/
+prepared dependencies are independently READY; T4 persistence and T8/T9 platform
+readiness remain blocked. Whole-change implementation review and formal acceptance
+remain OPEN. No ADR added. Usage136/169,33unused; zero new paid authority, all26failed
+jobs preserved, no service/configuration/AWS action.

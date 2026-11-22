@@ -7,6 +7,7 @@ import os
 import traceback
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Never
 
@@ -15,6 +16,13 @@ from pydantic import JsonValue
 
 from novelty_harness.application.evidence_phase5 import GRAPH_REF, Phase5EvidenceComponents
 from novelty_harness.application.evidence_phase6 import Phase6EvidenceComponents
+from novelty_harness.application.execution_budget import (
+    graph_target_ids,
+    initial_pending_work,
+    partition_targets,
+    plan_execution_budget,
+    require_budget_feasible,
+)
 from novelty_harness.application.models import ReportCompilationRequest, VerticalSliceComponents
 from novelty_harness.application.phase7_model_adapter import (
     DefenseModelAdapter,
@@ -35,7 +43,9 @@ from novelty_harness.domain.idea import CanonicalIdeaRepresentation, Sufficiency
 from novelty_harness.domain.mcu import MCU, MCUGraph
 from novelty_harness.evidence.graph.sqlalchemy_repository import SqlAlchemyEvidenceGraphRepository
 from novelty_harness.intake.pipeline import UnderstandingComponents
+from novelty_harness.mcu.overrides import MCUVersion
 from novelty_harness.ports.adjudication import Phase7Ports, Phase7TargetRoles
+from novelty_harness.ports.execution_budget import WireCallSnapshotV1
 from novelty_harness.ports.models import (
     ContextBlock,
     LLMCallConfig,
@@ -90,6 +100,15 @@ class PreparedUnderstanding:
         self._sufficiency = sufficiency
         self._candidates = candidates
         self.graph = graph
+        versions = [
+            artifact
+            for update in updates
+            for _, artifact in update.artifacts
+            if isinstance(artifact, MCUVersion)
+        ]
+        self.mcu_version_digest: str | None = (
+            canonical_hash(versions[0]) if len(versions) == 1 else None
+        )
         self._updates = updates
         self._next = 0
         self._pending: UnderstandingUpdate | None = None
@@ -192,6 +211,27 @@ class WireBudget:
         self.path, self.limit, self.category = path, limit, category
         self.exhausted = False
 
+    def snapshot(self) -> WireCallSnapshotV1:
+        """Read a complete locked journal without creating, rewriting or refunding it."""
+        try:
+            descriptor = os.open(self.path, os.O_RDONLY | os.O_NOFOLLOW)
+        except FileNotFoundError:
+            rows: list[JsonValue] = []
+        else:
+            with os.fdopen(descriptor, "r") as stream:
+                fcntl.flock(stream.fileno(), fcntl.LOCK_SH)
+                rows = _wire_rows(stream.read(), self.category)
+        count = len(rows)
+        return WireCallSnapshotV1(
+            journal_id="legacywire_"
+            + canonical_hash({"path": str(self.path.absolute()), "category": self.category}),
+            prefix_digest=canonical_hash(rows),
+            last_ordinal=count,
+            limit=self.limit,
+            reserved_count=count,
+            remaining=max(0, self.limit - count),
+        )
+
     async def before_request(self, request: httpx.Request) -> None:
         allowed = (
             {"api.deepseek.com"}
@@ -205,7 +245,7 @@ class WireBudget:
         with os.fdopen(fd, "a+") as stream:
             fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
             stream.seek(0)
-            rows = [json.loads(line) for line in stream if line.strip()]
+            rows = _wire_rows(stream.read(), self.category)
             if len(rows) >= self.limit:
                 self.exhausted = True
                 raise BudgetExhausted("Private alpha actual-attempt budget exhausted")
@@ -223,6 +263,35 @@ class WireBudget:
             )
             stream.flush()
             os.fsync(stream.fileno())
+
+
+def _wire_rows(text: str, category: str) -> list[JsonValue]:
+    """Strict legacy metadata reader; future row versions need explicit dispatch."""
+    if text and not text.endswith("\n"):
+        raise ValueError("wire accounting has an incomplete journal tail")
+    result: list[JsonValue] = []
+    allowed = (
+        {"api.deepseek.com"} if category == "model" else {"api.openalex.org", "api.crossref.org"}
+    )
+    keys = {"attempt", "category", "reserved_at", "host", "outcome"}
+    for index, line in enumerate(text.splitlines(), 1):
+        row: JsonValue = json.loads(line)
+        if not isinstance(row, dict) or set(row) != keys:
+            raise ValueError("wire reservation row has an unsupported shape")
+        ordinal = row.get("attempt")
+        timestamp = row.get("reserved_at")
+        if (
+            type(ordinal) is not int
+            or ordinal != index
+            or row.get("category") != category
+            or row.get("host") not in allowed
+            or row.get("outcome") != "DISPATCH_RESERVED_RESPONSE_NOT_YET_OBSERVED"
+        ):
+            raise ValueError("wire reservation ordinal/scope/outcome differs")
+        if not isinstance(timestamp, str) or datetime.fromisoformat(timestamp).utcoffset() is None:
+            raise ValueError("wire reservation timestamp is not timezone-aware")
+        result.append(row)
+    return result
 
 
 class _AuditedModelProvider:
@@ -408,6 +477,30 @@ async def _run_with_clients(
             components=UnderstandingComponents(understanding_runner),
             failure_dir=data_dir / "preparation",
         )
+        target_ids = graph_target_ids(prepared.graph)
+        partition = partition_targets(target_ids, profile="legacy-v1", max_targets=1)
+        pending = initial_pending_work(
+            prepared.graph,
+            partition,
+            known_tail=(
+                ("FAMILY", "phase3:family"),
+                ("PLANNER", "phase3:plan"),
+                ("SEARCH_CRITIC", "phase3:critic"),
+            ),
+            mcu_version_digest=getattr(prepared, "mcu_version_digest", None),
+        )
+        budget_plan = plan_execution_budget(
+            graph=prepared.graph,
+            snapshot=WireBudget(
+                data_dir / "model-attempts.jsonl", limit=settings.max_model_calls, category="model"
+            ).snapshot(),
+            partition=partition,
+            pending=pending,
+        )
+        (data_dir / "execution-budget-plan-v1.json").write_text(
+            budget_plan.model_dump_json(indent=2)
+        )
+        require_budget_feasible(budget_plan)
         registry = ProviderRegistry()
         openalex = OpenAlexRetrievalProvider(runtime)
         crossref = CrossrefRetrievalProvider(runtime)
@@ -421,9 +514,6 @@ async def _run_with_clients(
             max_full_text_fetches=0,
             max_elapsed_seconds=settings.deadline_seconds,
         )
-        target_ids = [m.mcu_id for m in prepared.graph.mcus] + [
-            c.combination_id for c in prepared.graph.combinations
-        ]
         targets = {
             target: Phase7TargetRoles(
                 ProsecutionModelAdapter(runner(), target_id=target),
