@@ -16,6 +16,12 @@ from sqlalchemy import Engine, create_engine, event, select
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
+from novelty_harness.adjudication.batch_models import (
+    RoleBatchAttemptOutcomeV1,
+    RoleBatchAttemptV1,
+    RoleBatchClosureV1,
+    RoleBatchConfigurationV1,
+)
 from novelty_harness.adjudication.context import Phase7InputManifest, SealedAssessmentContext
 from novelty_harness.adjudication.frozen import FrozenAdjudication
 from novelty_harness.adjudication.models import (
@@ -29,6 +35,7 @@ from novelty_harness.adjudication.needs import ResearchContinuation, ResearchEsc
 from novelty_harness.adjudication.qualifications import DomainQualification, RobustnessQualification
 from novelty_harness.domain.enums import PrecedentState
 from novelty_harness.domain.ids import AssessmentId, SourceId
+from novelty_harness.evidence.graph import phase7_batch_store as batch_store
 from novelty_harness.evidence.graph.assessment_ledger import (
     AUTHORITY_REJECTED_DESCRIPTOR_LIMITATION,
     Phase6AssessmentSnapshotRecord,
@@ -262,6 +269,39 @@ class SqlAlchemyEvidenceGraphRepository:
     @property
     def engine(self) -> Engine:
         return self._engine
+
+    def register_role_batch_configuration(
+        self, run_id: str, config: RoleBatchConfigurationV1
+    ) -> str:
+        return batch_store.register_role_batch_configuration(
+            self._engine, self._load_phase6_assessment_in_session, run_id, config
+        )
+
+    def begin_role_batch_attempt(self, run_id: str, configuration_id: str) -> RoleBatchAttemptV1:
+        return batch_store.begin_role_batch_attempt(
+            self._engine, self._load_phase6_assessment_in_session, run_id, configuration_id
+        )
+
+    def record_role_batch_outcome(self, run_id: str, outcome: RoleBatchAttemptOutcomeV1) -> str:
+        return batch_store.record_role_batch_outcome(
+            self._engine, self._load_phase6_assessment_in_session, run_id, outcome
+        )
+
+    def record_batch_role_pair(
+        self, run_id: str, prosecution_attempt_id: str, defense_attempt_id: str
+    ) -> tuple[str, ...]:
+        return batch_store.record_batch_role_pair(
+            self._engine,
+            self._load_phase6_assessment_in_session,
+            run_id,
+            prosecution_attempt_id,
+            defense_attempt_id,
+        )
+
+    def load_role_batch_closure(self, run_id: str) -> RoleBatchClosureV1:
+        return batch_store.load_role_batch_closure(
+            self._engine, self._load_phase6_assessment_in_session, run_id
+        )
 
     def load_report_input_bundle(
         self,

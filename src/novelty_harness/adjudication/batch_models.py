@@ -1,0 +1,173 @@
+"""Separate, immutable batch contracts; legacy documents retain their exact schema."""
+
+from typing import Annotated, Literal
+
+from pydantic import Field, JsonValue, TypeAdapter, model_validator
+
+from novelty_harness.adjudication.models import (
+    Phase7Artifact,
+    Phase7Scoped,
+    SemanticExecutionRecord,
+    TargetScoped,
+)
+from novelty_harness.adjudication.roles import DefenseCase, ProsecutionCase
+from novelty_harness.domain.base import UTCDateTime
+from novelty_harness.domain.idea import NonBlankText
+from novelty_harness.ports.execution_budget import (
+    BatchPartitionPolicyV1,
+    BudgetRecord,
+    Count,
+    Digest,
+    Positive,
+    Role,
+)
+from novelty_harness.runtime.semantic.structured import SemanticCallAudit
+
+
+class BatchProsecutionResponseV1(BudgetRecord):
+    items: tuple[ProsecutionCase, ...]
+
+
+class BatchDefenseResponseV1(BudgetRecord):
+    items: tuple[DefenseCase, ...]
+
+
+class RoleBatchConfigurationV1(Phase7Scoped):
+    contract_kind: Literal["phase7-role-batch-configuration-v1"] = (
+        "phase7-role-batch-configuration-v1"
+    )
+    configuration_id: NonBlankText = "pending"
+    run_id: NonBlankText
+    case_id: NonBlankText
+    role: Role
+    target_ids: tuple[NonBlankText, ...]
+    partition: BatchPartitionPolicyV1
+    prompt_version: NonBlankText
+    prompt_hash: Digest
+    output_schema_hash: Digest
+    model_config_id: NonBlankText
+    provider_name: NonBlankText
+    configuration: dict[str, JsonValue]
+    packet_digest: Digest
+
+
+class RoleBatchAttemptV1(Phase7Scoped):
+    contract_kind: Literal["phase7-role-batch-attempt-v1"] = "phase7-role-batch-attempt-v1"
+    invocation_id: NonBlankText
+    configuration_id: NonBlankText
+    run_id: NonBlankText
+    case_id: NonBlankText
+    attempt_number: Annotated[Positive, Field(le=2)]
+    status: Literal["INTENT"] = "INTENT"
+    semantic_request_hash: Digest
+    created_at: UTCDateTime
+
+
+class RoleBatchAttemptOutcomeV1(BudgetRecord):
+    contract_kind: Literal["phase7-role-batch-attempt-outcome-v1"] = (
+        "phase7-role-batch-attempt-outcome-v1"
+    )
+    outcome_id: NonBlankText = "pending"
+    invocation_id: NonBlankText
+    status: Literal["ACCEPTED", "REJECTED", "UNKNOWN"]
+    reservation_id: NonBlankText | None = None
+    semantic_request_hash: Digest
+    wire_request_digest: Digest | None = None
+    response: JsonValue = None
+    response_hash: Digest | None = None
+    audit: SemanticCallAudit | None = None
+    failure_code: (
+        Literal["SCHEMA_REJECTED", "NATIVE_REJECTED", "PROVIDER_FAILURE", "CANCELLED", "UNOBSERVED"]
+        | None
+    ) = None
+    input_tokens: Count | None = None
+    output_tokens: Count | None = None
+    cost_usd: Annotated[float, Field(ge=0)] | None = None
+
+
+class RoleBatchItemExecutionV1(BudgetRecord):
+    contract_kind: Literal["phase7-role-batch-item-execution-v1"] = (
+        "phase7-role-batch-item-execution-v1"
+    )
+    configuration_id: NonBlankText
+    invocation_id: NonBlankText
+    reservation_id: NonBlankText
+    outcome_id: NonBlankText
+    target_id: NonBlankText
+    item_index: Count
+    item_hash: Digest
+    response_hash: Digest
+    packet_digest: Digest
+
+
+BatchExecution = Annotated[
+    SemanticExecutionRecord | RoleBatchItemExecutionV1, Field(discriminator="contract_kind")
+]
+
+
+class Phase7ArtifactV3(TargetScoped):
+    contract_kind: Literal["phase7-artifact-v3"] = "phase7-artifact-v3"
+    artifact_id: NonBlankText
+    run_id: NonBlankText
+    kind: NonBlankText
+    document_json: str
+    execution: BatchExecution | None = None
+
+
+AnyPhase7Artifact = Annotated[
+    Phase7Artifact | Phase7ArtifactV3, Field(discriminator="contract_kind")
+]
+
+
+def parse_phase7_artifact(document: str) -> Phase7Artifact | Phase7ArtifactV3:
+    adapter: TypeAdapter[Phase7Artifact | Phase7ArtifactV3] = TypeAdapter(AnyPhase7Artifact)
+    return adapter.validate_json(document, strict=True)
+
+
+class WireReservationV2(Phase7Scoped):
+    contract_kind: Literal["wire-reservation-v2"] = "wire-reservation-v2"
+    journal_id: NonBlankText
+    journal_scope: NonBlankText
+    attempt: Positive
+    reservation_id: NonBlankText
+    invocation_id: NonBlankText
+    configuration_id: NonBlankText
+    run_id: NonBlankText
+    category: Literal["model"] = "model"
+    host: Literal["api.deepseek.com"] = "api.deepseek.com"
+    reserved_at: UTCDateTime
+    outcome: Literal["DISPATCH_RESERVED_RESPONSE_NOT_YET_OBSERVED"] = (
+        "DISPATCH_RESERVED_RESPONSE_NOT_YET_OBSERVED"
+    )
+    wire_request_digest: Digest
+
+
+class WireLedgerCheckpointV1(Phase7Scoped):
+    contract_kind: Literal["wire-ledger-checkpoint-v1"] = "wire-ledger-checkpoint-v1"
+    checkpoint_id: NonBlankText = "pending"
+    run_id: NonBlankText
+    journal_id: NonBlankText
+    journal_scope: NonBlankText
+    last_ordinal: Count
+    reserved_count: Count
+    prefix_digest: Digest
+    rows: tuple[dict[str, JsonValue], ...]
+
+    @model_validator(mode="after")
+    def exact_prefix_size(self) -> "WireLedgerCheckpointV1":
+        if self.last_ordinal != self.reserved_count or self.reserved_count != len(self.rows):
+            raise ValueError("checkpoint requires the complete ordered reservation prefix")
+        return self
+
+
+class RoleBatchClosureV1(Phase7Scoped):
+    contract_kind: Literal["phase7-role-batch-closure-v1"] = "phase7-role-batch-closure-v1"
+    run_id: NonBlankText
+    case_id: NonBlankText
+    packet_digest: Digest
+    configurations: tuple[RoleBatchConfigurationV1, ...]
+    attempts: tuple[RoleBatchAttemptV1, ...]
+    outcomes: tuple[RoleBatchAttemptOutcomeV1, ...]
+    reservations: tuple[WireReservationV2, ...]
+    items: tuple[Phase7ArtifactV3, ...]
+    checkpoints: tuple[WireLedgerCheckpointV1, ...] = ()

@@ -192,3 +192,103 @@ prepared dependencies are independently READY; T4 persistence and T8/T9 platform
 readiness remain blocked. Whole-change implementation review and formal acceptance
 remain OPEN. No ADR added. Usage136/169,33unused; zero new paid authority, all26failed
 jobs preserved, no service/configuration/AWS action.
+
+
+## T4: native batch history and additive schema11, 23 November
+
+The independent persistence addendum cleared the named legacy prerequisites at
+9c3dc1d before T4 feature code. Its SHA256 is
+c689a25763250c3121a91f517b771df67d6c25efa601e84d18b924b6b150f8c8.
+The new batch profile remains disabled. No protected service, configuration,
+private database, provider, AWS or paid-submission action occurred.
+
+Added adjudication/batch_models.py, adjudication/batch_prompts.py,
+ports/adjudication_batch.py and evidence/graph/phase7_batch_models.py and
+phase7_batch_store.py. Extended adjudication/repository.py and the SQLAlchemy
+repository with explicit native batch methods; migrations now create additive
+schema11. The only legacy transition implementation change is a public wrapper
+calling its unchanged transaction-local validator. Original artifact-v2,
+execution-v1 and frozen-v1 model definitions/defaults remain unchanged.
+
+Native configurations bind exact run/context/snapshot/case, full packet, sorted
+partition, role and pinned prompt/schema/model configuration. Unique INTENTs
+precede any provider access; append-only outcomes preserve actual request/response
+identity, audit and unknown usage. Per-item artifacts reference the actual parent,
+reservation, raw JSON selector and whole response hash. The native store derives
+all children from stored validated outcomes and publishes a complete role pair
+atomically; missing/foreign/duplicate scope and existing singular role/target
+conflicts reject. FIRST_PASSES_COMPLETE requires the entire native target set.
+
+Schema11 adds eight batch/wire/checkpoint/dependency tables with scoped composite
+foreign keys, unique invocation/journal identities and additive parent-scope
+indexes. Tests prove v10-to11 DDL/metadata failure rollback, byte-identical old
+logical rows, reopen/FKs and refusal by the exact original v10 schema reader
+(source copied from9c3dc1d and SHA-pinned). No old report/archive expectation was
+relaxed. Existing current-schema assertions changed10to11, and the future-schema
+rejection fixture changed11to12; original unsafe-migration predicates remain.
+
+Added four cases in test_role_batch_execution.py and35 in test_phase7_batches.py,
+plus tests/fixtures/schema10_migrations.py.txt. Seven existing schema-expectation
+owners changed only their explicit current/future version numbers. RED evidence
+includes the missing contracts/schema/store APIs, actual raw-JSON/default selector
+mismatch, indexed target/role checks, missing frozen scoped fields, and a final
+DIDNOTRAISE allowing provider failure to masquerade as completed rejection. The
+minimal final predicate permits only SUCCESS plus INVALID/SCHEMA_REJECTED or
+VALIDATED/NATIVE_REJECTED. Complete observed schema recovery still passes; an
+unobserved or provider-failed response cannot authorize retry. No extra wall-clock
+ordering veto was introduced: pre-dispatch authority is the T5 causal protocol.
+
+The complete planned B/C/consumed-D schema owners and three additionally affected
+Phase6 schema owners ran:473cases/1419passing phases,24complete owners. Every native
+child exited0, no timeout, complete cleanup. The owner durations sum5290.660seconds;
+report-store29cases took1620.367seconds, segment-authority5 took1061.990seconds.
+These are aggregate test-owner timings, not assessment deadline measurements.
+
+Afterward, the isolated audit predicate fix ran its complete affected new batch,
+new model and architecture owners:42cases/126phases, all native0/cleanup complete.
+There are two additional unique regression/control cases; these overlapping runs
+are not added as unique totals. The production difference is confined to one new
+batch-only function body. All legacy-consumed application/test/runner/lock bytes,
+imports, public wrappers, signatures and other AST nodes match the473-case source.
+The unchanged legacy receipts retain their original identity; the42-case run is
+the final affected-owner evidence, not a claim all473ran after that fix. A final
+101-character error string was split into adjacent literals; the entire module
+AST and literal value remain identical to the42-case source. The raw source/AST
+comparisons are preserved in audit-fix-source-reconciliation.json and
+style-only-source-reconciliation.json under T4.
+
+Full Ruff check/format (527files) and configured strict Pyright (253files, zero
+diagnostics) pass at closure. Initial strict type diagnostics were corrected with
+an explicitly typed artifact adapter and the shared public transition reader.
+The final style-only lint failure and all earlier RED/operator receipts remain.
+
+Exact final development commands:
+
+~~~text
+.venv/bin/python .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/run_checks.py .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/T4/final-green-01 tests/unit/adjudication/test_role_batch_execution.py tests/unit/evidence/graph/test_phase7_batches.py tests/unit/adjudication/test_execution_provenance.py tests/unit/adjudication/test_roles.py tests/unit/adjudication/test_contracts.py tests/unit/adjudication/test_frozen.py tests/unit/adjudication/test_judge.py tests/unit/adjudication/test_policy.py tests/unit/adjudication/test_context.py tests/unit/adjudication/test_packet.py tests/unit/adjudication/test_gates.py tests/unit/evidence/graph/test_phase7_store.py tests/unit/evidence/graph/test_sqlalchemy_repository.py tests/unit/evidence/graph/test_assessment_view.py tests/adversarial/test_phase7_authority_semantics.py tests/unit/test_phase7_architecture_guards.py tests/integration/test_phase6_assessment_parity.py tests/integration/test_phase7_slice.py tests/unit/evidence/graph/test_report_store.py tests/unit/evidence/graph/test_report_segments_schema.py tests/unit/evidence/graph/test_report_segment_authority.py tests/adversarial/test_phase6_sol_review_regressions.py tests/adversarial/test_phase6_r13_commit_receipt_authority.py tests/adversarial/test_phase6_contract_consolidation.py --timeout 1800
+.venv/bin/python .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/run_checks.py .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/T4/audit-final-green-01 tests/unit/adjudication/test_role_batch_execution.py tests/unit/evidence/graph/test_phase7_batches.py tests/unit/test_phase7_architecture_guards.py --timeout 1800
+.venv/bin/ruff check .
+.venv/bin/ruff format --check .
+.venv/bin/pyright --outputjson
+~~~
+
+Implements the T4 portions of design §§6.2–6.3 and validation G8/G8b/G9/G11, not
+whole-group completion. The pure response schemas and pinned request method were
+brought forward from T6 so T4 can reconstruct native requests; adapters and
+orchestration remain T6. Wire metadata in these tests is explicitly staged: actual
+HTTP/journal/SQL pre-dispatch proof remains T5, and complete frozen/checkpoint
+closure remains T7. No method qualification, new-profile readiness, whole-change
+implementation review or formal acceptance is claimed. No new ADR was added.
+
+The separate route-gap review, SHA256
+cea8901781881ce62d3435aa040195e4240630f8db8844dd6d7b62e9fa5dabba,
+keeps T8 cross-process and T9 Darwin control proofs blocked; historical Linux
+worker applicability also remains unconfirmed after shared JobStore changes. A
+bounded local runner-design decision is pending; no redesign is authorized by
+elapsed time. T8 additionally needs an explicit nonmutating legacy schema10
+read path so the original archive/database/export hashes stay unchanged. This is
+a compatibility obligation, not permission to change a golden assertion.
+
+Usage remains136/169,33unused and zero new paid authority. All26failed jobs, original
+responses, work and evidence remain preserved. T5 is next under the existing local
+execution approval. Whole implementation review and formal acceptance remain OPEN.

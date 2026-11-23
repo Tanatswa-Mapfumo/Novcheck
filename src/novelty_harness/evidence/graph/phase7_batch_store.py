@@ -1,0 +1,742 @@
+"""Native scoped batch history and atomic pair publication. No provider access."""
+
+from collections.abc import Callable
+from functools import partial
+from uuid import uuid4
+
+from pydantic import JsonValue
+from sqlalchemy import Engine, select
+from sqlalchemy.orm import Session
+
+from novelty_harness.adjudication.batch_models import (
+    Phase7ArtifactV3,
+    RoleBatchAttemptOutcomeV1,
+    RoleBatchAttemptV1,
+    RoleBatchClosureV1,
+    RoleBatchConfigurationV1,
+    RoleBatchItemExecutionV1,
+    WireLedgerCheckpointV1,
+    WireReservationV2,
+)
+from novelty_harness.adjudication.batch_prompts import batch_method, role_batch_request
+from novelty_harness.adjudication.models import Phase7RunRecord, Phase7RunState, Phase7RunTransition
+from novelty_harness.adjudication.packet import AdjudicationCasePacket, build_adjudication_case
+from novelty_harness.adjudication.repository import Phase7AuthorityError
+from novelty_harness.adjudication.roles import (
+    DefenseCase,
+    ProsecutionCase,
+    validate_defense_case,
+    validate_prosecution_case,
+)
+from novelty_harness.domain.base import utc_now
+from novelty_harness.domain.enums import TraceStatus
+from novelty_harness.evidence.graph.assessment_view import Phase6AssessmentView
+from novelty_harness.evidence.graph.phase7_batch_models import (
+    Phase7WireReservationRow,
+    RoleBatchAttemptRow,
+    RoleBatchConfigurationRow,
+    RoleBatchItemRow,
+    RoleBatchOutcomeRow,
+    WireCheckpointRow,
+)
+from novelty_harness.evidence.graph.phase7_models import Phase7ArtifactRow, Phase7RunTransitionRow
+from novelty_harness.evidence.graph.phase7_store import (
+    current_phase7_transition_in_session,
+    load_phase7_context_in_session,
+    load_phase7_run_in_session,
+)
+from novelty_harness.ports.execution_budget import BatchPartitionPolicyV1, Role
+from novelty_harness.ports.models import LLMCallConfig
+from novelty_harness.runtime.tracing.hashing import canonical_hash, canonical_json
+
+type ScopedRun = (
+    Phase7RunRecord
+    | RoleBatchConfigurationV1
+    | RoleBatchAttemptV1
+    | WireReservationV2
+    | WireLedgerCheckpointV1
+)
+type LoadView = Callable[..., Phase6AssessmentView]
+
+
+def scope_columns(value: ScopedRun) -> dict[str, str]:
+    return {
+        "run_id": value.run_id,
+        "context_id": value.assessment_context_id,
+        "assessment_id": str(value.assessment_id),
+        "snapshot_id": value.phase6_snapshot_id,
+    }
+
+
+def _scope_matches(left: ScopedRun, right: ScopedRun) -> bool:
+    return scope_columns(left) == scope_columns(right)
+
+
+def _configuration_id(configuration: RoleBatchConfigurationV1) -> str:
+    return "p7batchconfig_" + canonical_hash(
+        configuration.model_dump(mode="json", exclude={"configuration_id"})
+    )
+
+
+def make_role_batch_configuration(
+    run: Phase7RunRecord,
+    packet: AdjudicationCasePacket,
+    *,
+    role: Role,
+    target_ids: tuple[str, ...],
+    partition: BatchPartitionPolicyV1,
+    configuration: dict[str, JsonValue],
+) -> RoleBatchConfigurationV1:
+    _, version, instruction, response = batch_method(role)
+    provider = configuration.get("provider")
+    if not isinstance(provider, str):
+        raise ValueError("batch configuration requires an explicit provider")
+    value = RoleBatchConfigurationV1(
+        assessment_id=run.assessment_id,
+        assessment_context_id=run.assessment_context_id,
+        phase6_snapshot_id=run.phase6_snapshot_id,
+        run_id=run.run_id,
+        case_id=run.case_id,
+        role=role,
+        target_ids=target_ids,
+        partition=partition,
+        prompt_version=version,
+        prompt_hash=canonical_hash(instruction),
+        output_schema_hash=canonical_hash(response.model_json_schema()),
+        model_config_id="p7batchmodel_" + canonical_hash(configuration),
+        provider_name=provider,
+        configuration=configuration,
+        packet_digest=packet.digest,
+    )
+    return value.model_copy(update={"configuration_id": _configuration_id(value)})
+
+
+def _packet(
+    session: Session, load_view: LoadView, run_id: str
+) -> tuple[Phase7RunRecord, AdjudicationCasePacket]:
+    run = load_phase7_run_in_session(session, run_id)
+    read_view = partial(load_view, session)
+    context = load_phase7_context_in_session(
+        session, read_view, run.assessment_id, context_id=run.assessment_context_id
+    )
+    packet = build_adjudication_case(
+        context, read_view(run.assessment_id, snapshot_id=run.phase6_snapshot_id)
+    )
+    if run.case_id != packet.case_id:
+        raise Phase7AuthorityError("Batch run case packet has changed")
+    return run, packet
+
+
+def _validate_configuration(
+    value: RoleBatchConfigurationV1, run: Phase7RunRecord, packet: AdjudicationCasePacket
+) -> None:
+    task, version, instruction, response_model = batch_method(value.role)
+    del task
+    if (
+        not _scope_matches(value, run)
+        or value.case_id != run.case_id
+        or value.packet_digest != packet.digest
+    ):
+        raise Phase7AuthorityError("Batch configuration scope or complete packet differs")
+    partition = value.partition
+    if (
+        partition.profile != "phase7-role-batch-v1"
+        or partition.target_ids != tuple(sorted(packet.target_ids))
+        or value.target_ids not in partition.groups
+    ):
+        raise Phase7AuthorityError(
+            "Batch configuration targets/partition differ from native packet"
+        )
+    if (
+        value.prompt_version != version
+        or value.prompt_hash != canonical_hash(instruction)
+        or value.output_schema_hash != canonical_hash(response_model.model_json_schema())
+    ):
+        raise Phase7AuthorityError("Batch prompt/schema is not the pinned method")
+    try:
+        LLMCallConfig.model_validate(value.configuration.get("config"))
+    except ValueError as error:
+        raise Phase7AuthorityError("Batch model configuration is invalid") from error
+    if (
+        set(value.configuration) != {"provider", "config"}
+        or value.configuration["provider"] != value.provider_name
+        or value.model_config_id != "p7batchmodel_" + canonical_hash(value.configuration)
+        or value.configuration_id not in {"pending", _configuration_id(value)}
+    ):
+        raise Phase7AuthorityError("Batch configuration identity/provider differs")
+
+
+def _config(
+    session: Session, run: Phase7RunRecord, packet: AdjudicationCasePacket, configuration_id: str
+) -> RoleBatchConfigurationV1:
+    row = session.get(RoleBatchConfigurationRow, configuration_id)
+    if row is None:
+        raise Phase7AuthorityError("Batch configuration is missing")
+    value = RoleBatchConfigurationV1.model_validate_json(row.document_json, strict=True)
+    if value.configuration_id != configuration_id or any(
+        getattr(row, k) != v for k, v in scope_columns(value).items()
+    ):
+        raise Phase7AuthorityError("Batch configuration indexed scope differs")
+    _validate_configuration(value, run, packet)
+    if value.configuration_id != _configuration_id(value):
+        raise Phase7AuthorityError("Batch configuration content identity differs")
+    return value
+
+
+def _attempt(
+    session: Session, run: Phase7RunRecord, packet: AdjudicationCasePacket, invocation_id: str
+) -> tuple[RoleBatchAttemptV1, RoleBatchConfigurationV1]:
+    row = session.get(RoleBatchAttemptRow, invocation_id)
+    if row is None:
+        raise Phase7AuthorityError("Batch attempt is missing")
+    value = RoleBatchAttemptV1.model_validate_json(row.document_json, strict=True)
+    configuration = _config(session, run, packet, row.configuration_id)
+    if (
+        value.invocation_id != invocation_id
+        or value.configuration_id != configuration.configuration_id
+        or not _scope_matches(value, run)
+        or value.case_id != run.case_id
+        or row.attempt_number != value.attempt_number
+        or any(getattr(row, k) != v for k, v in scope_columns(value).items())
+        or value.semantic_request_hash
+        != canonical_hash(role_batch_request(configuration, packet, value.attempt_number))
+    ):
+        raise Phase7AuthorityError("Batch attempt scope/request identity differs")
+    return value, configuration
+
+
+def _reservation(
+    session: Session, run: Phase7RunRecord, attempt: RoleBatchAttemptV1, reservation_id: str
+) -> WireReservationV2:
+    row = session.get(Phase7WireReservationRow, reservation_id)
+    if row is None:
+        raise Phase7AuthorityError("Batch outcome has no pre-dispatch reservation mirror")
+    value = WireReservationV2.model_validate_json(row.document_json, strict=True)
+    if (
+        value.reservation_id != reservation_id
+        or value.invocation_id != attempt.invocation_id
+        or value.configuration_id != attempt.configuration_id
+        or not _scope_matches(value, run)
+        or value.reserved_at < attempt.created_at
+        or row.invocation_id != value.invocation_id
+        or row.configuration_id != value.configuration_id
+        or row.journal_id != value.journal_id
+        or row.journal_scope != value.journal_scope
+        or row.ordinal != value.attempt
+        or any(getattr(row, k) != v for k, v in scope_columns(value).items())
+    ):
+        raise Phase7AuthorityError("Batch reservation mirror scope/identity differs")
+    return value
+
+
+def _items(
+    configuration: RoleBatchConfigurationV1, packet: AdjudicationCasePacket, response: JsonValue
+) -> tuple[ProsecutionCase | DefenseCase, ...]:
+    try:
+        model = batch_method(configuration.role)[3].model_validate_json(
+            canonical_json(response), strict=True
+        )
+        if len(model.items) != len(configuration.target_ids) or {
+            item.target_id for item in model.items
+        } != set(configuration.target_ids):
+            raise ValueError("response must contain every selected target exactly once")
+        for item in model.items:
+            if isinstance(item, ProsecutionCase):
+                validate_prosecution_case(item, packet)
+            else:
+                validate_defense_case(item, packet)
+        return model.items
+    except ValueError as error:
+        raise Phase7AuthorityError(
+            "Batch response item/target/packet validation failed: " + str(error)
+        ) from error
+
+
+def _outcome_id(value: RoleBatchAttemptOutcomeV1) -> str:
+    return "p7batchoutcome_" + canonical_hash(value.model_dump(mode="json", exclude={"outcome_id"}))
+
+
+def _validate_outcome(
+    session: Session,
+    run: Phase7RunRecord,
+    packet: AdjudicationCasePacket,
+    value: RoleBatchAttemptOutcomeV1,
+) -> tuple[RoleBatchAttemptV1, RoleBatchConfigurationV1]:
+    attempt, configuration = _attempt(session, run, packet, value.invocation_id)
+    if value.semantic_request_hash != attempt.semantic_request_hash:
+        raise Phase7AuthorityError("Batch outcome semantic request differs from native intent")
+    reservation = None
+    if value.reservation_id is not None:
+        reservation = _reservation(session, run, attempt, value.reservation_id)
+        if reservation.wire_request_digest != value.wire_request_digest:
+            raise Phase7AuthorityError("Batch physical wire request differs from reservation")
+    if value.response_hash is not None and value.response_hash != canonical_hash(value.response):
+        raise Phase7AuthorityError("Batch whole response hash differs")
+    if value.audit is not None:
+        audit = value.audit
+        if (
+            audit.request_hash != attempt.semantic_request_hash
+            or audit.response_hash != value.response_hash
+            or audit.prompt_version != configuration.prompt_version
+            or audit.task_name != batch_method(configuration.role)[0]
+            or audit.call.provider_name != configuration.provider_name
+            or audit.call.started_at < attempt.created_at
+            or audit.call.finished_at < audit.call.started_at
+        ):
+            raise Phase7AuthorityError("Batch actual response audit/request scope differs")
+    if value.status == "ACCEPTED":
+        if reservation is None or value.audit is None or value.response_hash is None:
+            raise Phase7AuthorityError("Accepted batch lacks reservation/response audit")
+        if (
+            value.failure_code is not None
+            or value.audit.validation_state != "VALIDATED"
+            or value.audit.call.status != TraceStatus.SUCCESS
+        ):
+            raise Phase7AuthorityError("Accepted batch has failed response/audit")
+        _items(configuration, packet, value.response)
+    elif value.status == "REJECTED":
+        if (
+            reservation is None
+            or value.audit is None
+            or value.response_hash is None
+            or value.failure_code not in {"SCHEMA_REJECTED", "NATIVE_REJECTED"}
+        ):
+            raise Phase7AuthorityError("Rejected batch lacks a complete observed response/mirror")
+        required_state = "INVALID" if value.failure_code == "SCHEMA_REJECTED" else "VALIDATED"
+        if (
+            value.audit.call.status != TraceStatus.SUCCESS
+            or value.audit.validation_state != required_state
+        ):
+            raise Phase7AuthorityError(
+                "Rejected batch requires a successful provider response "
+                "and matching rejection audit"
+            )
+    elif value.failure_code is None:
+        raise Phase7AuthorityError("Unknown batch outcome requires an explicit safe failure code")
+    return attempt, configuration
+
+
+def register_role_batch_configuration(
+    engine: Engine, load_view: LoadView, run_id: str, configuration: RoleBatchConfigurationV1
+) -> str:
+    configuration = RoleBatchConfigurationV1.model_validate_json(
+        configuration.model_dump_json(), strict=True
+    )
+    with Session(engine) as session, session.begin():
+        session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+        run, packet = _packet(session, load_view, run_id)
+        if run.state != Phase7RunState.CASE_BUILT:
+            raise Phase7AuthorityError("Batch configuration requires active first-pass state")
+        _validate_configuration(configuration, run, packet)
+        configuration_id = _configuration_id(configuration)
+        value = configuration.model_copy(update={"configuration_id": configuration_id})
+        rows = tuple(
+            session.scalars(
+                select(RoleBatchConfigurationRow).where(RoleBatchConfigurationRow.run_id == run_id)
+            )
+        )
+        for row in rows:
+            prior = _config(session, run, packet, row.configuration_id)
+            if prior.partition != value.partition:
+                raise Phase7AuthorityError("Run batch partition is immutable")
+            if (
+                prior.role == value.role
+                and set(prior.target_ids) & set(value.target_ids)
+                and prior != value
+            ):
+                raise Phase7AuthorityError("Run role/target configuration is already sealed")
+        if session.get(RoleBatchConfigurationRow, configuration_id) is None:
+            session.add(
+                RoleBatchConfigurationRow(
+                    configuration_id=configuration_id,
+                    **scope_columns(run),
+                    document_json=canonical_json(value),
+                )
+            )
+    return configuration_id
+
+
+def begin_role_batch_attempt(
+    engine: Engine, load_view: LoadView, run_id: str, configuration_id: str
+) -> RoleBatchAttemptV1:
+    with Session(engine) as session, session.begin():
+        session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+        run, packet = _packet(session, load_view, run_id)
+        if run.state != Phase7RunState.CASE_BUILT:
+            raise Phase7AuthorityError("Batch attempt requires active first-pass state")
+        configuration = _config(session, run, packet, configuration_id)
+        prior = tuple(
+            session.scalars(
+                select(RoleBatchAttemptRow)
+                .where(RoleBatchAttemptRow.configuration_id == configuration_id)
+                .order_by(RoleBatchAttemptRow.attempt_number)
+            )
+        )
+        if len(prior) >= 2:
+            raise Phase7AuthorityError("Batch attempt recovery is exhausted")
+        if prior:
+            previous, _ = _attempt(session, run, packet, prior[0].invocation_id)
+            row = session.scalar(
+                select(RoleBatchOutcomeRow).where(
+                    RoleBatchOutcomeRow.invocation_id == previous.invocation_id
+                )
+            )
+            if row is None:
+                raise Phase7AuthorityError("Batch retry cannot infer an unobserved outcome")
+            outcome = RoleBatchAttemptOutcomeV1.model_validate_json(row.document_json, strict=True)
+            _validate_outcome(session, run, packet, outcome)
+            if outcome.status != "REJECTED" or outcome.outcome_id != _outcome_id(outcome):
+                raise Phase7AuthorityError("Batch retry requires complete observed rejection")
+        value = RoleBatchAttemptV1(
+            assessment_id=run.assessment_id,
+            assessment_context_id=run.assessment_context_id,
+            phase6_snapshot_id=run.phase6_snapshot_id,
+            run_id=run_id,
+            case_id=run.case_id,
+            invocation_id="p7batchinvoke_" + uuid4().hex,
+            configuration_id=configuration_id,
+            attempt_number=len(prior) + 1,
+            created_at=utc_now(),
+            semantic_request_hash=canonical_hash(
+                role_batch_request(configuration, packet, len(prior) + 1)
+            ),
+        )
+        session.add(
+            RoleBatchAttemptRow(
+                **scope_columns(run),
+                invocation_id=value.invocation_id,
+                configuration_id=configuration_id,
+                attempt_number=value.attempt_number,
+                document_json=canonical_json(value),
+            )
+        )
+        return value
+
+
+def record_role_batch_outcome(
+    engine: Engine, load_view: LoadView, run_id: str, outcome: RoleBatchAttemptOutcomeV1
+) -> str:
+    value = RoleBatchAttemptOutcomeV1.model_validate_json(outcome.model_dump_json(), strict=True)
+    with Session(engine) as session, session.begin():
+        session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+        run, packet = _packet(session, load_view, run_id)
+        if run.state != Phase7RunState.CASE_BUILT:
+            raise Phase7AuthorityError("Batch outcome requires active first-pass state")
+        attempt, configuration = _validate_outcome(session, run, packet, value)
+        outcome_id = _outcome_id(value)
+        if value.outcome_id not in {"pending", outcome_id}:
+            raise Phase7AuthorityError("Batch outcome identity differs")
+        value = value.model_copy(update={"outcome_id": outcome_id})
+        prior = session.scalar(
+            select(RoleBatchOutcomeRow).where(
+                RoleBatchOutcomeRow.invocation_id == attempt.invocation_id
+            )
+        )
+        if prior is not None:
+            if prior.document_json != canonical_json(value):
+                raise Phase7AuthorityError("Batch outcome is immutable")
+            return outcome_id
+        session.add(
+            RoleBatchOutcomeRow(
+                **scope_columns(run),
+                outcome_id=outcome_id,
+                invocation_id=attempt.invocation_id,
+                configuration_id=configuration.configuration_id,
+                reservation_id=value.reservation_id,
+                document_json=canonical_json(value),
+            )
+        )
+    return outcome_id
+
+
+def _load_outcome(
+    session: Session, run: Phase7RunRecord, packet: AdjudicationCasePacket, invocation_id: str
+) -> RoleBatchAttemptOutcomeV1:
+    row = session.scalar(
+        select(RoleBatchOutcomeRow).where(RoleBatchOutcomeRow.invocation_id == invocation_id)
+    )
+    if row is None:
+        raise Phase7AuthorityError("Batch attempt outcome is missing")
+    value = RoleBatchAttemptOutcomeV1.model_validate_json(row.document_json, strict=True)
+    attempt, _ = _validate_outcome(session, run, packet, value)
+    if (
+        row.outcome_id != value.outcome_id
+        or value.outcome_id != _outcome_id(value)
+        or row.invocation_id != value.invocation_id
+        or row.configuration_id != attempt.configuration_id
+        or row.reservation_id != value.reservation_id
+        or any(getattr(row, k) != v for k, v in scope_columns(run).items())
+    ):
+        raise Phase7AuthorityError("Batch outcome indexed scope/content differs")
+    return value
+
+
+def _derive_items(
+    run: Phase7RunRecord,
+    packet: AdjudicationCasePacket,
+    configuration: RoleBatchConfigurationV1,
+    outcome: RoleBatchAttemptOutcomeV1,
+) -> tuple[Phase7ArtifactV3, ...]:
+    if (
+        outcome.status != "ACCEPTED"
+        or outcome.reservation_id is None
+        or outcome.response_hash is None
+    ):
+        raise Phase7AuthorityError("Batch pair requires complete accepted role outcomes")
+    result: list[Phase7ArtifactV3] = []
+    if not isinstance(outcome.response, dict) or not isinstance(
+        outcome.response.get("items"), list
+    ):
+        raise Phase7AuthorityError("Batch response items are missing")
+    raw_items = outcome.response["items"]
+    assert isinstance(raw_items, list)
+    for index, item in enumerate(_items(configuration, packet, outcome.response)):
+        selected = raw_items[index]
+        execution = RoleBatchItemExecutionV1(
+            configuration_id=configuration.configuration_id,
+            invocation_id=outcome.invocation_id,
+            outcome_id=outcome.outcome_id,
+            reservation_id=outcome.reservation_id,
+            target_id=item.target_id,
+            item_index=index,
+            item_hash=canonical_hash(selected),
+            response_hash=outcome.response_hash,
+            packet_digest=packet.digest,
+        )
+        value = Phase7ArtifactV3(
+            assessment_id=run.assessment_id,
+            assessment_context_id=run.assessment_context_id,
+            phase6_snapshot_id=run.phase6_snapshot_id,
+            run_id=run.run_id,
+            target_id=item.target_id,
+            kind=configuration.role + "_CASE",
+            artifact_id="pending",
+            document_json=canonical_json(selected),
+            execution=execution,
+        )
+        result.append(
+            value.model_copy(
+                update={
+                    "artifact_id": "p7batchitem_"
+                    + canonical_hash(value.model_dump(mode="json", exclude={"artifact_id"}))
+                }
+            )
+        )
+    return tuple(result)
+
+
+def record_batch_role_pair(
+    engine: Engine,
+    load_view: LoadView,
+    run_id: str,
+    prosecution_attempt_id: str,
+    defense_attempt_id: str,
+) -> tuple[str, ...]:
+    with Session(engine) as session, session.begin():
+        session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+        run, packet = _packet(session, load_view, run_id)
+        if run.state != Phase7RunState.CASE_BUILT:
+            raise Phase7AuthorityError("Batch pair requires active first-pass state")
+        prosecution, pconfig = _attempt(session, run, packet, prosecution_attempt_id)
+        defense, dconfig = _attempt(session, run, packet, defense_attempt_id)
+        if (
+            pconfig.role != "PROSECUTION"
+            or dconfig.role != "DEFENSE"
+            or pconfig.target_ids != dconfig.target_ids
+            or pconfig.partition != dconfig.partition
+        ):
+            raise Phase7AuthorityError("Batch pair role/group scopes differ")
+        pout = _load_outcome(session, run, packet, prosecution.invocation_id)
+        dout = _load_outcome(session, run, packet, defense.invocation_id)
+        items = (
+            *_derive_items(run, packet, pconfig, pout),
+            *_derive_items(run, packet, dconfig, dout),
+        )
+        existing = tuple(
+            session.scalars(
+                select(Phase7ArtifactRow).where(
+                    Phase7ArtifactRow.run_id == run_id,
+                    Phase7ArtifactRow.kind.in_(("PROSECUTION_CASE", "DEFENSE_CASE")),
+                )
+            )
+        )
+        if any(
+            (row.kind, row.target_id) in {(item.kind, item.target_id) for item in items}
+            for row in existing
+        ):
+            raise Phase7AuthorityError("Run already has this first-pass role/target")
+        for item in items:
+            execution = item.execution
+            assert isinstance(execution, RoleBatchItemExecutionV1)
+            session.add(
+                Phase7ArtifactRow(
+                    artifact_id=item.artifact_id,
+                    **scope_columns(run),
+                    kind=item.kind,
+                    target_id=item.target_id,
+                    document_json=canonical_json(item),
+                )
+            )
+            session.flush()
+            session.add(
+                RoleBatchItemRow(
+                    **scope_columns(run),
+                    artifact_id=item.artifact_id,
+                    invocation_id=execution.invocation_id,
+                    configuration_id=execution.configuration_id,
+                    reservation_id=execution.reservation_id,
+                    outcome_id=execution.outcome_id,
+                    role="PROSECUTION" if item.kind == "PROSECUTION_CASE" else "DEFENSE",
+                    target_id=item.target_id,
+                    item_index=execution.item_index,
+                    document_json=canonical_json(execution),
+                )
+            )
+        session.flush()
+        actual = {(row.kind, row.target_id) for row in existing} | {
+            (item.kind, item.target_id) for item in items
+        }
+        expected = {
+            (role, target)
+            for role in ("PROSECUTION_CASE", "DEFENSE_CASE")
+            for target in packet.target_ids
+        }
+        if actual == expected:
+            predecessor = current_phase7_transition_in_session(session, run_id)
+            transition = Phase7RunTransition(
+                assessment_id=run.assessment_id,
+                assessment_context_id=run.assessment_context_id,
+                phase6_snapshot_id=run.phase6_snapshot_id,
+                run_id=run_id,
+                predecessor_id=predecessor.transition_id,
+                state=Phase7RunState.FIRST_PASSES_COMPLETE,
+                transition_id="p7transition_"
+                + canonical_hash(
+                    {
+                        "run_id": run_id,
+                        "predecessor_id": predecessor.transition_id,
+                        "state": Phase7RunState.FIRST_PASSES_COMPLETE,
+                    }
+                ),
+            )
+            session.add(
+                Phase7RunTransitionRow(
+                    transition_id=transition.transition_id,
+                    run_id=run_id,
+                    predecessor_id=predecessor.transition_id,
+                    state=transition.state,
+                    document_json=canonical_json(transition),
+                )
+            )
+        return tuple(item.artifact_id for item in items)
+
+
+def load_role_batch_closure(engine: Engine, load_view: LoadView, run_id: str) -> RoleBatchClosureV1:
+    with Session(engine) as session, session.begin():
+        session.connection().exec_driver_sql("BEGIN")
+        run, packet = _packet(session, load_view, run_id)
+        configurations = tuple(
+            _config(session, run, packet, row.configuration_id)
+            for row in session.scalars(
+                select(RoleBatchConfigurationRow)
+                .where(RoleBatchConfigurationRow.run_id == run_id)
+                .order_by(RoleBatchConfigurationRow.configuration_id)
+            )
+        )
+        attempts = tuple(
+            _attempt(session, run, packet, row.invocation_id)[0]
+            for row in session.scalars(
+                select(RoleBatchAttemptRow)
+                .where(RoleBatchAttemptRow.run_id == run_id)
+                .order_by(RoleBatchAttemptRow.invocation_id)
+            )
+        )
+        outcomes = tuple(
+            _load_outcome(session, run, packet, row.invocation_id)
+            for row in session.scalars(
+                select(RoleBatchOutcomeRow)
+                .where(RoleBatchOutcomeRow.run_id == run_id)
+                .order_by(RoleBatchOutcomeRow.invocation_id)
+            )
+        )
+        reservations = tuple(
+            _reservation(
+                session,
+                run,
+                _attempt(session, run, packet, row.invocation_id)[0],
+                row.reservation_id,
+            )
+            for row in session.scalars(
+                select(Phase7WireReservationRow)
+                .where(Phase7WireReservationRow.run_id == run_id)
+                .order_by(Phase7WireReservationRow.journal_id, Phase7WireReservationRow.ordinal)
+            )
+        )
+        expected = {
+            item.artifact_id: item
+            for configuration in configurations
+            for outcome in outcomes
+            if outcome.status == "ACCEPTED"
+            and any(
+                a.invocation_id == outcome.invocation_id
+                and a.configuration_id == configuration.configuration_id
+                for a in attempts
+            )
+            for item in _derive_items(run, packet, configuration, outcome)
+        }
+        items: list[Phase7ArtifactV3] = []
+        for row in session.scalars(
+            select(RoleBatchItemRow)
+            .where(RoleBatchItemRow.run_id == run_id)
+            .order_by(RoleBatchItemRow.artifact_id)
+        ):
+            item = expected.get(row.artifact_id)
+            artifact_row = session.get(Phase7ArtifactRow, row.artifact_id)
+            if (
+                item is None
+                or artifact_row is None
+                or artifact_row.document_json != canonical_json(item)
+                or row.document_json != canonical_json(item.execution)
+            ):
+                raise Phase7AuthorityError(
+                    "Batch item differs from exact parent response selection"
+                )
+            execution = item.execution
+            assert isinstance(execution, RoleBatchItemExecutionV1)
+            if (
+                row.target_id != item.target_id
+                or row.role != ("PROSECUTION" if item.kind == "PROSECUTION_CASE" else "DEFENSE")
+                or artifact_row.target_id != item.target_id
+                or artifact_row.kind != item.kind
+                or any(getattr(artifact_row, k) != v for k, v in scope_columns(run).items())
+                or row.item_index != execution.item_index
+                or row.invocation_id != execution.invocation_id
+                or row.configuration_id != execution.configuration_id
+                or row.outcome_id != execution.outcome_id
+                or row.reservation_id != execution.reservation_id
+                or any(getattr(row, k) != v for k, v in scope_columns(run).items())
+            ):
+                raise Phase7AuthorityError("Batch item indexed scope differs")
+            items.append(item)
+        checkpoints = tuple(
+            WireLedgerCheckpointV1.model_validate_json(row.document_json, strict=True)
+            for row in session.scalars(
+                select(WireCheckpointRow)
+                .where(WireCheckpointRow.run_id == run_id)
+                .order_by(WireCheckpointRow.checkpoint_id)
+            )
+        )
+        return RoleBatchClosureV1(
+            assessment_id=run.assessment_id,
+            assessment_context_id=run.assessment_context_id,
+            phase6_snapshot_id=run.phase6_snapshot_id,
+            run_id=run_id,
+            case_id=run.case_id,
+            packet_digest=packet.digest,
+            configurations=configurations,
+            attempts=attempts,
+            outcomes=outcomes,
+            reservations=reservations,
+            items=tuple(items),
+            checkpoints=checkpoints,
+        )

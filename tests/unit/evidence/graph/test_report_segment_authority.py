@@ -475,8 +475,8 @@ def test_v9_inline_accepted_bytes_survive_v10_migration_and_native_reload(accept
     with case.repository.engine.begin() as connection:
         connection.exec_driver_sql("DROP TABLE compiled_report_document_chunks")
         connection.execute(text("UPDATE schema_version SET version=9"))
-    assert ensure_schema(case.repository.engine) == 10
-    assert schema_version(case.repository.engine) == 10
+    assert ensure_schema(case.repository.engine) == 11
+    assert schema_version(case.repository.engine) == 11
     with case.repository.engine.connect() as connection:
         assert (
             connection.execute(

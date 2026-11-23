@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy import Engine, insert, inspect, select, update
 
-from novelty_harness.evidence.graph import phase7_models, report_models
+from novelty_harness.evidence.graph import phase7_batch_models, phase7_models, report_models
 from novelty_harness.evidence.graph.models import PHASE6_EDGE_KINDS
 from novelty_harness.evidence.graph.sqlalchemy_models import (
     Base,
@@ -13,7 +13,7 @@ from novelty_harness.evidence.graph.sqlalchemy_models import (
     VerifiedEdgeRow,
 )
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 
 
 def schema_version(engine: Engine) -> int | None:
@@ -49,7 +49,7 @@ def ensure_schema(engine: Engine) -> int:
                 f"Evidence graph schema version {current} is newer than supported "
                 f"{SCHEMA_VERSION}; refusing to reinterpret"
             )
-        if current is not None and current < SCHEMA_VERSION and current not in range(1, 10):
+        if current is not None and current < SCHEMA_VERSION and current not in range(1, 11):
             raise ValueError(
                 f"Evidence graph schema version {current} requires migration to {SCHEMA_VERSION}"
             )
@@ -68,6 +68,9 @@ def ensure_schema(engine: Engine) -> int:
             if connection.execute(select(VerifiedEdgeRow.edge_id)).first() is not None:
                 raise ValueError("Legacy verified edges require reprocessing before v6 migration")
         Base.metadata.create_all(connection)
+        # Existing v10 parent tables need the additive composite-FK target index.
+        phase7_batch_models.RUN_SCOPE_INDEX.create(connection, checkfirst=True)
+        phase7_batch_models.FROZEN_SCOPE_INDEX.create(connection, checkfirst=True)
         if current is None:
             connection.execute(
                 insert(SchemaVersionRow).values(

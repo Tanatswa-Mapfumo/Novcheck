@@ -1,11 +1,11 @@
 schema_version: 1
-updated_utc: '2026-11-22T11:57:45.543841+00:00'
+updated_utc: '2026-11-23T19:15:40.596659+00:00'
 current_activity:
-  status: PRIVATE_ALPHA_WORKFLOW_CORRECTION_T3_VERIFIED_T4_READINESS_PENDING
+  status: PRIVATE_ALPHA_WORKFLOW_CORRECTION_T4_VERIFIED_T5_NEXT
   record: docs/development/private-alpha-status.yaml
   branch: release/private-browser-alpha-20261114
   restored_checkpoint: 6e8dfc0a146d68cd91f6d1ca10c9f01ca999130e
-  source: Execution baseline9571554; T0checkpoint78578b9; T1adds pure opt-in MCU modules. Legacy contracts unchanged; actual current source is bound by task receipts and Git.
+  source: T1–T4 implemented with scoped development receipts; new profile disabled. Actual application and test identity is bound by task receipts and Git; T5–T10 and whole implementation review remain open.
   authority: 22November owner approves detailed implementation plan and inline local execution retaining prerequisite checks. No paid submission/AWS authority; native readiness and formal acceptance remain separate.
   aws: USER_CONFIRMED_STOPPED_DO_NOT_RECONNECT_OR_RESTART
   scope: Approved private browser alpha only; Phase9 expansion and formal acceptance remain open.

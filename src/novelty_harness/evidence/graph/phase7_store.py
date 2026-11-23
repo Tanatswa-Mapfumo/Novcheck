@@ -483,6 +483,11 @@ def _current_transition(session: Session, run_id: str) -> Phase7RunTransition:
     return tips[0]
 
 
+def current_phase7_transition_in_session(session: Session, run_id: str) -> Phase7RunTransition:
+    """Share the unchanged validated transition chain with atomic batch publication."""
+    return _current_transition(session, run_id)
+
+
 def begin_phase7_run(
     engine: Engine,
     load_context: Callable[..., SealedAssessmentContext],

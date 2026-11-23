@@ -2,6 +2,12 @@
 
 from typing import Protocol
 
+from novelty_harness.adjudication.batch_models import (
+    RoleBatchAttemptOutcomeV1,
+    RoleBatchAttemptV1,
+    RoleBatchClosureV1,
+    RoleBatchConfigurationV1,
+)
 from novelty_harness.adjudication.context import Phase7InputManifest, SealedAssessmentContext
 from novelty_harness.adjudication.frozen import FrozenAdjudication
 from novelty_harness.adjudication.models import (
@@ -22,6 +28,22 @@ class Phase7AuthorityError(ValueError):
 
 
 class Phase7AdjudicationRepository(Protocol):
+    def register_role_batch_configuration(
+        self, run_id: str, config: RoleBatchConfigurationV1
+    ) -> str: ...
+
+    def begin_role_batch_attempt(
+        self, run_id: str, configuration_id: str
+    ) -> RoleBatchAttemptV1: ...
+
+    def record_role_batch_outcome(self, run_id: str, outcome: RoleBatchAttemptOutcomeV1) -> str: ...
+
+    def record_batch_role_pair(
+        self, run_id: str, prosecution_attempt_id: str, defense_attempt_id: str
+    ) -> tuple[str, ...]: ...
+
+    def load_role_batch_closure(self, run_id: str) -> RoleBatchClosureV1: ...
+
     def freeze_phase7_adjudication(self, run_id: str, proposed: FrozenAdjudication) -> str: ...
 
     def load_frozen_adjudication(

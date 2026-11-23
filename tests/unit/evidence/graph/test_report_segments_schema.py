@@ -51,7 +51,7 @@ def test_v9_additive_segments_migration_is_atomic_and_preserves_existing_bytes(
                 not in inspect(repository.engine).get_table_names()
             )
             assert snapshot() == before
-        assert ensure_schema(repository.engine) == 10
+        assert ensure_schema(repository.engine) == 11
         assert snapshot() == before
         with repository.engine.connect() as connection:
             assert (
@@ -61,12 +61,12 @@ def test_v9_additive_segments_migration_is_atomic_and_preserves_existing_bytes(
                 == 0
             )
             assert connection.exec_driver_sql("PRAGMA foreign_keys").scalar_one() == 1
-        assert ensure_schema(repository.engine) == 10
+        assert ensure_schema(repository.engine) == 11
     finally:
         repository.close()
     reopened = SqlAlchemyEvidenceGraphRepository(tmp_path / "migration.db")
     try:
-        assert schema_version(reopened.engine) == 10
+        assert schema_version(reopened.engine) == 11
         with reopened.engine.connect() as connection:
             assert connection.exec_driver_sql(
                 "SELECT value FROM legacy_bytes"
