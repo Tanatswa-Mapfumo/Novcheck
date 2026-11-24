@@ -2,6 +2,8 @@
 
 from typing import Protocol
 
+from pydantic import JsonValue
+
 from novelty_harness.adjudication.batch_models import (
     BatchDefenseResponseV1,
     BatchProsecutionResponseV1,
@@ -23,6 +25,9 @@ class CompletedDefenseBatchV1(BudgetRecord):
 
 
 class BatchProsecutionPort(Protocol):
+    @property
+    def execution_configuration(self) -> dict[str, JsonValue]: ...
+
     async def propose(
         self,
         packet: AdjudicationCasePacket,
@@ -33,6 +38,9 @@ class BatchProsecutionPort(Protocol):
 
 
 class BatchDefensePort(Protocol):
+    @property
+    def execution_configuration(self) -> dict[str, JsonValue]: ...
+
     async def propose(
         self,
         packet: AdjudicationCasePacket,

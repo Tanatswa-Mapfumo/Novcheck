@@ -18,15 +18,20 @@ from novelty_harness.adjudication.batch_models import (
     WireLedgerCheckpointV1,
     WireReservationV2,
 )
-from novelty_harness.adjudication.batch_prompts import batch_method, role_batch_request
+from novelty_harness.adjudication.batch_prompts import (
+    batch_method,
+    role_batch_request,
+    validate_role_batch_response,
+)
+from novelty_harness.adjudication.batch_prompts import (
+    make_role_batch_configuration as make_role_batch_configuration,
+)
 from novelty_harness.adjudication.models import Phase7RunRecord, Phase7RunState, Phase7RunTransition
 from novelty_harness.adjudication.packet import AdjudicationCasePacket, build_adjudication_case
 from novelty_harness.adjudication.repository import Phase7AuthorityError
 from novelty_harness.adjudication.roles import (
     DefenseCase,
     ProsecutionCase,
-    validate_defense_case,
-    validate_prosecution_case,
 )
 from novelty_harness.domain.base import utc_now
 from novelty_harness.domain.enums import TraceStatus
@@ -45,7 +50,6 @@ from novelty_harness.evidence.graph.phase7_store import (
     load_phase7_context_in_session,
     load_phase7_run_in_session,
 )
-from novelty_harness.ports.execution_budget import BatchPartitionPolicyV1, Role
 from novelty_harness.ports.models import LLMCallConfig
 from novelty_harness.runtime.tracing.hashing import canonical_hash, canonical_json
 
@@ -76,39 +80,6 @@ def _configuration_id(configuration: RoleBatchConfigurationV1) -> str:
     return "p7batchconfig_" + canonical_hash(
         configuration.model_dump(mode="json", exclude={"configuration_id"})
     )
-
-
-def make_role_batch_configuration(
-    run: Phase7RunRecord,
-    packet: AdjudicationCasePacket,
-    *,
-    role: Role,
-    target_ids: tuple[str, ...],
-    partition: BatchPartitionPolicyV1,
-    configuration: dict[str, JsonValue],
-) -> RoleBatchConfigurationV1:
-    _, version, instruction, response = batch_method(role)
-    provider = configuration.get("provider")
-    if not isinstance(provider, str):
-        raise ValueError("batch configuration requires an explicit provider")
-    value = RoleBatchConfigurationV1(
-        assessment_id=run.assessment_id,
-        assessment_context_id=run.assessment_context_id,
-        phase6_snapshot_id=run.phase6_snapshot_id,
-        run_id=run.run_id,
-        case_id=run.case_id,
-        role=role,
-        target_ids=target_ids,
-        partition=partition,
-        prompt_version=version,
-        prompt_hash=canonical_hash(instruction),
-        output_schema_hash=canonical_hash(response.model_json_schema()),
-        model_config_id="p7batchmodel_" + canonical_hash(configuration),
-        provider_name=provider,
-        configuration=configuration,
-        packet_digest=packet.digest,
-    )
-    return value.model_copy(update={"configuration_id": _configuration_id(value)})
 
 
 def _packet(
@@ -254,15 +225,10 @@ def _items(
         model = batch_method(configuration.role)[3].model_validate_json(
             canonical_json(response), strict=True
         )
-        if len(model.items) != len(configuration.target_ids) or {
-            item.target_id for item in model.items
-        } != set(configuration.target_ids):
-            raise ValueError("response must contain every selected target exactly once")
-        for item in model.items:
-            if isinstance(item, ProsecutionCase):
-                validate_prosecution_case(item, packet)
-            else:
-                validate_defense_case(item, packet)
+        # Apply the same conservative Gate D clarification before native semantics.
+        # The parent and selectors retain the exact raw output; consumers derive
+        # the clarification rather than rewriting the model's observed response.
+        validate_role_batch_response(configuration.role, packet, configuration.target_ids, model)
         return model.items
     except ValueError as error:
         raise Phase7AuthorityError(

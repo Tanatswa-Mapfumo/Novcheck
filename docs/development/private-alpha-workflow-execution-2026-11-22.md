@@ -351,3 +351,71 @@ The owner23November explicitly approved bounded local runner design and independ
 review only; T8/T9 route qualification remains blocked until its separate stages.
 No paid inference, private database/config/service change, AWS contact or historical
 campaign restart occurred. Usage136/169,33unused and no new paid authority.
+
+
+## T6 batch producers and atomic first passes
+
+The two new application modules phase7_batch_model_adapter.py and phase7_batches.py
+implement design §6.1–6.3/§7 and master §§31–33 for the explicitly disabled batch
+producer path. Each adapter makes one actual semantic attempt with exact native
+configuration/INTENT/reservation/audit bindings. Complete observed schema/native
+rejection has one orchestrator-controlled retry; provider failure and cancellation
+are durably UNKNOWN and abort. Every model request contains the full immutable
+case packet plus selected IDs, with no opposing/prior-group response. Native work
+obligations rederive exact scoped outstanding roles and budget before dispatch;
+validated siblings cost zero future calls and remain sealed until atomic pair
+publication. No partial group is published. Individual rebuttals/judges are unchanged.
+
+Moved the exact existing configuration builder into adjudication/batch_prompts.py
+for provider-neutral application use, retaining its native import compatibility and
+configuration-ID algorithm. Added shared per-item clarification/native validation
+and port configuration properties. Added10 native orchestration cases,13 recorded
+adapter contract cases and fixtures/phase7_batch_transport.py. They exercise actual
+DeepSeek adapter HTTP encoding/decoding, real fsync/mirrors/reopened native stores,
+all targets/combination, multigroup packet preservation, rejected-role-only retry,
+sealed receipt replanning, cancellation, rollback, budget denial, foreign target/
+context/evidence, model-written authority, immutable input and unknown transport.
+No provider network or inference is used.
+
+Initial19 missing-API REDs precede implementation. Early GREEN attempts exposed
+fixture-only keyword-argument and missing required empty-role fields, retained and
+corrected without changing production predicates. A dedicated actual native RED
+then exposed an inconsistency: the adapter conservatively clarified an unproved
+GateD research request into an input need, while native parent validation still
+rejected the raw request. Both now invoke the same clarification plus existing
+validators. Exact raw parent/child selector JSON is preserved. T7 semantic readers
+must derive that projection before using proposed needs/gaps; raw responses are
+never rewritten. Its focused2case GREEN is retained.
+
+One exploratory whole orchestration run used an insufficient300s owner envelope;
+it timed out with actual exit-15 and cleanup complete after its first case passed.
+It remains INCOMPLETE. Final tests use the approved1800s ordinary owner budget;
+this changes no1800s assessment deadline. Tests use real multi-item default batches
+plus an explicit max2 multigroup case, preserving every target. The saved-scale
+quota/proof remains T9. The final new orchestration owner passed in262.774s.
+
+Final200cases/600phases across9complete owners PASS, every actual native exit0,
+cleanup complete, no timeout. Ruff check PASS, format536files PASS, strict Pyright
+258files/zero diagnostics PASS. The final-source-reconciliation.json records exact
+application/test/runner/locked dependency bytes and modes before documentation-only
+checkpoint updates. Earlier overlapping runs are not added as unique final totals.
+
+Exact final development commands:
+
+~~~text
+.venv/bin/python .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/run_checks.py .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/T6/final-green-01 tests/unit/adjudication/test_batch_roles.py tests/contract/test_phase7_role_batch_model_adapter.py tests/unit/evidence/graph/test_phase7_batches.py tests/unit/adjudication/test_role_batch_execution.py tests/unit/adjudication/test_roles.py tests/unit/test_phase7_architecture_guards.py tests/unit/web/test_assessment_budget_preflight.py tests/contract/test_deepseek_provider.py tests/contract/test_deepseek_streaming.py --timeout 1800
+.venv/bin/ruff check .
+.venv/bin/ruff format --check .
+.venv/bin/pyright --outputjson
+~~~
+
+Ruling: introduce the optional Phase7 composition record and consuming branch with
+T7's tagged artifact/frozen reader integration. Introducing it through the old
+artifact reader would knowingly create an incompatible intermediate path. This
+moves integration work, not the final design or scientific behavior. This T6
+checkpoint covers producers; it does not claim integrated freeze/report readiness.
+Native freeze/checkpoint closure remains T7; reporting/composition/scale remain
+T8/T9 and the profile stays disabled. Named dependency grants retain their original
+scope; whole implementation review and formal acceptance remain OPEN. No new ADR,
+paid calls, protected DB/config/service changes or AWS activity. Usage136/169,
+33unused, all26failed jobs/evidence retained.

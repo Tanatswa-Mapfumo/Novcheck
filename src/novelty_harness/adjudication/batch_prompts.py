@@ -7,7 +7,8 @@ from novelty_harness.adjudication.batch_models import (
     BatchProsecutionResponseV1,
     RoleBatchConfigurationV1,
 )
-from novelty_harness.adjudication.needs import gate_d_external_fact_bases
+from novelty_harness.adjudication.models import Phase7RunRecord
+from novelty_harness.adjudication.needs import clarify_unproved_gate_d, gate_d_external_fact_bases
 from novelty_harness.adjudication.packet import AdjudicationCasePacket
 from novelty_harness.adjudication.prompts import (
     DEFENDER_INSTRUCTION,
@@ -15,9 +16,10 @@ from novelty_harness.adjudication.prompts import (
     RECOVERY_INSTRUCTION,
     UNTRUSTED_CONTEXT_SUFFIX,
 )
-from novelty_harness.ports.execution_budget import Role
+from novelty_harness.adjudication.roles import validate_defense_case, validate_prosecution_case
+from novelty_harness.ports.execution_budget import BatchPartitionPolicyV1, Role
 from novelty_harness.ports.models import ContextBlock, LLMCallConfig
-from novelty_harness.runtime.tracing.hashing import canonical_json
+from novelty_harness.runtime.tracing.hashing import canonical_hash, canonical_json
 
 _BATCH = (
     " Assess every selected_target_id against the complete case_packet independently."
@@ -87,3 +89,73 @@ def role_batch_request(
         "context": [block.model_dump(mode="json") for block in blocks],
         "config": actual_config.model_dump(mode="json"),
     }
+
+
+def _configuration_id(configuration: RoleBatchConfigurationV1) -> str:
+    return "p7batchconfig_" + canonical_hash(
+        configuration.model_dump(mode="json", exclude={"configuration_id"})
+    )
+
+
+def make_role_batch_configuration(
+    run: Phase7RunRecord,
+    packet: AdjudicationCasePacket,
+    *,
+    role: Role,
+    target_ids: tuple[str, ...],
+    partition: BatchPartitionPolicyV1,
+    configuration: dict[str, JsonValue],
+) -> RoleBatchConfigurationV1:
+    _, version, instruction, response = batch_method(role)
+    provider = configuration.get("provider")
+    if not isinstance(provider, str):
+        raise ValueError("batch configuration requires an explicit provider")
+    value = RoleBatchConfigurationV1(
+        assessment_id=run.assessment_id,
+        assessment_context_id=run.assessment_context_id,
+        phase6_snapshot_id=run.phase6_snapshot_id,
+        run_id=run.run_id,
+        case_id=run.case_id,
+        role=role,
+        target_ids=target_ids,
+        partition=partition,
+        prompt_version=version,
+        prompt_hash=canonical_hash(instruction),
+        output_schema_hash=canonical_hash(response.model_json_schema()),
+        model_config_id="p7batchmodel_" + canonical_hash(configuration),
+        provider_name=provider,
+        configuration=configuration,
+        packet_digest=packet.digest,
+    )
+    return value.model_copy(update={"configuration_id": _configuration_id(value)})
+
+
+def validate_role_batch_response(
+    role: Role,
+    packet: AdjudicationCasePacket,
+    target_ids: tuple[str, ...],
+    response: BatchProsecutionResponseV1 | BatchDefenseResponseV1,
+) -> BatchProsecutionResponseV1 | BatchDefenseResponseV1:
+    if (
+        not target_ids
+        or len(set(target_ids)) != len(target_ids)
+        or not set(target_ids) <= packet.target_ids
+        or len(response.items) != len(target_ids)
+        or {item.target_id for item in response.items} != set(target_ids)
+    ):
+        raise ValueError("Batch must cover each exact selected target once")
+    if role == "PROSECUTION" and isinstance(response, BatchProsecutionResponseV1):
+        return BatchProsecutionResponseV1(
+            items=tuple(
+                validate_prosecution_case(clarify_unproved_gate_d(item, packet), packet)
+                for item in response.items
+            )
+        )
+    if role == "DEFENSE" and isinstance(response, BatchDefenseResponseV1):
+        return BatchDefenseResponseV1(
+            items=tuple(
+                validate_defense_case(clarify_unproved_gate_d(item, packet), packet)
+                for item in response.items
+            )
+        )
+    raise ValueError("Batch output differs from its selected semantic role")
