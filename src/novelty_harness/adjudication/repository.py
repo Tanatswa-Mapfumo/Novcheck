@@ -2,14 +2,15 @@
 
 from typing import Protocol
 
+from novelty_harness.adjudication.batch_frozen import AnyFrozenAdjudication
 from novelty_harness.adjudication.batch_models import (
+    AnyPhase7Artifact,
     RoleBatchAttemptOutcomeV1,
     RoleBatchAttemptV1,
     RoleBatchClosureV1,
     RoleBatchConfigurationV1,
 )
 from novelty_harness.adjudication.context import Phase7InputManifest, SealedAssessmentContext
-from novelty_harness.adjudication.frozen import FrozenAdjudication
 from novelty_harness.adjudication.models import (
     Phase7Artifact,
     Phase7RunRecord,
@@ -47,11 +48,11 @@ class Phase7AdjudicationRepository(Protocol):
 
     def role_batch_dispatch_journal(self, run_id: str) -> BatchDispatchJournalPort: ...
 
-    def freeze_phase7_adjudication(self, run_id: str, proposed: FrozenAdjudication) -> str: ...
+    def freeze_phase7_adjudication(self, run_id: str, proposed: AnyFrozenAdjudication) -> str: ...
 
     def load_frozen_adjudication(
         self, assessment_id: AssessmentId, *, adjudication_id: str
-    ) -> FrozenAdjudication: ...
+    ) -> AnyFrozenAdjudication: ...
 
     def load_phase6_assessment(
         self, assessment_id: AssessmentId, *, snapshot_id: str
@@ -80,7 +81,7 @@ class Phase7AdjudicationRepository(Protocol):
 
     def load_phase7_run(self, run_id: str) -> Phase7RunRecord: ...
 
-    def load_phase7_artifacts(self, run_id: str) -> tuple[Phase7Artifact, ...]: ...
+    def load_phase7_artifacts(self, run_id: str) -> tuple[AnyPhase7Artifact, ...]: ...
 
     def record_phase7_artifact(self, run_id: str, artifact: Phase7Artifact) -> str: ...
 
@@ -97,5 +98,5 @@ class Phase7AdjudicationRepository(Protocol):
     ) -> ResearchContinuation: ...
 
     def load_phase7_qualifications(
-        self, context_id: str, target: TargetRef
+        self, context_id: str, target: TargetRef, *, method_version: str | None = None
     ) -> tuple[RobustnessQualification, DomainQualification]: ...

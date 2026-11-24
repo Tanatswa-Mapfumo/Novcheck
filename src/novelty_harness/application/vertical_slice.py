@@ -5,8 +5,10 @@ from pathlib import Path
 
 from pydantic import BaseModel, JsonValue
 
+from novelty_harness.adjudication.batch_frozen import (
+    AnyFrozenAdjudication as Phase7FrozenAdjudication,
+)
 from novelty_harness.adjudication.context import Phase7InputManifest
-from novelty_harness.adjudication.frozen import FrozenAdjudication as Phase7FrozenAdjudication
 from novelty_harness.application.evidence_phase5 import (
     Phase5EvidenceComponents,
     Phase6FixtureContinuation,

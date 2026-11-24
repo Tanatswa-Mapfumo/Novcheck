@@ -70,3 +70,53 @@ def test_child_execution_has_exact_parent_and_item_identity_without_payload_dupl
         )
     with pytest.raises(ValueError):
         value.item_index = 1
+
+
+def frozen_api():
+    name = "novelty_harness.adjudication.batch_frozen"
+    assert importlib.util.find_spec(name) is not None, "versioned batch frozen reader missing"
+    return importlib.import_module(name)
+
+
+def test_versioned_frozen_reader_preserves_old_document_without_upgrading():
+    m = frozen_api()
+    from novelty_harness.domain.enums import VerdictState
+    from tests.unit.adjudication.test_frozen import _frozen, target
+
+    legacy = _frozen((target("mcu_old", VerdictState.UNASSESSABLE),))
+    document = canonical_json(legacy)
+    assert type(m.parse_frozen_adjudication(document)) is type(legacy)
+    assert canonical_json(m.parse_frozen_adjudication(document)) == document
+    with pytest.raises(ValueError):
+        m.parse_frozen_adjudication(
+            document.replace("phase7-frozen-adjudication-v1", "phase7-frozen-adjudication-v99")
+        )
+
+
+def test_new_frozen_shape_pins_exact_parent_sets_and_cannot_be_read_as_legacy():
+    m = frozen_api()
+    from novelty_harness.adjudication.frozen import FrozenAdjudication
+    from novelty_harness.domain.enums import VerdictState
+    from tests.unit.adjudication.test_frozen import _frozen, target
+
+    legacy = _frozen((target("mcu_new", VerdictState.UNASSESSABLE),))
+    value = {
+        **legacy.model_dump(mode="json"),
+        "contract_kind": "phase7-frozen-adjudication-v2",
+        "method_version": "phase7-adjudication-v2",
+        "batch_configuration_ids": ["config_one"],
+        "batch_attempt_ids": ["attempt_one"],
+        "batch_outcome_ids": ["outcome_one"],
+        "wire_reservation_ids": ["reservation_one"],
+        "wire_ledger_checkpoint_id": "checkpoint_one",
+    }
+    frozen = m.FrozenAdjudicationV2.model_validate(value)
+    assert type(m.parse_frozen_adjudication(canonical_json(frozen))) is m.FrozenAdjudicationV2
+    with pytest.raises(ValueError):
+        FrozenAdjudication.model_validate_json(canonical_json(frozen))
+    with pytest.raises(ValueError):
+        m.FrozenAdjudicationV2.model_validate(
+            {**value, "batch_attempt_ids": ["attempt_one", "attempt_one"]}
+        )
+    with pytest.raises(ValueError):
+        m.FrozenAdjudicationV2.model_validate({**value, "wire_reservation_ids": []})

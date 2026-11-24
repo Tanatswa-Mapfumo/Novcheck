@@ -9,6 +9,17 @@ from pydantic import JsonValue
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
+from novelty_harness.adjudication.batch_frozen import (
+    AnyFrozenAdjudication,
+    FrozenAdjudicationV2,
+    parse_frozen_adjudication,
+    phase7_batch_frozen_id,
+)
+from novelty_harness.adjudication.batch_models import (
+    AnyPhase7Artifact,
+    Phase7ArtifactV3,
+    parse_phase7_artifact,
+)
 from novelty_harness.adjudication.context import (
     Phase7InputManifest,
     SealedAssessmentContext,
@@ -24,7 +35,6 @@ from novelty_harness.adjudication.execution import (
     validate_semantic_execution,
 )
 from novelty_harness.adjudication.frozen import (
-    FrozenAdjudication,
     TargetFinding,
     compose_assessment,
     phase7_frozen_id,
@@ -71,10 +81,11 @@ from novelty_harness.adjudication.needs import (
     ResearchGapDisposition,
     ResearchGapRequest,
     artifact_proposed_needs,
+    clarify_unproved_gate_d,
     validate_research_disposition,
     validate_research_gap_request,
 )
-from novelty_harness.adjudication.packet import build_adjudication_case
+from novelty_harness.adjudication.packet import AdjudicationCasePacket, build_adjudication_case
 from novelty_harness.adjudication.policy import POLICY_VERSION, VerdictPermissionPolicy
 from novelty_harness.adjudication.prompts import JUDGE_RUBRIC_VERSION
 from novelty_harness.adjudication.qualifications import DomainQualification, RobustnessQualification
@@ -93,6 +104,7 @@ from novelty_harness.adjudication.roles import (
 from novelty_harness.domain.enums import VerdictState
 from novelty_harness.domain.ids import AssessmentId
 from novelty_harness.evidence.graph.assessment_view import Phase6AssessmentView
+from novelty_harness.evidence.graph.phase7_batch_models import RoleBatchConfigurationRow
 from novelty_harness.evidence.graph.phase7_models import (
     Phase7ArtifactRow,
     Phase7AssessmentContextRow,
@@ -116,6 +128,8 @@ def load_phase7_qualifications(
     load_context: Callable[..., SealedAssessmentContext],
     context_id: str,
     target: TargetRef,
+    *,
+    method_version: str | None = None,
 ) -> tuple[RobustnessQualification, DomainQualification]:
     """Return repository-scoped unqualified records until trusted issuers exist."""
 
@@ -152,12 +166,14 @@ def load_phase7_qualifications(
         )
         if rows:
             raise Phase7AuthorityError("No trusted Phase 7 qualification issuer is registered")
-    return _default_qualifications(context, target)
+    return _default_qualifications(context, target, method_version=method_version)
 
 
 def _default_qualifications(
-    context: SealedAssessmentContext, target: TargetRef
+    context: SealedAssessmentContext, target: TargetRef, *, method_version: str | None = None
 ) -> tuple[RobustnessQualification, DomainQualification]:
+    if method_version not in {None, "phase7-adjudication-v2"}:
+        raise Phase7AuthorityError("Unsupported qualification method")
     context_id = context.context_id
     robustness = RobustnessQualification(
         qualification_id="p7qual_"
@@ -179,6 +195,28 @@ def _default_qualifications(
         target_id=target.id,
         status="NOT_QUALIFIED",
     )
+    if method_version is not None:
+        robustness = robustness.model_copy(
+            update={
+                "method_version": method_version,
+                "qualification_id": "p7qual_"
+                + canonical_hash(
+                    {
+                        "legacy_scope_id": robustness.qualification_id,
+                        "method_version": method_version,
+                    }
+                ),
+            }
+        )
+        domain = domain.model_copy(
+            update={
+                "method_version": method_version,
+                "qualification_id": "p7qual_"
+                + canonical_hash(
+                    {"legacy_scope_id": domain.qualification_id, "method_version": method_version}
+                ),
+            }
+        )
     return robustness, domain
 
 
@@ -585,16 +623,18 @@ def load_phase7_run_in_session(session: Session, run_id: str) -> Phase7RunRecord
     return run.model_copy(update={"state": _current_transition(session, run_id).state})
 
 
-def load_phase7_artifacts(engine: Engine, run_id: str) -> tuple[Phase7Artifact, ...]:
+def load_phase7_artifacts(engine: Engine, run_id: str) -> tuple[AnyPhase7Artifact, ...]:
     with Session(engine) as session:
         return load_phase7_artifacts_in_session(session, run_id)
 
 
-def load_phase7_artifacts_in_session(session: Session, run_id: str) -> tuple[Phase7Artifact, ...]:
+def load_phase7_artifacts_in_session(
+    session: Session, run_id: str
+) -> tuple[AnyPhase7Artifact, ...]:
     rows = tuple(
         session.scalars(select(Phase7ArtifactRow).where(Phase7ArtifactRow.run_id == run_id))
     )
-    artifacts = tuple(Phase7Artifact.model_validate_json(row.document_json) for row in rows)
+    artifacts = tuple(parse_phase7_artifact(row.document_json) for row in rows)
     for row, artifact in zip(rows, artifacts, strict=True):
         if (
             artifact.artifact_id != row.artifact_id
@@ -687,11 +727,17 @@ def record_phase7_artifact(
                 raise Phase7AuthorityError("Semantic configuration cannot change after execution")
     elif artifact.kind == "PROSECUTION_CASE":
         proposal = validate_prosecution_case(
-            ProsecutionCase.model_validate_json(artifact.document_json), packet
+            clarify_unproved_gate_d(
+                ProsecutionCase.model_validate_json(artifact.document_json), packet
+            ),
+            packet,
         )
     elif artifact.kind == "DEFENSE_CASE":
         proposal = validate_defense_case(
-            DefenseCase.model_validate_json(artifact.document_json), packet
+            clarify_unproved_gate_d(
+                DefenseCase.model_validate_json(artifact.document_json), packet
+            ),
+            packet,
         )
     elif artifact.kind == "JUDGE_PROBE":
         proposal = JudgeProbeRegistration.model_validate_json(artifact.document_json)
@@ -710,7 +756,9 @@ def record_phase7_artifact(
         proposal = Dispute.model_validate_json(artifact.document_json)
         prosecution = next(
             (
-                ProsecutionCase.model_validate_json(item.document_json)
+                clarify_unproved_gate_d(
+                    ProsecutionCase.model_validate_json(item.document_json), packet
+                )
                 for item in committed
                 if item.kind == "PROSECUTION_CASE" and item.target_id == proposal.target_id
             ),
@@ -718,7 +766,7 @@ def record_phase7_artifact(
         )
         defense = next(
             (
-                DefenseCase.model_validate_json(item.document_json)
+                clarify_unproved_gate_d(DefenseCase.model_validate_json(item.document_json), packet)
                 for item in committed
                 if item.kind == "DEFENSE_CASE" and item.target_id == proposal.target_id
             ),
@@ -770,12 +818,12 @@ def record_phase7_artifact(
         if dispute is None:
             raise Phase7AuthorityError("Judge run lacks a committed dispute")
         prosecution = next(
-            ProsecutionCase.model_validate_json(item.document_json)
+            clarify_unproved_gate_d(ProsecutionCase.model_validate_json(item.document_json), packet)
             for item in committed
             if item.kind == "PROSECUTION_CASE" and item.target_id == dispute.target_id
         )
         defense = next(
-            DefenseCase.model_validate_json(item.document_json)
+            clarify_unproved_gate_d(DefenseCase.model_validate_json(item.document_json), packet)
             for item in committed
             if item.kind == "DEFENSE_CASE" and item.target_id == dispute.target_id
         )
@@ -849,7 +897,7 @@ def record_phase7_artifact(
         )
         if (
             proposal.material_gate == "D"
-            and artifact_proposed_needs(committed, proposal.target_id)[0]
+            and artifact_proposed_needs(committed, proposal.target_id, packet=packet)[0]
         ):
             raise Phase7AuthorityError("Gate A clarification prevents external Gate D research")
         research_request_id = proposal.request_id
@@ -858,13 +906,17 @@ def record_phase7_artifact(
                 argument.argument_id
                 for item in committed
                 if item.kind == "PROSECUTION_CASE" and item.target_id == proposal.target_id
-                for argument in ProsecutionCase.model_validate_json(item.document_json).challenges
+                for argument in clarify_unproved_gate_d(
+                    ProsecutionCase.model_validate_json(item.document_json), packet
+                ).challenges
             }
             | {
                 point.defense_id
                 for item in committed
                 if item.kind == "DEFENSE_CASE" and item.target_id == proposal.target_id
-                for point in DefenseCase.model_validate_json(item.document_json).points
+                for point in clarify_unproved_gate_d(
+                    DefenseCase.model_validate_json(item.document_json), packet
+                ).points
             }
             | {
                 argument_id
@@ -903,7 +955,7 @@ def record_phase7_artifact(
         if profile is None:
             raise Phase7AuthorityError("Gate target is absent from packet")
         target = TargetRef(kind=profile.target_kind, id=profile.target_id)
-        proposed_needs, proposed_gaps = artifact_proposed_needs(committed, target.id)
+        proposed_needs, proposed_gaps = artifact_proposed_needs(committed, target.id, packet=packet)
         if (
             artifact.kind == "GATE_A"
             and proposal != evaluate_gate_a_with_needs(packet, target, proposed_needs)[0]
@@ -924,7 +976,7 @@ def record_phase7_artifact(
             not in evaluate_gate_a_with_needs(
                 packet,
                 TargetRef(kind=profile.target_kind, id=profile.target_id),
-                artifact_proposed_needs(committed, proposal.target_id)[0],
+                artifact_proposed_needs(committed, proposal.target_id, packet=packet)[0],
             )[1]
         ):
             raise Phase7AuthorityError("Input clarification differs from sealed Gate A")
@@ -950,8 +1002,19 @@ def record_phase7_artifact(
         )
         if profile is None:
             raise Phase7AuthorityError("Qualification target is absent from packet")
+        with Session(engine) as qualification_session:
+            batch_method_active = (
+                qualification_session.scalar(
+                    select(RoleBatchConfigurationRow.configuration_id).where(
+                        RoleBatchConfigurationRow.run_id == run_id
+                    )
+                )
+                is not None
+            )
         defaults = _default_qualifications(
-            context, TargetRef(kind=profile.target_kind, id=profile.target_id)
+            context,
+            TargetRef(kind=profile.target_kind, id=profile.target_id),
+            method_version="phase7-adjudication-v2" if batch_method_active else None,
         )
         if proposal != defaults[0 if artifact.kind == "ROBUSTNESS_QUALIFICATION" else 1]:
             raise Phase7AuthorityError("Qualification has no production issuer authority")
@@ -1407,10 +1470,18 @@ def complete_phase7_research(
 
 
 def _artifact_documents[T: TargetScoped](
-    artifacts: tuple[Phase7Artifact, ...], kind: str, model: type[T]
+    artifacts: tuple[AnyPhase7Artifact, ...],
+    kind: str,
+    model: type[T],
+    *,
+    packet: AdjudicationCasePacket | None = None,
 ) -> tuple[T, ...]:
     return tuple(
-        model.model_validate_json(item.document_json) for item in artifacts if item.kind == kind
+        clarify_unproved_gate_d(model.model_validate_json(item.document_json), packet)
+        if packet is not None and kind in {"PROSECUTION_CASE", "DEFENSE_CASE"}
+        else model.model_validate_json(item.document_json)
+        for item in artifacts
+        if item.kind == kind
     )
 
 
@@ -1427,8 +1498,8 @@ def _validate_phase7_freeze_in_session(
     session: Session,
     load_view: Callable[..., Phase6AssessmentView],
     run_id: str,
-    proposed: FrozenAdjudication,
-) -> tuple[Phase7RunRecord, tuple[Phase7Artifact, ...]]:
+    proposed: AnyFrozenAdjudication,
+) -> tuple[Phase7RunRecord, tuple[AnyPhase7Artifact, ...]]:
     run = load_phase7_run_in_session(session, run_id)
     if run.state not in {Phase7RunState.JUDGING, Phase7RunState.FROZEN, Phase7RunState.ABSTAINED}:
         raise Phase7AuthorityError(
@@ -1442,9 +1513,19 @@ def _validate_phase7_freeze_in_session(
     ):
         raise Phase7AuthorityError("Frozen proposal has foreign run/context/snapshot scope")
     if (
-        proposed.method_version != "phase7-adjudication-v1"
+        proposed.method_version
+        != (
+            "phase7-adjudication-v2"
+            if isinstance(proposed, FrozenAdjudicationV2)
+            else "phase7-adjudication-v1"
+        )
         or proposed.policy_version != POLICY_VERSION
-        or proposed.adjudication_id != phase7_frozen_id(proposed)
+        or proposed.adjudication_id
+        != (
+            phase7_batch_frozen_id(proposed)
+            if isinstance(proposed, FrozenAdjudicationV2)
+            else phase7_frozen_id(proposed)
+        )
     ):
         raise Phase7AuthorityError("Frozen identity or method/policy version is stale")
     view = load_view(run.assessment_id, snapshot_id=run.phase6_snapshot_id)
@@ -1468,6 +1549,37 @@ def _validate_phase7_freeze_in_session(
     if proposed.expected_targets != expected_targets:
         raise Phase7AuthorityError("Frozen target universe differs from repository packet")
     artifacts = load_phase7_artifacts_in_session(session, run_id)
+    if isinstance(proposed, FrozenAdjudicationV2):
+        from novelty_harness.evidence.graph.phase7_batch_freeze import (
+            validate_batch_freeze_in_session,
+        )
+
+        def batch_view(
+            active: Session, assessment_id: AssessmentId, *, snapshot_id: str
+        ) -> Phase6AssessmentView:
+            if active is not session:
+                raise Phase7AuthorityError("Batch freeze escaped the native transaction")
+            return load_view(assessment_id, snapshot_id=snapshot_id)
+
+        validate_batch_freeze_in_session(
+            session,
+            batch_view,
+            packet,
+            proposed,
+            artifacts,
+            require_bindings=session.get(Phase7FrozenManifestRow, proposed.adjudication_id)
+            is not None,
+        )
+    elif (
+        any(isinstance(a, Phase7ArtifactV3) for a in artifacts)
+        or session.scalar(
+            select(RoleBatchConfigurationRow.configuration_id).where(
+                RoleBatchConfigurationRow.run_id == run_id
+            )
+        )
+        is not None
+    ):
+        raise Phase7AuthorityError("Batch history requires the explicit frozen v2 contract")
     if set(proposed.dependency_ids) != {item.artifact_id for item in artifacts}:
         raise Phase7AuthorityError("Frozen dependencies do not exactly cover committed artifacts")
     models: dict[str, type[TargetScoped]] = {
@@ -1513,9 +1625,17 @@ def _validate_phase7_freeze_in_session(
                 artifact.phase6_snapshot_id,
                 artifact.target_id,
             )
-            or artifact.document_json != canonical_json(document)
-            or artifact.artifact_id
-            != phase7_artifact_id(run_id, artifact.kind, artifact.document_json, artifact.execution)
+            or (
+                isinstance(artifact, Phase7Artifact)
+                and artifact.document_json != canonical_json(document)
+            )
+            or (
+                isinstance(artifact, Phase7Artifact)
+                and artifact.artifact_id
+                != phase7_artifact_id(
+                    run_id, artifact.kind, artifact.document_json, artifact.execution
+                )
+            )
         ):
             raise Phase7AuthorityError(
                 "Frozen dependency identity or canonical content has changed"
@@ -1525,9 +1645,14 @@ def _validate_phase7_freeze_in_session(
             validate_semantic_configuration(
                 SemanticConfiguration.model_validate_json(artifact.document_json)
             )
-        validate_semantic_execution(artifact, artifacts)
-    prosecutions = _artifact_documents(artifacts, "PROSECUTION_CASE", ProsecutionCase)
-    defenses = _artifact_documents(artifacts, "DEFENSE_CASE", DefenseCase)
+        if isinstance(artifact, Phase7Artifact):
+            validate_semantic_execution(artifact, artifacts)
+        elif artifact.kind not in {"PROSECUTION_CASE", "DEFENSE_CASE"}:
+            raise Phase7AuthorityError("Unsupported batch artifact kind")
+    prosecutions = _artifact_documents(
+        artifacts, "PROSECUTION_CASE", ProsecutionCase, packet=packet
+    )
+    defenses = _artifact_documents(artifacts, "DEFENSE_CASE", DefenseCase, packet=packet)
     rebuttals = tuple(
         sorted(
             _artifact_documents(artifacts, "REBUTTAL", RebuttalCase), key=lambda r: r.rebuttal_id
@@ -1573,7 +1698,7 @@ def _validate_phase7_freeze_in_session(
         artifacts, "RESEARCH_GAP_DISPOSITION", ResearchGapDisposition
     )
     for target in expected_targets:
-        _, proposed_gaps = artifact_proposed_needs(artifacts, target.id)
+        _, proposed_gaps = artifact_proposed_needs(artifacts, target.id, packet=packet)
         for proposed_gap in proposed_gaps:
             joined = tuple(
                 g
@@ -1632,7 +1757,7 @@ def _validate_phase7_freeze_in_session(
                 rebuttal.argument_ids
             ) <= {arg for d in base for arg in d.argument_ids}:
                 raise Phase7AuthorityError("Frozen rebuttal links unselected arguments")
-        proposed_needs, proposed_gaps = artifact_proposed_needs(artifacts, target.id)
+        proposed_needs, proposed_gaps = artifact_proposed_needs(artifacts, target.id, packet=packet)
         gate_a, input_needs = evaluate_gate_a_with_needs(packet, target, proposed_needs)
         gate_b = evaluate_gate_b_with_gaps(packet, target, proposed_gaps)
         expected_needs.extend(input_needs)
@@ -1646,7 +1771,13 @@ def _validate_phase7_freeze_in_session(
             is not None
         ):
             raise Phase7AuthorityError("No production qualification issuer is registered")
-        robustness, domain = _default_qualifications(context, target)
+        robustness, domain = _default_qualifications(
+            context,
+            target,
+            method_version="phase7-adjudication-v2"
+            if isinstance(proposed, FrozenAdjudicationV2)
+            else None,
+        )
         if (
             _one_for_target(
                 _artifact_documents(artifacts, "ROBUSTNESS_QUALIFICATION", RobustnessQualification),
@@ -1954,9 +2085,9 @@ def freeze_phase7_adjudication(
     engine: Engine,
     load_view_in_session: Callable[..., Phase6AssessmentView],
     run_id: str,
-    proposed: FrozenAdjudication,
+    proposed: AnyFrozenAdjudication,
 ) -> str:
-    proposed = FrozenAdjudication.model_validate_json(proposed.model_dump_json())
+    proposed = parse_frozen_adjudication(proposed.model_dump_json())
     with Session(engine) as session, session.begin():
         session.connection().exec_driver_sql("BEGIN IMMEDIATE")
 
@@ -2020,6 +2151,10 @@ def freeze_phase7_adjudication(
             )
             for a in artifacts
         )
+        if isinstance(proposed, FrozenAdjudicationV2):
+            from novelty_harness.evidence.graph.phase7_batch_freeze import batch_dependency_rows
+
+            session.add_all(batch_dependency_rows(session, proposed))
         session.add(
             Phase7RunTransitionRow(
                 transition_id=transition.transition_id,
@@ -2038,13 +2173,13 @@ def load_frozen_adjudication_in_session(
     assessment_id: AssessmentId,
     *,
     adjudication_id: str,
-) -> FrozenAdjudication:
+) -> AnyFrozenAdjudication:
     """Revalidate the unchanged Phase 7 closure in the caller's explicit transaction."""
     row = session.get(Phase7FrozenManifestRow, adjudication_id)
     if row is None or row.assessment_id != assessment_id:
         raise Phase7AuthorityError("Frozen adjudication is missing or foreign")
     try:
-        proposed = FrozenAdjudication.model_validate_json(row.document_json)
+        proposed = parse_frozen_adjudication(row.document_json)
         if (
             proposed.adjudication_id != adjudication_id
             or proposed.run_id != row.run_id
@@ -2092,7 +2227,7 @@ def load_frozen_adjudication(
     assessment_id: AssessmentId,
     *,
     adjudication_id: str,
-) -> FrozenAdjudication:
+) -> AnyFrozenAdjudication:
     """Return repository authority only after checking the complete frozen closure."""
     with Session(engine) as session:
         session.connection().exec_driver_sql("BEGIN")

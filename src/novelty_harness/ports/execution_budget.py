@@ -194,3 +194,7 @@ class BatchDispatchJournalPort(Protocol):
     def checkpoint(
         self, journal_id: str, journal_scope: str, rows: tuple[dict[str, JsonValue], ...]
     ) -> "WireLedgerCheckpointV1": ...
+
+
+class BatchExecutionBudgetPort(ExecutionBudgetPort, Protocol):
+    def checkpoint(self, journal: BatchDispatchJournalPort) -> "WireLedgerCheckpointV1": ...

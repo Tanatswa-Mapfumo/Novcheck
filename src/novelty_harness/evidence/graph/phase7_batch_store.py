@@ -295,6 +295,24 @@ def _validate_outcome(
                 "Rejected batch requires a successful provider response "
                 "and matching rejection audit"
             )
+        # An application label/audit shape cannot manufacture a native rejection.
+        # Recompute the claimed failure against this exact immutable packet.
+        try:
+            batch_method(configuration.role)[3].model_validate_json(
+                canonical_json(value.response), strict=True
+            )
+        except ValueError as error:
+            if value.failure_code != "SCHEMA_REJECTED":
+                raise Phase7AuthorityError("Native rejection has schema-invalid output") from error
+        else:
+            if value.failure_code == "SCHEMA_REJECTED":
+                raise Phase7AuthorityError("Schema rejection contains schema-valid output")
+            try:
+                _items(configuration, packet, value.response)
+            except Phase7AuthorityError:
+                pass
+            else:
+                raise Phase7AuthorityError("Native rejection contains a valid exact batch response")
     elif value.failure_code is None:
         raise Phase7AuthorityError("Unknown batch outcome requires an explicit safe failure code")
     return attempt, configuration
@@ -624,109 +642,113 @@ def record_batch_role_pair(
 def load_role_batch_closure(engine: Engine, load_view: LoadView, run_id: str) -> RoleBatchClosureV1:
     with Session(engine) as session, session.begin():
         session.connection().exec_driver_sql("BEGIN")
-        run, packet = _packet(session, load_view, run_id)
-        configurations = tuple(
-            _config(session, run, packet, row.configuration_id)
-            for row in session.scalars(
-                select(RoleBatchConfigurationRow)
-                .where(RoleBatchConfigurationRow.run_id == run_id)
-                .order_by(RoleBatchConfigurationRow.configuration_id)
-            )
-        )
-        attempts = tuple(
-            _attempt(session, run, packet, row.invocation_id)[0]
-            for row in session.scalars(
-                select(RoleBatchAttemptRow)
-                .where(RoleBatchAttemptRow.run_id == run_id)
-                .order_by(RoleBatchAttemptRow.invocation_id)
-            )
-        )
-        outcomes = tuple(
-            _load_outcome(session, run, packet, row.invocation_id)
-            for row in session.scalars(
-                select(RoleBatchOutcomeRow)
-                .where(RoleBatchOutcomeRow.run_id == run_id)
-                .order_by(RoleBatchOutcomeRow.invocation_id)
-            )
-        )
-        reservations = tuple(
-            _reservation(
-                session,
-                run,
-                _attempt(session, run, packet, row.invocation_id)[0],
-                row.reservation_id,
-            )
-            for row in session.scalars(
-                select(Phase7WireReservationRow)
-                .where(Phase7WireReservationRow.run_id == run_id)
-                .order_by(Phase7WireReservationRow.journal_id, Phase7WireReservationRow.ordinal)
-            )
-        )
-        expected = {
-            item.artifact_id: item
-            for configuration in configurations
-            for outcome in outcomes
-            if outcome.status == "ACCEPTED"
-            and any(
-                a.invocation_id == outcome.invocation_id
-                and a.configuration_id == configuration.configuration_id
-                for a in attempts
-            )
-            for item in _derive_items(run, packet, configuration, outcome)
-        }
-        items: list[Phase7ArtifactV3] = []
+        return load_role_batch_closure_in_session(session, load_view, run_id)
+
+
+def load_role_batch_closure_in_session(
+    session: Session, load_view: LoadView, run_id: str
+) -> RoleBatchClosureV1:
+    run, packet = _packet(session, load_view, run_id)
+    configurations = tuple(
+        _config(session, run, packet, row.configuration_id)
         for row in session.scalars(
-            select(RoleBatchItemRow)
-            .where(RoleBatchItemRow.run_id == run_id)
-            .order_by(RoleBatchItemRow.artifact_id)
+            select(RoleBatchConfigurationRow)
+            .where(RoleBatchConfigurationRow.run_id == run_id)
+            .order_by(RoleBatchConfigurationRow.configuration_id)
+        )
+    )
+    attempts = tuple(
+        _attempt(session, run, packet, row.invocation_id)[0]
+        for row in session.scalars(
+            select(RoleBatchAttemptRow)
+            .where(RoleBatchAttemptRow.run_id == run_id)
+            .order_by(RoleBatchAttemptRow.invocation_id)
+        )
+    )
+    outcomes = tuple(
+        _load_outcome(session, run, packet, row.invocation_id)
+        for row in session.scalars(
+            select(RoleBatchOutcomeRow)
+            .where(RoleBatchOutcomeRow.run_id == run_id)
+            .order_by(RoleBatchOutcomeRow.invocation_id)
+        )
+    )
+    reservations = tuple(
+        _reservation(
+            session,
+            run,
+            _attempt(session, run, packet, row.invocation_id)[0],
+            row.reservation_id,
+        )
+        for row in session.scalars(
+            select(Phase7WireReservationRow)
+            .where(Phase7WireReservationRow.run_id == run_id)
+            .order_by(Phase7WireReservationRow.journal_id, Phase7WireReservationRow.ordinal)
+        )
+    )
+    expected = {
+        item.artifact_id: item
+        for configuration in configurations
+        for outcome in outcomes
+        if outcome.status == "ACCEPTED"
+        and any(
+            a.invocation_id == outcome.invocation_id
+            and a.configuration_id == configuration.configuration_id
+            for a in attempts
+        )
+        for item in _derive_items(run, packet, configuration, outcome)
+    }
+    items: list[Phase7ArtifactV3] = []
+    for row in session.scalars(
+        select(RoleBatchItemRow)
+        .where(RoleBatchItemRow.run_id == run_id)
+        .order_by(RoleBatchItemRow.artifact_id)
+    ):
+        item = expected.get(row.artifact_id)
+        artifact_row = session.get(Phase7ArtifactRow, row.artifact_id)
+        if (
+            item is None
+            or artifact_row is None
+            or artifact_row.document_json != canonical_json(item)
+            or row.document_json != canonical_json(item.execution)
         ):
-            item = expected.get(row.artifact_id)
-            artifact_row = session.get(Phase7ArtifactRow, row.artifact_id)
-            if (
-                item is None
-                or artifact_row is None
-                or artifact_row.document_json != canonical_json(item)
-                or row.document_json != canonical_json(item.execution)
-            ):
-                raise Phase7AuthorityError(
-                    "Batch item differs from exact parent response selection"
-                )
-            execution = item.execution
-            assert isinstance(execution, RoleBatchItemExecutionV1)
-            if (
-                row.target_id != item.target_id
-                or row.role != ("PROSECUTION" if item.kind == "PROSECUTION_CASE" else "DEFENSE")
-                or artifact_row.target_id != item.target_id
-                or artifact_row.kind != item.kind
-                or any(getattr(artifact_row, k) != v for k, v in scope_columns(run).items())
-                or row.item_index != execution.item_index
-                or row.invocation_id != execution.invocation_id
-                or row.configuration_id != execution.configuration_id
-                or row.outcome_id != execution.outcome_id
-                or row.reservation_id != execution.reservation_id
-                or any(getattr(row, k) != v for k, v in scope_columns(run).items())
-            ):
-                raise Phase7AuthorityError("Batch item indexed scope differs")
-            items.append(item)
-        checkpoints = tuple(
-            WireLedgerCheckpointV1.model_validate_json(row.document_json, strict=True)
-            for row in session.scalars(
-                select(WireCheckpointRow)
-                .where(WireCheckpointRow.run_id == run_id)
-                .order_by(WireCheckpointRow.checkpoint_id)
-            )
+            raise Phase7AuthorityError("Batch item differs from exact parent response selection")
+        execution = item.execution
+        assert isinstance(execution, RoleBatchItemExecutionV1)
+        if (
+            row.target_id != item.target_id
+            or row.role != ("PROSECUTION" if item.kind == "PROSECUTION_CASE" else "DEFENSE")
+            or artifact_row.target_id != item.target_id
+            or artifact_row.kind != item.kind
+            or any(getattr(artifact_row, k) != v for k, v in scope_columns(run).items())
+            or row.item_index != execution.item_index
+            or row.invocation_id != execution.invocation_id
+            or row.configuration_id != execution.configuration_id
+            or row.outcome_id != execution.outcome_id
+            or row.reservation_id != execution.reservation_id
+            or any(getattr(row, k) != v for k, v in scope_columns(run).items())
+        ):
+            raise Phase7AuthorityError("Batch item indexed scope differs")
+        items.append(item)
+    checkpoints = tuple(
+        WireLedgerCheckpointV1.model_validate_json(row.document_json, strict=True)
+        for row in session.scalars(
+            select(WireCheckpointRow)
+            .where(WireCheckpointRow.run_id == run_id)
+            .order_by(WireCheckpointRow.checkpoint_id)
         )
-        return RoleBatchClosureV1(
-            assessment_id=run.assessment_id,
-            assessment_context_id=run.assessment_context_id,
-            phase6_snapshot_id=run.phase6_snapshot_id,
-            run_id=run_id,
-            case_id=run.case_id,
-            packet_digest=packet.digest,
-            configurations=configurations,
-            attempts=attempts,
-            outcomes=outcomes,
-            reservations=reservations,
-            items=tuple(items),
-            checkpoints=checkpoints,
-        )
+    )
+    return RoleBatchClosureV1(
+        assessment_id=run.assessment_id,
+        assessment_context_id=run.assessment_context_id,
+        phase6_snapshot_id=run.phase6_snapshot_id,
+        run_id=run_id,
+        case_id=run.case_id,
+        packet_digest=packet.digest,
+        configurations=configurations,
+        attempts=attempts,
+        outcomes=outcomes,
+        reservations=reservations,
+        items=tuple(items),
+        checkpoints=checkpoints,
+    )

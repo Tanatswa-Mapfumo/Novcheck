@@ -5,6 +5,12 @@ from typing import cast
 
 from pydantic import JsonValue
 
+from novelty_harness.adjudication.batch_frozen import (
+    AnyFrozenAdjudication,
+    FrozenAdjudicationV2,
+    phase7_batch_frozen_id,
+)
+from novelty_harness.adjudication.batch_models import RoleBatchItemExecutionV1
 from novelty_harness.adjudication.frozen import (
     FrozenAdjudication,
     LanguagePermissionClass,
@@ -31,13 +37,19 @@ from novelty_harness.adjudication.judge import (
     compare_counterbalance,
     resolve_judge_comparisons,
 )
-from novelty_harness.adjudication.models import Phase7RunState, TargetRef, TargetScoped
+from novelty_harness.adjudication.models import (
+    Phase7RunState,
+    SemanticExecutionRecord,
+    TargetRef,
+    TargetScoped,
+)
 from novelty_harness.adjudication.needs import (
     ResearchContinuation,
     ResearchEscalationBudget,
     ResearchGapDisposition,
     ResearchGapRequest,
     artifact_proposed_needs,
+    clarify_unproved_gate_d,
 )
 from novelty_harness.adjudication.packet import build_adjudication_case
 from novelty_harness.adjudication.policy import VerdictPermissionPolicy
@@ -54,6 +66,7 @@ from novelty_harness.adjudication.roles import (
     material_disputes,
     neutral_review_issues,
 )
+from novelty_harness.application.phase7_batches import run_independent_batched_first_passes
 from novelty_harness.application.phase7_model_adapter import (
     Phase7ModelCallRecord,
     Phase7ModelOutputError,
@@ -127,7 +140,7 @@ async def run_phase7(
     context_id: str,
     repository: Phase7AdjudicationRepository,
     ports: Phase7Ports,
-) -> FrozenAdjudication:
+) -> AnyFrozenAdjudication:
     return await _run_phase7_attempt(
         assessment_id, context_id=context_id, repository=repository, ports=ports
     )
@@ -141,7 +154,7 @@ async def _run_phase7_attempt(
     ports: Phase7Ports,
     existing_run_id: str | None = None,
     prior_issued: tuple[str, ...] = (),
-) -> FrozenAdjudication:
+) -> AnyFrozenAdjudication:
     """Build independent cases, resolve semantics, freeze and reload authority."""
     context = repository.load_phase7_context(assessment_id, context_id=context_id)
     packet = build_adjudication_case(
@@ -168,27 +181,43 @@ async def _run_phase7_attempt(
                 raise Phase7AuthorityError(
                     "Configured role target universe differs from repository case"
                 )
-            for target in targets:
-                role_ports = ports.target_roles.get(target.id)
-                prosecution, defense = await run_independent_first_passes(
+            if ports.batch_roles is not None:
+                batch = ports.batch_roles
+                await run_independent_batched_first_passes(
                     run_id,
                     packet,
-                    role_ports.prosecutor if role_ports else ports.prosecutor,
-                    role_ports.defender if role_ports else ports.defender,
-                    repository,
+                    prosecutor=batch.prosecutor,
+                    defender=batch.defender,
+                    repository=repository,
+                    budget=batch.budget,
+                    partition=batch.partition,
                 )
-                if role_ports is not None and (
-                    prosecution.target_id != target.id or defense.target_id != target.id
-                ):
-                    raise Phase7AuthorityError("Role output differs from the configured target")
+            else:
+                for target in targets:
+                    role_ports = ports.target_roles.get(target.id)
+                    prosecution, defense = await run_independent_first_passes(
+                        run_id,
+                        packet,
+                        role_ports.prosecutor if role_ports else ports.prosecutor,
+                        role_ports.defender if role_ports else ports.defender,
+                        repository,
+                    )
+                    if role_ports is not None and (
+                        prosecution.target_id != target.id or defense.target_id != target.id
+                    ):
+                        raise Phase7AuthorityError("Role output differs from the configured target")
             committed = repository.load_phase7_artifacts(run_id)
             current_prosecution = {
-                a.target_id: ProsecutionCase.model_validate_json(a.document_json)
+                a.target_id: clarify_unproved_gate_d(
+                    ProsecutionCase.model_validate_json(a.document_json), packet
+                )
                 for a in committed
                 if a.kind == "PROSECUTION_CASE"
             }
             current_defense = {
-                a.target_id: DefenseCase.model_validate_json(a.document_json)
+                a.target_id: clarify_unproved_gate_d(
+                    DefenseCase.model_validate_json(a.document_json), packet
+                )
                 for a in committed
                 if a.kind == "DEFENSE_CASE"
             }
@@ -202,7 +231,9 @@ async def _run_phase7_attempt(
             request: ResearchGapRequest | None = None
             if ports.research_escalation is not None:
                 for target in targets:
-                    role_needs, role_gaps = artifact_proposed_needs(committed, target.id)
+                    role_needs, role_gaps = artifact_proposed_needs(
+                        committed, target.id, packet=packet
+                    )
                     gate_a, input_needs = evaluate_gate_a_with_needs(packet, target, role_needs)
                     gate_c = evaluate_gate_c(packet, target, None)
                     if (
@@ -296,12 +327,16 @@ async def _run_phase7_attempt(
             )
         artifacts = repository.load_phase7_artifacts(run_id)
         prosecutions = {
-            a.target_id: ProsecutionCase.model_validate_json(a.document_json)
+            a.target_id: clarify_unproved_gate_d(
+                ProsecutionCase.model_validate_json(a.document_json), packet
+            )
             for a in artifacts
             if a.kind == "PROSECUTION_CASE"
         }
         defenses = {
-            a.target_id: DefenseCase.model_validate_json(a.document_json)
+            a.target_id: clarify_unproved_gate_d(
+                DefenseCase.model_validate_json(a.document_json), packet
+            )
             for a in artifacts
             if a.kind == "DEFENSE_CASE"
         }
@@ -334,7 +369,13 @@ async def _run_phase7_attempt(
         )
         facts: dict[str, GateFacts] = {}
         for target in targets:
-            robustness, domain = repository.load_phase7_qualifications(context.context_id, target)
+            robustness, domain = (
+                repository.load_phase7_qualifications(
+                    context.context_id, target, method_version="phase7-adjudication-v2"
+                )
+                if ports.batch_roles is not None
+                else repository.load_phase7_qualifications(context.context_id, target)
+            )
             facts[target.id] = GateFacts(
                 gate_a=evaluate_gate_a(packet, target)[0],
                 gate_b=evaluate_gate_b(packet, target),
@@ -376,7 +417,9 @@ async def _run_phase7_attempt(
             if a.kind == "RESEARCH_GAP"
         }
         for target in targets:
-            proposed_needs, proposed_gaps = artifact_proposed_needs(semantic_artifacts, target.id)
+            proposed_needs, proposed_gaps = artifact_proposed_needs(
+                semantic_artifacts, target.id, packet=packet
+            )
             _, unresolved_input = evaluate_gate_a_with_needs(packet, target, proposed_needs)
             for request in proposed_gaps:
                 if request.request_id in recorded_request_ids:
@@ -438,7 +481,9 @@ async def _run_phase7_attempt(
                 tuple(c for c in comparisons if c.target_id == target.id),
                 tuple(r for r in resolutions if r.target_id == target.id),
             )
-            proposed_needs, proposed_gaps = artifact_proposed_needs(semantic_artifacts, target.id)
+            proposed_needs, proposed_gaps = artifact_proposed_needs(
+                semantic_artifacts, target.id, packet=packet
+            )
             gate_a, needs = evaluate_gate_a_with_needs(packet, target, proposed_needs)
             localization = witness.counterfactual if witness is not None else None
             gates = (
@@ -460,7 +505,13 @@ async def _run_phase7_attempt(
                 record("INPUT_NEED", need)
             if localization is not None:
                 record("COUNTERFACTUAL", localization)
-            robustness, domain = repository.load_phase7_qualifications(context.context_id, target)
+            robustness, domain = (
+                repository.load_phase7_qualifications(
+                    context.context_id, target, method_version="phase7-adjudication-v2"
+                )
+                if ports.batch_roles is not None
+                else repository.load_phase7_qualifications(context.context_id, target)
+            )
             record("ROBUSTNESS_QUALIFICATION", robustness)
             record("DOMAIN_QUALIFICATION", domain)
             findings.append(
@@ -552,8 +603,35 @@ async def _run_phase7_attempt(
             limiting_factors=tuple(sorted(limits)),
             unresolved_questions=tuple(sorted(questions)),
         )
-        proposed = proposed.model_copy(update={"adjudication_id": phase7_frozen_id(proposed)})
-        adjudication_id = repository.freeze_phase7_adjudication(run_id, proposed)
+        if ports.batch_roles is not None:
+            closure = repository.load_role_batch_closure(run_id)
+            checkpoint = ports.batch_roles.budget.checkpoint(
+                repository.role_batch_dispatch_journal(run_id)
+            )
+            values = proposed.model_dump(mode="json")
+            values.update(
+                {
+                    "contract_kind": "phase7-frozen-adjudication-v2",
+                    "method_version": "phase7-adjudication-v2",
+                    "batch_configuration_ids": sorted(
+                        c.configuration_id for c in closure.configurations
+                    ),
+                    "batch_attempt_ids": sorted(a.invocation_id for a in closure.attempts),
+                    "batch_outcome_ids": sorted(o.outcome_id for o in closure.outcomes),
+                    "wire_reservation_ids": sorted(r.reservation_id for r in closure.reservations),
+                    "wire_ledger_checkpoint_id": checkpoint.checkpoint_id,
+                }
+            )
+            batch_frozen = FrozenAdjudicationV2.model_validate(values)
+            batch_frozen = batch_frozen.model_copy(
+                update={"adjudication_id": phase7_batch_frozen_id(batch_frozen)}
+            )
+            selected_frozen: AnyFrozenAdjudication = batch_frozen
+        else:
+            selected_frozen = proposed.model_copy(
+                update={"adjudication_id": phase7_frozen_id(proposed)}
+            )
+        adjudication_id = repository.freeze_phase7_adjudication(run_id, selected_frozen)
         frozen = repository.load_frozen_adjudication(assessment_id, adjudication_id=adjudication_id)
         if ports.trace_sink is not None:
             publish_frozen_phase7_trace(
@@ -660,6 +738,12 @@ def publish_frozen_phase7_trace(
     )
     events: list[TraceEvent] = []
     for artifact in artifacts:
+        execution = (
+            artifact.execution if isinstance(artifact.execution, SemanticExecutionRecord) else None
+        )
+        batch_item = (
+            artifact.execution if isinstance(artifact.execution, RoleBatchItemExecutionV1) else None
+        )
         document = cast(JsonValue, json.loads(artifact.document_json))
         events.append(
             TraceEvent(
@@ -670,52 +754,104 @@ def publish_frozen_phase7_trace(
                 stage=AssessmentStage.FINDINGS_FROZEN,
                 component="phase7",
                 status=TraceStatus.SUCCESS,
-                reason_code="PHASE7_ARTIFACT_COMMITTED",
-                provider_name=artifact.execution.provider_name if artifact.execution else None,
-                provider_version=artifact.execution.provider_version
-                if artifact.execution
-                else None,
-                latency_ms=artifact.execution.latency_ms if artifact.execution else None,
-                request_hash=artifact.execution.request_hash if artifact.execution else input_hash,
-                response_hash=artifact.execution.response_hash
-                if artifact.execution
-                else canonical_hash(document),
+                reason_code="PHASE7_BATCH_ITEM_COMMITTED"
+                if batch_item is not None
+                else "PHASE7_ARTIFACT_COMMITTED",
+                provider_name=execution.provider_name if execution else None,
+                provider_version=execution.provider_version if execution else None,
+                latency_ms=execution.latency_ms if execution else None,
+                request_hash=execution.request_hash if execution else input_hash,
+                response_hash=execution.response_hash if execution else canonical_hash(document),
                 data={
                     **shared,
                     "artifact_ids": [artifact.artifact_id],
                     "artifact_kind": artifact.kind,
-                    "prompt_version": artifact.execution.prompt_version
-                    if artifact.execution
+                    "prompt_version": execution.prompt_version if execution else None,
+                    "model_config_id": execution.model_config_id if execution else None,
+                    "prompt_hash": execution.prompt_hash if execution else None,
+                    "invocation_prompt_hash": execution.invocation_prompt_hash
+                    if execution
                     else None,
-                    "model_config_id": artifact.execution.model_config_id
-                    if artifact.execution
-                    else None,
-                    "prompt_hash": artifact.execution.prompt_hash if artifact.execution else None,
-                    "invocation_prompt_hash": artifact.execution.invocation_prompt_hash
-                    if artifact.execution
-                    else None,
-                    "provider_name": artifact.execution.provider_name
-                    if artifact.execution
-                    else None,
-                    "execution_mode": artifact.execution.execution_mode
-                    if artifact.execution
-                    else None,
-                    "execution_configuration_id": artifact.execution.configuration_id
-                    if artifact.execution
-                    else None,
-                    "usage_state": "UNKNOWN",
+                    "provider_name": execution.provider_name if execution else None,
+                    "execution_mode": execution.execution_mode if execution else None,
+                    "execution_configuration_id": execution.configuration_id if execution else None,
+                    "usage_state": "PARENT_REFERENCE_ONLY" if batch_item is not None else "UNKNOWN",
+                    **(
+                        {"batch_parent": batch_item.model_dump(mode="json")}
+                        if batch_item is not None
+                        else {}
+                    ),
                 },
             )
         )
+    if isinstance(frozen, FrozenAdjudicationV2):
+        closure = repository.load_role_batch_closure(frozen.run_id)
+        configurations = {c.configuration_id: c for c in closure.configurations}
+        attempts = {a.invocation_id: a for a in closure.attempts}
+        for outcome in closure.outcomes:
+            audit = outcome.audit
+            if audit is None:
+                raise Phase7AuthorityError("Frozen batch trace lacks its native observed audit")
+            configuration = configurations[attempts[outcome.invocation_id].configuration_id]
+            bound = [
+                a.artifact_id
+                for a in closure.items
+                if isinstance(a.execution, RoleBatchItemExecutionV1)
+                and a.execution.invocation_id == outcome.invocation_id
+            ]
+            events.append(
+                TraceEvent(
+                    event_id="trace_"
+                    + canonical_hash(
+                        {"run_id": frozen.run_id, "batch_invocation_id": outcome.invocation_id}
+                    ),
+                    assessment_id=assessment_id,
+                    occurred_at=frozen.frozen_at,
+                    stage=AssessmentStage.FINDINGS_FROZEN,
+                    component="phase7_model",
+                    status=TraceStatus.SUCCESS
+                    if outcome.status == "ACCEPTED"
+                    else TraceStatus.FAILURE,
+                    reason_code="PHASE7_BATCH_CALL_AUDITED",
+                    provider_name=audit.call.provider_name,
+                    provider_version=audit.call.provider_version,
+                    request_hash=outcome.semantic_request_hash,
+                    response_hash=outcome.response_hash,
+                    latency_ms=max(
+                        0.0, (audit.call.finished_at - audit.call.started_at).total_seconds() * 1000
+                    ),
+                    input_tokens=outcome.input_tokens,
+                    output_tokens=outcome.output_tokens,
+                    estimated_cost=outcome.cost_usd,
+                    data={
+                        **shared,
+                        "invocation_id": outcome.invocation_id,
+                        "configuration_id": configuration.configuration_id,
+                        "outcome_id": outcome.outcome_id,
+                        "reservation_id": outcome.reservation_id,
+                        "wire_request_digest": outcome.wire_request_digest,
+                        "target_ids": cast(JsonValue, list(configuration.target_ids)),
+                        "role": configuration.role,
+                        "outcome": outcome.status,
+                        "failure_code": outcome.failure_code,
+                        "artifact_ids": cast(JsonValue, bound),
+                        "validation_state": audit.validation_state,
+                        "execution_binding": "NATIVE_BATCH_PARENT",
+                        "call_started_at": audit.call.started_at.isoformat(),
+                        "call_finished_at": audit.call.finished_at.isoformat(),
+                    },
+                )
+            )
     for record in call_records:
         record = Phase7ModelCallRecord.model_validate_json(record.model_dump_json())
         bound = tuple(
             a
             for a in artifacts
-            if a.execution is not None and a.execution.request_hash == record.request_hash
+            if isinstance(a.execution, SemanticExecutionRecord)
+            and a.execution.request_hash == record.request_hash
         )
         if any(
-            a.execution is not None
+            isinstance(a.execution, SemanticExecutionRecord)
             and (
                 a.execution.prompt_version != record.prompt_version
                 or a.execution.response_hash != record.response_hash

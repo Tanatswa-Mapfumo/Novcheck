@@ -13,6 +13,7 @@ from novelty_harness.runtime.budgets.controller import BudgetController, BudgetU
 from novelty_harness.runtime.config.models import BudgetLimits
 
 if TYPE_CHECKING:
+    from novelty_harness.adjudication.batch_models import Phase7ArtifactV3
     from novelty_harness.adjudication.packet import AdjudicationCasePacket
 
 
@@ -593,7 +594,10 @@ class ResearchGapDisposition(TargetScoped):
 
 
 def artifact_proposed_needs(
-    artifacts: tuple[Phase7Artifact, ...], target_id: str
+    artifacts: tuple["Phase7Artifact | Phase7ArtifactV3", ...],
+    target_id: str,
+    *,
+    packet: "AdjudicationCasePacket | None" = None,
 ) -> tuple[tuple[InputClarificationNeed, ...], tuple[ResearchGapRequest, ...]]:
     """Extract and join typed proposal content, including retained judge findings."""
     import json
@@ -609,6 +613,14 @@ def artifact_proposed_needs(
         }:
             continue
         document = json.loads(artifact.document_json)
+        if packet is not None and artifact.kind in {"PROSECUTION_CASE", "DEFENSE_CASE"}:
+            # Raw batch selectors remain immutable; only this semantic view is clarified.
+            from novelty_harness.adjudication.roles import DefenseCase, ProsecutionCase
+
+            model = ProsecutionCase if artifact.kind == "PROSECUTION_CASE" else DefenseCase
+            document = clarify_unproved_gate_d(
+                model.model_validate_json(artifact.document_json), packet
+            ).model_dump(mode="json")
         if artifact.kind == "JUDGE_RUN":
             document = document["finding"]
         for raw in document.get("input_needs", ()):

@@ -8,6 +8,7 @@ from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
 from novelty_harness.adjudication.counterfactual import CounterfactualLocalization
+from novelty_harness.adjudication.frozen import FrozenAdjudication
 from novelty_harness.adjudication.gates import (
     GateAFinding,
     GateBFinding,
@@ -81,14 +82,23 @@ def load_report_input_bundle_in_session(
             assessment_id,
             adjudication_id=adjudication_id,
         )
+        if not isinstance(frozen, FrozenAdjudication):
+            raise ReportAuthorityError(
+                "Batch frozen findings require the separately supported bundle v3 policy"
+            )
         load_view = partial(load_view_in_session, session)
         context = load_phase7_context_in_session(
             session, load_view, assessment_id, context_id=frozen.assessment_context_id
         )
         view = load_view(assessment_id, snapshot_id=frozen.phase6_snapshot_id)
+        loaded_artifacts = load_phase7_artifacts_in_session(session, frozen.run_id)
+        if any(not isinstance(a, Phase7Artifact) for a in loaded_artifacts):
+            raise ReportAuthorityError(
+                "Batch artifacts require the separately supported bundle v3 policy"
+            )
         artifacts = tuple(
             sorted(
-                load_phase7_artifacts_in_session(session, frozen.run_id),
+                (a for a in loaded_artifacts if isinstance(a, Phase7Artifact)),
                 key=lambda a: a.artifact_id,
             )
         )

@@ -419,3 +419,93 @@ T8/T9 and the profile stays disabled. Named dependency grants retain their origi
 scope; whole implementation review and formal acceptance remain OPEN. No new ADR,
 paid calls, protected DB/config/service changes or AWS activity. Usage136/169,
 33unused, all26failed jobs/evidence retained.
+
+
+## T7 versioned native freeze and authoritative reload
+
+T7 implements design §§6.2–6.4 and validation G8/G8b/G9/G10 portions, preserving master
+§§31–37 and the verdict policy. FrozenAdjudicationV2 has an explicit contract/method
+version, unchanged common finding/permission fields, exact
+configuration/attempt/outcome/reservation sets and a wire checkpoint. The tagged reader
+preserves old records and hashes. The old frozen.py and models.py files remain
+byte-identical to the T6 checkpoint.
+
+The native freeze/reload transaction rebuilds the Phase6 case and all ordinary
+artifacts, validates the complete batch parent/item/history closure and native
+wire-prefix joins, and atomically publishes the frozen manifest, dependency rows and
+terminal transition. Historical checkpoints retain their original prefix after later
+journal appends; a complete database-only reopen needs no external journal and cannot
+authorize new dispatch. Unknown charged outcomes block success. Old method qualification
+does not qualify the distinct batch method; both production qualification records remain
+unqualified.
+
+The optional Phase7BatchRoles composition record/branch deferred from T6 is now
+integrated. Raw model response/item JSON remains unchanged while semantic consumers
+derive the existing conservative GateD clarification. Trace parents represent actual
+unique invocations, including rejected attempts; children reference parents and make no
+extra-call claim. Two vertical-slice result annotations were brought forward from T9.
+Legacy report bundles explicitly refuse the new frozen/artifact version until T8
+supplies its policy; existing legacy positive reporting is verified in the affected
+owners.
+
+Changed files: adjudication/batch_frozen.py, execution.py, needs.py and repository.py;
+application/phase7.py, phase7_roles.py and vertical_slice.py;
+evidence/graph/phase7_batch_freeze.py, phase7_batch_store.py,
+phase7_dispatch_journal.py, phase7_store.py, report_input.py and
+sqlalchemy_repository.py; ports/adjudication.py and execution_budget.py;
+tests/fixtures/phase7_batch_freeze.py and both batch execution/native-store test owners.
+The new fixture uses real recorded DeepSeek HTTP, actual fsync/SQLite and existing
+deterministic ordinary judge ports; this is native contract evidence, not a
+live/full-SDK assessment.
+
+Added 14 test functions / 29 collected cases across the two existing owners. Coverage
+includes real rejected-role retry and all retained history, exact parent sets,
+corruption/coherently rehashed checkpoints, native mirror joins, Phase6 revocation,
+old-method separation, context restart, unknown charged transport, three atomic
+publication failpoints and database-only reopen. Initial missing-interface REDs and
+actual false-rejection DIDNOTRAISE REDs preceded the fixes. Native rejection labels are
+now recomputed under the exact packet: valid output cannot be labelled rejected to
+obtain a retry. An older authored fixture incorrectly used identical valid output as
+both rejected and accepted; corrected to two genuinely native-invalid identical
+responses, retaining distinct charged attempts and no published children. Original
+source/receipts remain preserved.
+
+An initial native integration run froze/reloaded correctly but exposed missing parent
+trace publication; the shared trace path was restored and the focused 11-case native
+proof then passed. The first final run stopped with 58 passes and four test-side
+failures: an index corruption collided with a UNIQUE constraint before its intended
+reader assertion, and three SQLite failpoints expected an unwrapped exception. Corrected
+the test index to a noncolliding invalid selector and caught SQLAlchemy's public wrapper
+while asserting its intrinsic SQLite cause. No production change or rollback assertion
+waiver followed these four failures; the entire affected owner was rerun.
+
+Final 444 unique cases / 1,332 actual setup/call/teardown phases across 23 complete
+owners PASS; every native exit 0, cleanup complete and no timeout. Aggregate
+native-owner elapsed 3,362.381 seconds is development-suite accounting, not an
+assessment-deadline measurement. Ruff check PASS, format 539 files PASS and strict
+Pyright 260 files / zero diagnostics PASS. All 715 captured source files matched before
+documentation updates; all 567 application/test/runner/locked-configuration entries are
+retained in final-source-reconciliation.json. The terminal audit is
+final-development-summary.json, and all raw owner/source/phase/exit/cleanup receipts
+remain in T7/final-green-02. Only documentation/status changes followed that final
+source. Earlier overlapping passes are not added to the unique final total. Whole
+implementation review remains pending; this is not formal acceptance.
+
+Exact final development commands:
+
+~~~text
+.venv/bin/python .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/run_checks.py .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/T7/final-green-02 tests/unit/evidence/graph/test_phase7_batches.py tests/unit/adjudication/test_role_batch_execution.py tests/unit/adjudication/test_batch_roles.py tests/contract/test_phase7_role_batch_model_adapter.py tests/unit/web/test_wire_dispatch_identity.py tests/unit/reporting/test_bundle.py tests/unit/reporting/test_bundle_policy.py tests/unit/adjudication/test_execution_provenance.py tests/unit/adjudication/test_roles.py tests/unit/adjudication/test_contracts.py tests/unit/adjudication/test_frozen.py tests/unit/adjudication/test_judge.py tests/unit/adjudication/test_policy.py tests/unit/adjudication/test_context.py tests/unit/adjudication/test_packet.py tests/unit/adjudication/test_gates.py tests/unit/evidence/graph/test_phase7_store.py tests/unit/evidence/graph/test_sqlalchemy_repository.py tests/unit/evidence/graph/test_assessment_view.py tests/adversarial/test_phase7_authority_semantics.py tests/unit/test_phase7_architecture_guards.py tests/integration/test_phase6_assessment_parity.py tests/integration/test_phase7_slice.py --timeout 1800
+.venv/bin/ruff check .
+.venv/bin/ruff format --check .
+.venv/bin/pyright --outputjson
+~~~
+
+Named dependency readiness retains the independent T0/T4 grants. Whole implementation
+review and formal acceptance remain OPEN. The new profile stays disabled. T8 reporting
+and T9 composition/scale still require qualified subprocess/platform routes; the
+separately approved VM design/read-only feasibility stage ended with an independently
+supported negative finding. No implementation plan may assume the missing owner-death
+primitive. Updated this receipt, both maintained status files and the local
+verification-route receipt. No new ADR, paid calls, protected DB/config/service changes
+or AWS activity; usage 136/169, 33 unused and no new paid authority. All 26 failed jobs,
+original responses, work and evidence remain preserved.

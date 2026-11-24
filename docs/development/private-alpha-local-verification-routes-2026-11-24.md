@@ -50,3 +50,12 @@ around a guessed lifecycle primitive. Any changed architecture/proof contract ne
 its own review and owner decision. Approved T6/T7 application work continues on the
 existing guarded route. Whole implementation review and formal acceptance remain
 OPEN; original scientific/native/Linux gates and all evidence are preserved.
+
+Primary-source corroboration found after the independent feasibility review:
+[Apple DTS response](https://developer.apple.com/forums/thread/850709) states that
+VM cleanup after a hosting-app crash has no guaranteed timeline and no public
+replacement-host handle for confirming complete guest termination. This supports
+the bounded negative finding; the forum question names a different OS version,
+so it is not an experiment or exact-host qualification. The original review,
+source inventory and separate author corroboration note remain preserved. The
+approved design bytes/hash are unchanged.

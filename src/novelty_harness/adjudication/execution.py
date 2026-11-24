@@ -1,6 +1,7 @@
 """Current method policy and exact repository execution joins."""
 
 import json
+from typing import TYPE_CHECKING
 
 from pydantic import JsonValue
 
@@ -22,6 +23,10 @@ from novelty_harness.adjudication.prompts import (
     UNTRUSTED_CONTEXT_SUFFIX,
 )
 from novelty_harness.runtime.tracing.hashing import canonical_hash
+
+if TYPE_CHECKING:
+    from novelty_harness.adjudication.batch_models import Phase7ArtifactV3
+
 
 SEMANTIC_METHODS = {
     "PROSECUTION_CASE": (
@@ -60,7 +65,7 @@ def validate_semantic_configuration(config: SemanticConfiguration) -> None:
 
 
 def validate_semantic_execution(
-    artifact: Phase7Artifact, artifacts: tuple[Phase7Artifact, ...]
+    artifact: Phase7Artifact, artifacts: tuple["Phase7Artifact | Phase7ArtifactV3", ...]
 ) -> None:
     if artifact.kind not in SEMANTIC_METHODS:
         if artifact.execution is not None:

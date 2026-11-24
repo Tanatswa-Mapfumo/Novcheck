@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 from sqlalchemy import event, inspect, text
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from novelty_harness.adjudication.models import Phase7RunState
@@ -382,10 +382,14 @@ def test_identical_response_hashes_keep_distinct_actual_attempts_and_rejections(
     repository, run, _ = world
     configuration = config_for(world)
     first = begin(world, configuration)
-    rejected = staged_outcome(world, configuration, first, status="REJECTED")
+    rejected = staged_outcome(
+        world, configuration, first, status="REJECTED", response={"items": []}
+    )
     repository.record_role_batch_outcome(run.run_id, rejected)
     second = repository.begin_role_batch_attempt(run.run_id, configuration.configuration_id)
-    complete = staged_outcome(world, configuration, second)
+    complete = staged_outcome(
+        world, configuration, second, status="REJECTED", response={"items": []}
+    )
     repository.record_role_batch_outcome(run.run_id, complete)
     closure = repository.load_role_batch_closure(run.run_id)
     assert (
@@ -394,6 +398,7 @@ def test_identical_response_hashes_keep_distinct_actual_attempts_and_rejections(
         and second.attempt_number == 2
     )
     assert rejected.response_hash == complete.response_hash
+    assert all(o.status == "REJECTED" for o in closure.outcomes)
     assert len(closure.attempts) == len(closure.outcomes) == len(closure.reservations) == 2
     assert closure.items == ()
     with pytest.raises(Phase7AuthorityError, match="retry|attempt|complete"):
@@ -590,3 +595,480 @@ def test_complete_observed_schema_rejection_keeps_its_one_bounded_retry(world):
     assert retry.attempt_number == 2
     assert retry.invocation_id != attempt.invocation_id
     assert repository.load_role_batch_closure(run.run_id).items == ()
+
+
+@pytest.mark.parametrize("kind", ["SCHEMA_REJECTED", "NATIVE_REJECTED"])
+def test_valid_response_cannot_fabricate_observed_rejection_to_authorize_retry(world, kind):
+    repository, run, _ = world
+    configuration = config_for(world)
+    attempt = begin(world, configuration)
+    outcome = staged_outcome(world, configuration, attempt, status="REJECTED")
+    outcome = outcome.model_copy(
+        update={
+            "failure_code": kind,
+            "audit": outcome.audit.model_copy(
+                update={"validation_state": "INVALID" if kind == "SCHEMA_REJECTED" else "VALIDATED"}
+            ),
+        }
+    )
+    with pytest.raises(Phase7AuthorityError, match="reject|valid|failure"):
+        repository.record_role_batch_outcome(run.run_id, outcome)
+    with pytest.raises(Phase7AuthorityError, match="unobserved"):
+        repository.begin_role_batch_attempt(run.run_id, configuration.configuration_id)
+
+
+@pytest.fixture(scope="module")
+def frozen_batch_source(tmp_path_factory):
+    from tests.fixtures.phase7_batch_freeze import build_frozen_batch_case
+
+    saved = {}
+
+    def load():
+        if not saved:
+            saved.update(build_frozen_batch_case(tmp_path_factory.mktemp("frozen-batch-native")))
+        return saved
+
+    return load
+
+
+@pytest.fixture
+def frozen_batch_world(tmp_path, frozen_batch_source):
+    data = frozen_batch_source()
+    database = tmp_path / "restored.db"
+    with sqlite3.connect(data["database"]) as source, sqlite3.connect(database) as destination:
+        source.backup(destination)
+    repository = SqlAlchemyEvidenceGraphRepository(database)
+    try:
+        yield repository, data, database
+    finally:
+        repository.close()
+
+
+def test_recorded_batch_run_freezes_and_reopens_without_external_journal(frozen_batch_source):
+    data = frozen_batch_source()
+    frozen = data["frozen"]
+    assert frozen.contract_kind == "phase7-frozen-adjudication-v2"
+    assert frozen.method_version == "phase7-adjudication-v2"
+    parents = [e for e in data["events"] if e.reason_code == "PHASE7_BATCH_CALL_AUDITED"]
+    assert len(parents) == 3
+    assert {e.data["invocation_id"] for e in parents} == set(frozen.batch_attempt_ids)
+    assert len(
+        [e for e in data["events"] if e.reason_code == "PHASE7_BATCH_ITEM_COMMITTED"]
+    ) == 2 * len(data["packet"].target_ids)
+    assert (
+        len(frozen.batch_attempt_ids)
+        == len(frozen.batch_outcome_ids)
+        == len(frozen.wire_reservation_ids)
+        == 3
+    )
+    assert len(frozen.role_case_ids) == 2 * len(data["packet"].target_ids)
+    assert not data["journal"].exists()
+    before = data["database"].read_bytes()
+    reopened = SqlAlchemyEvidenceGraphRepository(data["database"])
+    try:
+        assert (
+            reopened.load_frozen_adjudication(
+                frozen.assessment_id, adjudication_id=frozen.adjudication_id
+            )
+            == frozen
+        )
+    finally:
+        reopened.close()
+    assert data["database"].read_bytes() == before
+    assert not data["journal"].exists()
+    assert data["before"].reserved_count == 3 and data["after"].reserved_count == 4
+    assert data["closure"].checkpoints[0].reserved_count == 3
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "batch_configuration_ids",
+        "batch_attempt_ids",
+        "batch_outcome_ids",
+        "wire_reservation_ids",
+        "wire_ledger_checkpoint_id",
+    ],
+)
+def test_batch_freeze_rejects_coherently_rehashed_foreign_parent_claim(frozen_batch_world, field):
+    from novelty_harness.adjudication.batch_frozen import phase7_batch_frozen_id
+
+    repository, data, _ = frozen_batch_world
+    frozen = data["frozen"]
+    foreign = frozen.model_copy(
+        update={
+            field: "foreign_checkpoint"
+            if field == "wire_ledger_checkpoint_id"
+            else ("foreign_parent",)
+        }
+    )
+    foreign = foreign.model_copy(update={"adjudication_id": phase7_batch_frozen_id(foreign)})
+    with pytest.raises(Phase7AuthorityError, match="batch|parent|depend|checkpoint|scope"):
+        repository.freeze_phase7_adjudication(frozen.run_id, foreign)
+
+
+@pytest.mark.parametrize(
+    "attack",
+    [
+        "outcome_missing",
+        "configuration_schema",
+        "item_selector",
+        "prefix_missing",
+        "frozen_parent_missing",
+        "unknown_outcome",
+        "raw_response",
+    ],
+)
+def test_batch_frozen_reload_rejects_parent_and_checkpoint_corruption(frozen_batch_world, attack):
+    import json
+
+    repository, data, database = frozen_batch_world
+    frozen = data["frozen"]
+    with sqlite3.connect(database) as connection:
+        if attack == "outcome_missing":
+            connection.execute(
+                "DELETE FROM phase7_role_batch_attempt_outcomes WHERE outcome_id=?",
+                (frozen.batch_outcome_ids[0],),
+            )
+        elif attack == "configuration_schema":
+            row = connection.execute(
+                "SELECT configuration_id,document_json FROM "
+                "phase7_role_batch_configurations LIMIT 1"
+            ).fetchone()
+            document = json.loads(row[1])
+            document["output_schema_hash"] = "f" * 64
+            connection.execute(
+                "UPDATE phase7_role_batch_configurations SET document_json=? WHERE "
+                "configuration_id=?",
+                (canonical_json(document), row[0]),
+            )
+        elif attack == "item_selector":
+            connection.execute("UPDATE phase7_role_batch_items SET item_index=item_index+99")
+        elif attack == "prefix_missing":
+            connection.execute(
+                "DELETE FROM phase7_wire_checkpoint_rows WHERE checkpoint_id=? AND ordinal=1",
+                (frozen.wire_ledger_checkpoint_id,),
+            )
+        elif attack == "frozen_parent_missing":
+            connection.execute(
+                "DELETE FROM phase7_frozen_batch_dependencies WHERE adjudication_id=? "
+                "AND dependency_id=(SELECT dependency_id FROM "
+                "phase7_frozen_batch_dependencies WHERE adjudication_id=? LIMIT 1)",
+                (frozen.adjudication_id, frozen.adjudication_id),
+            )
+        else:
+            row = connection.execute(
+                "SELECT outcome_id,document_json FROM phase7_role_batch_attempt_outcomes LIMIT 1"
+            ).fetchone()
+            document = json.loads(row[1])
+            if attack == "unknown_outcome":
+                document["status"] = "UNKNOWN"
+                document["failure_code"] = "UNOBSERVED"
+            else:
+                document["response"]["items"][0]["target_id"] = "mcu_foreign"
+                document["response_hash"] = canonical_hash(document["response"])
+                document["audit"]["response_hash"] = document["response_hash"]
+            connection.execute(
+                "UPDATE phase7_role_batch_attempt_outcomes SET document_json=? WHERE outcome_id=?",
+                (canonical_json(document), row[0]),
+            )
+    with pytest.raises(ValueError):
+        repository.load_frozen_adjudication(
+            frozen.assessment_id, adjudication_id=frozen.adjudication_id
+        )
+
+
+@pytest.mark.parametrize("when", ["freeze", "reload"])
+def test_revoked_phase6_authority_fails_batch_freeze_and_reload(frozen_batch_world, when):
+    repository, data, _ = frozen_batch_world
+    frozen = data["frozen"]
+    with repository.engine.begin() as connection:
+        connection.execute(
+            text("DELETE FROM phase6_graph_edge_memberships WHERE edge_id=:id"),
+            {"id": data["packet"].authorized_relations[0].edge.edge_id},
+        )
+    with pytest.raises(ValueError):
+        if when == "freeze":
+            repository.freeze_phase7_adjudication(frozen.run_id, frozen)
+        else:
+            repository.load_frozen_adjudication(
+                frozen.assessment_id, adjudication_id=frozen.adjudication_id
+            )
+
+
+def test_old_method_qualification_cannot_implicitly_authorize_batch_method(frozen_batch_world):
+    from novelty_harness.adjudication.qualifications import RobustnessQualification
+
+    repository, data, _ = frozen_batch_world
+    frozen = data["frozen"]
+    artifacts = repository.load_phase7_artifacts(frozen.run_id)
+    for artifact in artifacts:
+        if artifact.kind == "ROBUSTNESS_QUALIFICATION":
+            qualification = RobustnessQualification.model_validate_json(artifact.document_json)
+            assert qualification.status == "NOT_YET_QUALIFIED"
+            assert qualification.method_version == "phase7-adjudication-v2"
+    with repository.engine.begin() as connection:
+        row = next(a for a in artifacts if a.kind == "ROBUSTNESS_QUALIFICATION")
+        qualification = RobustnessQualification.model_validate_json(row.document_json).model_copy(
+            update={
+                "status": "QUALIFIED",
+                "method_version": "phase7-adjudication-v1",
+                "issuer": "untrusted_old_method",
+            }
+        )
+        altered = row.model_copy(update={"document_json": canonical_json(qualification)})
+        connection.execute(
+            text("UPDATE phase7_artifacts SET document_json=:value WHERE artifact_id=:id"),
+            {"value": canonical_json(altered), "id": row.artifact_id},
+        )
+    with pytest.raises(ValueError):
+        repository.load_frozen_adjudication(
+            frozen.assessment_id, adjudication_id=frozen.adjudication_id
+        )
+
+
+def test_legacy_report_bundle_refuses_new_frozen_contract(frozen_batch_world):
+    repository, data, _ = frozen_batch_world
+    with pytest.raises(ValueError, match="bundle.*v3|Batch"):
+        repository.load_report_input_bundle(
+            data["frozen"].assessment_id, adjudication_id=data["frozen"].adjudication_id
+        )
+
+
+def test_coherently_rehashed_checkpoint_cannot_replace_native_wire_mirror(frozen_batch_world):
+    from novelty_harness.adjudication.batch_frozen import phase7_batch_frozen_id
+    from novelty_harness.adjudication.batch_models import WireLedgerCheckpointV1
+
+    repository, data, database = frozen_batch_world
+    frozen = data["frozen"]
+    checkpoint = next(
+        c
+        for c in data["closure"].checkpoints
+        if c.checkpoint_id == frozen.wire_ledger_checkpoint_id
+    )
+    rows = [dict(r) for r in checkpoint.rows]
+    rows[0]["host"] = "foreign-model.example.invalid"
+    changed = checkpoint.model_copy(
+        update={"rows": tuple(rows), "prefix_digest": canonical_hash(rows)}
+    )
+    changed = changed.model_copy(
+        update={
+            "checkpoint_id": "wirecheckpoint_"
+            + canonical_hash(changed.model_dump(mode="json", exclude={"checkpoint_id"}))
+        }
+    )
+    # Shape/hash coherence is real; the authoritative native mirror remains unchanged.
+    WireLedgerCheckpointV1.model_validate_json(changed.model_dump_json(), strict=True)
+    altered = frozen.model_copy(update={"wire_ledger_checkpoint_id": changed.checkpoint_id})
+    altered = altered.model_copy(update={"adjudication_id": phase7_batch_frozen_id(altered)})
+    with sqlite3.connect(database) as connection:
+        connection.execute(
+            "UPDATE phase7_wire_checkpoints SET checkpoint_id=?, document_json=? "
+            "WHERE checkpoint_id=?",
+            (changed.checkpoint_id, canonical_json(changed), checkpoint.checkpoint_id),
+        )
+        connection.execute(
+            "UPDATE phase7_wire_checkpoint_rows SET checkpoint_id=? WHERE checkpoint_id=?",
+            (changed.checkpoint_id, checkpoint.checkpoint_id),
+        )
+        connection.execute(
+            "UPDATE phase7_wire_checkpoint_rows SET document_json=? WHERE "
+            "checkpoint_id=? AND ordinal=1",
+            (canonical_json(rows[0]), changed.checkpoint_id),
+        )
+        connection.execute(
+            "UPDATE phase7_frozen_manifests SET adjudication_id=?, document_json=? "
+            "WHERE adjudication_id=?",
+            (altered.adjudication_id, canonical_json(altered), frozen.adjudication_id),
+        )
+        connection.execute(
+            "UPDATE phase7_frozen_dependencies SET adjudication_id=? WHERE adjudication_id=?",
+            (altered.adjudication_id, frozen.adjudication_id),
+        )
+        connection.execute(
+            "UPDATE phase7_frozen_batch_dependencies SET adjudication_id=? WHERE adjudication_id=?",
+            (altered.adjudication_id, frozen.adjudication_id),
+        )
+        old = connection.execute(
+            "SELECT dependency_id FROM phase7_frozen_batch_dependencies WHERE "
+            "adjudication_id=? AND checkpoint_id=?",
+            (altered.adjudication_id, checkpoint.checkpoint_id),
+        ).fetchone()
+        assert old is not None
+        connection.execute(
+            "UPDATE phase7_frozen_batch_dependencies SET checkpoint_id=?, "
+            "dependency_id=?, digest=? WHERE adjudication_id=? AND checkpoint_id=?",
+            (
+                changed.checkpoint_id,
+                old[0].replace(checkpoint.checkpoint_id, changed.checkpoint_id),
+                canonical_hash(changed),
+                altered.adjudication_id,
+                checkpoint.checkpoint_id,
+            ),
+        )
+    with pytest.raises(Phase7AuthorityError, match="wire|Wire|prefix|mirror"):
+        repository.load_frozen_adjudication(
+            altered.assessment_id, adjudication_id=altered.adjudication_id
+        )
+
+
+@pytest.mark.parametrize("failure", ["manifest", "batch_dependencies", "terminal"])
+def test_batch_frozen_publication_is_atomic_under_native_write_failure(frozen_batch_world, failure):
+    repository, data, database = frozen_batch_world
+    frozen = data["frozen"]
+    # Remove publication only from this copied native case. Its actual generated
+    # first passes, ordinary gates and parent history remain unchanged.
+    with sqlite3.connect(database) as connection:
+        connection.execute(
+            "DELETE FROM phase7_frozen_batch_dependencies WHERE adjudication_id=?",
+            (frozen.adjudication_id,),
+        )
+        connection.execute(
+            "DELETE FROM phase7_frozen_dependencies WHERE adjudication_id=?",
+            (frozen.adjudication_id,),
+        )
+        connection.execute(
+            "DELETE FROM phase7_frozen_manifests WHERE adjudication_id=?", (frozen.adjudication_id,)
+        )
+        connection.execute(
+            "DELETE FROM phase7_run_transitions WHERE run_id=? AND state IN ('FROZEN','ABSTAINED')",
+            (frozen.run_id,),
+        )
+    assert repository.load_phase7_run(frozen.run_id).state == Phase7RunState.JUDGING
+
+    def fail(_connection, _cursor, statement, _parameters, _context, _many):
+        table = {
+            "manifest": "phase7_frozen_manifests",
+            "batch_dependencies": "phase7_frozen_batch_dependencies",
+            "terminal": "phase7_run_transitions",
+        }[failure]
+        if statement.startswith("INSERT INTO " + table):
+            raise sqlite3.OperationalError("injected SQLite publication failure")
+
+    event.listen(repository.engine, "before_cursor_execute", fail)
+    try:
+        with pytest.raises(OperationalError, match="publication failure") as caught:
+            repository.freeze_phase7_adjudication(frozen.run_id, frozen)
+        assert isinstance(caught.value.orig, sqlite3.OperationalError)
+    finally:
+        event.remove(repository.engine, "before_cursor_execute", fail)
+    with repository.engine.connect() as connection:
+        for table in (
+            "phase7_frozen_manifests",
+            "phase7_frozen_dependencies",
+            "phase7_frozen_batch_dependencies",
+        ):
+            assert connection.exec_driver_sql("SELECT count(*) FROM " + table).scalar_one() == 0
+    assert repository.load_phase7_run(frozen.run_id).state == Phase7RunState.JUDGING
+    closure = repository.load_role_batch_closure(frozen.run_id)
+    assert len(closure.attempts) == len(closure.outcomes) == len(closure.reservations) == 3
+
+
+@pytest.mark.parametrize(
+    "table,column",
+    [
+        ("phase7_role_batch_attempts", "invocation_id"),
+        ("phase7_role_batch_attempt_outcomes", "outcome_id"),
+    ],
+)
+def test_rejected_attempt_history_cannot_disappear_from_batch_frozen_closure(
+    frozen_batch_world, table, column
+):
+    repository, data, database = frozen_batch_world
+    rejected = next(o for o in data["closure"].outcomes if o.status == "REJECTED")
+    identifier = rejected.invocation_id if column == "invocation_id" else rejected.outcome_id
+    with sqlite3.connect(database) as connection:
+        connection.execute("DELETE FROM " + table + " WHERE " + column + "=?", (identifier,))
+    with pytest.raises(ValueError):
+        repository.load_frozen_adjudication(
+            data["frozen"].assessment_id, adjudication_id=data["frozen"].adjudication_id
+        )
+
+
+def test_new_sealed_context_cannot_reuse_old_batch_intents_or_configuration(frozen_batch_world):
+    from novelty_harness.runtime.dispatch_identity import ModelDispatchIntentV1
+
+    repository, data, _ = frozen_batch_world
+    original = data["frozen"]
+    context = repository.load_phase7_context(
+        original.assessment_id, context_id=original.assessment_context_id
+    )
+    changed = context.manifest.model_copy(
+        update={
+            "remaining_gaps": (*context.manifest.remaining_gaps, "Additional reviewed research gap")
+        }
+    )
+    successor = repository.seal_phase7_context(
+        original.assessment_id,
+        snapshot_id=context.snapshot_id,
+        manifest=changed,
+        parent_context_id=context.context_id,
+    )
+    assert successor.context_id != context.context_id
+    new_run = repository.begin_phase7_run(successor.context_id)
+    with pytest.raises(Phase7AuthorityError, match="scope|run|case|foreign"):
+        repository.register_role_batch_configuration(
+            new_run.run_id, data["closure"].configurations[0]
+        )
+    with pytest.raises(Phase7AuthorityError, match="scope|run|case|foreign"):
+        repository.role_batch_dispatch_journal(new_run.run_id).verify_intent(
+            ModelDispatchIntentV1.from_attempt(data["closure"].attempts[0])
+        )
+
+
+@pytest.mark.asyncio
+async def test_unknown_charged_batch_attempt_cannot_publish_frozen_findings(world, tmp_path):
+    from dataclasses import replace
+
+    import httpx
+
+    from novelty_harness.application.phase7 import run_phase7
+    from novelty_harness.application.phase7_batch_model_adapter import (
+        BatchDefenseModelAdapter,
+        BatchProsecutionModelAdapter,
+        RoleBatchModelOutputError,
+    )
+    from novelty_harness.ports.adjudication import Phase7BatchRoles
+    from tests.fixtures.phase7_batch_transport import recorded_batch_transport
+    from tests.integration.test_phase7_slice import _real_ports
+
+    repository, _, packet = world
+
+    def fail(value, seen, count):
+        if count == 2:
+            raise httpx.ReadTimeout("recorded lost reply")
+        return value
+
+    async with recorded_batch_transport(world, tmp_path, mutate=fail) as t:
+        ports = replace(
+            _real_ports(packet),
+            batch_roles=Phase7BatchRoles(
+                prosecutor=BatchProsecutionModelAdapter(t.runner, repository=repository),
+                defender=BatchDefenseModelAdapter(t.runner, repository=repository),
+                partition=partition_targets(tuple(packet.target_ids)),
+                budget=t.budget,
+            ),
+        )
+        with pytest.raises(RoleBatchModelOutputError):
+            await run_phase7(
+                packet.assessment_id,
+                context_id=packet.assessment_context_id,
+                repository=repository,
+                ports=ports,
+            )
+        with repository.engine.connect() as connection:
+            assert (
+                connection.execute(
+                    text("SELECT count(*) FROM phase7_frozen_manifests")
+                ).scalar_one()
+                == 0
+            )
+            actual_run = connection.execute(
+                text("SELECT DISTINCT run_id FROM phase7_role_batch_attempts")
+            ).scalar_one()
+        closure = repository.load_role_batch_closure(actual_run)
+        assert sorted(o.status for o in closure.outcomes) == ["ACCEPTED", "UNKNOWN"]
+        assert closure.items == ()
+        assert t.budget.snapshot().reserved_count == 2
+        with pytest.raises(Phase7AuthorityError, match="unknown|unobserved"):
+            t.budget.checkpoint(repository.role_batch_dispatch_journal(actual_run))

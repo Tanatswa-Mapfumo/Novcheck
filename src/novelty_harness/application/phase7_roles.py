@@ -233,12 +233,16 @@ async def run_rebuttals(
     if any(item.kind == "REBUTTAL" for item in committed):
         raise Phase7AuthorityError("Run has already used its one rebuttal per role")
     prosecutions = {
-        item.target_id: ProsecutionCase.model_validate_json(item.document_json)
+        item.target_id: clarify_unproved_gate_d(
+            ProsecutionCase.model_validate_json(item.document_json), packet
+        )
         for item in committed
         if item.kind == "PROSECUTION_CASE"
     }
     defenses = {
-        item.target_id: DefenseCase.model_validate_json(item.document_json)
+        item.target_id: clarify_unproved_gate_d(
+            DefenseCase.model_validate_json(item.document_json), packet
+        )
         for item in committed
         if item.kind == "DEFENSE_CASE"
     }
@@ -360,12 +364,16 @@ async def run_neutral_judging(
         raise Phase7AuthorityError("Judge packet differs from the run's repository case")
     committed = repository.load_phase7_artifacts(run_id)
     prosecutions = {
-        item.target_id: ProsecutionCase.model_validate_json(item.document_json)
+        item.target_id: clarify_unproved_gate_d(
+            ProsecutionCase.model_validate_json(item.document_json), packet
+        )
         for item in committed
         if item.kind == "PROSECUTION_CASE"
     }
     defenses = {
-        item.target_id: DefenseCase.model_validate_json(item.document_json)
+        item.target_id: clarify_unproved_gate_d(
+            DefenseCase.model_validate_json(item.document_json), packet
+        )
         for item in committed
         if item.kind == "DEFENSE_CASE"
     }

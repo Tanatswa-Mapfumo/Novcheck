@@ -31,6 +31,41 @@ from novelty_harness.runtime.tracing.hashing import canonical_hash, canonical_js
 from novelty_harness.runtime.wire_records import validate_wire_rows
 
 
+def validate_wire_prefix_in_session(
+    session: Session,
+    load_view: LoadView,
+    journal_id: str,
+    journal_scope: str,
+    rows: tuple[dict[str, JsonValue], ...],
+    *,
+    through_ordinal: int | None = None,
+) -> None:
+    validate_wire_rows(rows, category="model", journal_id=journal_id, journal_scope=journal_scope)
+    expected: set[str] = set()
+    for row in rows:
+        if row.get("contract_kind") != "wire-reservation-v2":
+            continue
+        reservation = WireReservationV2.model_validate_json(canonical_json(row), strict=True)
+        native_row = session.get(Phase7WireReservationRow, reservation.reservation_id)
+        if native_row is None:
+            raise Phase7AuthorityError("Wire accounting prefix has no pre-dispatch mirror")
+        run, packet = batch_packet_in_session(session, load_view, native_row.run_id)
+        attempt, _ = batch_attempt_in_session(session, run, packet, native_row.invocation_id)
+        actual = batch_reservation_in_session(session, run, attempt, native_row.reservation_id)
+        if canonical_json(actual) != canonical_json(row) or actual != reservation:
+            raise Phase7AuthorityError("Wire accounting prefix conflicts with exact native mirror")
+        expected.add(actual.reservation_id)
+    query = select(Phase7WireReservationRow.reservation_id).where(
+        Phase7WireReservationRow.journal_id == journal_id,
+        Phase7WireReservationRow.journal_scope == journal_scope,
+    )
+    if through_ordinal is not None:
+        query = query.where(Phase7WireReservationRow.ordinal <= through_ordinal)
+    actual_ids = set(session.scalars(query))
+    if actual_ids != expected:
+        raise Phase7AuthorityError("Wire accounting has a native mirror outside its actual prefix")
+
+
 class NativeBatchDispatchJournal:
     def __init__(self, engine: Engine, load_view: LoadView, run_id: str) -> None:
         self.engine, self.load_view, self.run_id = engine, load_view, run_id
@@ -73,37 +108,7 @@ class NativeBatchDispatchJournal:
         journal_scope: str,
         rows: tuple[dict[str, JsonValue], ...],
     ) -> None:
-        validate_wire_rows(
-            rows, category="model", journal_id=journal_id, journal_scope=journal_scope
-        )
-        expected: set[str] = set()
-        for row in rows:
-            if row.get("contract_kind") != "wire-reservation-v2":
-                continue
-            reservation = WireReservationV2.model_validate_json(canonical_json(row), strict=True)
-            native_row = session.get(Phase7WireReservationRow, reservation.reservation_id)
-            if native_row is None:
-                raise Phase7AuthorityError("Wire accounting prefix has no pre-dispatch mirror")
-            run, packet = batch_packet_in_session(session, self.load_view, native_row.run_id)
-            attempt, _ = batch_attempt_in_session(session, run, packet, native_row.invocation_id)
-            actual = batch_reservation_in_session(session, run, attempt, native_row.reservation_id)
-            if canonical_json(actual) != canonical_json(row) or actual != reservation:
-                raise Phase7AuthorityError(
-                    "Wire accounting prefix conflicts with exact native mirror"
-                )
-            expected.add(actual.reservation_id)
-        actual_ids = set(
-            session.scalars(
-                select(Phase7WireReservationRow.reservation_id).where(
-                    Phase7WireReservationRow.journal_id == journal_id,
-                    Phase7WireReservationRow.journal_scope == journal_scope,
-                )
-            )
-        )
-        if actual_ids != expected:
-            raise Phase7AuthorityError(
-                "Wire accounting has a native mirror outside its actual prefix"
-            )
+        validate_wire_prefix_in_session(session, self.load_view, journal_id, journal_scope, rows)
 
     def verify_prefix(
         self, journal_id: str, journal_scope: str, rows: tuple[dict[str, JsonValue], ...]
