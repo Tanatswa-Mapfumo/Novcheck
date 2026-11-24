@@ -1,5 +1,5 @@
 schema_version: 1
-updated_utc: '2026-11-24T16:35:25.719575+00:00'
+updated_utc: '2026-11-24T17:35:05.954417+00:00'
 scope: Approved private local browser alpha; no public hosting or wider Phase9 work.
 branch: release/private-browser-alpha-20261114
 restored_checkpoint: 6e8dfc0a146d68cd91f6d1ca10c9f01ca999130e
@@ -21,7 +21,7 @@ environment:
   dependencies: Existing uv.lock unchanged; restored native Mac environment.
   memory: Unrestricted under ADR-042; no memory caps, pressure/paging/headroom vetoes.
   execution: Finite deadlines, exclusive global resource lock, sequential demanding runs.
-stage: LOCAL_CORRECTION_T7_VERIFIED_T8_T9_ROUTE_BLOCKED
+stage: LOCAL_CORRECTION_T7_VERIFIED_REPLACEMENT_DESIGN_OWNER_DECISION_PENDING
 tasks:
   task1_deepseek_transport_config:
     status: COMMITTED_RECORDED_20_PASS
@@ -523,3 +523,22 @@ workflow_correction_execution:
     T8_legacy_schema10: NONMUTATING_VERSION_AWARE_READER_STILL_REQUIRED_ORIGINAL_ARCHIVE_HASHES_PRESERVED
     runner_implementation_authorized: false
     paid_calls_authorized: false
+  runner_replacement_design:
+    status: INDEPENDENT_GO_FOR_OWNER_DESIGN_DECISION_AND_LATER_PLANNING
+    authorization: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/runner-replacement-design-20261124/owner-design-authorization.json
+    design: docs/superpowers/specs/2026-11-24-private-alpha-process-cohort-verification-design.md
+    design_sha256: 2596ceda1350c9737c8a16d2071557b57bd94ecc39a0c0e776490a7623260a0b
+    independent_review: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/runner-replacement-design-20261124/independent-review-r2.md
+    review_sha256: 4abe4f516eee5254b694e5d66228c0738d59fee14f2bd15f15adf184099443ef
+    receipt: docs/development/private-alpha-process-cohort-design-2026-11-24.md
+    owner_design_approval: PENDING
+    owner_decision_A: EXACT_ORPHAN_OUTER_QUIESCENCE_WITH_UNKNOWN_INDIVIDUAL_STATUS_PENDING
+    owner_decision_B: ATTENDED_RESTART_RECOVERY_CONTRACT_PENDING_NO_RESTART_AUTHORITY
+    implementation_planning_authorized: false
+    implementation_authorized: false
+    native_experiments_authorized: false
+    installation_or_vm_execution_authorized: false
+    runtime_readiness: BLOCKED_BEFORE_QUALIFICATION
+    T8_T9_feature_readiness: BLOCKED
+    whole_implementation_review: OPEN
+    formal_acceptance: OPEN
