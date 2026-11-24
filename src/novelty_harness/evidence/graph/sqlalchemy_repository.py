@@ -148,6 +148,7 @@ from novelty_harness.evidence.provenance.models import EvidenceLineageCluster
 from novelty_harness.evidence.verification.gates import validate_verified_chain
 from novelty_harness.evidence.verification.integrity import VerifiedEvidenceChain
 from novelty_harness.evidence.verification.models import VerifiedEvidenceEdge
+from novelty_harness.ports.execution_budget import BatchDispatchJournalPort
 from novelty_harness.reporting.artifacts import ReportArtifact, ReportCompilationRecord
 from novelty_harness.reporting.bundle import ReportInputBundle
 from novelty_harness.reporting.execution import ReportCompilationConfiguration
@@ -300,6 +301,15 @@ class SqlAlchemyEvidenceGraphRepository:
 
     def load_role_batch_closure(self, run_id: str) -> RoleBatchClosureV1:
         return batch_store.load_role_batch_closure(
+            self._engine, self._load_phase6_assessment_in_session, run_id
+        )
+
+    def role_batch_dispatch_journal(self, run_id: str) -> BatchDispatchJournalPort:
+        from novelty_harness.evidence.graph.phase7_dispatch_journal import (
+            NativeBatchDispatchJournal,
+        )
+
+        return NativeBatchDispatchJournal(
             self._engine, self._load_phase6_assessment_in_session, run_id
         )
 

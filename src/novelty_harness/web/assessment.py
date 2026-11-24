@@ -2,18 +2,20 @@
 
 import asyncio
 import fcntl
+import hashlib
 import json
 import os
 import traceback
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
-from datetime import datetime
 from pathlib import Path
 from typing import Never
+from uuid import uuid4
 
 import httpx
 from pydantic import JsonValue
 
+from novelty_harness.adjudication.batch_models import WireLedgerCheckpointV1, WireReservationV2
 from novelty_harness.application.evidence_phase5 import GRAPH_REF, Phase5EvidenceComponents
 from novelty_harness.application.evidence_phase6 import Phase6EvidenceComponents
 from novelty_harness.application.execution_budget import (
@@ -45,7 +47,7 @@ from novelty_harness.evidence.graph.sqlalchemy_repository import SqlAlchemyEvide
 from novelty_harness.intake.pipeline import UnderstandingComponents
 from novelty_harness.mcu.overrides import MCUVersion
 from novelty_harness.ports.adjudication import Phase7Ports, Phase7TargetRoles
-from novelty_harness.ports.execution_budget import WireCallSnapshotV1
+from novelty_harness.ports.execution_budget import BatchDispatchJournalPort, WireCallSnapshotV1
 from novelty_harness.ports.models import (
     ContextBlock,
     LLMCallConfig,
@@ -72,9 +74,14 @@ from novelty_harness.research.revision import SearchPlanReviser
 from novelty_harness.research.screening import ScreeningExecutor
 from novelty_harness.runtime.artifacts.writer import RunArtifactWriter
 from novelty_harness.runtime.config.models import BudgetLimits
+from novelty_harness.runtime.dispatch_identity import (
+    current_dispatch_intent,
+    current_dispatch_journal,
+)
 from novelty_harness.runtime.semantic.structured import SemanticRunner
 from novelty_harness.runtime.tracing.hashing import canonical_hash
 from novelty_harness.runtime.tracing.models import TraceEvent
+from novelty_harness.runtime.wire_records import parse_wire_rows
 from novelty_harness.web.config import AlphaSettings
 from novelty_harness.web.semantic import AlphaSemanticRunner
 
@@ -210,27 +217,60 @@ class WireBudget:
     def __init__(self, path: Path, *, limit: int, category: str) -> None:
         self.path, self.limit, self.category = path, limit, category
         self.exhausted = False
+        self._native_journal: BatchDispatchJournalPort | None = None
+
+    @property
+    def journal_id(self) -> str:
+        return "legacywire_" + canonical_hash(
+            {"path": str(self.path.absolute()), "category": self.category}
+        )
+
+    @property
+    def journal_scope(self) -> str:
+        return self.category
+
+    def _metadata(self, text: str) -> tuple[dict[str, JsonValue], ...]:
+        allowed = frozenset(
+            {"api.deepseek.com"}
+            if self.category == "model"
+            else {"api.openalex.org", "api.crossref.org"}
+        )
+        return parse_wire_rows(
+            text,
+            category=self.category,
+            journal_id=self.journal_id,
+            journal_scope=self.journal_scope,
+            allowed_hosts=allowed,
+        )
 
     def snapshot(self) -> WireCallSnapshotV1:
         """Read a complete locked journal without creating, rewriting or refunding it."""
         try:
             descriptor = os.open(self.path, os.O_RDONLY | os.O_NOFOLLOW)
         except FileNotFoundError:
-            rows: list[JsonValue] = []
+            rows: tuple[dict[str, JsonValue], ...] = ()
         else:
             with os.fdopen(descriptor, "r") as stream:
                 fcntl.flock(stream.fileno(), fcntl.LOCK_SH)
-                rows = _wire_rows(stream.read(), self.category)
+                rows = self._metadata(stream.read())
         count = len(rows)
+        prefix: list[JsonValue] = list(rows)
         return WireCallSnapshotV1(
-            journal_id="legacywire_"
-            + canonical_hash({"path": str(self.path.absolute()), "category": self.category}),
-            prefix_digest=canonical_hash(rows),
+            journal_id=self.journal_id,
+            prefix_digest=canonical_hash(prefix),
             last_ordinal=count,
             limit=self.limit,
             reserved_count=count,
             remaining=max(0, self.limit - count),
         )
+
+    def checkpoint(self, journal: BatchDispatchJournalPort) -> WireLedgerCheckpointV1:
+        # Caller quiesces native work first. Never manufacture a journal from a restored DB.
+        descriptor = os.open(self.path, os.O_RDONLY | os.O_NOFOLLOW)
+        with os.fdopen(descriptor, "r") as stream:
+            fcntl.flock(stream.fileno(), fcntl.LOCK_SH)
+            rows = self._metadata(stream.read())
+            return journal.checkpoint(self.journal_id, self.journal_scope, rows)
 
     async def before_request(self, request: httpx.Request) -> None:
         allowed = (
@@ -240,58 +280,75 @@ class WireBudget:
         )
         if request.url.scheme != "https" or request.url.host not in allowed:
             raise ValueError("outbound endpoint is not configured for the alpha")
+        intent = current_dispatch_intent() if self.category == "model" else None
+        bound_journal = current_dispatch_journal() if self.category == "model" else None
+        if (intent is None) != (bound_journal is None):
+            raise ValueError("model dispatch identity/journal binding is incomplete")
+        if intent is not None and bound_journal is not None:
+            if (
+                request.method != "POST"
+                or request.url.path != "/chat/completions"
+                or request.url.username
+                or request.url.password
+                or request.url.query
+            ):
+                raise ValueError("batch request is not the configured model endpoint operation")
+            bound_journal.verify_intent(intent)
+            self._native_journal = bound_journal
+        journal = self._native_journal if self.category == "model" else None
         self.path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
         fd = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, "a+") as stream:
             fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
             stream.seek(0)
-            rows = _wire_rows(stream.read(), self.category)
+            rows = self._metadata(stream.read())
+            if journal is not None:
+                journal.verify_prefix(self.journal_id, self.journal_scope, rows)
+            if intent is not None and bound_journal is not None:
+                # Recheck after acquiring the journal; no SQL transaction waited for this lock.
+                bound_journal.verify_intent(intent)
             if len(rows) >= self.limit:
                 self.exhausted = True
                 raise BudgetExhausted("Private alpha actual-attempt budget exhausted")
-            stream.write(
-                json.dumps(
-                    {
-                        "attempt": len(rows) + 1,
-                        "category": self.category,
-                        "reserved_at": utc_now().isoformat(),
-                        "host": request.url.host,
-                        "outcome": "DISPATCH_RESERVED_RESPONSE_NOT_YET_OBSERVED",
-                    }
+            reservation: WireReservationV2 | None = None
+            row: dict[str, JsonValue]
+            if intent is not None:
+                attempt = intent.attempt
+                reservation = WireReservationV2(
+                    journal_id=self.journal_id,
+                    journal_scope=self.journal_scope,
+                    attempt=len(rows) + 1,
+                    reservation_id="wirereservation_" + uuid4().hex,
+                    invocation_id=attempt.invocation_id,
+                    configuration_id=attempt.configuration_id,
+                    run_id=attempt.run_id,
+                    assessment_id=attempt.assessment_id,
+                    assessment_context_id=attempt.assessment_context_id,
+                    phase6_snapshot_id=attempt.phase6_snapshot_id,
+                    reserved_at=utc_now(),
+                    host=request.url.host,
+                    wire_request_digest=canonical_hash(
+                        {
+                            "method": request.method,
+                            "url": str(request.url),
+                            "body_sha256": hashlib.sha256(request.content).hexdigest(),
+                        }
+                    ),
                 )
-                + "\n"
-            )
+                row = reservation.model_dump(mode="json")
+            else:
+                row = {
+                    "attempt": len(rows) + 1,
+                    "category": self.category,
+                    "reserved_at": utc_now().isoformat(),
+                    "host": request.url.host,
+                    "outcome": "DISPATCH_RESERVED_RESPONSE_NOT_YET_OBSERVED",
+                }
+            stream.write(json.dumps(row) + "\n")
             stream.flush()
             os.fsync(stream.fileno())
-
-
-def _wire_rows(text: str, category: str) -> list[JsonValue]:
-    """Strict legacy metadata reader; future row versions need explicit dispatch."""
-    if text and not text.endswith("\n"):
-        raise ValueError("wire accounting has an incomplete journal tail")
-    result: list[JsonValue] = []
-    allowed = (
-        {"api.deepseek.com"} if category == "model" else {"api.openalex.org", "api.crossref.org"}
-    )
-    keys = {"attempt", "category", "reserved_at", "host", "outcome"}
-    for index, line in enumerate(text.splitlines(), 1):
-        row: JsonValue = json.loads(line)
-        if not isinstance(row, dict) or set(row) != keys:
-            raise ValueError("wire reservation row has an unsupported shape")
-        ordinal = row.get("attempt")
-        timestamp = row.get("reserved_at")
-        if (
-            type(ordinal) is not int
-            or ordinal != index
-            or row.get("category") != category
-            or row.get("host") not in allowed
-            or row.get("outcome") != "DISPATCH_RESERVED_RESPONSE_NOT_YET_OBSERVED"
-        ):
-            raise ValueError("wire reservation ordinal/scope/outcome differs")
-        if not isinstance(timestamp, str) or datetime.fromisoformat(timestamp).utcoffset() is None:
-            raise ValueError("wire reservation timestamp is not timezone-aware")
-        result.append(row)
-    return result
+            if reservation is not None and bound_journal is not None:
+                bound_journal.mirror_reservation(reservation)
 
 
 class _AuditedModelProvider:

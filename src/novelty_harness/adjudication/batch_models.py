@@ -134,7 +134,7 @@ class WireReservationV2(Phase7Scoped):
     configuration_id: NonBlankText
     run_id: NonBlankText
     category: Literal["model"] = "model"
-    host: Literal["api.deepseek.com"] = "api.deepseek.com"
+    host: NonBlankText = "api.deepseek.com"
     reserved_at: UTCDateTime
     outcome: Literal["DISPATCH_RESERVED_RESPONSE_NOT_YET_OBSERVED"] = (
         "DISPATCH_RESERVED_RESPONSE_NOT_YET_OBSERVED"

@@ -292,3 +292,62 @@ a compatibility obligation, not permission to change a golden assertion.
 Usage remains136/169,33unused and zero new paid authority. All26failed jobs, original
 responses, work and evidence remain preserved. T5 is next under the existing local
 execution approval. Whole implementation review and formal acceptance remain OPEN.
+
+
+## T5 actual dispatch identity and durable accounting
+
+T5 implements design §§6.2–6.3 and validation G8b/G9/G11/G12 portions: a committed
+native INTENT is bound in task-local context outside the model request. The actual
+WireBudget hook locks the append-only journal, validates its complete prefix,
+appends/flushes/fsyncs an identified reservation, then commits its exact SQLite
+mirror before recorded HTTP transport. Failed append/fsync/mirror never dispatches;
+charged unknown attempts cannot be retried or sealed as successful. Checkpoints
+retain the complete charged legacy/v2 prefix and require observed native outcomes.
+No SQL write transaction waits for the file lock. Endpoint authorization stays in
+the unchanged web allowlist; host in the provider-neutral record is data.
+
+Changed runtime/dispatch_identity.py and runtime/wire_records.py; added native
+phase7_dispatch_journal.py and repository/port factories; extended WireBudget and
+batch-store transaction-local validators. No DeepSeek prompt, payload or model
+configuration changed. Legacy calls keep their five-field counted row format.
+Added21 cases in tests/unit/web/test_wire_dispatch_identity.py, including nested,
+concurrent and cancelled contexts, one physical attempt per intent, failures at
+append/fsync/mirror/transport/publication, actual reopened journal/SQLite parents,
+missing-mirror backfill rejection, mixed history/checkpoint integrity and absence
+of body/authorization plaintext. These are deterministic exception failpoints and
+actual durability/reopen checks, not separate OS-kill experiments.
+
+Observed RED receipts retain the missing context/native dispatch APIs, host's
+provider-specific literal constraint, and three missing checkpoint-method failures.
+An unused checkpoint draft was preserved and removed before that dedicated RED;
+this correction is recorded rather than claiming that draft followed TDD. Final
+three additional cases exercise existing behavior and are recorded as coverage,
+not invented REDs. Initial strict typing diagnostics were corrected by Generator
+context-manager annotation and removal of an unused private parser wrapper.
+
+Final source:203cases/609phases in10complete owners PASS; three exact existing
+integration controls/9phases PASS. All actual native exits0, cleanup complete,
+no timeout. The heavyweight integration owner remains required at T9 final source;
+these three selectors do not claim whole-owner coverage. Ruff check PASS, format
+531files PASS, strict Pyright256files zero diagnostics. The exact application,
+test, runner and locked configuration bytes/modes match the final source receipt;
+final-source-reconciliation.json retains that comparison. Earlier passing runs are
+preserved and are not added to the unique final total.
+
+Exact final development commands:
+
+~~~text
+.venv/bin/python .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/run_checks.py .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/T5/final-green-01 tests/unit/web/test_wire_dispatch_identity.py tests/unit/evidence/graph/test_phase7_batches.py tests/unit/web/test_assessment_budget_preflight.py tests/unit/web/test_assessment_wiring.py tests/unit/web/test_semantic_recovery.py tests/unit/web/test_config.py tests/unit/web/test_credentials.py tests/contract/test_deepseek_provider.py tests/contract/test_deepseek_streaming.py tests/contract/test_report_ports.py --timeout 300
+.venv/bin/python .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/run_checks.py .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/T5/counter-green-01 tests/integration/test_private_alpha_assessment.py::test_wire_budget_reserves_before_dispatch_and_survives_restart tests/integration/test_private_alpha_assessment.py::test_model_budget_denial_cannot_publish_even_after_native_report_fallback tests/integration/test_private_alpha_assessment.py::test_live_composition_supplies_real_exclusive_native_components --timeout 300
+.venv/bin/ruff check .
+.venv/bin/ruff format --check .
+.venv/bin/pyright --outputjson
+~~~
+
+Named dependency readiness retains the independent T0/T4 grants. Whole-change
+implementation review remains pending and formal acceptance OPEN. New profile is
+disabled; T6 adapters/orchestration and T7 freeze closure remain next. No new ADR.
+The owner23November explicitly approved bounded local runner design and independent
+review only; T8/T9 route qualification remains blocked until its separate stages.
+No paid inference, private database/config/service change, AWS contact or historical
+campaign restart occurred. Usage136/169,33unused and no new paid authority.

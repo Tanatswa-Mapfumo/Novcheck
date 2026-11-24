@@ -1,11 +1,15 @@
 """Provider-neutral operational planning records; shapes do not grant call authority."""
 
-from typing import Annotated, Literal, Protocol
+from typing import TYPE_CHECKING, Annotated, Literal, Protocol
 
-from pydantic import ConfigDict, Field, StrictInt, model_validator
+from pydantic import ConfigDict, Field, JsonValue, StrictInt, model_validator
 
 from novelty_harness.domain.base import ContractModel
 from novelty_harness.domain.idea import NonBlankText
+
+if TYPE_CHECKING:
+    from novelty_harness.adjudication.batch_models import WireLedgerCheckpointV1, WireReservationV2
+    from novelty_harness.runtime.dispatch_identity import ModelDispatchIntentV1
 
 Count = Annotated[StrictInt, Field(ge=0)]
 Positive = Annotated[StrictInt, Field(ge=1)]
@@ -172,3 +176,21 @@ class ExecutionBudgetPlanV1(BudgetRecord):
 
 class ExecutionBudgetPort(Protocol):
     def snapshot(self) -> WireCallSnapshotV1: ...
+
+
+class BatchDispatchJournalPort(Protocol):
+    """Native journal joins; a model never supplies or implements this authority."""
+
+    def verify_intent(self, intent: "ModelDispatchIntentV1") -> None: ...
+
+    def verify_prefix(
+        self, journal_id: str, journal_scope: str, rows: tuple[dict[str, JsonValue], ...]
+    ) -> None: ...
+
+    def mirror_reservation(self, reservation: "WireReservationV2") -> None: ...
+
+    def reservation_for(self, intent: "ModelDispatchIntentV1") -> "WireReservationV2 | None": ...
+
+    def checkpoint(
+        self, journal_id: str, journal_scope: str, rows: tuple[dict[str, JsonValue], ...]
+    ) -> "WireLedgerCheckpointV1": ...

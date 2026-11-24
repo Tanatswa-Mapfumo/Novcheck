@@ -127,6 +127,12 @@ def _packet(
     return run, packet
 
 
+def batch_packet_in_session(
+    session: Session, load_view: LoadView, run_id: str
+) -> tuple[Phase7RunRecord, AdjudicationCasePacket]:
+    return _packet(session, load_view, run_id)
+
+
 def _validate_configuration(
     value: RoleBatchConfigurationV1, run: Phase7RunRecord, packet: AdjudicationCasePacket
 ) -> None:
@@ -227,6 +233,18 @@ def _reservation(
     ):
         raise Phase7AuthorityError("Batch reservation mirror scope/identity differs")
     return value
+
+
+def batch_attempt_in_session(
+    session: Session, run: Phase7RunRecord, packet: AdjudicationCasePacket, invocation_id: str
+) -> tuple[RoleBatchAttemptV1, RoleBatchConfigurationV1]:
+    return _attempt(session, run, packet, invocation_id)
+
+
+def batch_reservation_in_session(
+    session: Session, run: Phase7RunRecord, attempt: RoleBatchAttemptV1, reservation_id: str
+) -> WireReservationV2:
+    return _reservation(session, run, attempt, reservation_id)
 
 
 def _items(
@@ -523,6 +541,12 @@ def _derive_items(
             )
         )
     return tuple(result)
+
+
+def batch_outcome_in_session(
+    session: Session, run: Phase7RunRecord, packet: AdjudicationCasePacket, invocation_id: str
+) -> RoleBatchAttemptOutcomeV1:
+    return _load_outcome(session, run, packet, invocation_id)
 
 
 def record_batch_role_pair(
