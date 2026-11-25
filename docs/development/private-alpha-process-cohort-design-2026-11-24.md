@@ -88,8 +88,26 @@ design test. No tests, collection, build, installation, VM run or native experim
 was performed for this task. Read-only host metadata and primary documentation
 inspection are not runtime qualification.
 
-Named T8/T9 dependency readiness remains **BLOCKED**; design approval is **PENDING**;
+Named T8/T9 dependency readiness remains **BLOCKED**; the later design approval is recorded below;
 implementation review and formal acceptance remain **OPEN**. The new profile stays
 disabled. AWS remains stopped/untouched, paid usage remains 136/169 with 33 unused
 and no new submission authority, and all existing work, failed jobs and evidence
 remain preserved.
+
+## Later owner approval and planning transition
+
+The owner answered **Approved** to exact revision 2, decisions A/B and detailed
+implementation planning with independent plan review. The answer and exact design/
+review hashes are preserved in
+`.novelty-harness/alpha-evidence/20261115/workflow-correction-execution/runner-replacement-planning-20261124/owner-design-approval-and-planning-authorization.json`.
+The design and original reviews remain byte-preserved. This supersedes the pending
+decision above without changing the historical proposal.
+
+The [25 November implementation plan](../superpowers/plans/2026-11-25-private-alpha-process-cohort-verification-plan.md)
+has completed independent plan review: READY_FOR_OWNER_PLAN_APPROVAL. See the
+[planning receipt](private-alpha-process-cohort-planning-2026-11-25.md) for exact
+plan/review identities and retained findings. Plan approval and explicit execution remain
+separate. No implementation, compilation, executable download/install, VM execution,
+native qualification, restart, paid submission or AWS activity is authorized by this
+transition. Actual named-route readiness, implementation review and formal acceptance
+remain open.

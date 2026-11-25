@@ -1,0 +1,387 @@
+{
+  "contract_kind": "novcheck-runner-runtime-provisioning-plan-v1",
+  "client_date": "2026-11-25",
+  "scope": "PLANNING_METADATA_NOT_PROVISIONED_OR_AUTHORIZED_EXECUTION",
+  "qemu_version": "11.1.1",
+  "architecture": "arm64_tahoe",
+  "homebrew_prefix": "/opt/homebrew",
+  "homebrew_changes": [
+    {
+      "name": "qemu",
+      "version": "11.1.1",
+      "revision": 0,
+      "installed": [],
+      "bottle": {
+        "cellar": "/opt/homebrew/Cellar",
+        "url": "https://ghcr.io/v2/homebrew/core/qemu/blobs/sha256:9ccc238fe40ca1a563b515f89fc78b569344ec943d3905a37f9012ee9d79cb99",
+        "sha256": "9ccc238fe40ca1a563b515f89fc78b569344ec943d3905a37f9012ee9d79cb99"
+      },
+      "dependencies": [
+        "capstone",
+        "dtc",
+        "glib",
+        "gnutls",
+        "jpeg-turbo",
+        "libpng",
+        "libslirp",
+        "libssh",
+        "libusb",
+        "lzo",
+        "ncurses",
+        "pixman",
+        "snappy",
+        "vde",
+        "zstd"
+      ],
+      "post_install": false,
+      "source_sha256": "3d2d1fffbc63a7ab2cf870e3b76a77be9fe8c405785a943e939a69071ac6264a",
+      "action": "NEW",
+      "formula_metadata": "cached Homebrew brew info --json=v2 snapshot; no auto-update; publisher blob SHA is immutable",
+      "downloaded": false
+    },
+    {
+      "name": "capstone",
+      "version": "5.0.9",
+      "revision": 0,
+      "installed": [],
+      "bottle": {
+        "cellar": ":any",
+        "url": "https://ghcr.io/v2/homebrew/core/capstone/blobs/sha256:136ef83fb2c78de33a0500d8e9d3628eb1db37d4ef00496e8027e00a5918eb33",
+        "sha256": "136ef83fb2c78de33a0500d8e9d3628eb1db37d4ef00496e8027e00a5918eb33"
+      },
+      "dependencies": [
+        "gettext"
+      ],
+      "post_install": false,
+      "source_sha256": "74d7afa733f1f748ad4b71e691b519b865f35e07da778f9b1bc111a5f926dfce",
+      "action": "NEW",
+      "formula_metadata": "cached Homebrew brew info --json=v2 snapshot; no auto-update; publisher blob SHA is immutable",
+      "downloaded": false
+    },
+    {
+      "name": "dtc",
+      "version": "1.8.1",
+      "revision": 0,
+      "installed": [],
+      "bottle": {
+        "cellar": ":any",
+        "url": "https://ghcr.io/v2/homebrew/core/dtc/blobs/sha256:c85117d5237ea464866d8712ff9fc264a1701eca34d9d470d720a935c79f61ba",
+        "sha256": "c85117d5237ea464866d8712ff9fc264a1701eca34d9d470d720a935c79f61ba"
+      },
+      "dependencies": [
+        "libyaml"
+      ],
+      "post_install": false,
+      "source_sha256": "0996948d0919552f834245870a8fba81871c583becd2c3c16a15544927fc9060",
+      "action": "NEW",
+      "formula_metadata": "cached Homebrew brew info --json=v2 snapshot; no auto-update; publisher blob SHA is immutable",
+      "downloaded": false
+    },
+    {
+      "name": "libidn2",
+      "version": "2.3.8",
+      "revision": 0,
+      "installed": [],
+      "bottle": {
+        "cellar": "/opt/homebrew/Cellar",
+        "url": "https://ghcr.io/v2/homebrew/core/libidn2/blobs/sha256:f8f1b459f15a4ac11d2dce786a9140509782227b7d499cbdf3a1279dd325d90b",
+        "sha256": "f8f1b459f15a4ac11d2dce786a9140509782227b7d499cbdf3a1279dd325d90b"
+      },
+      "dependencies": [
+        "libunistring",
+        "gettext"
+      ],
+      "post_install": false,
+      "source_sha256": "032d48cd71a4c81e9c6a7847b1dc2d3b0a1d1f21a8fa6fead4a7ff1b60df2160",
+      "action": "NEW",
+      "formula_metadata": "cached Homebrew brew info --json=v2 snapshot; no auto-update; publisher blob SHA is immutable",
+      "downloaded": false
+    },
+    {
+      "name": "libtasn1",
+      "version": "4.21.0",
+      "revision": 0,
+      "installed": [],
+      "bottle": {
+        "cellar": ":any",
+        "url": "https://ghcr.io/v2/homebrew/core/libtasn1/blobs/sha256:ae01713eec0bd922b903ed2bf514dc085ec3108636c4ead84614b23a2c33f267",
+        "sha256": "ae01713eec0bd922b903ed2bf514dc085ec3108636c4ead84614b23a2c33f267"
+      },
+      "dependencies": [],
+      "post_install": false,
+      "source_sha256": "8c0814380e9449c0b9b5cfcbf12e7e44e25e581c8f3909f2467c63bb482bcd2d",
+      "action": "NEW",
+      "formula_metadata": "cached Homebrew brew info --json=v2 snapshot; no auto-update; publisher blob SHA is immutable",
+      "downloaded": false
+    },
+    {
+      "name": "nettle",
+      "version": "4.0",
+      "revision": 0,
+      "installed": [],
+      "bottle": {
+        "cellar": ":any",
+        "url": "https://ghcr.io/v2/homebrew/core/nettle/blobs/sha256:ba11eb261bc502c28c9cd695f8354306d0a31cb1e55c3d3f1568e051293a0f10",
+        "sha256": "ba11eb261bc502c28c9cd695f8354306d0a31cb1e55c3d3f1568e051293a0f10"
+      },
+      "dependencies": [
+        "gmp"
+      ],
+      "post_install": false,
+      "source_sha256": "8135edd1ccf828e5a9550a965bd5f11a862ad028335f451838998f3e5215e4f2",
+      "action": "NEW",
+      "formula_metadata": "cached Homebrew brew info --json=v2 snapshot; no auto-update; publisher blob SHA is immutable",
+      "downloaded": false
+    },
+    {
+      "name": "p11-kit",
+      "version": "0.26.5",
+      "revision": 0,
+      "installed": [],
+      "bottle": {
+        "cellar": "/opt/homebrew/Cellar",
+        "url": "https://ghcr.io/v2/homebrew/core/p11-kit/blobs/sha256:0e6d34def01884f9a650e591dd8f86241c7fb90bebc827c94203c837749feed6",
+        "sha256": "0e6d34def01884f9a650e591dd8f86241c7fb90bebc827c94203c837749feed6"
+      },
+      "dependencies": [
+        "ca-certificates",
+        "libtasn1"
+      ],
+      "post_install": false,
+      "source_sha256": "f152829282b7158308897a73d7f459a5e7adadd4a993fee248f2139d460dee06",
+      "action": "NEW",
+      "formula_metadata": "cached Homebrew brew info --json=v2 snapshot; no auto-update; publisher blob SHA is immutable",
+      "downloaded": false
+    },
+    {
+      "name": "gnutls",
+      "version": "3.8.13",
+      "revision": 2,
+      "installed": [],
+      "bottle": {
+        "cellar": ":any",
+        "url": "https://ghcr.io/v2/homebrew/core/gnutls/blobs/sha256:a2334eb50a165945aad7df804a3e846053de62973f6aee8060fec8c16c59446b",
+        "sha256": "a2334eb50a165945aad7df804a3e846053de62973f6aee8060fec8c16c59446b"
+      },
+      "dependencies": [
+        "ca-certificates",
+        "gmp",
+        "libidn2",
+        "libtasn1",
+        "libunistring",
+        "nettle",
+        "p11-kit",
+        "gettext"
+      ],
+      "post_install": false,
+      "source_sha256": "b67a754af35d495742cc72ad4ee7c25decd90e0586658a40028b77a6c99c359f",
+      "action": "NEW",
+      "formula_metadata": "cached Homebrew brew info --json=v2 snapshot; no auto-update; publisher blob SHA is immutable",
+      "downloaded": false
+    },
+    {
+      "name": "libslirp",
+      "version": "4.9.4",
+      "revision": 0,
+      "installed": [],
+      "bottle": {
+        "cellar": ":any",
+        "url": "https://ghcr.io/v2/homebrew/core/libslirp/blobs/sha256:85933cddee6ab6b7bd3de70d4a00b22ee54482bc77c24fd6061787dc6e5e0c2a",
+        "sha256": "85933cddee6ab6b7bd3de70d4a00b22ee54482bc77c24fd6061787dc6e5e0c2a"
+      },
+      "dependencies": [
+        "glib"
+      ],
+      "post_install": false,
+      "source_sha256": "1e5695f5eb704d0575cee06b80b5c9952f6c9a54fea44861f99562b477a5b476",
+      "action": "NEW",
+      "formula_metadata": "cached Homebrew brew info --json=v2 snapshot; no auto-update; publisher blob SHA is immutable",
+      "downloaded": false
+    },
+    {
+      "name": "libssh",
+      "version": "0.12.2",
+      "revision": 0,
+      "installed": [],
+      "bottle": {
+        "cellar": ":any",
+        "url": "https://ghcr.io/v2/homebrew/core/libssh/blobs/sha256:0d7992b5269b93e53695ab3e52037eb454e846e46627a32d60df416a71fb71ea",
+        "sha256": "0d7992b5269b93e53695ab3e52037eb454e846e46627a32d60df416a71fb71ea"
+      },
+      "dependencies": [
+        "openssl@3"
+      ],
+      "post_install": false,
+      "source_sha256": "c89f45eea584318aec45bbe55e31b5aee150f684ef343669900f527439eec1b8",
+      "action": "NEW",
+      "formula_metadata": "cached Homebrew brew info --json=v2 snapshot; no auto-update; publisher blob SHA is immutable",
+      "downloaded": false
+    },
+    {
+      "name": "libusb",
+      "version": "1.0.30",
+      "revision": 0,
+      "installed": [],
+      "bottle": {
+        "cellar": ":any",
+        "url": "https://ghcr.io/v2/homebrew/core/libusb/blobs/sha256:184daaa6108f0a56eb72c58cc4124dbbb0b54a655632dffdf8334569d71e2a34",
+        "sha256": "184daaa6108f0a56eb72c58cc4124dbbb0b54a655632dffdf8334569d71e2a34"
+      },
+      "dependencies": [],
+      "post_install": false,
+      "source_sha256": "7d30d0241b09b4efe210fe50673b9896cbe1c9d8c0ae90ba156a69c2ed84f56e",
+      "action": "NEW",
+      "formula_metadata": "cached Homebrew brew info --json=v2 snapshot; no auto-update; publisher blob SHA is immutable",
+      "downloaded": false
+    },
+    {
+      "name": "ncurses",
+      "version": "6.6",
+      "revision": 0,
+      "installed": [],
+      "bottle": {
+        "cellar": "/opt/homebrew/Cellar",
+        "url": "https://ghcr.io/v2/homebrew/core/ncurses/blobs/sha256:b43443ba3c3c8728e79413c7c3fed4a0eb293bd77c8492c1ec4c5d05233a97f1",
+        "sha256": "b43443ba3c3c8728e79413c7c3fed4a0eb293bd77c8492c1ec4c5d05233a97f1"
+      },
+      "dependencies": [],
+      "post_install": false,
+      "source_sha256": "2e35152ac8c0b209f90373090ad3d3a64d7818fc965d6f58142ab1d9fa95f824",
+      "action": "NEW",
+      "formula_metadata": "cached Homebrew brew info --json=v2 snapshot; no auto-update; publisher blob SHA is immutable",
+      "downloaded": false
+    },
+    {
+      "name": "snappy",
+      "version": "1.3.0",
+      "revision": 0,
+      "installed": [],
+      "bottle": {
+        "cellar": ":any",
+        "url": "https://ghcr.io/v2/homebrew/core/snappy/blobs/sha256:ed46206fcb9d94e26c725e32e2628d1b5316afd6b59bc2b5352ca05c462103da",
+        "sha256": "ed46206fcb9d94e26c725e32e2628d1b5316afd6b59bc2b5352ca05c462103da"
+      },
+      "dependencies": [],
+      "post_install": false,
+      "source_sha256": "5e44ede83ab88663e10f0d9a75cec25fca820a4cdff21a29695e8a1caf2ec32f",
+      "action": "NEW",
+      "formula_metadata": "cached Homebrew brew info --json=v2 snapshot; no auto-update; publisher blob SHA is immutable",
+      "downloaded": false
+    },
+    {
+      "name": "vde",
+      "version": "2.3.3",
+      "revision": 0,
+      "installed": [],
+      "bottle": {
+        "cellar": "/opt/homebrew/Cellar",
+        "url": "https://ghcr.io/v2/homebrew/core/vde/blobs/sha256:7d38316ce1948eb727d590d88e81fb5c74f2ae4f0dcd9b7161266a4af1ff2e3b",
+        "sha256": "7d38316ce1948eb727d590d88e81fb5c74f2ae4f0dcd9b7161266a4af1ff2e3b"
+      },
+      "dependencies": [],
+      "post_install": false,
+      "source_sha256": "1d48d707aaff08a2874c7180ff04df89f971210e6b60a7b5894257e6c5948e7f",
+      "action": "NEW",
+      "formula_metadata": "cached Homebrew brew info --json=v2 snapshot; no auto-update; publisher blob SHA is immutable",
+      "downloaded": false
+    },
+    {
+      "name": "pcre2",
+      "version": "10.48",
+      "revision": 0,
+      "installed": [
+        "10.47_1"
+      ],
+      "bottle": {
+        "cellar": ":any",
+        "url": "https://ghcr.io/v2/homebrew/core/pcre2/blobs/sha256:46681bd5769d4c0ab2aec568ff400ea00a69e9e5e05dc32b360bcf113b0af278",
+        "sha256": "46681bd5769d4c0ab2aec568ff400ea00a69e9e5e05dc32b360bcf113b0af278"
+      },
+      "dependencies": [],
+      "post_install": false,
+      "source_sha256": "42a64a40a5f0f10e847dbbb51f4e5c5fd8356b6fb0353cb9024b8380b9de17a7",
+      "action": "UPGRADE_KEEP_OLD_KEG",
+      "formula_metadata": "cached Homebrew brew info --json=v2 snapshot; no auto-update; publisher blob SHA is immutable",
+      "downloaded": false
+    },
+    {
+      "name": "glib",
+      "version": "2.90.0",
+      "revision": 0,
+      "installed": [
+        "2.88.3"
+      ],
+      "bottle": {
+        "cellar": "/opt/homebrew/Cellar",
+        "url": "https://ghcr.io/v2/homebrew/core/glib/blobs/sha256:e2d2d3cff3bb121e8f6c98f9a831e03f78b66e88063fc5d432a68bf0b4951092",
+        "sha256": "e2d2d3cff3bb121e8f6c98f9a831e03f78b66e88063fc5d432a68bf0b4951092"
+      },
+      "dependencies": [
+        "pcre2",
+        "gettext"
+      ],
+      "post_install": false,
+      "source_sha256": "b1e77191c8a81816e4451be8159f571d744b0380318fc57c32f675e14796578f",
+      "action": "UPGRADE_KEEP_OLD_KEG",
+      "formula_metadata": "cached Homebrew brew info --json=v2 snapshot; no auto-update; publisher blob SHA is immutable",
+      "downloaded": false
+    },
+    {
+      "name": "xz",
+      "version": "5.8.4",
+      "revision": 0,
+      "installed": [
+        "5.8.3"
+      ],
+      "bottle": {
+        "cellar": ":any",
+        "url": "https://ghcr.io/v2/homebrew/core/xz/blobs/sha256:d291ad2277682238329b0e4d249e5e2c948c4b10cd64dba1963d897330ad88dd",
+        "sha256": "d291ad2277682238329b0e4d249e5e2c948c4b10cd64dba1963d897330ad88dd"
+      },
+      "dependencies": [],
+      "post_install": false,
+      "source_sha256": "e5b8bbf09dccb4a1f2ee333ed65b13ee773350a26735ef594ca859d2cf85248e",
+      "action": "UPGRADE_KEEP_OLD_KEG",
+      "formula_metadata": "cached Homebrew brew info --json=v2 snapshot; no auto-update; publisher blob SHA is immutable",
+      "downloaded": false
+    }
+  ],
+  "protected_existing_changes": {
+    "pcre2": {
+      "from": "10.47_1",
+      "to": "10.48"
+    },
+    "glib": {
+      "from": "2.88.3",
+      "to": "2.90.0"
+    },
+    "xz": {
+      "from": "5.8.3",
+      "to": "5.8.4"
+    }
+  },
+  "old_keg_deletion_authorized": false,
+  "unlisted_updates_authorized": false,
+  "linux_image": {
+    "url": "https://cloud-images.ubuntu.com/releases/noble/release-20261017/ubuntu-24.04-server-cloudimg-arm64.img",
+    "sha256": "50e24e1fb79e89116e939d90aa7738f7af48c442fa1bc2510131e0b39c50348e",
+    "checksums_source": "https://cloud-images.ubuntu.com/releases/noble/release-20261017/SHA256SUMS",
+    "manifest_source": "https://cloud-images.ubuntu.com/releases/noble/release-20261017/ubuntu-24.04-server-cloudimg-arm64.manifest",
+    "python": "3.12.3-1ubuntu0.17",
+    "downloaded": false
+  },
+  "linux_uv": {
+    "publisher_metadata": "https://pypi.org/pypi/uv/0.13.4/json",
+    "version": "0.13.4",
+    "artifact": {
+      "filename": "uv-0.13.4-py3-none-manylinux_2_28_aarch64.whl",
+      "url": "https://files.pythonhosted.org/packages/a8/cd/f4a3c7377674366798c56aabd0f9a1f05687c3939f5ba857a3ea6093ff84/uv-0.13.4-py3-none-manylinux_2_28_aarch64.whl",
+      "sha256": "7b3cdf868e5415631fe797b648c0d6945d38d388f23367bdd0b6332e80a1fcb0"
+    },
+    "downloaded": false,
+    "executed": false
+  },
+  "project_dependencies": "derive only compatible Linux aarch64/cp312 wheel URLs and SHA256 from unchanged uv.lock; no sdists/builds; uv export frozen/no-project; guest installs offline",
+  "runtime_vm_authorized": false,
+  "native_tests_executed": 0
+}
