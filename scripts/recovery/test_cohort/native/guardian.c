@@ -86,7 +86,7 @@ int nah_finish_launch(uint64_t supplied) {
 }
 
 int nah_record_wait(pid_t requested, int options, pid_t observed, int status) {
-    if (requested <= 0 || observed < 0) return -1;
+    if (observed <= 0) return 0;
     char line[256];
     int size = snprintf(line, sizeof(line), "{\"event\":\"ACTUAL_WAIT\",\"pid\":%ld,\"requested\":%ld,\"options\":%d,\"observed\":%ld,\"status\":%d}\n",
         (long)getpid(), (long)requested, options, (long)observed, status);

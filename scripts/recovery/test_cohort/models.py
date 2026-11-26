@@ -206,3 +206,101 @@ class EnvironmentReceiptV1(FrozenContract):
     copied_inventory_sha256: Digest
     source_environment_unchanged: Literal[True]
     runtime: RuntimeManifestV1
+
+
+class CohortRunV1(FrozenContract):
+    contract_kind: Literal["novcheck-cohort-run-v1"]
+    schema_version: Literal[1]
+    run_id: Digest
+    source_root: Path
+    runtime_manifest: Path
+    source_sha256: Digest
+    environment_sha256: Digest
+    runtime_sha256: Digest
+    machine_digest: Digest
+    boot_digest: Digest
+    owner_deadline_ns: U64
+    startup_deadline_ns: U64
+    cleanup_deadline_ns: U64
+    owners: tuple[str, ...]
+    role_registry_sha256: Digest
+    evidence_root: Path
+    fence: Path
+
+    @model_validator(mode="after")
+    def fixed_scope(self) -> Self:
+        if not 0 < self.startup_deadline_ns <= self.owner_deadline_ns < self.cleanup_deadline_ns:
+            raise ValueError("startup/owner/cleanup deadlines must retain their distinct bounds")
+        if not self.owners or len(set(self.owners)) != len(self.owners):
+            raise ValueError("nonempty exact distinct owner scope required")
+        for path in (self.source_root, self.runtime_manifest, self.evidence_root, self.fence):
+            if not path.is_absolute() or "\0" in str(path):
+                raise ValueError("absolute cohort artifact paths required")
+        return self
+
+
+class CanaryChildSlotsV1(FrozenContract):
+    marker: Path
+    mode: Literal[
+        "fast",
+        "normal",
+        "close-public",
+        "dup-public",
+        "preexec-stall",
+        "reject-startup",
+        "fork-exec",
+    ]
+    delay_ms: Annotated[int, Field(strict=True, ge=0, le=5000)]
+
+
+class BoundCommandV1(FrozenContract):
+    contract_kind: Literal["novcheck-bound-command-v1"] = "novcheck-bound-command-v1"
+    schema_version: Literal[1] = 1
+    run_id: Digest
+    template_id: str
+    producer_sha256: Digest
+    role: Role
+    slots: CanaryChildSlotsV1
+    argv: tuple[str, ...]
+    argv_sha256: Digest
+
+
+class BirthIntentV1(FrozenContract):
+    contract_kind: Literal["novcheck-birth-intent-v1"] = "novcheck-birth-intent-v1"
+    schema_version: Literal[1] = 1
+    run_id: Digest
+    birth_id: Digest
+    command_id: Digest
+    parent_pid: Annotated[int, Field(strict=True, gt=0)]
+    parent_birth_id: Digest
+    template_id: str
+    role: Role
+    argv_sha256: Digest
+    registered_command: BoundCommandV1
+
+
+class BirthOutcomeV1(FrozenContract):
+    contract_kind: Literal["novcheck-birth-outcome-v1"] = "novcheck-birth-outcome-v1"
+    schema_version: Literal[1] = 1
+    run_id: Digest
+    birth_id: Digest
+    status: Literal["ACCEPTED_START", "OBSERVED_STARTUP_REJECTION", "UNKNOWN"]
+    actual_pid: Annotated[int, Field(strict=True, gt=0)] | None
+    actual_wait: tuple[int, int] | None
+    payload_authorized: bool
+    error_category: Literal["OS_ERROR", "STARTUP_ERROR", "NONE"]
+
+    @model_validator(mode="after")
+    def honest_startup(self) -> Self:
+        if self.status == "ACCEPTED_START":
+            if (
+                self.actual_pid is None
+                or not self.payload_authorized
+                or self.error_category != "NONE"
+            ):
+                raise ValueError("accepted startup requires actual PID and authorization")
+        elif self.payload_authorized:
+            raise ValueError("unknown/rejected startup cannot authorize a payload")
+        if self.actual_wait is not None and self.actual_wait[0] != self.actual_pid:
+            raise ValueError("foreign actual wait tuple")
+        return self

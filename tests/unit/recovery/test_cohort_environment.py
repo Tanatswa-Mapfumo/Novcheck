@@ -106,3 +106,69 @@ def test_helper_digest_uses_actual_bytes_not_a_reencoded_source(tmp_path):
     helper.write_bytes(b"# unicode: \xc3\xa9\nVALUE = 1\n")
     with pytest.raises(ValueError):
         environment.verified_helper_bytes(helper, digest)
+
+
+def tiny_copied_runtime(tmp_path):
+    environment = module("environment")
+    models = module("models")
+    source = tmp_path / ".venv"
+    (source / "bin").mkdir(parents=True)
+    original_python = tmp_path / "original-python"
+    original_python.write_bytes(b"original fixture executable")
+    (source / "bin/python").symlink_to(original_python)
+    (source / "package.py").write_text("VALUE = 1\n")
+    inputs = {
+        "executable": tmp_path / "built-entry",
+        "libpython": tmp_path / "libpython3.12.dylib",
+        "helper": tmp_path / "helper.py",
+        "guard": tmp_path / "guard.dylib",
+    }
+    for name, path in inputs.items():
+        path.write_bytes(("fixture " + name).encode())
+    guard_receipt = inputs["guard"].with_suffix(".json")
+    guard_receipt.write_text("{}")
+    lock = tmp_path / "uv.lock"
+    lock.write_text("frozen fixture lock")
+    values = runtime_values(tmp_path)
+    for name, path in inputs.items():
+        values[name] = str(path)
+        values[name + "_sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+    values["guard_receipt_sha256"] = hashlib.sha256(guard_receipt.read_bytes()).hexdigest()
+    values["uv_lock_sha256"] = hashlib.sha256(lock.read_bytes()).hexdigest()
+    before = environment.file_inventory(source)
+    values["environment_sha256"] = environment.inventory_digest(before)
+    receipt = environment.build_test_environment(
+        tmp_path, tmp_path / "runtime", models.RuntimeManifestV1.model_validate(values)
+    )
+    return environment, source, before, receipt
+
+
+def test_copied_runtime_is_frozen_without_changing_the_source_environment(tmp_path):
+    environment, source, before, receipt = tiny_copied_runtime(tmp_path)
+    copied_file = tmp_path / "runtime/package.py"
+    assert copied_file.stat().st_mode & 0o222 == 0
+    assert (tmp_path / "runtime").stat().st_mode & 0o222 == 0
+    with pytest.raises(PermissionError):
+        copied_file.write_text("unapproved mutation")
+    environment.verify_file_inventory(source, before)
+    assert receipt.source_environment_unchanged
+
+
+def test_fast_epoch_rejects_same_size_bytes_even_when_mtime_and_mode_are_restored(tmp_path):
+    import os
+
+    environment, _, _, receipt = tiny_copied_runtime(tmp_path)
+    assert hasattr(environment, "verify_locked_runtime_epoch"), (
+        "missing actual-stat runtime epoch gate"
+    )
+    runtime = tmp_path / "runtime"
+    manifest = receipt.runtime.model_dump(mode="json")
+    assert environment.verify_locked_runtime_epoch(runtime, manifest)
+    file = runtime / "package.py"
+    before = file.stat()
+    file.chmod(0o644)
+    file.write_text("VALUE = 2\n")
+    file.chmod(before.st_mode & 0o7777)
+    os.utime(file, ns=(before.st_atime_ns, before.st_mtime_ns))
+    with pytest.raises(RuntimeError, match="epoch"):
+        environment.verify_locked_runtime_epoch(runtime, manifest)

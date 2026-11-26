@@ -10,7 +10,9 @@ from pathlib import Path
 from typing import Any, NoReturn, Protocol, TypedDict, cast
 
 
-class _Context(TypedDict):
+class NativeContext(TypedDict):
+    pid: int
+    parent_pid: int
     role: int
     outer_deadline_ns: int
     libpython_origin: str
@@ -19,18 +21,26 @@ class _Context(TypedDict):
     digests: list[str]
 
 
-class _NativeBridge(Protocol):
-    def context(self) -> _Context: ...
+class NativeBridge(Protocol):
+    def context(self) -> NativeContext: ...
     def now_ns(self) -> int: ...
     def mark_installed(self) -> None: ...
     def authorize_stall_fixture(self) -> None: ...
     def stall_preexec(self) -> NoReturn: ...
+    def begin_launch(self, deadline: int) -> int: ...
+    def finish_launch(self, generation: int) -> None: ...
+    def raw_waitpid(self, pid: int, options: int) -> tuple[int, int]: ...
+    def record_wait(self, requested: int, options: int, observed: int, status: int) -> None: ...
+    def accept_child(
+        self, ready: int, ack: int, pid: int, role: int, birth: str, argv: str, deadline: int
+    ) -> bool: ...
 
 
-_binding = importlib.import_module("_novcheck_cohort_native")
-if _binding.__spec__ is None or _binding.__spec__.origin != "built-in":
-    raise RuntimeError("actual statically registered native bridge required")
-native = cast(_NativeBridge, _binding)
+def native_bridge() -> NativeBridge:
+    binding = importlib.import_module("_novcheck_cohort_native")
+    if binding.__spec__ is None or binding.__spec__.origin != "built-in":
+        raise RuntimeError("actual statically registered native bridge required")
+    return cast(NativeBridge, binding)
 
 
 def _digest(path: str | Path) -> str:
@@ -71,7 +81,76 @@ def _inventory(root: Path) -> list[dict[str, Any]]:
     return sorted(entries, key=lambda entry: entry["path"])
 
 
+EPOCH_NAME = "_novcheck_runtime_epoch.json"
+
+
+def runtime_stat_entries(root: Path) -> list[dict[str, Any]]:
+    """Actual inode/change-time metadata, without inventing fresh byte hashes."""
+    entries: list[dict[str, Any]] = []
+    for parent, directories, filenames in os.walk(root, followlinks=False):
+        for name in sorted(directories + filenames):
+            path = Path(parent) / name
+            relative = path.relative_to(root).as_posix()
+            if relative in ("runtime-manifest.json", EPOCH_NAME):
+                continue
+            info = path.lstat()
+            if not (
+                stat.S_ISREG(info.st_mode)
+                or stat.S_ISDIR(info.st_mode)
+                or stat.S_ISLNK(info.st_mode)
+            ):
+                raise RuntimeError("unsupported runtime epoch file")
+            if not stat.S_ISLNK(info.st_mode) and info.st_mode & 0o222:
+                raise RuntimeError("runtime epoch input remains writable")
+            entries.append(
+                {
+                    "path": relative,
+                    "device": info.st_dev,
+                    "inode": info.st_ino,
+                    "mode": info.st_mode,
+                    "size": info.st_size,
+                    "mtime_ns": info.st_mtime_ns,
+                    "ctime_ns": info.st_ctime_ns,
+                    "target": os.readlink(path) if stat.S_ISLNK(info.st_mode) else None,
+                }
+            )
+    return sorted(entries, key=lambda entry: entry["path"])
+
+
+def verify_locked_metadata(root: Path, manifest: dict[str, Any]) -> bool:
+    """Verify an epoch bound as an ordinary file in the full byte manifest.
+
+    The builder/coordinator performs full byte verification. This confirms that
+    snapshot's actual immutable file identities and change metadata per entry;
+    it never relabels declared file hashes as freshly recomputed ones.
+    """
+    pins = [entry for entry in manifest["files"] if entry["path"] == EPOCH_NAME]
+    if not pins:
+        return False  # Explicit legacy profile still performs full byte hashing.
+    if len(pins) != 1 or root.is_symlink() or root.stat().st_mode & 0o222:
+        raise RuntimeError("runtime epoch root is not immutable")
+    epoch_path = root / EPOCH_NAME
+    if epoch_path.is_symlink() or not epoch_path.is_file() or epoch_path.stat().st_mode & 0o222:
+        raise RuntimeError("runtime epoch record is not immutable")
+    if _digest(epoch_path) != pins[0]["sha256"]:
+        raise RuntimeError("runtime epoch digest differs")
+    epoch = json.loads(epoch_path.read_bytes())
+    if set(epoch) != {"contract_kind", "schema_version", "device", "inode", "entries"}:
+        raise RuntimeError("unknown runtime epoch fields")
+    info = root.stat()
+    if (
+        epoch["contract_kind"] != "novcheck-runtime-stat-epoch-v1"
+        or epoch["schema_version"] != 1
+        or epoch["device"] != info.st_dev
+        or epoch["inode"] != info.st_ino
+        or epoch["entries"] != runtime_stat_entries(root)
+    ):
+        raise RuntimeError("runtime epoch identity or change metadata differs")
+    return True
+
+
 def install() -> None:
+    native = native_bridge()
     context = native.context()
     if context["role"] not in (1, 4):
         raise RuntimeError("general test roles are not enabled by startup qualification")
@@ -99,10 +178,12 @@ def install() -> None:
         raise RuntimeError("actual loaded libpython origin differs")
     if _digest(manifest["libpython"]) != manifest["libpython_sha256"]:
         raise RuntimeError("loaded runtime library differs")
-    actual = _inventory(runtime)
-    expected = sorted(manifest["files"] + manifest["symlinks"], key=lambda entry: entry["path"])
-    if actual != expected or _canonical_digest(actual) != manifest["environment_sha256"]:
-        raise RuntimeError("copied runtime inventory differs")
+    fast_epoch = verify_locked_metadata(runtime, manifest)
+    if not fast_epoch:
+        actual = _inventory(runtime)
+        expected = sorted(manifest["files"] + manifest["symlinks"], key=lambda entry: entry["path"])
+        if actual != expected or _canonical_digest(actual) != manifest["environment_sha256"]:
+            raise RuntimeError("copied runtime inventory differs")
     source_files = manifest["source_files"]
     if (
         not source_files
@@ -130,6 +211,14 @@ def install() -> None:
     if _digest(guard.with_suffix(".json")) != manifest["guard_receipt_sha256"]:
         raise RuntimeError("native guard receipt differs")
     sys.path.insert(0, str(root))
+    from scripts.recovery.test_cohort.births import admit_registered_child, install_birth_observer
+
+    child_intent = evidence / "births" / context["digests"][1] / "intent.json"
+    if child_intent.is_file():
+        run = admit_registered_child(context, tuple(sys.orig_argv))
+        install_birth_observer(run)
+        native.mark_installed()
+        return
     from scripts.recovery.test_cohort.probes import startup_script
 
     command = json.loads((evidence / "command.json").read_bytes())
@@ -152,6 +241,14 @@ def install() -> None:
     expected_argv = [sys.executable, *flags, "-c", script]
     if list(sys.orig_argv) != expected_argv or command["argv"] != expected_argv:
         raise RuntimeError("startup producer/argv differs")
+    if command["control_id"].startswith("birth-parent-"):
+        from scripts.recovery.test_cohort.births import admitted_run
+
+        if command["control_id"] == "birth-parent-constructor-stall":
+            native.authorize_stall_fixture()
+        install_birth_observer(admitted_run(context))
+        native.mark_installed()
+        return
     # Only the fixed self-expiring constructor control may reach a real Popen
     # during P1. General role/template authority is a separately tested P2 task.
     import subprocess

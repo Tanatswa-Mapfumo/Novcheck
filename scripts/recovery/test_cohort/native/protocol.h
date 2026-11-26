@@ -42,6 +42,9 @@ int nah_finish_launch(uint64_t generation);
 int nah_record_wait(pid_t requested, int options, pid_t observed, int status);
 int nah_event(const char *event, uint64_t first, uint64_t second);
 int nah_exchange_startup(const struct nah_startup *startup);
+int nah_parent_exchange(int ready_fd, int ack_fd, pid_t pid, uint32_t role,
+    const unsigned char run[32], const unsigned char birth[32],
+    const unsigned char argv[32], const unsigned char helper[32], uint64_t deadline);
 int nah_argv_digest(int argc, char **argv, unsigned char digest[32]);
 int nah_file_bytes(const char *path, unsigned char **out, size_t *size);
 int nah_file_digest(const char *path, unsigned char digest[32]);

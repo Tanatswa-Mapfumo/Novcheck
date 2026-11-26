@@ -16,6 +16,26 @@ def startup_script(control_id: str, slots: dict[str, str]) -> str:
     if not marker.is_absolute() or "\0" in str(marker):
         raise ValueError("absolute control marker required")
     prefix = f"from pathlib import Path; Path({str(marker)!r}).write_text('payload'); "
+    if control_id.startswith("birth-parent-"):
+        control = control_id.removeprefix("birth-parent-")
+        if control not in {
+            "normal",
+            "fast",
+            "close-public",
+            "dup-public",
+            "fault-prefix",
+            "unregistered",
+            "constructor-stall",
+            "missing-startup",
+            "fork-exec",
+            "readonly-runtime",
+        }:
+            raise ValueError("unregistered birth control")
+        return (
+            "from pathlib import Path; "
+            "from scripts.recovery.test_cohort.birth_probes import run_parent; "
+            f"run_parent({control!r},Path({str(marker)!r}))"
+        )
     if control_id == "payload":
         return prefix + "print('PAYLOAD_EXECUTED')"
     if control_id == "diagnostic":

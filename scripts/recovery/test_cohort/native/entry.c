@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 static struct nah_startup startup;
@@ -47,14 +48,17 @@ static PyObject *native_context(PyObject *self, PyObject *unused) {
     Dl_info library;
     const char *origin = dladdr((const void *)&Py_InitializeFromConfig, &library) ? library.dli_fname : "";
     PyObject *libpython = PyUnicode_FromString(origin);
-    if (!role || !outer || !libpython || PyDict_SetItemString(result, "role", role) ||
+    PyObject *pid = PyLong_FromLong(getpid()), *parent_pid = PyLong_FromLong(getppid());
+    if (!role || !outer || !libpython || !pid || !parent_pid ||
+        PyDict_SetItemString(result, "pid", pid) || PyDict_SetItemString(result, "parent_pid", parent_pid) ||
+        PyDict_SetItemString(result, "role", role) ||
         PyDict_SetItemString(result, "outer_deadline_ns", outer) ||
         PyDict_SetItemString(result, "libpython_origin", libpython) ||
         PyDict_SetItemString(result, "fds", fds) || PyDict_SetItemString(result, "paths", paths) ||
         PyDict_SetItemString(result, "digests", digests)) {
-        Py_XDECREF(role); Py_XDECREF(outer); Py_XDECREF(libpython); goto failed;
+        Py_XDECREF(role); Py_XDECREF(outer); Py_XDECREF(libpython); Py_XDECREF(pid); Py_XDECREF(parent_pid); goto failed;
     }
-    Py_DECREF(role); Py_DECREF(outer); Py_DECREF(libpython);
+    Py_DECREF(role); Py_DECREF(outer); Py_DECREF(libpython); Py_DECREF(pid); Py_DECREF(parent_pid);
     Py_DECREF(fds); Py_DECREF(paths); Py_DECREF(digests);
     return result;
 failed:
@@ -89,8 +93,59 @@ static PyObject *record_wait(PyObject *self, PyObject *args) {
     (void)self;
     int requested, options, observed, status;
     if (!PyArg_ParseTuple(args, "iiii", &requested, &options, &observed, &status)) return NULL;
-    if (nah_record_wait(requested, options, observed, status)) return PyErr_Format(PyExc_RuntimeError, "native wait observation failed");
+    /* After a consuming wait, an observer error must never reach an original
+     * caller as an exception that could make it signal the already-reaped PID. */
+    if (nah_record_wait(requested, options, observed, status)) _exit(71);
     Py_RETURN_NONE;
+}
+
+static int parse_digest(const char *text, unsigned char out[32]) {
+    if (strlen(text) != 64) return -1;
+    for (unsigned i = 0; i < 32; ++i) {
+        unsigned value = 0;
+        for (unsigned j = 0; j < 2; ++j) {
+            unsigned char c = (unsigned char)text[2 * i + j];
+            if (c >= '0' && c <= '9') value = (value << 4) | (c - '0');
+            else if (c >= 'a' && c <= 'f') value = (value << 4) | (c - 'a' + 10);
+            else return -1;
+        }
+        out[i] = (unsigned char)value;
+    }
+    return 0;
+}
+
+static PyObject *accept_child(PyObject *self, PyObject *args) {
+    (void)self;
+    int ready, ack, pid, role; const char *birth_text, *argv_text;
+    unsigned long long deadline; unsigned char birth[32], argv[32];
+    if (!PyArg_ParseTuple(args, "iiiissK", &ready, &ack, &pid, &role,
+        &birth_text, &argv_text, &deadline)) return NULL;
+    uint64_t now = nah_now_ns();
+    if (role < 1 || role > 7 || parse_digest(birth_text, birth) || parse_digest(argv_text, argv) ||
+        deadline <= now || deadline > startup.outer_deadline_ns || deadline - now > 5000000000ULL)
+        return PyErr_Format(PyExc_ValueError, "invalid fixed child handshake");
+    int result;
+    Py_BEGIN_ALLOW_THREADS
+    result = nah_parent_exchange(ready, ack, (pid_t)pid, (uint32_t)role,
+        startup.digests[NAH_RUN], birth, argv, startup.digests[NAH_HELPER], (uint64_t)deadline);
+    Py_END_ALLOW_THREADS
+    if (result) Py_RETURN_FALSE;
+    Py_RETURN_TRUE;
+}
+
+static PyObject *raw_waitpid(PyObject *self, PyObject *args) {
+    (void)self;
+    int pid, options, status = 0, saved_errno; pid_t observed;
+    if (!PyArg_ParseTuple(args, "ii", &pid, &options)) return NULL;
+    do {
+        Py_BEGIN_ALLOW_THREADS
+        observed = waitpid((pid_t)pid, &status, options);
+        saved_errno = errno;
+        Py_END_ALLOW_THREADS
+        if (observed < 0 && saved_errno == EINTR && PyErr_CheckSignals()) return NULL;
+    } while (observed < 0 && saved_errno == EINTR);
+    if (observed < 0) { errno = saved_errno; return PyErr_SetFromErrno(PyExc_OSError); }
+    return Py_BuildValue("(ii)", (int)observed, status);
 }
 
 static PyObject *authorize_fixture(PyObject *self, PyObject *unused) {
@@ -131,6 +186,8 @@ static PyMethodDef methods[] = {
     {"begin_launch", begin_launch, METH_VARARGS, "Arm a bounded native launch interval."},
     {"finish_launch", finish_launch, METH_VARARGS, "Finish only that native generation."},
     {"record_wait", record_wait, METH_VARARGS, "Append only the actual consuming wait tuple."},
+    {"raw_waitpid", raw_waitpid, METH_VARARGS, "One real kernel wait; no replacement reaper."},
+    {"accept_child", accept_child, METH_VARARGS, "Private native child READY/ACK exchange."},
     {"authorize_stall_fixture", authorize_fixture, METH_NOARGS, "Fixed startup qualification only."},
     {"stall_preexec", stall_preexec, METH_NOARGS, "Non-returning self-expiring constructor fixture."},
     {"hold_gil_fixture", hold_gil, METH_NOARGS, "Fixed held-GIL qualification; no release macro."},

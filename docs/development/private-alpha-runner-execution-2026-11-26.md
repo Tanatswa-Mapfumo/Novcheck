@@ -67,9 +67,8 @@ all final names, signatures and versions. It preserves the approved plan bytes.
 
 ## Outstanding scope
 
-P1–P7 continue under the recorded approval. Mandatory native interpreter, lifetime
-pin, guardian, birth registration and complete host/Linux route qualification are
-not yet implemented or reviewed. The actual ordinary-route retained-fence proof
+P3–P7 continue under the recorded approval. P0–P2 scoped development checks pass.
+Complete controller/host/Linux route qualification and independent reviews remain open. The actual ordinary-route retained-fence proof
 belongs to P3/P4. Named T8/T9 dependency readiness remains **BLOCKED**. Whole runner
 and workflow implementation reviews and formal acceptance remain **OPEN**.
 
@@ -160,3 +159,63 @@ General cohort dispatch, original host/Linux owners, named T8/T9 readiness, whol
 runner/workflow implementation review and formal acceptance remain open. The new
 live profile stays disabled; no paid, AWS, service, protected DB/config, installation,
 VM or restart action occurred.
+
+## P2 — registered births and actual waits
+
+P2 adds `births.py`, `templates.py`, `birth_probes.py` and the seven-case
+`test_cohort_births.py`; it extends models, mandatory helper, native bridge,
+framing, copied-runtime builder and the environment owner. The approved design
+§§2–4 and plan P2 are implemented for fixed controls only. The real Popen object,
+original argv, sessions, extra descriptors and existing operation timers are
+preserved. A durable INTENT and native launch deadline precede construction.
+Native private READY/ACK, raw waits and clocks remain separate from the reviewed
+production fault prefixes. Only actual consuming wait tuples are appended once.
+Unknown constructor/startup facts remain unknown and privately fenced.
+
+Initial pure RED had seven missing-interface failures. The copied-runtime
+readonly and same-size/restored-mtime mutation regressions also failed before
+implementation. P1 startup measured 1.33–1.47 seconds, which could mask an
+original one-second native test. The owned copy is now readonly and an actual
+inode/change-time epoch is byte-bound in its manifest. Entry validates that epoch
+and freshly hashes critical native/source inputs; the coordinator fully rehashes
+the copied inventory before/after execution. Original `.venv` is unchanged.
+Actual wrapped child startup is approximately 0.6 seconds. P4 must still prove
+the original short timeout behavior; this is not a route-readiness grant.
+
+`P2/native-green-01` passed four birth cases before an overbroad synthetic
+all-read fault stalled CPython's constructor pipe; native deadlines terminated
+both processes with actual71 and observed cleanup. The final fault probe uses
+production-shaped targeted faults and proves they remain active after the private
+exchange. `native-green-02` passed all ten birth controls but its final verifier
+incorrectly counted the self-excluded manifest. Actual comparison found that sole
+extra file and no changed bytes/modes. Both failures remain preserved.
+
+Final `P2/native-final-green-01` passed all ten birth controls and all eighteen
+mandatory entry controls with actual waits/natural EOF. Constructor stall retained
+an unresolved INTENT, absent invented outcomes and private fence; missing startup
+retained UNKNOWN despite an actual separately observed child wait. The native C
+build's eight actual jobs passed `-Wall -Wextra -Werror`; later Python/helper
+changes reused that exact source/object/binary-verified build. Original and copied
+environment byte/mode inventories passed final verification.
+
+Final commands included:
+
+```text
+.venv/bin/python .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/run_checks.py .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/runner-replacement-execution-20261126/P2/pure-final-green-01 tests/unit/recovery/test_cohort_models.py tests/unit/recovery/test_cohort_bootstrap.py tests/unit/recovery/test_cohort_environment.py tests/unit/recovery/test_cohort_births.py --timeout 300
+.venv/bin/ruff check .
+.venv/bin/ruff format --check .
+.venv/bin/pyright --outputjson
+.venv/bin/pyright --outputjson scripts/recovery/test_cohort
+```
+
+The native call was `.venv/bin/python -I -B -` with a fixed stdin program calling
+`bootstrap.qualify_births(root=root,evidence=p/'native-final-green-01',reuse_build=p/'native-green-01/native-build/build.json')`,
+where `p` is this receipt's evidence directory plus `P2`. It asserted exactly ten
+birth controls and eighteen mandatory entry controls; actual exit0. The full
+command and results are preserved in the execution history and native log.
+Pure verification passed **31 cases / 93 phases / four complete owners**, each
+actual0/cleanup true/no timeout. Ruff/format554 and strict Pyright260 application
+plus11 runner files passed with zero errors. `P2/development-summary.json` binds
+source hashes/modes and precise outcomes. General role dispatch, P3 receipts,
+P4 original owner qualification, Linux, named reviews and formal acceptance stay
+open. No scientific/production source, paid usage, AWS or protected service change.

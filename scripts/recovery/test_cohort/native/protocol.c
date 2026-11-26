@@ -242,3 +242,35 @@ int nah_exchange_startup(const struct nah_startup *s) {
     close(s->fds[NAH_READY]); close(s->fds[NAH_ACK]);
     return 0;
 }
+
+int nah_parent_exchange(int ready_fd, int ack_fd, pid_t pid, uint32_t role,
+    const unsigned char run[32], const unsigned char birth[32],
+    const unsigned char argv[32], const unsigned char helper[32], uint64_t deadline) {
+    struct stat information;
+    int read_flags = fcntl(ready_fd, F_GETFL), write_flags = fcntl(ack_fd, F_GETFL);
+    if (ready_fd < 3 || ack_fd < 3 || ready_fd == ack_fd || pid <= 0 ||
+        read_flags < 0 || write_flags < 0 || (read_flags & O_ACCMODE) != O_RDONLY ||
+        (write_flags & O_ACCMODE) != O_WRONLY ||
+        fstat(ready_fd, &information) || !S_ISFIFO(information.st_mode) ||
+        fstat(ack_fd, &information) || !S_ISFIFO(information.st_mode)) return -1;
+    int read_private = fcntl(ready_fd, F_DUPFD_CLOEXEC, 64);
+    int write_private = fcntl(ack_fd, F_DUPFD_CLOEXEC, 64);
+    if (read_private < 0 || write_private < 0) {
+        if (read_private >= 0) close(read_private);
+        if (write_private >= 0) close(write_private);
+        return -1;
+    }
+    unsigned char actual[144], expected[144], ack[72];
+    memcpy(expected, "NVCHRDY1", 8); memcpy(expected + 8, run, 32);
+    memcpy(expected + 40, birth, 32); put32(expected + 72, (uint32_t)pid);
+    put32(expected + 76, role); memcpy(expected + 80, argv, 32);
+    memcpy(expected + 112, helper, 32);
+    int result = transfer(read_private, actual, sizeof(actual), 0, deadline);
+    if (!result && memcmp(actual, expected, sizeof(actual))) result = -1;
+    if (!result) {
+        memcpy(ack, "NVCHKACK", 8); memcpy(ack + 8, run, 32); memcpy(ack + 40, birth, 32);
+        result = transfer(write_private, ack, sizeof(ack), 1, deadline);
+    }
+    close(read_private); close(write_private);
+    return result;
+}

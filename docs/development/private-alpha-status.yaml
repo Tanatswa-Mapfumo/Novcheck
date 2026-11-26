@@ -524,7 +524,7 @@ workflow_correction_execution:
     runner_implementation_authorized: true
     paid_calls_authorized: false
   runner_replacement_design:
-    status: APPROVED_INLINE_EXECUTION_P1_VERIFIED_P2_ACTIVE
+    status: APPROVED_INLINE_EXECUTION_P2_VERIFIED_P3_ACTIVE
     authorization: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/runner-replacement-design-20261124/owner-design-authorization.json
     design: docs/superpowers/specs/2026-11-24-private-alpha-process-cohort-verification-design.md
     design_sha256: 2596ceda1350c9737c8a16d2071557b57bd94ecc39a0c0e776490a7623260a0b
@@ -551,7 +551,7 @@ workflow_correction_execution:
     plan_review_sha256: b501f6ca3f6f502c0d1b5cb3a6d44aad69672d822a42787d53904a65820baba1
     planning_receipt: docs/development/private-alpha-process-cohort-planning-2026-11-25.md
     execution_approval: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/runner-replacement-execution-20261126/owner-plan-execution-approval.json
-    execution_task: P2
+    execution_task: P3
     P0_checkpoint: b53b6e475beb6026855cb888b986a6f4b5f94c40
     P1_receipt: docs/development/private-alpha-runner-execution-2026-11-26.md
     P1_summary: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/runner-replacement-execution-20261126/P1/development-summary.json

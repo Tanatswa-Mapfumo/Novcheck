@@ -560,6 +560,15 @@ def qualify_entry(*, root: Path, evidence: Path) -> dict[str, Any]:
     return qualify_native_entry(root=root, evidence=evidence)
 
 
+def qualify_births(
+    *, root: Path, evidence: Path, reuse_build: Path | None = None
+) -> dict[str, Any]:
+    sys.path.insert(0, str(root.resolve()))
+    from scripts.recovery.test_cohort.birth_probes import qualify_native_births
+
+    return qualify_native_births(root=root, evidence=evidence, reuse_build=reuse_build)
+
+
 if __name__ == "__main__":
     if len(sys.argv) == 6 and sys.argv[1] == "tool-leaf":
         raise SystemExit(_leaf(Path(sys.argv[2]), sys.argv[3], int(sys.argv[4]), int(sys.argv[5])))

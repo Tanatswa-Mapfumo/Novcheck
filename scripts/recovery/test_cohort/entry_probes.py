@@ -12,7 +12,12 @@ from pathlib import Path
 from typing import Any
 
 from scripts.recovery.test_cohort import bootstrap, environment
-from scripts.recovery.test_cohort.models import InventoryEntryV1, RuntimeManifestV1, StartupFrameV1
+from scripts.recovery.test_cohort.models import (
+    CohortRunV1,
+    InventoryEntryV1,
+    RuntimeManifestV1,
+    StartupFrameV1,
+)
 from scripts.recovery.test_cohort.probes import startup_script
 from scripts.recovery.test_cohort.wire import argv_digest, encode_frame
 
@@ -35,10 +40,30 @@ def _source_inventory(root: Path) -> tuple[InventoryEntryV1, ...]:
     )
 
 
-def _prepare(root: Path, evidence: Path) -> RuntimeManifestV1:
+def prepare_runtime(
+    root: Path, evidence: Path, *, reuse_build: Path | None = None
+) -> RuntimeManifestV1:
     bootstrap.qualify_tools(root=root, evidence=evidence / "tool-bootstrap")
-    binary = environment.build_native_entry(root, evidence / "native-build")
-    build = json.loads((evidence / "native-build/build.json").read_bytes())
+    if reuse_build is None:
+        binary = environment.build_native_entry(root, evidence / "native-build")
+        build = json.loads((evidence / "native-build/build.json").read_bytes())
+    else:
+        build = json.loads(reuse_build.read_bytes())
+        for path, expected in build["source_digests"].items():
+            if bootstrap.digest_file(Path(path)) != expected:
+                raise ValueError("native build input changed; rebuild is required")
+        binary = Path(build["executable"])
+        if bootstrap.digest_file(binary) != build["executable_sha256"]:
+            raise ValueError("reused native executable changed")
+        bootstrap.write_record_new(
+            evidence / "reused-native-build.json",
+            {
+                "build_receipt": str(reuse_build),
+                "build_sha256": bootstrap.digest_file(reuse_build),
+                "executable": str(binary),
+                "executable_sha256": build["executable_sha256"],
+            },
+        )
     source = _source_inventory(root)
     original = environment.file_inventory(root / ".venv")
     guard = (
@@ -91,7 +116,7 @@ def _read_ready(fd: int, deadline: float) -> bytes:
     return bytes(message)
 
 
-def _case(
+def fixed_entry_case(
     root: Path,
     runtime: RuntimeManifestV1,
     directory: Path,
@@ -104,6 +129,7 @@ def _case(
     startup_id = (
         control
         if control in {"diagnostic", "public-close", "observer", "held-gil", "constructor-stall"}
+        or control.startswith("birth-parent-")
         else "payload"
     )
     role = 1 if control == "observer" else 4
@@ -124,6 +150,32 @@ def _case(
         started_ns = time.monotonic_ns()
         outer_ns = started_ns + 12_000_000_000
         nonce, birth = os.urandom(32).hex(), os.urandom(32).hex()
+        if control.startswith("birth-parent-"):
+            from scripts.recovery.test_cohort.templates import catalogue_digest
+
+            host = bootstrap.current_host_identity()
+            run = CohortRunV1(
+                contract_kind="novcheck-cohort-run-v1",
+                schema_version=1,
+                run_id=nonce,
+                source_root=root,
+                runtime_manifest=runtime.executable.parent.parent / "runtime-manifest.json",
+                source_sha256=runtime.source_sha256,
+                environment_sha256=runtime.environment_sha256,
+                runtime_sha256=bootstrap.digest_file(
+                    runtime.executable.parent.parent / "runtime-manifest.json"
+                ),
+                machine_digest=host["machine_digest"],
+                boot_digest=host["boot_digest"],
+                owner_deadline_ns=outer_ns - 2_000_000_000,
+                startup_deadline_ns=started_ns + 5_000_000_000,
+                cleanup_deadline_ns=outer_ns,
+                owners=(control,),
+                role_registry_sha256=catalogue_digest(root),
+                evidence_root=directory,
+                fence=directory / "subject-fence.json",
+            )
+            bootstrap.write_record_new(directory / "run.json", run.model_dump(mode="json"))
         incident = bootstrap.birth_incident(
             run_id=nonce,
             evidence=directory,
@@ -388,12 +440,24 @@ def _case(
         return result
 
 
-def qualify_native_entry(*, root: Path, evidence: Path) -> dict[str, Any]:
+def qualify_native_entry(
+    *, root: Path, evidence: Path, runtime: RuntimeManifestV1 | None = None
+) -> dict[str, Any]:
     root, evidence = root.resolve(), evidence.resolve()
     evidence.mkdir(parents=True, exist_ok=False)
     outcomes: list[dict[str, Any]] = []
     with bootstrap.hard_deadline(300):
-        runtime = _prepare(root, evidence)
+        if runtime is None:
+            runtime = prepare_runtime(root, evidence)
+        else:
+            if _source_inventory(root) != runtime.source_files:
+                raise ValueError("reused runtime source authority changed")
+            environment.verify_runtime_inventory(
+                runtime,
+                manifest_sha256=bootstrap.digest_file(
+                    runtime.executable.parent.parent / "runtime-manifest.json"
+                ),
+            )
         for control in (
             "missing-capability",
             "missing-helper",
@@ -406,7 +470,7 @@ def qualify_native_entry(*, root: Path, evidence: Path) -> dict[str, Any]:
             "wrong-ack",
             "missing-ack",
         ):
-            result = _case(root, runtime, evidence / control, control)
+            result = fixed_entry_case(root, runtime, evidence / control, control)
             assert result["exit_code"] in (70, 71) and not result["payload_marker"], result
             assert result["failure"] is None, result
             if control in ("wrong-ack", "missing-ack"):
@@ -419,7 +483,7 @@ def qualify_native_entry(*, root: Path, evidence: Path) -> dict[str, Any]:
             ("seed2", "2", False),
             ("isolated-invalid-seed", "invalid", True),
         ):
-            result = _case(
+            result = fixed_entry_case(
                 root, runtime, evidence / label, "diagnostic", seed=seed, isolated=isolated
             )
             assert (
@@ -448,7 +512,7 @@ def qualify_native_entry(*, root: Path, evidence: Path) -> dict[str, Any]:
             diagnostics
         )
         for control in ("public-close", "observer", "held-gil", "constructor-stall"):
-            result = _case(root, runtime, evidence / control, control)
+            result = fixed_entry_case(root, runtime, evidence / control, control)
             assert result["failure"] is None, result
             if control in ("public-close", "observer"):
                 assert result["exit_code"] == 0 and result["payload_marker"], result

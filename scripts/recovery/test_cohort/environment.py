@@ -53,6 +53,17 @@ def verify_file_inventory(root: Path, inventory: tuple[InventoryEntryV1, ...]) -
         raise ValueError("runtime inventory changed")
 
 
+def verify_runtime_inventory(runtime: RuntimeManifestV1, *, manifest_sha256: str) -> None:
+    """Recompute every byte and mode, with the self-excluded manifest pinned separately."""
+    root = runtime.executable.parent.parent
+    if digest_file(root / "runtime-manifest.json") != manifest_sha256:
+        raise ValueError("runtime manifest changed")
+    actual = tuple(entry for entry in file_inventory(root) if entry.path != "runtime-manifest.json")
+    expected = tuple(sorted(runtime.files + runtime.symlinks, key=lambda entry: entry.path))
+    if actual != expected or inventory_digest(actual) != runtime.environment_sha256:
+        raise ValueError("runtime inventory changed")
+
+
 def verified_helper_bytes(path: Path, expected_sha256: str) -> bytes:
     descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
     with os.fdopen(descriptor, "rb") as stream:
@@ -103,6 +114,29 @@ def build_test_environment(
         stream.write(helper_source)
     helper.chmod(0o600)
     verify_file_inventory(source, original)
+    # This is an owned test-runtime copy. Freeze its inputs; never change the
+    # original environment or use writable package files as an execution cache.
+    control = destination / "_novcheck_runtime_write_control.txt"
+    control.write_bytes(b"owned immutable runtime control\n")
+    for parent, directories, filenames in os.walk(destination, topdown=False, followlinks=False):
+        for name in filenames + directories:
+            path = Path(parent) / name
+            if not path.is_symlink():
+                path.chmod(stat.S_IMODE(path.stat().st_mode) & ~0o222)
+    from scripts.recovery.test_cohort._entry_helper import EPOCH_NAME, runtime_stat_entries
+
+    info = destination.stat()
+    write_record_new(
+        destination / EPOCH_NAME,
+        {
+            "contract_kind": "novcheck-runtime-stat-epoch-v1",
+            "schema_version": 1,
+            "device": info.st_dev,
+            "inode": info.st_ino,
+            "entries": runtime_stat_entries(destination),
+        },
+    )
+    (destination / EPOCH_NAME).chmod(0o400)
     copied = file_inventory(destination)
     actual = RuntimeManifestV1.model_validate(
         runtime.model_dump(mode="python")
@@ -126,11 +160,19 @@ def build_test_environment(
     # The manifest is separately hashed by each startup capability; it is not
     # recursively included in the inventory it describes.
     write_record_new(destination / "runtime-manifest.json", actual.model_dump(mode="json"))
+    (destination / "runtime-manifest.json").chmod(0o400)
+    destination.chmod(stat.S_IMODE(destination.stat().st_mode) & ~0o222)
     write_record_new(
         destination.parent / (destination.name + "-environment-receipt.json"),
         receipt.model_dump(mode="json"),
     )
     return receipt
+
+
+def verify_locked_runtime_epoch(root: Path, manifest: dict[str, object]) -> bool:
+    from scripts.recovery.test_cohort._entry_helper import verify_locked_metadata
+
+    return verify_locked_metadata(root, manifest)
 
 
 def build_native_entry(root: Path, evidence: Path) -> Path:
