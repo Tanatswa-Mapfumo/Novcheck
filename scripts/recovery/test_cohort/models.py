@@ -1,0 +1,143 @@
+"""Versioned, immutable test-cohort control contracts."""
+
+from enum import IntEnum
+from typing import Annotated, Literal, Self
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+U32 = Annotated[int, Field(strict=True, ge=0, le=0xFFFFFFFF)]
+U64 = Annotated[int, Field(strict=True, ge=0, le=0xFFFFFFFFFFFFFFFF)]
+
+
+class FrozenContract(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class Role(IntEnum):
+    COORDINATOR = 1
+    PYTEST_CONTROLLER = 2
+    REPORT_LEAF = 3
+    GUARD_PROBE = 4
+    PRODUCTION_CHILD = 5
+    DIRECT_WORKER_NEGATIVE = 6
+    QEMU_LAUNCH = 7
+
+
+class DescriptorV1(FrozenContract):
+    kind: Annotated[int, Field(strict=True, ge=1, le=7)]
+    fd: U32
+    device: U64
+    inode: U64
+
+
+class PathV1(FrozenContract):
+    kind: Annotated[int, Field(strict=True, ge=1, le=6)]
+    path: str
+
+    @model_validator(mode="after")
+    def absolute_path(self) -> Self:
+        if not self.path.startswith("/") or "\0" in self.path:
+            raise ValueError("absolute NUL-free control path required")
+        if any(part in (".", "..") for part in self.path.split("/")):
+            raise ValueError("canonical control path required")
+        self.path.encode("utf-8", errors="strict")
+        return self
+
+
+class StartupFrameV1(FrozenContract):
+    role: Role
+    run_nonce: Digest
+    birth_nonce: Digest
+    source_sha256: Digest
+    environment_sha256: Digest
+    argv_sha256: Digest
+    helper_sha256: Digest
+    guard_sha256: Digest
+    outer_deadline_ns: U64
+    startup_deadline_ns: U64
+    descriptors: tuple[DescriptorV1, ...]
+    paths: tuple[PathV1, ...]
+
+    @model_validator(mode="after")
+    def authority(self) -> Self:
+        if not 0 < self.startup_deadline_ns <= self.outer_deadline_ns:
+            raise ValueError("startup must fit the enclosing native deadline")
+        if tuple(d.kind for d in self.descriptors) != tuple(range(1, 8)):
+            raise ValueError("exact ordered descriptor kind set required")
+        if tuple(p.kind for p in self.paths) != tuple(range(1, 7)):
+            raise ValueError("exact ordered path kind set required")
+        actual: list[int] = []
+        for descriptor in self.descriptors:
+            absent = descriptor.fd == 0xFFFFFFFF
+            if self.role == Role.COORDINATOR and descriptor.kind == 3:
+                if not absent or descriptor.device or descriptor.inode:
+                    raise ValueError("observer must hold zero lifetime writers")
+            elif absent or descriptor.fd < 3 or descriptor.inode == 0:
+                raise ValueError("valid non-stdio endpoint required")
+            else:
+                actual.append(descriptor.fd)
+        if len(actual) != len(set(actual)):
+            raise ValueError("descriptor collision")
+        return self
+
+
+class ToolRecipeV1(FrozenContract):
+    contract_kind: Literal["novcheck-tool-recipe-v1"] = "novcheck-tool-recipe-v1"
+    schema_version: Literal[1] = 1
+    profile: Literal["clang_plan", "clang_cc1", "ld", "native_tool_probe", "git_metadata"]
+    argv: tuple[str, ...]
+    source_digests: dict[str, Digest]
+    output_paths: tuple[str, ...]
+    timeout_seconds: Annotated[float, Field(gt=0, le=30, allow_inf_nan=False)] = 30
+    cleanup_seconds: Annotated[float, Field(gt=0, le=5, allow_inf_nan=False)] = 5
+    admission_identity: Digest
+    plan_receipt: str | None = None
+
+
+class ToolReceiptV1(FrozenContract):
+    contract_kind: Literal["novcheck-tool-receipt-v1"]
+    schema_version: Literal[1]
+    profile: str
+    argv: tuple[str, ...]
+    recipe_sha256: Digest
+    source_digests: dict[str, Digest]
+    state: Literal["SUCCEEDED", "FAILED", "INCOMPLETE"]
+    actual_pid: int | None
+    raw_wait: tuple[int, int] | None
+    exit_code: int | None
+    ready: bool
+    ack: bool
+    timed_out: bool
+    cleanup_complete: bool
+    error: str | None
+    started_ns: U64
+    finished_ns: U64
+    log_sha256: Digest
+    artifacts: dict[str, Digest]
+    planned_jobs: tuple[tuple[str, ...], ...]
+
+    @model_validator(mode="after")
+    def actual_status(self) -> Self:
+        import os
+
+        if self.raw_wait is not None:
+            if (
+                self.actual_pid != self.raw_wait[0]
+                or os.waitstatus_to_exitcode(self.raw_wait[1]) != self.exit_code
+            ):
+                raise ValueError("actual wait/status mismatch")
+        elif self.exit_code is not None or self.cleanup_complete:
+            raise ValueError("missing actual consuming wait")
+        if self.state == "SUCCEEDED" and (
+            not self.cleanup_complete
+            or not self.ready
+            or not self.ack
+            or self.timed_out
+            or self.exit_code != 0
+            or self.error
+        ):
+            raise ValueError("incomplete tool cannot succeed")
+        if self.finished_ns < self.started_ns:
+            raise ValueError("invalid tool timing")
+        return self

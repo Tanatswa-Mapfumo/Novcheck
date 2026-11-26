@@ -1,0 +1,503 @@
+"""Finite fixed-tool bootstrap. Prequalification imports only the stdlib."""
+
+import ctypes
+import fcntl
+import hashlib
+import json
+import math
+import os
+import select
+import shlex
+import signal
+import stat
+import subprocess
+import sys
+import time
+from collections.abc import Generator, Mapping
+from contextlib import contextmanager
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, cast
+
+if TYPE_CHECKING:
+    from scripts.recovery.test_cohort.models import ToolReceiptV1, ToolRecipeV1
+
+FENCE_NAME = "novcheck-macos-execution.blocked"
+CLANG = Path("/Library/Developer/CommandLineTools/usr/bin/clang")
+LD = Path("/Library/Developer/CommandLineTools/usr/bin/ld")
+SDK = Path("/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk").resolve()
+_PROBE_MODES = {"success", "exit7", "deny_fork", "deny_spawn", "resist_term"}
+
+
+@contextmanager
+def admission(root: Path) -> Generator[int]:
+    git = root.resolve() / ".git"
+    descriptor = os.open(
+        git / "novcheck-resource.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600
+    )
+    try:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise ValueError("common demanding-work admission lock is held") from exc
+        if (git / FENCE_NAME).exists() or (git / FENCE_NAME).is_symlink():
+            raise ValueError("retained global fence prevents admission")
+        yield descriptor
+    finally:
+        os.close(descriptor)
+
+
+def startup_deadline_ns(*, now_ns: int, owner_deadline_ns: int, cleanup_ns: int) -> int:
+    deadline = min(now_ns + 5_000_000_000, owner_deadline_ns - cleanup_ns)
+    if cleanup_ns <= 0 or deadline <= now_ns:
+        raise ValueError("no startup budget remains after reserved cleanup")
+    return deadline
+
+
+def validate_tool_recipe(
+    recipe: Mapping[str, Any], *, root: Path, evidence: Path
+) -> dict[str, Any]:
+    keys = {
+        "contract_kind",
+        "schema_version",
+        "profile",
+        "argv",
+        "source_digests",
+        "output_paths",
+        "timeout_seconds",
+        "cleanup_seconds",
+        "admission_identity",
+        "plan_receipt",
+    }
+    if set(recipe) != keys or recipe["contract_kind"] != "novcheck-tool-recipe-v1":
+        raise ValueError("unknown tool recipe fields or contract")
+    if type(recipe["schema_version"]) is not int or recipe["schema_version"] != 1:
+        raise ValueError("unknown tool recipe version")
+    for name, maximum in (("timeout_seconds", 30), ("cleanup_seconds", 5)):
+        value = recipe[name]
+        if type(value) not in (int, float) or not math.isfinite(value) or not 0 < value <= maximum:
+            raise ValueError("invalid finite tool budget")
+    raw_argv = recipe["argv"]
+    if not isinstance(raw_argv, (tuple, list)):
+        raise ValueError("explicit native argv required")
+    argv_items = cast("list[object] | tuple[object, ...]", raw_argv)
+    argv = tuple(_text(value) for value in argv_items)
+    if not argv or any("\0" in value for value in argv):
+        raise ValueError("explicit native argv required")
+    if any(
+        value.startswith(("@", "-fplugin", "-fpass-plugin")) or value in ("-load", "-plugin")
+        for value in argv
+    ):
+        raise ValueError("compiler plugins/response files are not authorized")
+    allowed = {"clang_plan": CLANG, "clang_cc1": CLANG, "ld": LD}
+    profile = recipe["profile"]
+    if profile in allowed:
+        if Path(argv[0]) != allowed[profile]:
+            raise ValueError("unlisted native tool")
+        if profile == "clang_plan" and "-###" not in argv:
+            raise ValueError("compiler planning must not execute compiler jobs")
+    elif profile not in ("native_tool_probe", "git_metadata"):
+        raise ValueError("unlisted tool profile")
+    else:
+        if profile == "git_metadata":
+            raise ValueError("git_metadata requires the later qualified coordinator role")
+    if not evidence.resolve().is_relative_to(root.resolve()):
+        raise ValueError("tool evidence must be confined to the source root")
+    raw_sources = recipe["source_digests"]
+    if not isinstance(raw_sources, dict) or not raw_sources:
+        raise ValueError("pinned source inputs required")
+    sources = {_text(k): _text(v) for k, v in cast("dict[object, object]", raw_sources).items()}
+    for name, digest in sources.items():
+        path = Path(name)
+        if (
+            not path.is_absolute()
+            or not path.resolve().is_relative_to(root.resolve())
+            or path.is_symlink()
+            or not path.is_file()
+            or digest_file(path) != digest
+        ):
+            raise ValueError("source input changed or escaped source root")
+    raw_outputs = recipe["output_paths"]
+    if not isinstance(raw_outputs, (tuple, list)):
+        raise ValueError("explicit output path list required")
+    outputs = tuple(
+        _text(value) for value in cast("list[object] | tuple[object, ...]", raw_outputs)
+    )
+    parent_scope = evidence.resolve()
+    if recipe["profile"] != "clang_plan" and isinstance(recipe["plan_receipt"], str):
+        parent_scope = Path(recipe["plan_receipt"]).resolve().parent
+    for name in outputs:
+        path = Path(name)
+        if not path.is_absolute() or not path.resolve().is_relative_to(parent_scope):
+            raise ValueError("output path escapes fresh evidence")
+        if path.exists() or path.is_symlink():
+            raise ValueError("output path is not fresh")
+    if "-o" in argv:
+        position = argv.index("-o")
+        if position + 1 >= len(argv) or argv[position + 1] not in outputs:
+            raise ValueError("unlisted compiler output")
+    if profile == "clang_plan":
+        if recipe["plan_receipt"] is not None:
+            raise ValueError("compiler planner cannot consume a fabricated plan")
+        inputs = [arg for arg in argv[1:] if arg in sources]
+        if not inputs or any(
+            Path(name).suffix == ".c"
+            and Path(name).name not in {"tool_probe.c", "entry.c", "guardian.c", "protocol.c"}
+            for name in inputs
+        ):
+            raise ValueError("unlisted compiler input")
+    else:
+        parent_path = recipe["plan_receipt"]
+        if not isinstance(parent_path, str):
+            raise ValueError("actual source-bound parent tool receipt required")
+        parent = Path(parent_path)
+        if parent.is_symlink() or not parent.resolve().is_relative_to(root.resolve()):
+            raise ValueError("foreign parent tool receipt")
+        previous = json.loads(parent.read_text())
+        if previous.get("state") != "SUCCEEDED" or previous.get("exit_code") != 0:
+            raise ValueError("incomplete parent tool receipt")
+        if profile in ("clang_cc1", "ld"):
+            if (
+                previous.get("profile") != "clang_plan"
+                or list(argv) not in previous["planned_jobs"]
+            ):
+                raise ValueError("command was not produced by actual compiler planning")
+            if profile == "clang_cc1" and "-cc1" not in argv:
+                raise ValueError("direct compiler frontend required")
+        elif profile == "native_tool_probe":
+            if previous.get("profile") != "ld" or len(argv) != 2 or argv[1] not in _PROBE_MODES:
+                raise ValueError("unlisted fixed native probe")
+            if previous["artifacts"].get(argv[0]) != digest_file(Path(argv[0])):
+                raise ValueError("native probe binary does not match actual link receipt")
+    return dict(recipe)
+
+
+def _text(value: object) -> str:
+    if not isinstance(value, str):
+        raise ValueError("string required in fixed tool recipe")
+    return value
+
+
+def digest_file(path: Path) -> str:
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def _json_bytes(value: object) -> bytes:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+
+
+def write_record_new(path: Path, value: object) -> None:
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(descriptor, "wb") as stream:
+        stream.write(_json_bytes(value) + b"\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+@contextmanager
+def hard_deadline(seconds: float) -> Generator[None]:
+    """Kernel default signal, armed before construction; never extend an outer timer."""
+    if not math.isfinite(seconds) or seconds <= 0:
+        raise ValueError("finite hard deadline required")
+    started = time.monotonic()
+    previous = signal.getitimer(signal.ITIMER_REAL)
+    handler = signal.getsignal(signal.SIGALRM)
+    signal.signal(signal.SIGALRM, signal.SIG_DFL)
+    signal.setitimer(signal.ITIMER_REAL, min(seconds, previous[0]) if previous[0] else seconds)
+    try:
+        yield
+    finally:
+        elapsed = time.monotonic() - started
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, handler)
+        if previous[0]:
+            signal.setitimer(signal.ITIMER_REAL, max(0.000001, previous[0] - elapsed), previous[1])
+
+
+def _install_no_fork() -> None:
+    if sys.platform != "darwin":
+        raise ValueError("fixed bootstrap policy requires Darwin")
+    sandbox = ctypes.CDLL("/usr/lib/libsandbox.dylib", use_errno=True)
+    install = sandbox.sandbox_init
+    install.argtypes = [ctypes.c_char_p, ctypes.c_uint64, ctypes.POINTER(ctypes.c_void_p)]
+    install.restype = ctypes.c_int
+    error = ctypes.c_void_p()
+    if install(b"(version 1)(allow default)(deny process-fork)", 0, ctypes.byref(error)):
+        raise ValueError("native no-fork policy installation failed")
+
+
+def _tool_environment(directory: Path) -> dict[str, str]:
+    return {"PATH": "/usr/bin:/bin", "LANG": "C", "LC_ALL": "C", "TMPDIR": str(directory)}
+
+
+def _leaf(recipe_path: Path, expected: str, ready: int, ack: int) -> int:
+    if min(ready, ack) < 3 or ready == ack:
+        return 70
+    if any(not stat.S_ISFIFO(os.fstat(fd).st_mode) for fd in (ready, ack)):
+        return 70
+    data = recipe_path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != expected:
+        return 70
+    capability = json.loads(data)
+    root, directory = Path(capability["root"]), Path(capability["evidence"])
+    recipe = validate_tool_recipe(capability["recipe"], root=root, evidence=directory)
+    for name, digest in capability["bootstrap_pins"].items():
+        if digest_file(Path(name)) != digest:
+            return 70
+    remaining = capability["hard_deadline_ns"] / 1e9 - time.monotonic()
+    if remaining <= 0:
+        return 70
+    signal.signal(signal.SIGALRM, signal.SIG_DFL)
+    signal.setitimer(signal.ITIMER_REAL, remaining)
+    _install_no_fork()
+    message = _json_bytes({"pid": os.getpid(), "recipe_sha256": expected, "policy": "no-fork"})
+    os.write(ready, message + b"\n")
+    os.close(ready)
+    if not select.select([ack], [], [], remaining)[0] or os.read(ack, 1) != b"A":
+        return 70
+    os.close(ack)
+    os.execve(recipe["argv"][0], recipe["argv"], _tool_environment(directory))
+    return 70
+
+
+def _planned_jobs(log: Path) -> list[list[str]]:
+    jobs: list[list[str]] = []
+    for line in log.read_text(errors="strict").splitlines():
+        if line.lstrip().startswith('"/'):
+            argv = shlex.split(line)
+            if not argv or Path(argv[0]) not in (CLANG, LD):
+                raise ValueError("compiler planner produced an unlisted tool")
+            jobs.append(argv)
+    if not jobs:
+        raise ValueError("compiler planner produced no direct jobs")
+    return jobs
+
+
+def run_tool_recipe(recipe: "ToolRecipeV1", *, root: Path, evidence: Path) -> "ToolReceiptV1":
+    from scripts.recovery.test_cohort.models import ToolReceiptV1
+
+    return ToolReceiptV1.model_validate(
+        _execute_tool(recipe.model_dump(mode="json"), root=root, evidence=evidence)
+    )
+
+
+def _execute_tool(
+    values: dict[str, Any], *, root: Path, evidence: Path, withhold_ack: bool = False
+) -> dict[str, Any]:
+    root, evidence = root.resolve(), evidence.resolve()
+    recipe = validate_tool_recipe(values, root=root, evidence=evidence)
+    with admission(root):
+        evidence.mkdir(parents=True, exist_ok=False, mode=0o700)
+        timeout, grace = recipe["timeout_seconds"], recipe["cleanup_seconds"]
+        started = time.monotonic_ns()
+        hard_ns = started + int((timeout + grace) * 1e9)
+        nonce = os.urandom(32).hex()
+        fence = root / ".git" / FENCE_NAME
+        incident = {
+            "run": nonce,
+            "evidence": str(evidence),
+            "started_ns": started,
+            "kind": "novcheck-tool-birth-intent-v1",
+        }
+        write_record_new(fence, incident)
+        fence_stat = fence.stat()
+        capability = {
+            "root": str(root),
+            "evidence": str(evidence),
+            "recipe": recipe,
+            "hard_deadline_ns": hard_ns,
+            "bootstrap_pins": {
+                str(Path(__file__).resolve()): digest_file(Path(__file__).resolve()),
+                str(Path(sys.executable).resolve()): digest_file(Path(sys.executable)),
+                str(Path(recipe["argv"][0]).resolve()): digest_file(Path(recipe["argv"][0])),
+                str(SDK / "SDKSettings.json"): digest_file(SDK / "SDKSettings.json"),
+            },
+        }
+        cap_path = evidence / "tool-capability.json"
+        write_record_new(cap_path, capability)
+        write_record_new(evidence / "intent.json", incident)
+        cap_digest = digest_file(cap_path)
+        ready_r, ready_w = os.pipe()
+        ack_r, ack_w = os.pipe()
+        ready_seen = ack_sent = timed_out = False
+        process: subprocess.Popen[bytes] | None = None
+        raw_wait: tuple[int, int] | None = None
+        error: str | None = None
+        log = evidence / "tool.log"
+        with hard_deadline(timeout + grace):
+            try:
+                with log.open("xb") as output:
+                    process = subprocess.Popen(
+                        [
+                            sys.executable,
+                            "-I",
+                            "-B",
+                            str(Path(__file__).resolve()),
+                            "tool-leaf",
+                            str(cap_path),
+                            cap_digest,
+                            str(ready_w),
+                            str(ack_r),
+                        ],
+                        cwd=root,
+                        env=_tool_environment(evidence),
+                        stdin=subprocess.DEVNULL,
+                        stdout=output,
+                        stderr=subprocess.STDOUT,
+                        pass_fds=(ready_w, ack_r),
+                        start_new_session=True,
+                    )
+                    os.close(ready_w)
+                    ready_w = -1
+                    os.close(ack_r)
+                    ack_r = -1
+                    deadline = startup_deadline_ns(
+                        now_ns=started, owner_deadline_ns=hard_ns, cleanup_ns=int(grace * 1e9)
+                    )
+                    message = bytearray()
+                    while time.monotonic_ns() < deadline and b"\n" not in message:
+                        remaining = (deadline - time.monotonic_ns()) / 1e9
+                        if select.select([ready_r], [], [], max(0, remaining))[0]:
+                            part = os.read(ready_r, 4096)
+                            if not part:
+                                break
+                            message.extend(part)
+                            if len(message) > 4096:
+                                raise ValueError("oversized tool READY")
+                    ready_seen = json.loads(message) == {
+                        "pid": process.pid,
+                        "recipe_sha256": cap_digest,
+                        "policy": "no-fork",
+                    }
+                    if not ready_seen:
+                        raise ValueError("tool startup did not produce its actual READY")
+                    if not withhold_ack:
+                        os.write(ack_w, b"A")
+                        ack_sent = True
+                    soft_end = started / 1e9 + timeout
+                    while time.monotonic() < soft_end:
+                        actual = os.waitpid(process.pid, os.WNOHANG)
+                        if actual[0]:
+                            raw_wait = actual
+                            break
+                        time.sleep(0.005)
+                    if raw_wait is None:
+                        timed_out = True
+            except Exception as exc:
+                error = f"{type(exc).__name__}: {exc}"
+            finally:
+                if process is not None and raw_wait is None:
+                    actual = os.waitpid(process.pid, os.WNOHANG)
+                    if actual[0]:
+                        raw_wait = actual
+                    else:
+                        os.kill(process.pid, signal.SIGTERM)
+                        term_end = min(time.monotonic() + grace / 2, hard_ns / 1e9 - 0.05)
+                        while time.monotonic() < term_end:
+                            actual = os.waitpid(process.pid, os.WNOHANG)
+                            if actual[0]:
+                                raw_wait = actual
+                                break
+                            time.sleep(0.005)
+                        if raw_wait is None:
+                            os.kill(process.pid, signal.SIGKILL)
+                            raw_wait = os.waitpid(process.pid, 0)
+                for descriptor in (ready_r, ready_w, ack_r, ack_w):
+                    if descriptor >= 0:
+                        os.close(descriptor)
+                if process is not None and raw_wait is not None:
+                    process.returncode = os.waitstatus_to_exitcode(raw_wait[1])
+        exit_code = os.waitstatus_to_exitcode(raw_wait[1]) if raw_wait else None
+        write_record_new(
+            evidence / "actual-wait.json",
+            {
+                "actual_pid": process.pid if process else None,
+                "raw_wait": raw_wait,
+                "exit_code": exit_code,
+                "ready": ready_seen,
+                "ack": ack_sent,
+            },
+        )
+        unchanged = all(
+            digest_file(Path(name)) == digest for name, digest in recipe["source_digests"].items()
+        )
+        cleanup = raw_wait is not None and ready_seen and unchanged
+        state = (
+            "SUCCEEDED"
+            if cleanup and ack_sent and not timed_out and exit_code == 0 and not error
+            else "FAILED"
+        )
+        artifacts: dict[str, str] = {}
+        if state == "SUCCEEDED" and recipe["profile"] != "clang_plan":
+            for name in recipe["output_paths"]:
+                path = Path(name)
+                if path.is_symlink() or not path.is_file():
+                    state, error = "FAILED", "expected tool output missing"
+                    break
+                artifacts[name] = digest_file(path)
+        planned_jobs: list[list[str]] = []
+        if state == "SUCCEEDED" and recipe["profile"] == "clang_plan":
+            try:
+                planned_jobs = _planned_jobs(log)
+            except ValueError as exc:
+                state, error = "FAILED", str(exc)
+        result: dict[str, Any] = {
+            "contract_kind": "novcheck-tool-receipt-v1",
+            "schema_version": 1,
+            "profile": recipe["profile"],
+            "argv": recipe["argv"],
+            "recipe_sha256": cap_digest,
+            "source_digests": recipe["source_digests"],
+            "state": state,
+            "actual_pid": process.pid if process else None,
+            "raw_wait": raw_wait,
+            "exit_code": exit_code,
+            "ready": ready_seen,
+            "ack": ack_sent,
+            "timed_out": timed_out,
+            "cleanup_complete": cleanup,
+            "error": error,
+            "started_ns": started,
+            "finished_ns": time.monotonic_ns(),
+            "log_sha256": digest_file(log),
+            "artifacts": artifacts,
+            "planned_jobs": planned_jobs,
+        }
+        if cleanup:
+            current = fence.stat()
+            if (current.st_dev, current.st_ino) != (
+                fence_stat.st_dev,
+                fence_stat.st_ino,
+            ) or json.loads(fence.read_text()) != incident:
+                result["state"] = "INCOMPLETE"
+                result["cleanup_complete"] = False
+            else:
+                fence.unlink()
+        else:
+            result["state"] = "INCOMPLETE"
+        write_record_new(evidence / "receipt.json", result)
+        return result
+
+
+def run_missing_ack_control(
+    recipe: "ToolRecipeV1", *, root: Path, evidence: Path
+) -> dict[str, Any]:
+    if recipe.profile != "native_tool_probe" or recipe.argv[-1] != "success":
+        raise ValueError("missing-ACK control requires the fixed successful native probe")
+    return _execute_tool(
+        recipe.model_dump(mode="json"), root=root, evidence=evidence, withhold_ack=True
+    )
+
+
+def qualify_tools(*, root: Path, evidence: Path) -> dict[str, Any]:
+    # Import the test-only orchestration only after the direct stdlib front door.
+    sys.path.insert(0, str(root.resolve()))
+    from scripts.recovery.test_cohort.probes import qualify_native_tools
+
+    return qualify_native_tools(root=root, evidence=evidence)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 6 and sys.argv[1] == "tool-leaf":
+        raise SystemExit(_leaf(Path(sys.argv[2]), sys.argv[3], int(sys.argv[4]), int(sys.argv[5])))
+    raise SystemExit("only a fixed authorized bootstrap operation is accepted")

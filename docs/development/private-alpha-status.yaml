@@ -5,7 +5,7 @@ branch: release/private-browser-alpha-20261114
 restored_checkpoint: 6e8dfc0a146d68cd91f6d1ca10c9f01ca999130e
 source_binding: Current Git HEAD plus source byte/mode manifests in each execution receipt.
 authority:
-  current_instruction: Main workflow execution approval persists with prerequisite checks. Latest owner Approved authorizes exact replacement runner design, decisions A/B, detailed planning and independent plan review only; no runner implementation/build/install/native execution, paid trial or AWS action.
+  current_instruction: Main workflow execution approval persists with prerequisite checks. 26November owner Approve inline implementation authorizes exact reviewed runner P0–P7 inline implementation and qualification including conditional pinned Linux provisioning; no restart now, paid trial, AWS or live-profile action.
   handoff: ../local-alpha-evidence/continuation-0551b77-closed-evidence/governing-handoffs/NOVCHECK-CONTINUE-LOCAL-ALPHA.md
   design: docs/superpowers/specs/2026-11-14-novcheck-private-browser-alpha-design.md
   plan: docs/superpowers/plans/2026-11-14-novcheck-private-browser-alpha-plan.md
@@ -100,7 +100,7 @@ dependency_readiness:
 implementation_review: WORKFLOW_CORRECTION_IN_PROGRESS_WHOLE_CHANGE_REVIEW_PENDING
 formal_acceptance: OPEN_PHASE8_PHASE9_SYSTEM_NO_WAIVER
 next:
-- Obtain owner approval and explicit execution scope for the independently reviewed runner plan; T1–T7 development receipts remain preserved.
+- Execute approved runner P0–P7 inline with task-gated RED/GREEN and source-bound qualification; T1–T7 receipts remain preserved.
 - T8/T9 remain blocked before dependent feature code until named routes qualify; no native gate waiver or runner execution authority.
 - No paid trial/AWS activity;136/169used33unused; implementation/formal acceptance remain OPEN.
 work_checkpoint: 0551b773f4b9127c9a5e511908f73082da26f075
@@ -524,7 +524,7 @@ workflow_correction_execution:
     runner_implementation_authorized: false
     paid_calls_authorized: false
   runner_replacement_design:
-    status: DESIGN_APPROVED_PLAN_INDEPENDENT_READY_OWNER_EXECUTION_DECISION_PENDING
+    status: APPROVED_INLINE_EXECUTION_P0_ACTIVE
     authorization: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/runner-replacement-design-20261124/owner-design-authorization.json
     design: docs/superpowers/specs/2026-11-24-private-alpha-process-cohort-verification-design.md
     design_sha256: 2596ceda1350c9737c8a16d2071557b57bd94ecc39a0c0e776490a7623260a0b
@@ -535,9 +535,9 @@ workflow_correction_execution:
     owner_decision_A: APPROVED_EXACT_ORPHAN_OUTER_QUIESCENCE_UNKNOWN_STATUS_REAPER_ABSENT_RECEIPT
     owner_decision_B: APPROVED_FENCE_AND_SEPARATELY_AUTHORIZED_ATTENDED_RESTART_NO_RESTART_NOW
     implementation_planning_authorized: true
-    implementation_authorized: false
-    native_experiments_authorized: false
-    installation_or_vm_execution_authorized: false
+    implementation_authorized: true
+    native_experiments_authorized: true
+    installation_or_vm_execution_authorized: true
     runtime_readiness: BLOCKED_BEFORE_QUALIFICATION
     T8_T9_feature_readiness: BLOCKED
     whole_implementation_review: OPEN
@@ -545,8 +545,10 @@ workflow_correction_execution:
     design_approval_record: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/runner-replacement-planning-20261124/owner-design-approval-and-planning-authorization.json
     implementation_plan: docs/superpowers/plans/2026-11-25-private-alpha-process-cohort-verification-plan.md
     implementation_plan_review: READY_FOR_OWNER_PLAN_APPROVAL
-    implementation_plan_owner_approval: PENDING
+    implementation_plan_owner_approval: APPROVED_20261126_INLINE_FULL_REVIEWED_SCOPE
     implementation_plan_sha256: 0569970de33011abcd171b209a09c4f58c2f7df6fedc139df96d83b16cf79f3a
     plan_review: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/runner-replacement-planning-20261124/independent-plan-review-r2.md
     plan_review_sha256: b501f6ca3f6f502c0d1b5cb3a6d44aad69672d822a42787d53904a65820baba1
     planning_receipt: docs/development/private-alpha-process-cohort-planning-2026-11-25.md
+    execution_approval: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/runner-replacement-execution-20261126/owner-plan-execution-approval.json
+    execution_task: P0
