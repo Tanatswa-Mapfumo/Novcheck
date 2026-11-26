@@ -78,3 +78,85 @@ legacy archive/hash and saved-scale obligations remain. AWS stays stopped; there
 have been no paid/provider/search calls, private DB/config/service changes, Linux
 installations, VM runs, restart or live-profile activation. Historical failed jobs
 and evidence are preserved. Paid usage remains136/169,33 unused,zero new authority.
+
+## P1 — mandatory native interpreter and fixed startup controls
+
+P1 adds `environment.py`, `_entry_helper.py`, `entry_probes.py`, native
+`protocol.h`, `protocol.c`, `guardian.c`, `entry.c`, and
+`tests/unit/recovery/test_cohort_environment.py`. It extends the existing
+bootstrap, models, probes and bootstrap owner. No application/production guard or
+locked dependency changes were made. The actual test executable embeds the installed
+3.12.13 library, uses normal CPython argument configuration and executes only its
+verified helper source buffer before private READY/ACK and Py_RunMain. A native
+lifetime pin and independent native guardian precede Python and child construction.
+The P1 helper admits only fixed startup roles1/4; general roles remain closed.
+
+The source environment is copied to a fresh owned directory with original link
+provenance preserved. File bytes, modes, links, actual executable/library/package
+origins and original/copy inventories are checked. Original `.venv` remains unchanged.
+Machine and kernel boot identities are observed and hashed before birth. An exact
+missing-binding regression failed before that correction; the complete affected
+bootstrap owner then passed. The original API/header and typing drafts remain in
+evidence; no type-check suppression or application configuration relaxation was used.
+
+The seven-case environment owner failed on missing interfaces, then passed. The
+fixed native operator failed on its missing API before any birth. An initial
+16-control native result passed. Final inspection identified a real decoder
+mismatch: C accepted dot path components that the Python contract rejected.
+`P1/canonical-red-01/noncanonical-path/receipt.json` records actual exit0, native
+READY/ACK and a payload marker for `/./Users/...`; that is retained as a failed
+control, not relabeled. The C component check was corrected, and the fresh final
+tranche passed **18 fixed entry controls**, including both dot forms.
+
+The final proof records distinct seed1 processes with equal real string hashes, a
+different seed2 hash, an isolated interpreter successfully ignoring an invalid seed
+environment, real new executable/prefix/import origins, and agreement between native
+and Python monotonic clocks. Wrong/missing capability, role, endpoint, argv, helper
+and ACK reject payload. A public writer close leaves the native pin retained; the
+coordinator holds zero writers while alive. Actual native held-GIL termination and
+parent termination during a real blocked Popen constructor are observed. The latter
+keeps its pending-birth private fence, unknown child status/reaper and absent terminal
+receipt; separate natural outer quiescence does not upgrade that subject.
+
+Plan expectation mapping uses fixed native control IDs rather than running these
+process-creating controls in an unqualified pytest leaf:
+
+| Planned expectation | Actual fixed proof IDs |
+| --- | --- |
+| missing/raising helper never reaches payload | missing-helper, raising-helper |
+| wrong role/endpoint/ACK never reaches payload | wrong-role, wrong-endpoint, wrong-ack, missing-ack |
+| observer has no writer pin | observer |
+| public close cannot release native pin | public-close |
+| guardian ends blocked constructor before fixture expiry | constructor-stall |
+
+Final complete affected pure verification passed **22 cases / 66 phases / three
+complete owners**, actual native exit0/cleanup true/no timeout. Final native entry
+proof is `P1/native-final-green/result.json`; it separately retains 18 entry
+controls, ten prerequisite tool controls and eight actual warning-clean compiler/
+linker jobs. Counts are distinct; they are not additional pytest cases. Full Ruff
+passed; formatting checked550 files; configured strict Pyright checked260 application
+files with zero errors, and final additional strict checking covered eight script
+files with zero errors. All source bytes/modes and original/copied environment
+inventories match the final receipts.
+
+Exact additional final commands (from the repository root):
+
+```text
+.venv/bin/python -I -B .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/runner-replacement-execution-20261126/P1/native-entry-proof.py .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/runner-replacement-execution-20261126/P1/native-final-green
+.venv/bin/python .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/run_checks.py .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/runner-replacement-execution-20261126/P1/pure-after-canonical-green tests/unit/recovery/test_cohort_models.py tests/unit/recovery/test_cohort_bootstrap.py tests/unit/recovery/test_cohort_environment.py --timeout 300
+.venv/bin/ruff check .
+.venv/bin/ruff format --check .
+.venv/bin/pyright --outputjson
+.venv/bin/pyright scripts/recovery/test_cohort --outputjson
+```
+
+All final commands returned exit0. P1/development-summary.json preserves exact
+source bindings, original failures, statuses, inventories and static summaries.
+This covers approved design §3.1/§4 and master §§49/61–62 with the native deadlines,
+source identity and unrestricted-memory obligations retained. No new ADR is added.
+
+P1 is scoped development evidence. P2–P7 continue under the existing inline approval.
+General cohort dispatch, original host/Linux owners, named T8/T9 readiness, whole
+runner/workflow implementation review and formal acceptance remain open. The new
+live profile stays disabled; no paid, AWS, service, protected DB/config, installation,
+VM or restart action occurred.

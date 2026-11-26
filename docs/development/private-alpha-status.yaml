@@ -1,5 +1,5 @@
 schema_version: 1
-updated_utc: '2026-11-25T23:40:31.907015+00:00'
+updated_utc: '2026-11-26T11:13:48.012366+00:00'
 scope: Approved private local browser alpha; no public hosting or wider Phase9 work.
 branch: release/private-browser-alpha-20261114
 restored_checkpoint: 6e8dfc0a146d68cd91f6d1ca10c9f01ca999130e
@@ -519,12 +519,12 @@ workflow_correction_execution:
     status: BLOCKED_BEFORE_DEPENDENT_FEATURE_CODE
     gap_record: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/T0/qualified-route-gap-assessment.md
     feasibility_result: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/runner-design-20261124/feasibility-stage-result.json
-    reason: Qualified cross-process and Darwin/Linux control routes unresolved; bounded VM feasibility did not identify the required supported owner-death termination/observation primitive.
+    reason: Replacement process-cohort P0/P1 fixed controls pass; closed births, controller, full host/Linux qualifications and named reviews remain required before dependent feature code. Prior VZ negative feasibility is preserved.
     T8_legacy_schema10: NONMUTATING_VERSION_AWARE_READER_STILL_REQUIRED_ORIGINAL_ARCHIVE_HASHES_PRESERVED
-    runner_implementation_authorized: false
+    runner_implementation_authorized: true
     paid_calls_authorized: false
   runner_replacement_design:
-    status: APPROVED_INLINE_EXECUTION_P0_ACTIVE
+    status: APPROVED_INLINE_EXECUTION_P1_VERIFIED_P2_ACTIVE
     authorization: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/runner-replacement-design-20261124/owner-design-authorization.json
     design: docs/superpowers/specs/2026-11-24-private-alpha-process-cohort-verification-design.md
     design_sha256: 2596ceda1350c9737c8a16d2071557b57bd94ecc39a0c0e776490a7623260a0b
@@ -538,7 +538,7 @@ workflow_correction_execution:
     implementation_authorized: true
     native_experiments_authorized: true
     installation_or_vm_execution_authorized: true
-    runtime_readiness: BLOCKED_BEFORE_QUALIFICATION
+    runtime_readiness: P0_P1_FIXED_CANARIES_PASS_GENERAL_ROUTES_BLOCKED
     T8_T9_feature_readiness: BLOCKED
     whole_implementation_review: OPEN
     formal_acceptance: OPEN
@@ -551,4 +551,7 @@ workflow_correction_execution:
     plan_review_sha256: b501f6ca3f6f502c0d1b5cb3a6d44aad69672d822a42787d53904a65820baba1
     planning_receipt: docs/development/private-alpha-process-cohort-planning-2026-11-25.md
     execution_approval: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/runner-replacement-execution-20261126/owner-plan-execution-approval.json
-    execution_task: P0
+    execution_task: P2
+    P0_checkpoint: b53b6e475beb6026855cb888b986a6f4b5f94c40
+    P1_receipt: docs/development/private-alpha-runner-execution-2026-11-26.md
+    P1_summary: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/runner-replacement-execution-20261126/P1/development-summary.json

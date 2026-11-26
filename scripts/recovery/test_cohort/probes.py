@@ -9,6 +9,50 @@ from scripts.recovery.test_cohort import bootstrap
 from scripts.recovery.test_cohort.models import ToolRecipeV1
 
 
+def startup_script(control_id: str, slots: dict[str, str]) -> str:
+    if set(slots) != {"marker"}:
+        raise ValueError("fixed startup control requires one marker path")
+    marker = Path(slots["marker"])
+    if not marker.is_absolute() or "\0" in str(marker):
+        raise ValueError("absolute control marker required")
+    prefix = f"from pathlib import Path; Path({str(marker)!r}).write_text('payload'); "
+    if control_id == "payload":
+        return prefix + "print('PAYLOAD_EXECUTED')"
+    if control_id == "diagnostic":
+        return prefix + (
+            "import sys,os,json,time,pydantic,novelty_harness; "
+            "import _novcheck_cohort_native as n; "
+            "print(json.dumps({'executable':sys.executable,'version':sys.version.split()[0],"
+            "'prefix':sys.prefix,'isolated':sys.flags.isolated,'ignore_environment':sys.flags.ignore_environment,"
+            "'dont_write_bytecode':sys.flags.dont_write_bytecode,'hash':hash('novcheck-seed-diagnostic'),"
+            "'seed_env':os.environ.get('PYTHONHASHSEED'),'native_ns':n.now_ns(),"
+            "'python_ns':time.monotonic_ns(),'pydantic_origin':pydantic.__file__,"
+            "'application_origin':novelty_harness.__file__}))"
+        )
+    if control_id == "public-close":
+        return (
+            "import os,time,_novcheck_cohort_native as n; "
+            "os.close(n.context()['fds'][3]); " + prefix + "time.sleep(.4)"
+        )
+    if control_id == "observer":
+        return prefix + "import time; time.sleep(.4)"
+    if control_id == "held-gil":
+        return prefix + "import _novcheck_cohort_native as n; n.hold_gil_fixture()"
+    if control_id == "constructor-stall":
+        # No payload marker before the deliberately non-returning constructor.
+        return (
+            "import sys,os,json,subprocess,_novcheck_cohort_native as n; "
+            "c=n.context(); f=open(c['paths'][6],'x'); f.write(json.dumps({'state':'INCOMPLETE',"
+            "'birth':'PENDING','child_status':None})); f.flush(); os.fsync(f.fileno()); "
+            "n.begin_launch(n.now_ns()+1000000000); "
+            "subprocess.Popen([sys.executable,'-B','-c','raise SystemExit(99)'],"
+            "preexec_fn=n.stall_preexec,pass_fds=(c['fds'][3],c['fds'][6])); "
+            + prefix
+            + "raise AssertionError('constructor unexpectedly returned')"
+        )
+    raise ValueError("unregistered fixed startup control")
+
+
 def qualify_native_tools(*, root: Path, evidence: Path) -> dict[str, Any]:
     evidence.mkdir(parents=True, exist_ok=False)
     source = root / "tests/fixtures/test_cohort/tool_probe.c"

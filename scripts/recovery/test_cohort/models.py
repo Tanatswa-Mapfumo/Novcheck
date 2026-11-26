@@ -1,6 +1,7 @@
 """Versioned, immutable test-cohort control contracts."""
 
 from enum import IntEnum
+from pathlib import Path
 from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -141,3 +142,67 @@ class ToolReceiptV1(FrozenContract):
         if self.finished_ns < self.started_ns:
             raise ValueError("invalid tool timing")
         return self
+
+
+class InventoryEntryV1(FrozenContract):
+    path: str
+    kind: Literal["file", "directory", "symlink"]
+    mode: Annotated[int, Field(strict=True, ge=0, le=0o7777)]
+    sha256: Digest | None = None
+    target: str | None = None
+
+    @model_validator(mode="after")
+    def scoped_entry(self) -> Self:
+        if not self.path or self.path.startswith("/") or "\0" in self.path:
+            raise ValueError("relative inventory path required")
+        if any(part in ("", ".", "..") for part in self.path.split("/")):
+            raise ValueError("canonical inventory path required")
+        if (self.kind == "file") != (self.sha256 is not None):
+            raise ValueError("file digest required only for actual files")
+        if (self.kind == "symlink") != (self.target is not None):
+            raise ValueError("actual link target required only for symlinks")
+        return self
+
+
+class RuntimeManifestV1(FrozenContract):
+    contract_kind: Literal["novcheck-runtime-manifest-v1"]
+    schema_version: Literal[1]
+    source_root: Path
+    source_sha256: Digest
+    environment_sha256: Digest
+    executable: Path
+    executable_sha256: Digest
+    libpython: Path
+    libpython_sha256: Digest
+    helper: Path
+    helper_sha256: Digest
+    guard: Path
+    guard_sha256: Digest
+    guard_source_sha256: Digest
+    guard_receipt_sha256: Digest
+    uv_lock_sha256: Digest
+    python_version: Literal["3.12.13"]
+    machine: str
+    platform: str
+    compiler_receipts: tuple[Path, ...]
+    files: tuple[InventoryEntryV1, ...]
+    symlinks: tuple[InventoryEntryV1, ...]
+    source_files: tuple[InventoryEntryV1, ...] = ()
+
+    @model_validator(mode="after")
+    def origin_paths(self) -> Self:
+        for name in ("source_root", "executable", "libpython", "helper", "guard"):
+            value = getattr(self, name)
+            if not value.is_absolute() or "\0" in str(value):
+                raise ValueError("absolute actual runtime origin required")
+        return self
+
+
+class EnvironmentReceiptV1(FrozenContract):
+    contract_kind: Literal["novcheck-environment-receipt-v1"]
+    schema_version: Literal[1]
+    destination: str
+    source_inventory_sha256: Digest
+    copied_inventory_sha256: Digest
+    source_environment_unchanged: Literal[True]
+    runtime: RuntimeManifestV1

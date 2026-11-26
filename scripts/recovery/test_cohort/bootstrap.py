@@ -13,6 +13,7 @@ import stat
 import subprocess
 import sys
 import time
+import uuid
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
@@ -51,6 +52,64 @@ def startup_deadline_ns(*, now_ns: int, owner_deadline_ns: int, cleanup_ns: int)
     if cleanup_ns <= 0 or deadline <= now_ns:
         raise ValueError("no startup budget remains after reserved cleanup")
     return deadline
+
+
+class _Timespec(ctypes.Structure):
+    _fields_ = [("tv_sec", ctypes.c_long), ("tv_nsec", ctypes.c_long)]
+
+
+def current_host_identity() -> dict[str, str]:
+    """Observe actual Mac hardware/boot identities without spawning a helper."""
+    if sys.platform != "darwin":
+        raise ValueError("Darwin host/boot identity required")
+    system = ctypes.CDLL(None, use_errno=True)
+    get_uuid = system.gethostuuid
+    get_uuid.argtypes = [ctypes.POINTER(ctypes.c_ubyte), ctypes.POINTER(_Timespec)]
+    get_uuid.restype = ctypes.c_int
+    machine = (ctypes.c_ubyte * 16)()
+    wait = _Timespec(0, 100_000_000)
+    if get_uuid(machine, ctypes.byref(wait)) or not any(machine):
+        raise ValueError("actual machine identity unavailable")
+    sysctl = system.sysctlbyname
+    sysctl.argtypes = [
+        ctypes.c_char_p,
+        ctypes.c_void_p,
+        ctypes.POINTER(ctypes.c_size_t),
+        ctypes.c_void_p,
+        ctypes.c_size_t,
+    ]
+    sysctl.restype = ctypes.c_int
+    boot = ctypes.create_string_buffer(128)
+    size = ctypes.c_size_t(len(boot))
+    if sysctl(b"kern.bootsessionuuid", boot, ctypes.byref(size), None, 0):
+        raise ValueError("actual boot-session identity unavailable")
+    if not 1 <= size.value <= len(boot):
+        raise ValueError("invalid boot-session identity")
+    boot_bytes = uuid.UUID(boot.raw[: size.value].rstrip(b"\0").decode("ascii")).bytes
+    return {
+        "machine_digest": hashlib.sha256(bytes(machine)).hexdigest(),
+        "boot_digest": hashlib.sha256(boot_bytes).hexdigest(),
+    }
+
+
+def birth_incident(
+    *, run_id: str, evidence: Path, started_ns: int, identity: Mapping[str, str]
+) -> dict[str, Any]:
+    for name in ("machine_digest", "boot_digest"):
+        value = identity.get(name)
+        if (
+            not isinstance(value, str)
+            or len(value) != 64
+            or any(c not in "0123456789abcdef" for c in value)
+        ):
+            raise ValueError("observed machine and boot identity required before birth")
+    return {
+        "run": run_id,
+        "evidence": str(evidence),
+        "started_ns": started_ns,
+        "kind": "novcheck-tool-birth-intent-v1",
+        **identity,
+    }
 
 
 def validate_tool_recipe(
@@ -293,12 +352,9 @@ def _execute_tool(
         hard_ns = started + int((timeout + grace) * 1e9)
         nonce = os.urandom(32).hex()
         fence = root / ".git" / FENCE_NAME
-        incident = {
-            "run": nonce,
-            "evidence": str(evidence),
-            "started_ns": started,
-            "kind": "novcheck-tool-birth-intent-v1",
-        }
+        incident = birth_incident(
+            run_id=nonce, evidence=evidence, started_ns=started, identity=current_host_identity()
+        )
         write_record_new(fence, incident)
         fence_stat = fence.stat()
         capability = {
@@ -495,6 +551,13 @@ def qualify_tools(*, root: Path, evidence: Path) -> dict[str, Any]:
     from scripts.recovery.test_cohort.probes import qualify_native_tools
 
     return qualify_native_tools(root=root, evidence=evidence)
+
+
+def qualify_entry(*, root: Path, evidence: Path) -> dict[str, Any]:
+    sys.path.insert(0, str(root.resolve()))
+    from scripts.recovery.test_cohort.entry_probes import qualify_native_entry
+
+    return qualify_native_entry(root=root, evidence=evidence)
 
 
 if __name__ == "__main__":

@@ -24,6 +24,19 @@ def test_new_admission_rejects_retained_fence_even_when_lock_is_free(tmp_path):
     assert fence.read_text() == "retained incident"
 
 
+def test_birth_incident_binds_observed_machine_and_boot_before_dispatch(tmp_path):
+    bootstrap = bootstrap_module()
+    assert hasattr(bootstrap, "birth_incident"), "missing pre-birth host/boot identity binding"
+    identity = {"machine_digest": "11" * 32, "boot_digest": "22" * 32}
+    record = bootstrap.birth_incident(
+        run_id="33" * 32, evidence=tmp_path, started_ns=10, identity=identity
+    )
+    assert record["machine_digest"] == "11" * 32
+    assert record["boot_digest"] == "22" * 32
+    with pytest.raises(ValueError):
+        bootstrap.birth_incident(run_id="33" * 32, evidence=tmp_path, started_ns=10, identity={})
+
+
 @pytest.mark.parametrize("argv", [("/bin/sh", "-c", "true"), ("/usr/bin/clang", "-fplugin=x")])
 def test_bootstrap_rejects_unlisted_tool_or_plugin(tmp_path, argv):
     bootstrap = bootstrap_module()
