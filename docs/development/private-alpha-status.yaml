@@ -524,7 +524,7 @@ workflow_correction_execution:
     runner_implementation_authorized: true
     paid_calls_authorized: false
   runner_replacement_design:
-    status: APPROVED_INLINE_EXECUTION_P2_VERIFIED_P3_ACTIVE
+    status: APPROVED_INLINE_EXECUTION_P3_ACTIVE_OWNED_CONTROL_VERIFIED
     authorization: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/runner-replacement-design-20261124/owner-design-authorization.json
     design: docs/superpowers/specs/2026-11-24-private-alpha-process-cohort-verification-design.md
     design_sha256: 2596ceda1350c9737c8a16d2071557b57bd94ecc39a0c0e776490a7623260a0b

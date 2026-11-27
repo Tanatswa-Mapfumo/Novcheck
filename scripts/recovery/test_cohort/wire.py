@@ -5,7 +5,12 @@ import os
 import struct
 from dataclasses import dataclass
 
-from scripts.recovery.test_cohort.models import StartupFrameV1
+from scripts.recovery.test_cohort.models import (
+    BirthIntentV1,
+    CohortRunV1,
+    RuntimeManifestV1,
+    StartupFrameV1,
+)
 
 MAGIC = b"NVCHKCF1"
 MAX_FRAME = 65536
@@ -55,6 +60,33 @@ def encode_frame(frame: StartupFrameV1) -> bytes:
     if len(result) > MAX_FRAME:
         raise ValueError("startup frame exceeds control protocol bound")
     return result
+
+
+def encode_startup(run: CohortRunV1, birth: BirthIntentV1) -> bytes:
+    """Bind immutable per-birth endpoint data to its admitted run before encoding."""
+    if birth.run_id != run.run_id:
+        raise ValueError("foreign birth cannot use this run's startup endpoints")
+    frame = StartupFrameV1.model_validate_json(
+        (run.evidence_root / "births" / birth.birth_id / "startup-frame.json").read_bytes()
+    )
+    manifest_bytes = run.runtime_manifest.read_bytes()
+    if hashlib.sha256(manifest_bytes).hexdigest() != run.runtime_sha256:
+        raise ValueError("startup runtime authority changed")
+    runtime = RuntimeManifestV1.model_validate_json(manifest_bytes)
+    if (
+        frame.run_nonce != run.run_id
+        or frame.birth_nonce != birth.birth_id
+        or frame.role != birth.role
+        or frame.source_sha256 != run.source_sha256
+        or frame.environment_sha256 != run.runtime_sha256
+        or frame.argv_sha256 != birth.argv_sha256
+        or frame.helper_sha256 != runtime.helper_sha256
+        or frame.guard_sha256 != runtime.guard_sha256
+        or frame.outer_deadline_ns != run.cleanup_deadline_ns
+        or frame.startup_deadline_ns > run.owner_deadline_ns
+    ):
+        raise ValueError("startup endpoints differ from their run/birth authority")
+    return encode_frame(frame)
 
 
 @dataclass

@@ -219,3 +219,73 @@ plus11 runner files passed with zero errors. `P2/development-summary.json` binds
 source hashes/modes and precise outcomes. General role dispatch, P3 receipts,
 P4 original owner qualification, Linux, named reviews and formal acceptance stay
 open. No scientific/production source, paid usage, AWS or protected service change.
+
+## P3 foundation checkpoint — task still open
+
+27 November 2026. Receipt/collection/controller contracts, the pytest entry,
+original source-program producers, prebuilt guard fixtures and fixed native
+metadata controls are implemented as P3 foundations. Normal coordinator CLI
+execution and its qualification gate remain unfinished; no general native owner
+has run through this route. This checkpoint is not P3 completion or acceptance.
+
+All five original native/report owners retain identical test bodies, assertions
+and script expressions by AST comparison. Only three guard-library fixtures opt
+into a verified prebuilt artifact when an actual builtin role2 entry is present;
+their ordinary build defaults are retained. Original program text is recomputed
+from pinned AST literals/f-strings and typed data slots. Persisted startup endpoint
+frames now feed the planned `encode_startup(run,birth)` interface.
+
+The six complete deterministic owners passed **55 cases / 165 phases**, each
+actual exit0, cleanup true and no timeout. The exact command was the existing
+`run_checks.py` recipe with evidence `P3/foundations-final-green-01`, the complete
+`test_cohort_models.py`, `test_cohort_bootstrap.py`, `test_cohort_environment.py`,
+`test_cohort_births.py`, `test_cohort_receipts.py`, `test_cohort_templates.py`
+owners, and `--timeout 300`. Full Ruff lint passed; formatting passed565 files;
+configured application strict Pyright260 and additional runner strict20 files
+passed with zero errors. A final fixture line-wrap change preserves the entire
+AST and every literal; its unexecuted native consumers remain P4 obligations.
+
+Fixed native coordinator startup and initial Git controls passed. The original
+ordinary-fence control then failed after three actual successful Git waits: the
+unchanged CPython platform routine also requests `uname -p` and `file -b` of the
+actual interpreter. Its strict metadata bridge rejected the first request before
+a constructor. Root1657 actual wait was `[1657,256]`; all three Git waits were
+zero with no-fork READY/ACK and cleanup. The original failed record's
+`outer_cleanup_complete:false` also encoded absence of positive refusal; it has
+not been rewritten. All597 exact executed source files were preserved separately.
+
+Independent bounded review SHA256
+`c71a6255064412d3cbb42eca7b95c60a76bad705dfa08bc5bda6dd65531450ae`
+confirmed complete process accounting and a routine P3 correction within existing
+authority. The fixed system metadata profile now permits exactly those two
+source-derived calls, with executable/stdlib pins, original argv/decoding/stderr
+suppression/effective environment, no-fork containment and actual consuming waits.
+Only environment hashes are persisted. Default admission and same-boot incident
+recovery stay closed.
+
+The single independently reviewed continuation kept the exact owned marker
+bytes/inode in place, used a fresh source/runtime/run/deadline binding, and reached
+the original supervisor's actual O_EXCL refusal after **five actual tool waits**
+(three Git, uname and file), all zero with READY/ACK. There was no pytest birth.
+Only then was that exact marker removed. The old failed receipt and all evidence
+remain intact. The narrow continuation is single-use, not generic recovery.
+`P3/owned-control-final-disposition.json` records the separate outcomes.
+
+The runtime builder and new prebuilt fixture additionally use direct kernel uname
+data and the OS product plist, rather than spawning lazy platform helpers outside
+the controlled identity path. A failing missing-interface regression then the
+complete ten-case environment owner verified this. Historical platform display
+provenance is explicitly distinguished from the new tagged native OS observation;
+old manifests have no implicit current-observation grant.
+
+The required bounded independent Linux applicability ruling is **NOT_GRANTED**,
+SHA256`f54c5bd20bc1c3ebd9c2ffe9b70ad76634dcbc5df2c4f3e2724d90531d1505b6`.
+Historical four-case receipts remain valid historical evidence; changed JobStore
+transition locking needs fresh Linux execution through the already approved
+conditional P5/P6 scope. No installation, download or VM execution occurred.
+
+`P3/foundations-checkpoint-summary.json` binds this interim source. Native birth
+consumers must be requalified after the final helper/entry change. P3 completion,
+P4 full original owners, P5/P6, named reviews and formal acceptance remain open.
+No scientific application, production guard/reaper, AWS, paid submission, protected
+service/config/DB or profile-activation change occurred.

@@ -17,9 +17,9 @@ ROOT = Path(__file__).resolve().parents[3]
 
 @pytest.fixture(scope="module")
 def library(tmp_path_factory):
-    from novelty_harness.web.macos_guard import build_native_guard
+    from tests.fixtures.test_cohort.roles import guard_library
 
-    return build_native_guard(tmp_path_factory.mktemp("native-owner"))
+    return guard_library(tmp_path_factory, "native-owner")
 
 
 def recipe(tmp_path, library, selector, timeout=5, prefix=""):

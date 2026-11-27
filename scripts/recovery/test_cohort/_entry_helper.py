@@ -152,8 +152,8 @@ def verify_locked_metadata(root: Path, manifest: dict[str, Any]) -> bool:
 def install() -> None:
     native = native_bridge()
     context = native.context()
-    if context["role"] not in (1, 4):
-        raise RuntimeError("general test roles are not enabled by startup qualification")
+    if context["role"] not in (1, 2, 3, 4, 5, 6):
+        raise RuntimeError("unregistered Python role")
     paths = context["paths"]
     root, runtime, evidence = Path(paths[1]), Path(paths[2]), Path(paths[5])
     manifest_path = runtime / "runtime-manifest.json"
@@ -178,6 +178,12 @@ def install() -> None:
         raise RuntimeError("actual loaded libpython origin differs")
     if _digest(manifest["libpython"]) != manifest["libpython_sha256"]:
         raise RuntimeError("loaded runtime library differs")
+    platform_source = manifest.get("stdlib_platform")
+    if platform_source is not None:
+        if Path(platform_source) != Path(sys.base_prefix) / "lib/python3.12/platform.py" or _digest(
+            platform_source
+        ) != manifest.get("stdlib_platform_sha256"):
+            raise RuntimeError("actual stdlib metadata producer differs")
     fast_epoch = verify_locked_metadata(runtime, manifest)
     if not fast_epoch:
         actual = _inventory(runtime)
@@ -217,6 +223,18 @@ def install() -> None:
     if child_intent.is_file():
         run = admit_registered_child(context, tuple(sys.orig_argv))
         install_birth_observer(run)
+        if context["role"] == 3:
+            import ctypes
+
+            library = ctypes.CDLL(str(guard))
+            library.novcheck_guard_install.argtypes = [ctypes.c_int]
+            library.novcheck_guard_install.restype = ctypes.c_int
+            library.novcheck_guard_is_ready.restype = ctypes.c_int
+            if (
+                library.novcheck_guard_install(context["fds"][2]) != 0
+                or library.novcheck_guard_is_ready() != 1
+            ):
+                raise RuntimeError("report leaf did not install the actual production guard")
         native.mark_installed()
         return
     from scripts.recovery.test_cohort.probes import startup_script
@@ -246,6 +264,18 @@ def install() -> None:
 
         if command["control_id"] == "birth-parent-constructor-stall":
             native.authorize_stall_fixture()
+        install_birth_observer(admitted_run(context))
+        native.mark_installed()
+        return
+    if command["control_id"] in {
+        "coordinator-canary",
+        "metadata-canary",
+        "ordinary-admission-refusal",
+    }:
+        from scripts.recovery.test_cohort.births import admitted_run
+
+        if context["role"] != 1:
+            raise RuntimeError("fixed coordinator role substitution")
         install_birth_observer(admitted_run(context))
         native.mark_installed()
         return

@@ -16,9 +16,9 @@ def library(tmp_path_factory):
     assert importlib.util.find_spec("novelty_harness.web.macos_guard") is not None, (
         "The private alpha macOS guard is not implemented"
     )
-    from novelty_harness.web.macos_guard import build_native_guard
+    from tests.fixtures.test_cohort.roles import guard_library
 
-    return build_native_guard(tmp_path_factory.mktemp("native-guard"))
+    return guard_library(tmp_path_factory, "native-guard")
 
 
 def child_program(library, descriptor, body):

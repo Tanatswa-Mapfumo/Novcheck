@@ -1,7 +1,7 @@
 schema_version: 1
 updated_utc: '2026-11-26T11:13:48.012366+00:00'
 current_activity:
-  status: PRIVATE_ALPHA_RUNNER_P2_VERIFIED_P3_EXECUTION_ACTIVE
+  status: PRIVATE_ALPHA_RUNNER_P3_EXECUTION_ACTIVE_OWNED_CONTROL_VERIFIED
   record: docs/development/private-alpha-status.yaml
   branch: release/private-browser-alpha-20261114
   restored_checkpoint: 6e8dfc0a146d68cd91f6d1ca10c9f01ca999130e

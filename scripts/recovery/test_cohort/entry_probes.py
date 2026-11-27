@@ -14,6 +14,7 @@ from typing import Any
 from scripts.recovery.test_cohort import bootstrap, environment
 from scripts.recovery.test_cohort.models import (
     CohortRunV1,
+    DarwinOSObservationV1,
     InventoryEntryV1,
     RuntimeManifestV1,
     StartupFrameV1,
@@ -22,13 +23,23 @@ from scripts.recovery.test_cohort.probes import startup_script
 from scripts.recovery.test_cohort.wire import argv_digest, encode_frame
 
 
-def _source_inventory(root: Path) -> tuple[InventoryEntryV1, ...]:
-    package = root / "scripts/recovery/test_cohort"
-    paths = list(package.glob("*.py")) + list((package / "native").glob("*.[ch]"))
-    paths += [root / "uv.lock", root / "src/novelty_harness/web/native/macos_guard.c"]
-    for name in ("scripts/__init__.py", "scripts/recovery/__init__.py"):
-        if (root / name).exists():
-            paths.append(root / name)
+def source_inventory(root: Path) -> tuple[InventoryEntryV1, ...]:
+    paths = [
+        path
+        for directory in ("src", "scripts", "tests")
+        for path in (root / directory).rglob("*")
+        if path.is_file()
+        and "__pycache__" not in path.parts
+        and path.suffix not in (".pyc", ".pyo")
+        and not path.name.startswith(".")
+    ]
+    paths += [
+        root / name
+        for name in ("uv.lock", "pyproject.toml", "pytest.ini")
+        if (root / name).exists()
+    ]
+    if any(path.is_symlink() for path in paths):
+        raise ValueError("source authority cannot silently follow symlinks")
     return tuple(
         InventoryEntryV1(
             path=path.relative_to(root).as_posix(),
@@ -64,7 +75,7 @@ def prepare_runtime(
                 "executable_sha256": build["executable_sha256"],
             },
         )
-    source = _source_inventory(root)
+    source = source_inventory(root)
     original = environment.file_inventory(root / ".venv")
     guard = (
         root
@@ -94,11 +105,15 @@ def prepare_runtime(
         uv_lock_sha256=bootstrap.digest_file(root / "uv.lock"),
         python_version="3.12.13",
         machine=platform.machine(),
-        platform=platform.platform(),
+        platform=receipt["platform"],
+        os_observation=DarwinOSObservationV1.model_validate(environment.observe_darwin_os()),
+        platform_provenance="GUARD_BUILD_WITH_NATIVE_DARWIN_COMPATIBILITY",
         compiler_receipts=tuple(Path(path) for path in build["compiler_receipts"]),
         files=(),
         symlinks=(),
         source_files=source,
+        stdlib_platform=bootstrap.platform_source_path(),
+        stdlib_platform_sha256=bootstrap.digest_file(bootstrap.platform_source_path()),
     )
     with bootstrap.admission(root):
         copied = environment.build_test_environment(root, evidence / "runtime", runtime)
@@ -124,15 +139,29 @@ def fixed_entry_case(
     *,
     seed: str = "1",
     isolated: bool = False,
+    continuation: Path | None = None,
 ) -> dict[str, Any]:
+    if continuation is not None and control != "ordinary-admission-refusal":
+        raise ValueError("owned continuation is limited to its positive refusal control")
     directory.mkdir(parents=True, exist_ok=False)
     startup_id = (
         control
-        if control in {"diagnostic", "public-close", "observer", "held-gil", "constructor-stall"}
+        if control
+        in {
+            "diagnostic",
+            "public-close",
+            "observer",
+            "held-gil",
+            "constructor-stall",
+            "coordinator-canary",
+            "metadata-canary",
+            "ordinary-admission-refusal",
+        }
         or control.startswith("birth-parent-")
         else "payload"
     )
-    role = 1 if control == "observer" else 4
+    coordinator = control in {"coordinator-canary", "metadata-canary", "ordinary-admission-refusal"}
+    role = 1 if control == "observer" or coordinator else 4
     marker = directory / "payload.marker"
     slots = {"marker": str(marker)}
     argv = [
@@ -146,11 +175,21 @@ def fixed_entry_case(
         directory / "command.json",
         {"control_id": startup_id, "slots": slots, "argv": argv, "role": role},
     )
-    with bootstrap.admission(root) as lock:
+    from scripts.recovery.test_cohort.owned_control import (
+        continuation_admission,
+        continuation_record,
+    )
+
+    admission = (
+        bootstrap.admission(root)
+        if continuation is None
+        else continuation_admission(root, continuation)
+    )
+    with admission as lock:
         started_ns = time.monotonic_ns()
         outer_ns = started_ns + 12_000_000_000
         nonce, birth = os.urandom(32).hex(), os.urandom(32).hex()
-        if control.startswith("birth-parent-"):
+        if control.startswith("birth-parent-") or coordinator:
             from scripts.recovery.test_cohort.templates import catalogue_digest
 
             host = bootstrap.current_host_identity()
@@ -183,7 +222,23 @@ def fixed_entry_case(
             identity=bootstrap.current_host_identity(),
         )
         global_fence = root / ".git" / bootstrap.FENCE_NAME
-        bootstrap.write_record_new(global_fence, incident)
+        if control in {"metadata-canary", "ordinary-admission-refusal"}:
+            incident["kind"] = "novcheck-owned-admission-refusal-control-v1"
+        if continuation is None:
+            bootstrap.write_record_new(global_fence, incident)
+            marker_record = incident
+        else:
+            marker_record = json.loads(global_fence.read_bytes())
+            continuation_record(
+                root,
+                continuation,
+                run_id=nonce,
+                source=runtime.source_sha256,
+                runtime=bootstrap.digest_file(
+                    runtime.executable.parent.parent / "runtime-manifest.json"
+                ),
+                evidence=directory,
+            )
         fence_identity = global_fence.stat()
         bootstrap.write_record_new(directory / "outer-intent.json", incident)
         lease_r, lease_w = os.pipe()
@@ -424,12 +479,24 @@ def fixed_entry_case(
             "subject_fence_retained": (directory / "subject-fence.json").exists(),
         }
         complete = raw_wait is not None and eof_ns is not None
+        if control == "metadata-canary":
+            for intent in directory.glob("metadata-canary/metadata-*/intent.json"):
+                tool = intent.with_name("receipt.json")
+                if not tool.is_file() or not json.loads(tool.read_bytes()).get("cleanup_complete"):
+                    complete = False
+        if control == "ordinary-admission-refusal":
+            proof = directory / "fixed-control.json"
+            complete = (
+                complete
+                and proof.is_file()
+                and json.loads(proof.read_bytes()).get("state") == "ACTUAL_ORDINARY_FENCE_REFUSAL"
+            )
         if complete:
-            current = global_fence.stat()
+            current = global_fence.lstat()
             if (current.st_dev, current.st_ino) == (
                 fence_identity.st_dev,
                 fence_identity.st_ino,
-            ) and json.loads(global_fence.read_bytes()) == incident:
+            ) and json.loads(global_fence.read_bytes()) == marker_record:
                 global_fence.unlink()
             else:
                 complete = False
@@ -450,7 +517,7 @@ def qualify_native_entry(
         if runtime is None:
             runtime = prepare_runtime(root, evidence)
         else:
-            if _source_inventory(root) != runtime.source_files:
+            if source_inventory(root) != runtime.source_files:
                 raise ValueError("reused runtime source authority changed")
             environment.verify_runtime_inventory(
                 runtime,

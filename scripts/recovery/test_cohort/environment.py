@@ -3,10 +3,13 @@
 import hashlib
 import json
 import os
+import plistlib
 import shutil
 import stat
 import sys
 from pathlib import Path
+
+from pydantic import JsonValue
 
 from scripts.recovery.test_cohort.bootstrap import digest_file, write_record_new
 from scripts.recovery.test_cohort.models import (
@@ -15,6 +18,24 @@ from scripts.recovery.test_cohort.models import (
     RuntimeManifestV1,
     ToolRecipeV1,
 )
+
+
+def observe_darwin_os() -> dict[str, JsonValue]:
+    """Actual kernel tuple and OS product file; no lazy platform subprocesses."""
+    if sys.platform != "darwin":
+        raise ValueError("Darwin OS observation required")
+    path = Path("/System/Library/CoreServices/SystemVersion.plist")
+    with path.open("rb") as stream:
+        product = plistlib.load(stream)
+    version = product.get("ProductVersion")
+    if not isinstance(version, str) or not version:
+        raise ValueError("actual OS product version is unavailable")
+    return {
+        "contract_kind": "novcheck-darwin-os-observation-v1",
+        "schema_version": 1,
+        "uname": list(os.uname()),
+        "product_version": version,
+    }
 
 
 def file_inventory(root: Path) -> tuple[InventoryEntryV1, ...]:

@@ -6,17 +6,41 @@ from pathlib import Path
 
 from pydantic import JsonValue
 
-from scripts.recovery.test_cohort.models import CanaryChildSlotsV1, Role
+from scripts.recovery.test_cohort.models import CanaryChildSlotsV1, OriginalCommandSlotsV1, Role
 
 
 def catalogue_digest(root: Path) -> str:
-    path = root / "scripts/recovery/test_cohort/templates.py"
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    from scripts.recovery.test_cohort.original_templates import OWNERS
+
+    paths = (
+        "scripts/recovery/test_cohort/templates.py",
+        "scripts/recovery/test_cohort/original_templates.py",
+        *OWNERS,
+    )
+    return command_digest(
+        {name: hashlib.sha256((root / name).read_bytes()).hexdigest() for name in paths}
+    )
 
 
 def render_child(
-    template_id: str, slots: dict[str, JsonValue], *, executable: Path, evidence_root: Path
-) -> tuple[CanaryChildSlotsV1, Role, tuple[str, ...]]:
+    template_id: str,
+    slots: dict[str, JsonValue],
+    *,
+    executable: Path,
+    evidence_root: Path,
+    source_root: Path | None = None,
+    guard: Path | None = None,
+) -> tuple[CanaryChildSlotsV1 | OriginalCommandSlotsV1, Role, tuple[str, ...]]:
+    if template_id == "original-source-v1":
+        from scripts.recovery.test_cohort.original_templates import render_original
+
+        if source_root is None or guard is None:
+            raise ValueError("original source and guard authority required")
+        typed = OriginalCommandSlotsV1.model_validate(slots)
+        role, argv = render_original(
+            typed, executable=executable, root=source_root, evidence=evidence_root, guard=guard
+        )
+        return typed, role, argv
     if template_id != "canary-child-v1":
         raise ValueError("unregistered command template")
     parsed = CanaryChildSlotsV1.model_validate(slots)

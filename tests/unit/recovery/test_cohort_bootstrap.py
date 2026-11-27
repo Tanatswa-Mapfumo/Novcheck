@@ -118,3 +118,33 @@ def test_tool_recipe_rejects_changed_inputs_and_outside_outputs(tmp_path):
     recipe["output_paths"] = [str(tmp_path.parent / "escape")]
     with pytest.raises(ValueError, match="output"):
         bootstrap.validate_tool_recipe(recipe, root=tmp_path, evidence=evidence)
+
+
+def test_git_metadata_accepts_only_the_two_original_source_argv_shapes():
+    bootstrap = bootstrap_module()
+    producer = getattr(bootstrap, "git_metadata_argv", None)
+    assert callable(producer), "missing fixed original metadata command producer"
+    root = Path.cwd()
+    expected = (
+        (
+            "git",
+            "--no-optional-locks",
+            "-C",
+            str(root),
+            "ls-files",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "-z",
+        ),
+        ("git", "--no-optional-locks", "-C", str(root), "rev-parse", "HEAD"),
+    )
+    assert set(producer(root)) == set(expected)
+
+
+def test_stdlib_metadata_profile_is_exactly_uname_and_current_interpreter_file(tmp_path):
+    bootstrap = bootstrap_module()
+    assert bootstrap.system_metadata_argv(tmp_path / "interpreter") == (
+        ("uname", "-p"),
+        ("file", "-b", str((tmp_path / "interpreter").resolve())),
+    )

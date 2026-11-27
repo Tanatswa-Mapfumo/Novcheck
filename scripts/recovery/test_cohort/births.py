@@ -19,6 +19,8 @@ from scripts.recovery.test_cohort.models import (
     BirthIntentV1,
     BirthOutcomeV1,
     BoundCommandV1,
+    CanaryChildSlotsV1,
+    OriginalCommandSlotsV1,
 )
 from scripts.recovery.test_cohort.models import (
     CohortRunV1 as CohortRunV1,
@@ -59,6 +61,8 @@ class _Registry:
     parent_birth_id: str = field(default_factory=lambda: os.urandom(32).hex())
     commands: dict[str, BoundCommandV1] = field(default_factory=_empty_commands)
     unresolved: bool = False
+    root_writer: int | None = None
+    root_lease_reader: int | None = None
 
 
 _CURRENT: ContextVar[_Registry | None] = ContextVar("novcheck_cohort_registry", default=None)
@@ -85,17 +89,29 @@ def registry_scope(run: CohortRunV1, *, executable: Path) -> Generator[None]:
 def command_argv(template_id: str, slots: dict[str, JsonValue]) -> tuple[str, ...]:
     registry = _registry()
     return render_child(
-        template_id, slots, executable=registry.executable, evidence_root=registry.run.evidence_root
+        template_id,
+        slots,
+        executable=registry.executable,
+        evidence_root=registry.run.evidence_root,
+        source_root=registry.run.source_root,
+        guard=_guard(registry.run, template_id),
     )[2]
 
 
 def register_command(template_id: str, slots: dict[str, JsonValue], argv: tuple[str, ...]) -> str:
     registry = _registry()
     typed, role, expected = render_child(
-        template_id, slots, executable=registry.executable, evidence_root=registry.run.evidence_root
+        template_id,
+        slots,
+        executable=registry.executable,
+        evidence_root=registry.run.evidence_root,
+        source_root=registry.run.source_root,
+        guard=_guard(registry.run, template_id),
     )
     if argv != expected:
         raise ValueError("actual argv differs from the reviewed producer and validated slots")
+    if isinstance(typed, OriginalCommandSlotsV1):
+        _authorize_original_owner(registry.run, typed)
     command = BoundCommandV1(
         run_id=registry.run.run_id,
         template_id=template_id,
@@ -113,6 +129,36 @@ def register_command(template_id: str, slots: dict[str, JsonValue], argv: tuple[
     if not path.exists():
         write_record_new(path, command.model_dump(mode="json"))
     return identifier
+
+
+def _guard(run: CohortRunV1, template: str) -> Path | None:
+    if template != "original-source-v1":
+        return None
+    return Path(json.loads(run.runtime_manifest.read_bytes())["guard"])
+
+
+def _authorize_original_owner(run: CohortRunV1, slots: OriginalCommandSlotsV1) -> None:
+    from scripts.recovery.test_cohort.original_templates import (
+        BUNDLE,
+        GUARD,
+        PROJECTION,
+        SUPERVISION,
+        WORKER,
+    )
+
+    owners = {
+        "report-build": {BUNDLE},
+        "report-reload": {BUNDLE},
+        "projection": {PROJECTION},
+        "guard": {GUARD},
+        "supervisor": {SUPERVISION},
+        "live-worker": {WORKER},
+        "direct-negative": {WORKER},
+        "production-child": {SUPERVISION, WORKER},
+        "pytest-controller": {BUNDLE, PROJECTION, GUARD, SUPERVISION, WORKER},
+    }
+    if not set(run.owners).intersection(owners[slots.command_kind]):
+        raise ValueError("original source producer is outside the exact admitted owner scope")
 
 
 class BirthJournal:
@@ -134,6 +180,7 @@ class BirthJournal:
             role=command.role,
             argv_sha256=command.argv_sha256,
             registered_command=command,
+            pytest_node=os.environ.get("PYTEST_CURRENT_TEST", "").split(" (", 1)[0] or None,
         )
         directory = self.run.evidence_root / "births" / intent.birth_id
         directory.mkdir(parents=True, exist_ok=False)
@@ -221,6 +268,8 @@ def admit_registered_child(context: "NativeContext", actual_argv: tuple[str, ...
         command.slots.model_dump(mode="json"),
         executable=Path(sys.executable),
         evidence_root=run.evidence_root,
+        source_root=run.source_root,
+        guard=_guard(run, command.template_id),
     )
     registered = BoundCommandV1.model_validate_json(
         (run.evidence_root / "registered" / f"{intent.command_id}.json").read_bytes()
@@ -241,7 +290,7 @@ def admit_registered_child(context: "NativeContext", actual_argv: tuple[str, ...
         or intent.argv_sha256 != context["digests"][4]
     ):
         raise ValueError("registered child does not match its source-bound intent")
-    if command.slots.mode == "reject-startup":
+    if isinstance(command.slots, CanaryChildSlotsV1) and command.slots.mode == "reject-startup":
         raise RuntimeError("fixed missing-startup rejection before native READY")
     return run
 
@@ -254,31 +303,34 @@ def _child_frame(
     fds: dict[int, int],
 ) -> bytes:
     from scripts.recovery.test_cohort.models import StartupFrameV1
-    from scripts.recovery.test_cohort.wire import encode_frame
+    from scripts.recovery.test_cohort.wire import encode_startup
 
     context = native.context()
     descriptors: list[dict[str, int]] = []
     for kind, fd in fds.items():
         info = _FSTAT(fd)
         descriptors.append({"kind": kind, "fd": fd, "device": info.st_dev, "inode": info.st_ino})
-    return encode_frame(
-        StartupFrameV1.model_validate(
-            {
-                "role": intent.role,
-                "run_nonce": registry.run.run_id,
-                "birth_nonce": intent.birth_id,
-                "source_sha256": context["digests"][2],
-                "environment_sha256": context["digests"][3],
-                "argv_sha256": intent.argv_sha256,
-                "helper_sha256": context["digests"][5],
-                "guard_sha256": context["digests"][6],
-                "outer_deadline_ns": registry.run.cleanup_deadline_ns,
-                "startup_deadline_ns": deadline,
-                "descriptors": descriptors,
-                "paths": [{"kind": k, "path": v} for k, v in context["paths"].items()],
-            }
-        )
+    frame = StartupFrameV1.model_validate(
+        {
+            "role": intent.role,
+            "run_nonce": registry.run.run_id,
+            "birth_nonce": intent.birth_id,
+            "source_sha256": context["digests"][2],
+            "environment_sha256": context["digests"][3],
+            "argv_sha256": intent.argv_sha256,
+            "helper_sha256": context["digests"][5],
+            "guard_sha256": context["digests"][6],
+            "outer_deadline_ns": registry.run.cleanup_deadline_ns,
+            "startup_deadline_ns": deadline,
+            "descriptors": descriptors,
+            "paths": [{"kind": k, "path": v} for k, v in context["paths"].items()],
+        }
     )
+    write_record_new(
+        registry.run.evidence_root / "births" / intent.birth_id / "startup-frame.json",
+        frame.model_dump(mode="json"),
+    )
+    return encode_startup(registry.run, intent)
 
 
 def install_birth_observer(run: CohortRunV1) -> None:
@@ -307,17 +359,37 @@ def install_birth_observer(run: CohortRunV1) -> None:
                 raise ValueError("registered argv sequence and keyword options required")
             argv = tuple(os.fspath(value) for value in cast(list[str | os.PathLike[str]], args))
             matches = [key for key, value in registry.commands.items() if value.argv == argv]
+            if not matches and not registry.unresolved:
+                from scripts.recovery.test_cohort.original_templates import match_original_argv
+
+                guard = _guard(run, "original-source-v1")
+                if guard is None:
+                    raise ValueError("missing original guard authority")
+                template, slots = match_original_argv(
+                    argv, root=run.source_root, evidence=run.evidence_root, guard=guard
+                )
+                matches = [register_command(template, slots, argv)]
             if registry.unresolved or len(matches) != 1:
                 raise ValueError("unregistered argv or unresolved previous birth")
             if kwargs.get("shell") or kwargs.get("executable") or kwargs.get("close_fds") is False:
                 raise ValueError("uncovered executable, shell or descriptor semantics")
             command = registry.commands[matches[0]]
-            stall = command.slots.mode == "preexec-stall"
+            stall = (
+                isinstance(command.slots, CanaryChildSlotsV1)
+                and command.slots.mode == "preexec-stall"
+            )
             if kwargs.get("preexec_fn") is not None and not (
                 stall and kwargs["preexec_fn"] is native.stall_preexec
             ):
                 raise ValueError("unregistered pre-exec producer")
-            if context["fds"][3] < 0:
+            lifetime = context["fds"][3]
+            if (
+                context["role"] == 1
+                and command.role.value == 2
+                and registry.root_writer is not None
+            ):
+                lifetime = registry.root_writer
+            if lifetime < 0:
                 raise ValueError("coordinator root writer requires its dedicated admission path")
             intent = journal.begin(command_id=matches[0])
             registry.unresolved = True
@@ -330,8 +402,10 @@ def install_birth_observer(run: CohortRunV1) -> None:
             deadline = min(native.now_ns() + allowance, run.owner_deadline_ns)
             fds = {
                 1: context["fds"][1],
-                2: context["fds"][2],
-                3: context["fds"][3],
+                2: registry.root_lease_reader
+                if context["role"] == 1 and registry.root_lease_reader is not None
+                else context["fds"][2],
+                3: lifetime,
                 4: ready_w,
                 5: ack_r,
                 6: context["fds"][6],
@@ -411,3 +485,32 @@ def install_birth_observer(run: CohortRunV1) -> None:
 
     os.waitpid = actual_wait
     setattr(subprocess, "Popen", ObservedPopen)
+
+
+def launch_controller(
+    argv: tuple[str, ...], *, lifetime_writer: int, lease_reader: int, options: dict[str, Any]
+) -> subprocess.Popen[bytes]:
+    from scripts.recovery.test_cohort._entry_helper import native_bridge
+
+    registry = _registry()
+    if native_bridge().context()["role"] != 1 or registry.root_writer is not None:
+        raise ValueError("root birth requires the actual zero-writer coordinator")
+    guard = _guard(registry.run, "original-source-v1")
+    if guard is None:
+        raise ValueError("missing root guard authority")
+    from scripts.recovery.test_cohort.original_templates import match_original_argv
+
+    template, slots = match_original_argv(
+        argv, root=registry.run.source_root, evidence=registry.run.evidence_root, guard=guard
+    )
+    identifier = register_command(template, slots, argv)
+    if registry.commands[identifier].role.value != 2:
+        raise ValueError("coordinator may create only its exact pytest-controller root")
+    registry.root_writer = lifetime_writer
+    registry.root_lease_reader = lease_reader
+    try:
+        return cast(subprocess.Popen[bytes], subprocess.Popen(argv, **options))
+    finally:
+        registry.root_writer = None
+        registry.root_lease_reader = None
+        _CLOSE(lifetime_writer)

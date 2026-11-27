@@ -172,3 +172,21 @@ def test_fast_epoch_rejects_same_size_bytes_even_when_mtime_and_mode_are_restore
     os.utime(file, ns=(before.st_atime_ns, before.st_mtime_ns))
     with pytest.raises(RuntimeError, match="epoch"):
         environment.verify_locked_runtime_epoch(runtime, manifest)
+
+
+def test_darwin_os_observation_uses_no_subprocess_helper(monkeypatch):
+    import os
+    import subprocess
+
+    environment = module("environment")
+    observer = getattr(environment, "observe_darwin_os", None)
+    assert callable(observer), "missing helper-free native Darwin OS observation"
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("OS observation attempted a subprocess helper")
+
+    monkeypatch.setattr(subprocess, "Popen", forbidden)
+    actual = observer()
+    assert actual["contract_kind"] == "novcheck-darwin-os-observation-v1"
+    assert actual["uname"] == list(os.uname())
+    assert actual["product_version"] and actual["uname"][0] == "Darwin"

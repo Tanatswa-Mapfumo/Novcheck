@@ -1,5 +1,6 @@
 """Finite fixed-tool bootstrap. Prequalification imports only the stdlib."""
 
+import ast
 import ctypes
 import fcntl
 import hashlib
@@ -25,8 +26,158 @@ if TYPE_CHECKING:
 FENCE_NAME = "novcheck-macos-execution.blocked"
 CLANG = Path("/Library/Developer/CommandLineTools/usr/bin/clang")
 LD = Path("/Library/Developer/CommandLineTools/usr/bin/ld")
+GIT = Path("/Library/Developer/CommandLineTools/usr/bin/git")
+UNAME = Path("/usr/bin/uname")
+FILE = Path("/usr/bin/file")
 SDK = Path("/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk").resolve()
 _PROBE_MODES = {"success", "exit7", "deny_fork", "deny_spawn", "resist_term"}
+_TRUSTED_TOOL_POPEN = subprocess.Popen
+
+
+def git_metadata_argv(root: Path) -> tuple[tuple[str, ...], ...]:
+    commands: list[tuple[str, ...]] = []
+    for name, producer in (
+        ("scripts/recovery/local_batches.py", "source_tree_identity"),
+        ("scripts/recovery/macos_batches.py", "source_identity"),
+    ):
+        tree = ast.parse((root / name).read_text())
+        function = next(
+            node
+            for node in tree.body
+            if isinstance(node, ast.FunctionDef) and node.name == producer
+        )
+        for call in ast.walk(function):
+            if not (
+                isinstance(call, ast.Call)
+                and isinstance(call.func, ast.Attribute)
+                and call.func.attr == "check_output"
+                and call.args
+                and isinstance(call.args[0], ast.List)
+            ):
+                continue
+            values: list[str] = []
+            for item in call.args[0].elts:
+                if isinstance(item, ast.Constant) and isinstance(item.value, str):
+                    values.append(item.value)
+                elif (
+                    isinstance(item, ast.Call)
+                    and isinstance(item.func, ast.Name)
+                    and item.func.id == "str"
+                    and len(item.args) == 1
+                    and isinstance(item.args[0], ast.Name)
+                    and item.args[0].id == "cwd"
+                ):
+                    values.append(str(root.resolve()))
+                else:
+                    raise ValueError("metadata producer now has an unreviewed argv expression")
+            if tuple(values[:4]) != ("git", "--no-optional-locks", "-C", str(root.resolve())):
+                raise ValueError("unreviewed metadata prefix")
+            if tuple(values[4:]) not in {
+                ("ls-files", "--cached", "--others", "--exclude-standard", "-z"),
+                ("rev-parse", "HEAD"),
+            }:
+                raise ValueError("unreviewed metadata operation")
+            commands.append(tuple(values))
+    result = tuple(dict.fromkeys(commands))
+    if len(result) != 2:
+        raise ValueError("both exact original metadata operations are required")
+    return result
+
+
+def platform_source_path() -> Path:
+    return Path(sys.base_prefix) / "lib/python3.12/platform.py"
+
+
+def system_metadata_argv(executable: Path) -> tuple[tuple[str, ...], ...]:
+    tree = ast.parse(platform_source_path().read_text())
+    processor = next(
+        node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "_Processor"
+    )
+    producers = [
+        next(
+            node
+            for node in processor.body
+            if isinstance(node, ast.FunctionDef) and node.name == "from_subprocess"
+        ),
+        next(
+            node
+            for node in tree.body
+            if isinstance(node, ast.FunctionDef) and node.name == "_syscmd_file"
+        ),
+    ]
+    commands: list[tuple[str, ...]] = []
+    for producer in producers:
+        calls = [
+            node
+            for node in ast.walk(producer)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "check_output"
+        ]
+        if len(calls) != 1 or not isinstance(calls[0].args[0], ast.List):
+            raise ValueError("unreviewed stdlib metadata source shape")
+        values: list[str] = []
+        for value in calls[0].args[0].elts:
+            if isinstance(value, ast.Constant) and isinstance(value.value, str):
+                values.append(value.value)
+            elif isinstance(value, ast.Name) and value.id == "target":
+                values.append(str(executable.resolve()))
+            else:
+                raise ValueError("unreviewed stdlib metadata argv expression")
+        commands.append(tuple(values))
+    if commands != [("uname", "-p"), ("file", "-b", str(executable.resolve()))]:
+        raise ValueError("unreviewed stdlib metadata command")
+    return tuple(commands)
+
+
+def _tool_executable(recipe: Mapping[str, Any]) -> Path:
+    if recipe["profile"] == "git_metadata":
+        return GIT
+    if recipe["profile"] == "system_metadata":
+        return {"uname": UNAME, "file": FILE}[recipe["argv"][0]]
+    return Path(recipe["argv"][0])
+
+
+@contextmanager
+def _tool_admission(root: Path, recipe: Mapping[str, Any]) -> Generator[bool]:
+    if recipe["profile"] not in ("git_metadata", "system_metadata"):
+        with admission(root):
+            yield False
+        return
+    from scripts.recovery.test_cohort._entry_helper import native_bridge
+
+    context = native_bridge().context()
+    if (
+        context["role"] != 1
+        or Path(context["paths"][1]) != root
+        or context["digests"][0] != recipe["admission_identity"]
+    ):
+        raise ValueError("metadata requires the exact actual coordinator admission")
+    actual = os.fstat(context["fds"][1])
+    expected = (root / ".git/novcheck-resource.lock").stat()
+    if (actual.st_dev, actual.st_ino) != (expected.st_dev, expected.st_ino):
+        raise ValueError("metadata coordinator does not own the actual common lock")
+    fcntl.flock(context["fds"][1], fcntl.LOCK_EX | fcntl.LOCK_NB)
+    if recipe["profile"] == "system_metadata":
+        manifest = json.loads((Path(context["paths"][2]) / "runtime-manifest.json").read_bytes())
+        if manifest.get("stdlib_platform") != str(platform_source_path()) or manifest.get(
+            "stdlib_platform_sha256"
+        ) != digest_file(platform_source_path()):
+            raise ValueError("system metadata requires its pinned actual stdlib producer")
+        if (
+            recipe["argv"][0] == "file"
+            and Path(recipe["argv"][2]) != (Path(context["paths"][2]) / "bin/python").resolve()
+        ):
+            raise ValueError("file metadata may inspect only the actual coordinator interpreter")
+    marker = json.loads((root / ".git" / FENCE_NAME).read_bytes())
+    if (
+        marker.get("kind") != "novcheck-owned-admission-refusal-control-v1"
+        or marker.get("run") != context["digests"][0]
+    ):
+        from scripts.recovery.test_cohort.owned_control import assert_continuation_binding
+
+        assert_continuation_binding(root, context)
+    yield True
 
 
 @contextmanager
@@ -154,17 +305,28 @@ def validate_tool_recipe(
             raise ValueError("unlisted native tool")
         if profile == "clang_plan" and "-###" not in argv:
             raise ValueError("compiler planning must not execute compiler jobs")
-    elif profile not in ("native_tool_probe", "git_metadata"):
+    elif profile not in ("native_tool_probe", "git_metadata", "system_metadata"):
         raise ValueError("unlisted tool profile")
     else:
-        if profile == "git_metadata":
-            raise ValueError("git_metadata requires the later qualified coordinator role")
+        if profile == "git_metadata" and argv not in git_metadata_argv(root):
+            raise ValueError("unlisted original metadata argv")
+        if profile == "system_metadata":
+            target = (
+                Path(argv[2]) if len(argv) == 3 and argv[0] == "file" else root / ".venv/bin/python"
+            )
+            if argv not in system_metadata_argv(target):
+                raise ValueError("unlisted original stdlib metadata argv")
     if not evidence.resolve().is_relative_to(root.resolve()):
         raise ValueError("tool evidence must be confined to the source root")
     raw_sources = recipe["source_digests"]
     if not isinstance(raw_sources, dict) or not raw_sources:
         raise ValueError("pinned source inputs required")
     sources = {_text(k): _text(v) for k, v in cast("dict[object, object]", raw_sources).items()}
+    if profile in ("git_metadata", "system_metadata") and not all(
+        str(root / name) in sources
+        for name in ("scripts/recovery/local_batches.py", "scripts/recovery/macos_batches.py")
+    ):
+        raise ValueError("both original metadata source producers must be pinned")
     for name, digest in sources.items():
         path = Path(name)
         if (
@@ -204,6 +366,9 @@ def validate_tool_recipe(
             for name in inputs
         ):
             raise ValueError("unlisted compiler input")
+    elif profile in ("git_metadata", "system_metadata"):
+        if recipe["plan_receipt"] is not None or outputs:
+            raise ValueError("metadata cannot consume a tool plan or create outputs")
     else:
         parent_path = recipe["plan_receipt"]
         if not isinstance(parent_path, str):
@@ -289,6 +454,13 @@ def _tool_environment(directory: Path) -> dict[str, str]:
     return {"PATH": "/usr/bin:/bin", "LANG": "C", "LC_ALL": "C", "TMPDIR": str(directory)}
 
 
+def _metadata_environment(recipe: Mapping[str, Any]) -> dict[str, str]:
+    actual = dict(os.environ)
+    if recipe["profile"] == "system_metadata" and recipe["argv"][0] == "file":
+        actual["LC_ALL"] = "C"
+    return actual
+
+
 def _leaf(recipe_path: Path, expected: str, ready: int, ack: int) -> int:
     if min(ready, ack) < 3 or ready == ack:
         return 70
@@ -315,7 +487,16 @@ def _leaf(recipe_path: Path, expected: str, ready: int, ack: int) -> int:
     if not select.select([ack], [], [], remaining)[0] or os.read(ack, 1) != b"A":
         return 70
     os.close(ack)
-    os.execve(recipe["argv"][0], recipe["argv"], _tool_environment(directory))
+    if recipe["profile"] in ("git_metadata", "system_metadata"):
+        environment = _metadata_environment(recipe)
+        if (
+            hashlib.sha256(_json_bytes(environment)).hexdigest()
+            != capability["exec_environment_sha256"]
+        ):
+            return 70
+    else:
+        environment = _tool_environment(directory)
+    os.execve(_tool_executable(recipe), recipe["argv"], environment)
     return 70
 
 
@@ -345,28 +526,43 @@ def _execute_tool(
 ) -> dict[str, Any]:
     root, evidence = root.resolve(), evidence.resolve()
     recipe = validate_tool_recipe(values, root=root, evidence=evidence)
-    with admission(root):
+    with _tool_admission(root, recipe) as inherited_admission:
         evidence.mkdir(parents=True, exist_ok=False, mode=0o700)
         timeout, grace = recipe["timeout_seconds"], recipe["cleanup_seconds"]
         started = time.monotonic_ns()
         hard_ns = started + int((timeout + grace) * 1e9)
         nonce = os.urandom(32).hex()
-        fence = root / ".git" / FENCE_NAME
+        fence = (
+            evidence / "tool.execution.blocked"
+            if inherited_admission
+            else root / ".git" / FENCE_NAME
+        )
         incident = birth_incident(
             run_id=nonce, evidence=evidence, started_ns=started, identity=current_host_identity()
         )
         write_record_new(fence, incident)
         fence_stat = fence.stat()
+        exec_environment = (
+            _metadata_environment(recipe)
+            if recipe["profile"] in ("git_metadata", "system_metadata")
+            else _tool_environment(evidence)
+        )
         capability = {
             "root": str(root),
             "evidence": str(evidence),
             "recipe": recipe,
             "hard_deadline_ns": hard_ns,
+            "exec_environment_sha256": hashlib.sha256(_json_bytes(exec_environment)).hexdigest(),
             "bootstrap_pins": {
                 str(Path(__file__).resolve()): digest_file(Path(__file__).resolve()),
-                str(Path(sys.executable).resolve()): digest_file(Path(sys.executable)),
-                str(Path(recipe["argv"][0]).resolve()): digest_file(Path(recipe["argv"][0])),
+                str((root / ".venv/bin/python").resolve()): digest_file(root / ".venv/bin/python"),
+                str(_tool_executable(recipe).resolve()): digest_file(_tool_executable(recipe)),
                 str(SDK / "SDKSettings.json"): digest_file(SDK / "SDKSettings.json"),
+                **(
+                    {str(platform_source_path()): digest_file(platform_source_path())}
+                    if recipe["profile"] == "system_metadata"
+                    else {}
+                ),
             },
         }
         cap_path = evidence / "tool-capability.json"
@@ -380,12 +576,18 @@ def _execute_tool(
         raw_wait: tuple[int, int] | None = None
         error: str | None = None
         log = evidence / "tool.log"
+        stderr_path = evidence / "tool.stderr"
+        stderr_fd = (
+            os.open(stderr_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            if recipe["profile"] in ("git_metadata", "system_metadata")
+            else -1
+        )
         with hard_deadline(timeout + grace):
             try:
                 with log.open("xb") as output:
-                    process = subprocess.Popen(
+                    process = _TRUSTED_TOOL_POPEN(
                         [
-                            sys.executable,
+                            str(root / ".venv/bin/python"),
                             "-I",
                             "-B",
                             str(Path(__file__).resolve()),
@@ -396,10 +598,10 @@ def _execute_tool(
                             str(ack_r),
                         ],
                         cwd=root,
-                        env=_tool_environment(evidence),
+                        env=exec_environment,
                         stdin=subprocess.DEVNULL,
                         stdout=output,
-                        stderr=subprocess.STDOUT,
+                        stderr=stderr_fd if stderr_fd >= 0 else subprocess.STDOUT,
                         pass_fds=(ready_w, ack_r),
                         start_new_session=True,
                     )
@@ -442,6 +644,8 @@ def _execute_tool(
             except Exception as exc:
                 error = f"{type(exc).__name__}: {exc}"
             finally:
+                if stderr_fd >= 0:
+                    os.close(stderr_fd)
                 if process is not None and raw_wait is None:
                     actual = os.waitpid(process.pid, os.WNOHANG)
                     if actual[0]:
@@ -516,6 +720,7 @@ def _execute_tool(
             "started_ns": started,
             "finished_ns": time.monotonic_ns(),
             "log_sha256": digest_file(log),
+            "stderr_sha256": digest_file(stderr_path) if stderr_path.exists() else None,
             "artifacts": artifacts,
             "planned_jobs": planned_jobs,
         }
@@ -567,6 +772,15 @@ def qualify_births(
     from scripts.recovery.test_cohort.birth_probes import qualify_native_births
 
     return qualify_native_births(root=root, evidence=evidence, reuse_build=reuse_build)
+
+
+def qualify_controller(
+    *, root: Path, evidence: Path, reuse_build: Path | None = None
+) -> dict[str, Any]:
+    sys.path.insert(0, str(root.resolve()))
+    from scripts.recovery.test_cohort.controller_probes import qualify_native_controller
+
+    return qualify_native_controller(root=root, evidence=evidence, reuse_build=reuse_build)
 
 
 if __name__ == "__main__":

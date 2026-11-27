@@ -4,7 +4,7 @@ from enum import IntEnum
 from pathlib import Path
 from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
 Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 U32 = Annotated[int, Field(strict=True, ge=0, le=0xFFFFFFFF)]
@@ -86,7 +86,9 @@ class StartupFrameV1(FrozenContract):
 class ToolRecipeV1(FrozenContract):
     contract_kind: Literal["novcheck-tool-recipe-v1"] = "novcheck-tool-recipe-v1"
     schema_version: Literal[1] = 1
-    profile: Literal["clang_plan", "clang_cc1", "ld", "native_tool_probe", "git_metadata"]
+    profile: Literal[
+        "clang_plan", "clang_cc1", "ld", "native_tool_probe", "git_metadata", "system_metadata"
+    ]
     argv: tuple[str, ...]
     source_digests: dict[str, Digest]
     output_paths: tuple[str, ...]
@@ -115,6 +117,7 @@ class ToolReceiptV1(FrozenContract):
     started_ns: U64
     finished_ns: U64
     log_sha256: Digest
+    stderr_sha256: Digest | None = None
     artifacts: dict[str, Digest]
     planned_jobs: tuple[tuple[str, ...], ...]
 
@@ -164,6 +167,13 @@ class InventoryEntryV1(FrozenContract):
         return self
 
 
+class DarwinOSObservationV1(FrozenContract):
+    contract_kind: Literal["novcheck-darwin-os-observation-v1"]
+    schema_version: Literal[1]
+    uname: tuple[str, str, str, str, str]
+    product_version: str
+
+
 class RuntimeManifestV1(FrozenContract):
     contract_kind: Literal["novcheck-runtime-manifest-v1"]
     schema_version: Literal[1]
@@ -188,6 +198,10 @@ class RuntimeManifestV1(FrozenContract):
     files: tuple[InventoryEntryV1, ...]
     symlinks: tuple[InventoryEntryV1, ...]
     source_files: tuple[InventoryEntryV1, ...] = ()
+    stdlib_platform: Path | None = None
+    stdlib_platform_sha256: Digest | None = None
+    os_observation: DarwinOSObservationV1 | None = None
+    platform_provenance: Literal["GUARD_BUILD_WITH_NATIVE_DARWIN_COMPATIBILITY"] | None = None
 
     @model_validator(mode="after")
     def origin_paths(self) -> Self:
@@ -253,6 +267,27 @@ class CanaryChildSlotsV1(FrozenContract):
     delay_ms: Annotated[int, Field(strict=True, ge=0, le=5000)]
 
 
+class OriginalCommandSlotsV1(FrozenContract):
+    command_kind: Literal[
+        "report-build",
+        "report-reload",
+        "projection",
+        "guard",
+        "supervisor",
+        "live-worker",
+        "direct-negative",
+        "production-child",
+        "pytest-controller",
+    ]
+    arguments: tuple[str, ...] = ()
+    directory: Path | None = None
+    descriptor: Annotated[int, Field(strict=True, ge=0)] | None = None
+    variant: Literal["fork", "exec", "spawn", "held-gil", "invalid-lease"] | None = None
+    prefix_id: Annotated[int, Field(strict=True, ge=0)] | None = None
+    timeout: Literal[1, 5, 10] | None = None
+    artifact_sha256: Digest | None = None
+
+
 class BoundCommandV1(FrozenContract):
     contract_kind: Literal["novcheck-bound-command-v1"] = "novcheck-bound-command-v1"
     schema_version: Literal[1] = 1
@@ -260,7 +295,7 @@ class BoundCommandV1(FrozenContract):
     template_id: str
     producer_sha256: Digest
     role: Role
-    slots: CanaryChildSlotsV1
+    slots: CanaryChildSlotsV1 | OriginalCommandSlotsV1
     argv: tuple[str, ...]
     argv_sha256: Digest
 
@@ -277,6 +312,7 @@ class BirthIntentV1(FrozenContract):
     role: Role
     argv_sha256: Digest
     registered_command: BoundCommandV1
+    pytest_node: str | None = None
 
 
 class BirthOutcomeV1(FrozenContract):
@@ -304,3 +340,116 @@ class BirthOutcomeV1(FrozenContract):
         if self.actual_wait is not None and self.actual_wait[0] != self.actual_pid:
             raise ValueError("foreign actual wait tuple")
         return self
+
+
+class PhaseObservationV1(FrozenContract):
+    nodeid: str
+    when: Literal["setup", "call", "teardown"]
+    outcome: Literal["passed", "failed", "skipped", "xfailed"]
+    duration: Annotated[float, Field(ge=0, allow_inf_nan=False)]
+
+
+class OwnerObservationV1(FrozenContract):
+    expected_nodes: tuple[str, ...]
+    phases: tuple[PhaseObservationV1, ...]
+    subtests: tuple[dict[str, JsonValue], ...]
+    session_exit: Annotated[int, Field(strict=True)] | None
+    root_pid: Annotated[int, Field(strict=True, gt=0)]
+    root_wait: tuple[Annotated[int, Field(strict=True)], Annotated[int, Field(strict=True)]] | None
+    timed_out: bool
+    natural_eof_ns: U64 | None
+    forced_cleanup_ns: U64 | None
+    observer_zero_writers: bool
+    pending_births: tuple[str, ...]
+    surviving_births: tuple[str, ...]
+    uncovered_births: tuple[str, ...]
+    source_before: Digest
+    source_after: Digest
+    environment_before: Digest
+    environment_after: Digest
+    expected_seed: str
+    actual_seed: str
+
+
+class NegativeCaseV1(FrozenContract):
+    classification: Literal["INTENTIONAL_ORPHAN", "COMPETING_REAPER"]
+    nodeid: str
+    terminal_receipt: Path
+    fence: Path
+    individual_exit_status: Annotated[int, Field(strict=True)] | None
+    individual_reaper: Annotated[int, Field(strict=True, gt=0)] | None
+
+
+class ArtifactPinV1(FrozenContract):
+    path: Path
+    sha256: Digest
+
+
+class CohortReceiptV1(FrozenContract):
+    contract_kind: Literal["novcheck-cohort-receipt-v1"]
+    schema_version: Literal[1]
+    run: CohortRunV1
+    owner: str
+    state: Literal["PASSED", "FAILED", "INCOMPLETE"]
+    inventory: ArtifactPinV1
+    job: ArtifactPinV1
+    pytest_events: ArtifactPinV1
+    native_events: ArtifactPinV1
+    observation: OwnerObservationV1
+    births: tuple[BirthOutcomeV1, ...]
+    negative_cases: tuple[NegativeCaseV1, ...]
+    actual_argv: tuple[str, ...]
+    actual_executable: Path
+    flags: tuple[str, ...]
+
+
+class CohortInventoryV1(FrozenContract):
+    contract_kind: Literal["novcheck-cohort-inventory-v1"]
+    schema_version: Literal[1]
+    source_sha256: Digest
+    environment_sha256: Digest
+    runtime_sha256: Digest
+    owners: tuple[str, ...]
+    seed: str
+    flags: tuple[str, ...]
+    executable: Path
+    nodes_by_owner: dict[str, tuple[str, ...]]
+    collection_receipts: tuple[ArtifactPinV1, ...]
+
+
+class CollectionReceiptV1(FrozenContract):
+    contract_kind: Literal["novcheck-cohort-collection-v1"]
+    schema_version: Literal[1]
+    run_id: Digest
+    run: CohortRunV1
+    owner: str
+    source_sha256: Digest
+    environment_sha256: Digest
+    runtime_sha256: Digest
+    job: ArtifactPinV1
+    events: ArtifactPinV1
+    native_events: ArtifactPinV1
+    root_pid: Annotated[int, Field(strict=True, gt=0)]
+    root_wait: tuple[Annotated[int, Field(strict=True)], Annotated[int, Field(strict=True)]]
+    natural_eof_ns: U64
+    observer_zero_writers: Literal[True]
+    forced_cleanup_ns: None
+    session_exit: Literal[0]
+    nodes: tuple[str, ...]
+    seed: str
+    flags: tuple[str, ...]
+    executable: Path
+
+
+class RecoveryReceiptV1(FrozenContract):
+    contract_kind: Literal["novcheck-cohort-recovery-v1"]
+    schema_version: Literal[1]
+    incident: Path
+    incident_sha256: Digest
+    authorization: ArtifactPinV1
+    machine_digest: Digest
+    old_boot_digest: Digest
+    new_boot_digest: Digest
+    archive: ArtifactPinV1
+    outcome: Literal["ARCHIVED_AFTER_AUTHORIZED_CHANGED_BOOT"]
+    interrupted_receipt_promoted: Literal[False]

@@ -13,9 +13,9 @@ pytestmark = pytest.mark.skipif(sys.platform != "darwin", reason="Darwin-only al
 
 @pytest.fixture(scope="module")
 def library(tmp_path_factory):
-    from novelty_harness.web.macos_guard import build_native_guard
+    from tests.fixtures.test_cohort.roles import guard_library
 
-    return build_native_guard(tmp_path_factory.mktemp("native-live-worker"))
+    return guard_library(tmp_path_factory, "native-live-worker")
 
 
 def test_actual_guarded_worker_fails_closed_on_missing_configuration(tmp_path, library):

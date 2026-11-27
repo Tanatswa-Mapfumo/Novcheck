@@ -117,3 +117,20 @@ def test_nonconsuming_wait_or_lost_ownership_does_not_manufacture_terminal_event
     with pytest.raises(ChildProcessError):
         births.observational_wait(lost_wait, events.append)(407, 0)
     assert events == []
+
+
+def test_startup_encoder_rejects_foreign_intent_before_reading_endpoints(tmp_path):
+    births = births_module()
+    wire = importlib.import_module("scripts.recovery.test_cohort.wire")
+    encoder = getattr(wire, "encode_startup", None)
+    assert callable(encoder), "missing approved run/birth startup encoder"
+    run = run_contract(births, tmp_path)
+    slots = {"marker": str(tmp_path / "child.marker"), "mode": "fast", "delay_ms": 0}
+    with births.registry_scope(run, executable=Path(sys.executable)):
+        argv = births.command_argv("canary-child-v1", slots)
+        identifier = births.register_command("canary-child-v1", slots, argv)
+        intent = births.BirthJournal(run).begin(command_id=identifier)
+    foreign = intent.model_copy(update={"run_id": "99" * 32})
+    with pytest.raises(ValueError, match="foreign"):
+        encoder(run, foreign)
+    assert not (tmp_path / "births" / intent.birth_id / "startup-frame.json").exists()
