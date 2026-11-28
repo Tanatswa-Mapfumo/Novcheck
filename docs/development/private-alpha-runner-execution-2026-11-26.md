@@ -67,7 +67,10 @@ all final names, signatures and versions. It preserves the approved plan bytes.
 
 ## Outstanding scope
 
-P3–P7 continue under the recorded approval. P0–P2 scoped development checks pass.
+P0–P3 scoped development checkpoints are preserved. P4's corrected final-source
+checks below pass; its separate named review determines route readiness. P5–P7
+continue under the recorded full execution approval. Whole-runner implementation
+review and formal acceptance remain open.
 Complete controller/host/Linux route qualification and independent reviews remain open. The actual ordinary-route retained-fence proof
 belongs to P3/P4. Named T8/T9 dependency readiness remains **BLOCKED**. Whole runner
 and workflow implementation reviews and formal acceptance remain **OPEN**.
@@ -330,3 +333,167 @@ and master §§49/61–62 without changing scientific or production guard/reaper
 original owner execution, the neutral worker/launch proof, named host/Linux
 dependency reviews, P5/P6 and independent whole-runner review remain outstanding.
 This is scoped development, not route readiness or formal acceptance.
+
+## P4 — final host checks passed; named review pending
+
+28 November 2026. The complete original host owners now pass at final source:
+**37 cases / 111 phases / five whole owners**: guard5, supervision21, liveworker7,
+bundle identity1 and record projection3. Every owner was freshly collected and
+executed sequentially through the qualified actual coordinator. Root waits were
+zero with natural lifetime EOF, unchanged source/environment and no forced drain.
+The new complete native qualification owner passed **two cases / six phases**
+while reopening those native artifacts. Six complete pure owners passed
+**68 cases / 204 phases**. Native fixed controls also passed18entry,10birth,
+3coordinator and3host canaries. Named dependency readiness review is still pending;
+this is not whole implementation review, Linux readiness or formal acceptance.
+
+P4 adds `host_canaries.py`, `host_proof.py`, `neutral.py` and
+`tests/integration/test_local_cohort_qualification.py`; it extends the helper,
+closed source producers/contracts, metadata traversal and targeted regression
+owners. All five original test bodies, assertions and program expressions are
+AST-identical to T7; production guard, native bootstrap/reaper, worker, launcher,
+JobStore and locked dependencies are byte-identical. The only original fixture
+changes remain P3's explicit prebuilt guard fixture.
+
+The neutral proof uses the actual `create_launcher -> launch.main -> worker.main
+-> JobStore` path with an isolated nonsecret fixture configuration explicitly
+setting deadline60 seconds, inside300 seconds with cleanup reserved. A fixed
+source-bound callback is installed by the mandatory helper but invoked only at
+the actual post-native-ACK application call. Its native guard was ready; actual
+worker exit1 and original supervisor wait/cleanup were observed; JobStore ended
+failed with no formats, worker result or model attempts. This proves the neutral
+transport boundary only, not T9's later typed error or a novelty report. Protected
+live1800-second settings were untouched.
+
+Fixed original competing-reaper and hard-parent-death assertions passed. The
+competing inner result remains exitNone/cleanupFalse with its fence despite the
+separate actual consuming tuple. The exact intentional orphan retains an absent
+terminal receipt and unknown individual status/reaper; the original marker,
+actual supervisor kill/wait, worker-lock reacquisition and fence assertions ran.
+No outer guardian lease loss/deadline intervention supplied that result.
+Kernel fork/spawn denial and socket denial also reached actual policy code.
+
+Several failed controls are preserved rather than relabeled. The initial fixed
+host environment omitted pytest's autoload-disable variable; duplicate plugin
+registration prevented its held-GIL body. A precise environment regression failed
+then the complete bootstrap owner passed after the correction. The first complete
+guard owner then recorded3FAIL/2PASS because the source factory looked for its
+body assignment outside the original try block. Three captured original programs
+failed exact pure reproduction before the specific source lookup fix; no original
+program or assertion changed. A fixed fork/exec witness later hit a two-writer
+marker race. Its deterministic child-branch regression failed; only the parent
+now writes its marker while the child still performs real fork/setsid/exec.
+Exact source snapshots and original statuses/cleanup remain for each attempt.
+
+Crucially, all37 original cases passed at an earlier helper, but the new complete
+qualification owner correctly recorded1PASS/1FAIL: the original one-second TERM
+resistance control exited-15, indicating startup masked its intended body. No
+readiness was granted. A bounded read-only profile measured the metadata epoch
+walk at0.478 seconds. Replacing repeated Path/stat traversal with DirEntry scanning
+kept every inode, device, mode, size, mtime, ctime, symlink target and path field
+identical to the existing frozen epoch, reducing that check to0.200 seconds.
+Fresh critical hashes and complete before/after byte inventories remain mandatory.
+The final unchanged one-second test now actually required KILL(-9), with native
+READY/dispatch, timeout and cleanup confirmed. No timer was reset or extended.
+
+Final evidence is `P4/native-preflight-green-05`,
+`P4/original-host-owners-green-04`, `P4/qualification-owner-green-01`, and
+`P4/final-pure-green-01`. Exact finite operators are preserved as
+`P4/native-preflight-proof-05.py`, `P4/original-host-owners-proof-04.py`,
+`P4/qualification-owner-green-proof.py`; the pure command is the existing
+`run_checks.py` recipe with all six complete recovery owners and `--timeout 300`.
+Full Ruff passed, format checked570 files, strict infrastructure24 and configured
+application260 reported zero errors. `P4/final-source-reconciliation.json` joins
+all603 executed source bytes/modes and confirms original/production preservation.
+`P4/development-summary-pending-review.json` records the exact scoped outcomes.
+
+Linux still requires the separately approved P5/P6 work after its negative
+independent applicability ruling. No installation/download/VM has run. AWS, paid
+providers, protected service/configuration/DB, live profile activation and restart
+remain untouched. Whole-runner/workflow review and formal acceptance remain open.
+
+
+## P4 correction — actual per-interpreter evidence, 28 November
+
+The initial independent named review preserved one Important finding, P4-NH-01:
+the report route lacked the design §5 observation from each actual fresh report
+interpreter. Startup-control observations alone did not fulfill that requirement.
+The initial review remains at `P4/independent-named-host-readiness-review.md`, SHA256
+`7c7e21e2abb7f1da741bbfa797b3a9f2cf2aec4529b423ee45463fc882b598fe`.
+It granted only the neutral Darwin worker route at its exact older source; its
+report disposition was BLOCKED. The preceding P4 results above retain that source.
+
+The correction adds `scripts/recovery/test_cohort/interpreter.py` and
+`tests/unit/recovery/test_cohort_interpreter.py`, and extends the immutable models,
+mandatory entry helper, birth journal, qualification and receipt verifiers. Before
+payload and native READY/ACK, every fresh interpreter writes a private record of
+its actual executable, version, prefixes, loaded libpython, flags, module origins,
+Pydantic version, PID, argv digest, requested hash-seed environment, effective seed
+mode and built-in string hash. The original stdout/program/argv/env/inner timers
+remain intact. The parent seals the record SHA256 into birth outcome evidence;
+collection and owner verification reopen and validate it. Report children must
+match the real same-source/runtime seed-1/seed-2 reference hashes. `-I` continues
+to ignore seed environment; its observation does not claim a deterministic seed.
+Older birth artifacts remain readable but cannot supply missing current proof.
+
+All11 new missing-interface tests first failed, then passed. The complete seven
+affected pure owners passed79 cases/237 phases with actual exit0 and cleanup true
+in `P4/interpreter-final-pure-green-01`. The only later source edit annotated the
+local collection-roots list for strict typing. Its complete old source is retained;
+`P4/collection-typing-bytecode-equivalence.json` proves identical function bytecode,
+names and variables. Those pure receipts are reused with this explicit relevance
+comparison, not relabeled as a fresh execution. The first strict result's eight
+unknown-type diagnostics and the fixed-control run launched before that result
+was inspected remain preserved. The typed source then passed strict25 files.
+
+At final source inventory SHA256
+`7084463e659834afdcf3c03ea45f2c7cfdf60e912eb3de94c7a14f58f5fb8ad9`,
+runtime manifest SHA256
+`fba43746ec1f8941abc3bcb4a885dcf41ba64b55769d6ddf5ec8e75b66df98dc`,
+all18 entry,10 birth,3 coordinator and3 host fixed controls passed. Five freshly
+collected complete original owners passed37 cases/111 phases. Their actual report
+records include seed1 hash4524624833977990533 and seed2 hash7970027141055945097;
+the native verifier checks each child's own sealed record. The complete integration
+qualification owner passed2 cases/6 phases, including the unchanged one-second
+TERM-resistant body actually requiring exit-9, native READY/dispatch and cleanup.
+Actual root waits, natural EOF and no forced drain are preserved in each receipt.
+
+Exact final commands, with `R` equal to the execution-evidence directory named
+at the beginning of this document, were:
+
+```text
+.venv/bin/python -I -B R/P4/native-preflight-proof-07.py
+.venv/bin/python -I -B R/P4/original-host-owners-proof-06.py
+.venv/bin/python -I -B R/P4/qualification-owner-green-proof-03.py
+.venv/bin/python -I -B R/P4/diagnostic-final-reconciliation.py
+.venv/bin/ruff check .
+.venv/bin/ruff format --check .
+.venv/bin/pyright --outputjson
+.venv/bin/pyright --outputjson scripts/recovery/test_cohort tests/fixtures/test_cohort/roles.py
+```
+
+All completed with exit0 in the required host observation environment. The first
+read-only reconciliation invocation inside the workspace sandbox could not read
+the actual boot-session identity; the unchanged operator completed under the
+approved read-only escalation. Ruff passed,572 files were formatted, configured
+strict Pyright260 and infrastructure strict25 reported zero errors. Final closure
+`P4/diagnostic-final-source-reconciliation.json` reopens all605 source bytes/modes,
+all copied runtime bytes/modes/links, the five actual owner receipts and integration
+receipt. Original owners are byte-identical to the initial review snapshot; its
+prior T7 AST comparisons and production/locked-input byte pins remain valid.
+
+The separate correction review is required before route consumption. Linux remains
+BLOCKED after its independent NOT_GRANTED applicability review: changed JobStore
+locking requires fresh actual Linux worker evidence through approved P5/P6. P7
+whole-runner review and T8/T9 feature proofs remain open. No new ADR, paid calls,
+AWS activity, protected service/DB/configuration change, live-profile activation or
+restart occurred. The136 used calls/33 unused capacity remain unchanged, with no
+new paid submission authority and no completed live novelty assessment.
+
+The correction reviewer inspected the source and reported no new blocking source
+issue so far, then hit an account usage limit before writing the final disposition.
+`P4/independent-correction-review-interruption.json` preserves that incomplete
+review. It supplies no new grant. All605 corrected source inputs are separately
+retained in `P4/corrected-source-preservation`; the passing development receipts
+remain valid at their recorded source. Independent review will resume when
+available; separately approved P5 preparation may continue meanwhile.

@@ -141,6 +141,7 @@ def _authorize_original_owner(run: CohortRunV1, slots: OriginalCommandSlotsV1) -
     from scripts.recovery.test_cohort.original_templates import (
         BUNDLE,
         GUARD,
+        HOST_QUALIFICATION,
         PROJECTION,
         SUPERVISION,
         WORKER,
@@ -154,8 +155,9 @@ def _authorize_original_owner(run: CohortRunV1, slots: OriginalCommandSlotsV1) -
         "supervisor": {SUPERVISION},
         "live-worker": {WORKER},
         "direct-negative": {WORKER},
-        "production-child": {SUPERVISION, WORKER},
-        "pytest-controller": {BUNDLE, PROJECTION, GUARD, SUPERVISION, WORKER},
+        "production-child": {SUPERVISION, WORKER, HOST_QUALIFICATION},
+        "launch-supervisor": {HOST_QUALIFICATION},
+        "pytest-controller": {BUNDLE, PROJECTION, GUARD, SUPERVISION, WORKER, HOST_QUALIFICATION},
     }
     if not set(run.owners).intersection(owners[slots.command_kind]):
         raise ValueError("original source producer is outside the exact admitted owner scope")
@@ -165,7 +167,7 @@ class BirthJournal:
     def __init__(self, run: CohortRunV1):
         self.run = run
 
-    def begin(self, *, command_id: str) -> BirthIntentV1:
+    def begin(self, *, command_id: str, hash_seed_environment: str | None = None) -> BirthIntentV1:
         registry = _registry()
         if registry.run != self.run or command_id not in registry.commands:
             raise ValueError("birth has no admitted registered command")
@@ -181,6 +183,7 @@ class BirthJournal:
             argv_sha256=command.argv_sha256,
             registered_command=command,
             pytest_node=os.environ.get("PYTEST_CURRENT_TEST", "").split(" (", 1)[0] or None,
+            hash_seed_environment=hash_seed_environment,
         )
         directory = self.run.evidence_root / "births" / intent.birth_id
         directory.mkdir(parents=True, exist_ok=False)
@@ -391,7 +394,11 @@ def install_birth_observer(run: CohortRunV1) -> None:
                 lifetime = registry.root_writer
             if lifetime < 0:
                 raise ValueError("coordinator root writer requires its dedicated admission path")
-            intent = journal.begin(command_id=matches[0])
+            original_env = kwargs.get("env")
+            environment = dict(os.environ if original_env is None else original_env)
+            intent = journal.begin(
+                command_id=matches[0], hash_seed_environment=environment.get("PYTHONHASHSEED")
+            )
             registry.unresolved = True
             directory = run.evidence_root / "births" / intent.birth_id
             ready_r, ready_w = _PIPE()
@@ -433,8 +440,7 @@ def install_birth_observer(run: CohortRunV1) -> None:
                     "deadline_ns": deadline,
                 },
             )
-            original_env = kwargs.get("env")
-            kwargs["env"] = dict(os.environ if original_env is None else original_env)
+            kwargs["env"] = environment
             kwargs["env"]["NOVCHECK_COHORT_STARTUP_FD"] = str(cap_read)
             kwargs["pass_fds"] = tuple(dict.fromkeys((*kwargs.get("pass_fds", ()), *fds.values())))
             generation = native.begin_launch(deadline)
@@ -459,6 +465,12 @@ def install_birth_observer(run: CohortRunV1) -> None:
                     intent.argv_sha256,
                     deadline,
                 )
+                from scripts.recovery.test_cohort.interpreter import diagnostic_path
+
+                interpreter_path = diagnostic_path(run.evidence_root, intent.birth_id)
+                interpreter_sha = (
+                    hashlib.sha256(interpreter_path.read_bytes()).hexdigest() if accepted else None
+                )
                 outcome = BirthOutcomeV1(
                     run_id=run.run_id,
                     birth_id=intent.birth_id,
@@ -467,6 +479,7 @@ def install_birth_observer(run: CohortRunV1) -> None:
                     actual_wait=None,
                     payload_authorized=accepted,
                     error_category="NONE" if accepted else "STARTUP_ERROR",
+                    interpreter_diagnostic_sha256=interpreter_sha,
                 )
                 write_record_new(directory / "outcome.json", outcome.model_dump(mode="json"))
                 if accepted:

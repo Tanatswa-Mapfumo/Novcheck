@@ -72,3 +72,62 @@ def test_unregistered_program_slots_and_path_escape_are_rejected(tmp_path):
             evidence=tmp_path,
             guard=tmp_path / "guard.dylib",
         )
+
+
+@pytest.mark.parametrize(
+    "operation",
+    [
+        "os.fork()",
+        "os.execv(sys.executable,[sys.executable,'-c','pass'])",
+        "os.posix_spawn(sys.executable,[sys.executable,'-c','pass'],{})",
+    ],
+)
+def test_guard_try_block_producer_preserves_actual_original_program(
+    tmp_path, monkeypatch, operation
+):
+    import sys
+    from types import SimpleNamespace
+
+    from tests.unit.web import test_macos_guard as original
+
+    actual = []
+
+    def capture(args, **kwargs):
+        actual.append(tuple(args))
+        return SimpleNamespace(returncode=0, stdout="NATIVE_OPERATION_DENIED\n", stderr="")
+
+    monkeypatch.setattr(original.subprocess, "run", capture)
+    guard = tmp_path / "guard.dylib"
+    original.test_native_policy_denies_fork_exec_and_posix_spawn(guard, operation)
+    producer, slots = templates().match_original_argv(
+        actual[0], root=Path.cwd(), evidence=tmp_path, guard=guard
+    )
+    role, reproduced = templates().render_original(
+        slots, executable=Path(sys.executable), root=Path.cwd(), evidence=tmp_path, guard=guard
+    )
+    assert producer == "original-source-v1" and role.value == 4 and reproduced == actual[0]
+
+
+def test_fork_exec_fixture_child_cannot_truncate_parent_evidence(tmp_path, monkeypatch):
+    import os
+    import sys
+
+    from scripts.recovery.test_cohort.templates import render_child
+
+    marker = tmp_path / "parent.marker"
+    _, _, argv = render_child(
+        "canary-child-v1",
+        {"marker": str(marker), "mode": "fork-exec", "delay_ms": 0},
+        executable=Path(sys.executable),
+        evidence_root=tmp_path,
+    )
+
+    def stop_exec(*args, **kwargs):
+        raise RuntimeError("simulated exec boundary")
+
+    monkeypatch.setattr(os, "fork", lambda: 0)
+    monkeypatch.setattr(os, "setsid", lambda: None)
+    monkeypatch.setattr(os, "execve", stop_exec)
+    with pytest.raises(RuntimeError, match="simulated exec boundary"):
+        exec(argv[-1], {})
+    assert not marker.exists(), "forked child must not truncate the parent's durable marker"

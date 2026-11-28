@@ -279,3 +279,21 @@ def test_qualification_cannot_accept_missing_positive_payload_marker(tmp_path):
     )
     with pytest.raises(ValueError, match="marker"):
         getattr(qualification, "_case")(tmp_path, run, exits=(0,), payload=True)
+
+
+def test_short_native_timeout_requires_body_term_resistance_not_startup_termination():
+    module = importlib.import_module("scripts.recovery.test_cohort.host_proof")
+    predicate = getattr(module, "term_resistance_reached", None)
+    assert callable(predicate), "missing short native timeout masking check"
+    record = {
+        "timeout_seconds": 1,
+        "exit_code": -9,
+        "timed_out": True,
+        "cleanup_complete": True,
+        "ready_handshake": True,
+        "dispatch_authorized": True,
+    }
+    assert predicate(record)
+    assert not predicate({**record, "exit_code": -15})
+    assert not predicate({**record, "dispatch_authorized": False})
+    assert not predicate({**record, "ready_handshake": False})

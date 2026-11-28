@@ -339,6 +339,9 @@ def verify_cohort_receipt(path: Path, *, root: Path) -> CohortReceiptV1:
             or argv_digest(intent.registered_command.argv) != intent.argv_sha256
         ):
             raise ValueError("unresolved or foreign actual birth")
+        from scripts.recovery.test_cohort.interpreter import verify_birth_interpreter
+
+        verify_birth_interpreter(run, intent, birth, runtime)
         if intent.role.value != 2 and intent.pytest_node not in expected:
             raise ValueError("child birth is outside the actual selected pytest case")
         starts = [
@@ -370,7 +373,13 @@ def verify_cohort_receipt(path: Path, *, root: Path) -> CohortReceiptV1:
 
 
 def verify_collection_receipt(path: Path, *, run: CohortRunV1, owner: str) -> CollectionReceiptV1:
-    from scripts.recovery.test_cohort.models import CollectionReceiptV1
+    from scripts.recovery.test_cohort.interpreter import verify_birth_interpreter
+    from scripts.recovery.test_cohort.models import (
+        BirthIntentV1,
+        BirthOutcomeV1,
+        CollectionReceiptV1,
+        RuntimeManifestV1,
+    )
 
     actual = CollectionReceiptV1.model_validate_json(path.read_bytes())
     if (
@@ -412,6 +421,17 @@ def verify_collection_receipt(path: Path, *, run: CohortRunV1, owner: str) -> Co
     ]
     if len(starts) != 1 or len(waits) != 1 or waits[0]["status"] != 0:
         raise ValueError("actual native collection startup/wait is missing")
+    roots: list[tuple[Path, BirthOutcomeV1]] = []
+    for file in (actual.run.evidence_root / "births").glob("*/outcome.json"):
+        birth = BirthOutcomeV1.model_validate_json(file.read_bytes())
+        if birth.actual_pid == actual.root_pid:
+            roots.append((file, birth))
+    if len(roots) != 1:
+        raise ValueError("collection root interpreter birth is missing or duplicated")
+    file, birth = roots[0]
+    intent = BirthIntentV1.model_validate_json(file.with_name("intent.json").read_bytes())
+    runtime = RuntimeManifestV1.model_validate_json(actual.run.runtime_manifest.read_bytes())
+    verify_birth_interpreter(actual.run, intent, birth, runtime)
     return actual
 
 

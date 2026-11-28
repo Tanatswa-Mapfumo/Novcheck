@@ -74,6 +74,21 @@ def _case(path: Path, run: CohortRunV1, *, exits: tuple[int, ...], payload: bool
         or data["natural_eof_ns"] is None
     ):
         raise ValueError("qualification lacks actual source-bound status/marker/cleanup")
+    if payload:
+        from scripts.recovery.test_cohort.interpreter import diagnostic_path
+        from scripts.recovery.test_cohort.models import InterpreterDiagnosticV1
+
+        diagnostic = InterpreterDiagnosticV1.model_validate_json(
+            diagnostic_path(path, wire[52:84].hex()).read_bytes()
+        )
+        if (
+            diagnostic.run_id != wire[20:52].hex()
+            or diagnostic.birth_id != wire[52:84].hex()
+            or diagnostic.pid != data["actual_pid"]
+            or diagnostic.role.value != data["role"]
+            or diagnostic.argv_sha256 != wire[148:180].hex()
+        ):
+            raise ValueError("fixed qualification is missing its actual interpreter identity")
     return data
 
 

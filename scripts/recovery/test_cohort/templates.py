@@ -72,11 +72,13 @@ def render_child(
     )
     if parsed.mode == "fork-exec":
         body = (
-            "import os,json; from pathlib import Path; "
-            "child=os.fork(); "
-            f"Path({str(parsed.marker)!r}).write_text("
-            "json.dumps({'pid':os.getpid(),'child':child})); "
-            "os._exit(0) if child else None; os.setsid(); "
+            "import os,json\nfrom pathlib import Path\n"
+            "child=os.fork()\n"
+            "if child:\n"
+            f"    Path({str(parsed.marker)!r}).write_text("
+            "json.dumps({'pid':os.getpid(),'child':child}))\n"
+            "    os._exit(0)\n"
+            "os.setsid()\n"
             "os.execve('/bin/sleep',['/bin/sleep','.5'],{'PATH':'/usr/bin:/bin'})"
         )
     return parsed, Role.GUARD_PROBE, (str(executable), "-B", "-c", body)

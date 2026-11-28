@@ -87,33 +87,37 @@ EPOCH_NAME = "_novcheck_runtime_epoch.json"
 def runtime_stat_entries(root: Path) -> list[dict[str, Any]]:
     """Actual inode/change-time metadata, without inventing fresh byte hashes."""
     entries: list[dict[str, Any]] = []
-    for parent, directories, filenames in os.walk(root, followlinks=False):
-        for name in sorted(directories + filenames):
-            path = Path(parent) / name
-            relative = path.relative_to(root).as_posix()
-            if relative in ("runtime-manifest.json", EPOCH_NAME):
-                continue
-            info = path.lstat()
-            if not (
-                stat.S_ISREG(info.st_mode)
-                or stat.S_ISDIR(info.st_mode)
-                or stat.S_ISLNK(info.st_mode)
-            ):
-                raise RuntimeError("unsupported runtime epoch file")
-            if not stat.S_ISLNK(info.st_mode) and info.st_mode & 0o222:
-                raise RuntimeError("runtime epoch input remains writable")
-            entries.append(
-                {
-                    "path": relative,
-                    "device": info.st_dev,
-                    "inode": info.st_ino,
-                    "mode": info.st_mode,
-                    "size": info.st_size,
-                    "mtime_ns": info.st_mtime_ns,
-                    "ctime_ns": info.st_ctime_ns,
-                    "target": os.readlink(path) if stat.S_ISLNK(info.st_mode) else None,
-                }
-            )
+    pending = [(os.fspath(root), "")]
+    while pending:
+        parent, prefix = pending.pop()
+        # DirEntry uses the directory traversal's native identity data. Avoid
+        # rebuilding thousands of Path objects and issuing redundant lstat calls;
+        # every original inode/mode/size/mtime/ctime/link field is still checked.
+        with os.scandir(parent) as children:
+            for child in children:
+                relative = prefix + child.name
+                if relative in ("runtime-manifest.json", EPOCH_NAME):
+                    continue
+                info = child.stat(follow_symlinks=False)
+                link = stat.S_ISLNK(info.st_mode)
+                if not (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode) or link):
+                    raise RuntimeError("unsupported runtime epoch file")
+                if not link and info.st_mode & 0o222:
+                    raise RuntimeError("runtime epoch input remains writable")
+                if stat.S_ISDIR(info.st_mode):
+                    pending.append((child.path, relative + "/"))
+                entries.append(
+                    {
+                        "path": relative,
+                        "device": info.st_dev,
+                        "inode": info.st_ino,
+                        "mode": info.st_mode,
+                        "size": info.st_size,
+                        "mtime_ns": info.st_mtime_ns,
+                        "ctime_ns": info.st_ctime_ns,
+                        "target": os.readlink(child.path) if link else None,
+                    }
+                )
     return sorted(entries, key=lambda entry: entry["path"])
 
 
@@ -218,11 +222,18 @@ def install() -> None:
         raise RuntimeError("native guard receipt differs")
     sys.path.insert(0, str(root))
     from scripts.recovery.test_cohort.births import admit_registered_child, install_birth_observer
+    from scripts.recovery.test_cohort.interpreter import record_current_interpreter
+
+    record_current_interpreter(context)
 
     child_intent = evidence / "births" / context["digests"][1] / "intent.json"
     if child_intent.is_file():
         run = admit_registered_child(context, tuple(sys.orig_argv))
         install_birth_observer(run)
+        if context["role"] == 5 and (run.evidence_root / "neutral-authority.json").is_file():
+            from scripts.recovery.test_cohort.neutral import install_neutral_boundary
+
+            install_neutral_boundary(run)
         if context["role"] == 3:
             import ctypes
 
@@ -259,7 +270,7 @@ def install() -> None:
     expected_argv = [sys.executable, *flags, "-c", script]
     if list(sys.orig_argv) != expected_argv or command["argv"] != expected_argv:
         raise RuntimeError("startup producer/argv differs")
-    if command["control_id"].startswith("birth-parent-"):
+    if command["control_id"].startswith(("birth-parent-", "host-")):
         from scripts.recovery.test_cohort.births import admitted_run
 
         if command["control_id"] == "birth-parent-constructor-stall":

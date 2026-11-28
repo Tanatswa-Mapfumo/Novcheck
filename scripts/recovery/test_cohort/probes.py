@@ -16,6 +16,10 @@ def startup_script(control_id: str, slots: dict[str, str]) -> str:
     if not marker.is_absolute() or "\0" in str(marker):
         raise ValueError("absolute control marker required")
     prefix = f"from pathlib import Path; Path({str(marker)!r}).write_text('payload'); "
+    if control_id.startswith("host-"):
+        from scripts.recovery.test_cohort.host_canaries import host_canary_script
+
+        return host_canary_script(control_id, marker)
     if control_id in {"coordinator-canary", "metadata-canary", "ordinary-admission-refusal"}:
         return (
             "from pathlib import Path; "

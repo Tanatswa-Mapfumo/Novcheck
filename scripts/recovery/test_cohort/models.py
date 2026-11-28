@@ -278,6 +278,7 @@ class OriginalCommandSlotsV1(FrozenContract):
         "direct-negative",
         "production-child",
         "pytest-controller",
+        "launch-supervisor",
     ]
     arguments: tuple[str, ...] = ()
     directory: Path | None = None
@@ -313,6 +314,7 @@ class BirthIntentV1(FrozenContract):
     argv_sha256: Digest
     registered_command: BoundCommandV1
     pytest_node: str | None = None
+    hash_seed_environment: str | None = None
 
 
 class BirthOutcomeV1(FrozenContract):
@@ -325,6 +327,7 @@ class BirthOutcomeV1(FrozenContract):
     actual_wait: tuple[int, int] | None
     payload_authorized: bool
     error_category: Literal["OS_ERROR", "STARTUP_ERROR", "NONE"]
+    interpreter_diagnostic_sha256: Digest | None = None
 
     @model_validator(mode="after")
     def honest_startup(self) -> Self:
@@ -474,3 +477,40 @@ class RecoveryReceiptV1(FrozenContract):
     archive: ArtifactPinV1
     outcome: Literal["ARCHIVED_AFTER_AUTHORIZED_CHANGED_BOOT"]
     interrupted_receipt_promoted: Literal[False]
+
+
+class HostProofV1(FrozenContract):
+    contract_kind: Literal["novcheck-host-proof-v1"]
+    schema_version: Literal[1]
+    source_sha256: Digest
+    runtime_sha256: Digest
+    canary_receipts: tuple[ArtifactPinV1, ...]
+    owner_receipts: tuple[ArtifactPinV1, ...]
+
+
+class InterpreterFlagsV1(FrozenContract):
+    isolated: Literal[0, 1]
+    ignore_environment: Literal[0, 1]
+    dont_write_bytecode: Literal[0, 1]
+    hash_randomization: Literal[0, 1]
+
+
+class InterpreterDiagnosticV1(FrozenContract):
+    contract_kind: Literal["novcheck-interpreter-diagnostic-v1"]
+    schema_version: Literal[1]
+    run_id: Digest
+    birth_id: Digest
+    pid: Annotated[int, Field(strict=True, gt=0)]
+    role: Role
+    argv_sha256: Digest
+    executable: Path
+    prefix: Path
+    base_prefix: Path
+    python_version: str
+    libpython_origin: Path
+    flags: InterpreterFlagsV1
+    module_origins: dict[str, str]
+    pydantic_version: str
+    hash_seed_environment: str | None
+    effective_seed_mode: Literal["ENVIRONMENT", "IGNORED_ENVIRONMENT", "RANDOM"]
+    builtin_string_hash: Annotated[int, Field(strict=True)]

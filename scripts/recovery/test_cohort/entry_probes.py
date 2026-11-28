@@ -132,6 +132,19 @@ def _read_ready(fd: int, deadline: float) -> bytes:
     return bytes(message)
 
 
+def fixed_entry_environment(*, control: str, seed: str, capability_fd: int) -> dict[str, str]:
+    environment = {
+        "PATH": "/usr/bin:/bin",
+        "LANG": "C",
+        "LC_ALL": "C",
+        "PYTHONHASHSEED": seed,
+        "NOVCHECK_COHORT_STARTUP_FD": str(capability_fd),
+    }
+    if control.startswith("host-"):
+        environment["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
+    return environment
+
+
 def fixed_entry_case(
     root: Path,
     runtime: RuntimeManifestV1,
@@ -167,7 +180,7 @@ def fixed_entry_case(
             "ordinary-admission-refusal",
             "coordinator-operation",
         }
-        or control.startswith("birth-parent-")
+        or control.startswith(("birth-parent-", "host-"))
         else "payload"
     )
     coordinator = control in {
@@ -202,7 +215,7 @@ def fixed_entry_case(
     )
     with admission as lock:
         started_ns = time.monotonic_ns()
-        outer_ns = started_ns + 12_000_000_000
+        outer_ns = started_ns + (299 if control.startswith("host-") else 12) * 1_000_000_000
         nonce, birth = os.urandom(32).hex(), os.urandom(32).hex()
         if admitted_run_spec is not None:
             spec = admitted_run_spec
@@ -225,7 +238,7 @@ def fixed_entry_case(
             ):
                 raise ValueError("coordinator run identity/startup/enclosing allowance differs")
             nonce, outer_ns = spec.run_id, spec.cleanup_deadline_ns
-        if control.startswith("birth-parent-") or coordinator:
+        if control.startswith(("birth-parent-", "host-")) or coordinator:
             from scripts.recovery.test_cohort.templates import catalogue_digest
 
             host = bootstrap.current_host_identity()
@@ -245,10 +258,18 @@ def fixed_entry_case(
                     ),
                     machine_digest=host["machine_digest"],
                     boot_digest=host["boot_digest"],
-                    owner_deadline_ns=outer_ns - 2_000_000_000,
+                    owner_deadline_ns=outer_ns
+                    - (10 if control.startswith("host-") else 2) * 1_000_000_000,
                     startup_deadline_ns=started_ns + 5_000_000_000,
                     cleanup_deadline_ns=outer_ns,
-                    owners=(control,),
+                    owners=(
+                        "tests/unit/web/test_macos_guard.py",
+                        "tests/unit/web/test_macos_supervision.py",
+                        "tests/unit/web/test_macos_live_worker.py",
+                        "tests/integration/test_local_cohort_qualification.py",
+                    )
+                    if control.startswith("host-")
+                    else (control,),
                     role_registry_sha256=catalogue_digest(root),
                     evidence_root=directory,
                     fence=directory / "subject-fence.json",
@@ -374,13 +395,7 @@ def fixed_entry_case(
         os.write(cap_write, data)
         os.fsync(cap_write)
         os.close(cap_write)
-        env = {
-            "PATH": "/usr/bin:/bin",
-            "LANG": "C",
-            "LC_ALL": "C",
-            "PYTHONHASHSEED": seed,
-            "NOVCHECK_COHORT_STARTUP_FD": str(cap_read),
-        }
+        env = fixed_entry_environment(control=control, seed=seed, capability_fd=cap_read)
         if control == "missing-capability":
             env.pop("NOVCHECK_COHORT_STARTUP_FD")
         raw_wait: tuple[int, int] | None = None
@@ -393,7 +408,7 @@ def fixed_entry_case(
         failure: str | None = None
         hard_seconds = (
             max(0.001, (outer_ns - time.monotonic_ns()) / 1e9 + 1)
-            if admitted_run_spec is not None
+            if admitted_run_spec is not None or control.startswith("host-")
             else 14
         )
         with bootstrap.hard_deadline(hard_seconds):

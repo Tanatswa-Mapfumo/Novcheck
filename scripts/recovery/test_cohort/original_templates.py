@@ -18,7 +18,8 @@ SUPERVISION = "tests/unit/web/test_macos_supervision.py"
 WORKER = "tests/unit/web/test_macos_live_worker.py"
 BUNDLE = "tests/unit/reporting/test_bundle_identity.py"
 PROJECTION = "tests/unit/reporting/test_record_projection_policy.py"
-OWNERS = (GUARD, SUPERVISION, WORKER, BUNDLE, PROJECTION)
+HOST_QUALIFICATION = "tests/integration/test_local_cohort_qualification.py"
+OWNERS = (GUARD, SUPERVISION, WORKER, BUNDLE, PROJECTION, HOST_QUALIFICATION)
 
 
 def _tree(root: Path, path: str) -> ast.Module:
@@ -152,15 +153,13 @@ def render_original(
                 }.get(str(slots.variant))
                 if operation is None:
                     raise ValueError("unregistered guard operation")
-                body = _evaluate(
-                    _assignment(
-                        _function(
-                            root, GUARD, "test_native_policy_denies_fork_exec_and_posix_spawn"
-                        ).body,
-                        "body",
-                    ),
-                    operation=operation,
+                function = _function(
+                    root, GUARD, "test_native_policy_denies_fork_exec_and_posix_spawn"
                 )
+                protected = [node for node in function.body if isinstance(node, ast.Try)]
+                if len(protected) != 1:
+                    raise ValueError("original guard producer's descriptor cleanup shape changed")
+                body = _evaluate(_assignment(protected[0].body, "body"), operation=operation)
             producer = _function(root, GUARD, "child_program")
             expression = next(node.value for node in producer.body if isinstance(node, ast.Return))
             if expression is None:
@@ -212,6 +211,36 @@ def render_original(
             "-m",
             "novelty_harness.web.worker",
         )
+    if kind == "launch-supervisor":
+        from scripts.recovery.test_cohort.neutral import verify_neutral_authority
+
+        _exact_slots(slots, {"arguments", "artifact_sha256"})
+        if len(arguments) != 4 or not arguments[1].isdigit() or int(arguments[1]) < 3:
+            raise ValueError("invalid fixed production launch arguments")
+        directory, config = _confined(arguments[0], evidence), _confined(arguments[2], evidence)
+        if (
+            Path(arguments[3]) != guard
+            or hashlib.sha256(config.read_bytes()).hexdigest() != slots.artifact_sha256
+        ):
+            raise ValueError("production launch config/guard differs")
+        verify_neutral_authority(evidence, config=config)
+        # The exact unchanged create_launcher producer must still name this module.
+        source = _function(root, "src/novelty_harness/web/launch.py", "create_launcher")
+        if "novelty_harness.web.launch" not in {
+            n.value
+            for n in ast.walk(source)
+            if isinstance(n, ast.Constant) and isinstance(n.value, str)
+        }:
+            raise ValueError("original production launch producer changed")
+        return Role.GUARD_PROBE, (
+            str(executable),
+            "-I",
+            "-B",
+            "-m",
+            "novelty_harness.web.launch",
+            str(directory),
+            *arguments[1:],
+        )
     if kind in {"production-child", "pytest-controller"}:
         _exact_slots(slots, {"arguments", "artifact_sha256"})
         if len(arguments) != 1:
@@ -248,7 +277,9 @@ def render_original(
             for argument in data["arguments"][:2]:
                 _confined(argument, evidence)
             if Path(data["arguments"][1]).exists():
-                raise ValueError("P4 neutral fixture authority is not installed")
+                from scripts.recovery.test_cohort.neutral import verify_neutral_authority
+
+                verify_neutral_authority(evidence, config=Path(data["arguments"][1]))
         else:
             raise ValueError("unregistered production module")
         return Role.PRODUCTION_CHILD, (
@@ -331,6 +362,15 @@ def match_original_argv(
             pass
     if argv[1:] == ("-I", "-B", "-m", "novelty_harness.web.worker"):
         candidates.append({"command_kind": "direct-negative"})
+    if argv[1:5] == ("-I", "-B", "-m", "novelty_harness.web.launch") and len(argv) == 9:
+        config = _confined(argv[7], evidence)
+        candidates.append(
+            {
+                "command_kind": "launch-supervisor",
+                "arguments": argv[5:],
+                "artifact_sha256": hashlib.sha256(config.read_bytes()).hexdigest(),
+            }
+        )
     if (
         argv[1:5]
         in (

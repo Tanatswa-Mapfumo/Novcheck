@@ -148,3 +148,16 @@ def test_stdlib_metadata_profile_is_exactly_uname_and_current_interpreter_file(t
         ("uname", "-p"),
         ("file", "-b", str((tmp_path / "interpreter").resolve())),
     )
+
+
+def test_fixed_host_probe_environment_keeps_explicit_pytest_plugin_policy():
+    import importlib
+
+    probes = importlib.import_module("scripts.recovery.test_cohort.entry_probes")
+    factory = getattr(probes, "fixed_entry_environment", None)
+    assert callable(factory), "missing fixed host environment producer"
+    environment = factory(control="host-negative-preflight", seed="2", capability_fd=17)
+    assert environment["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] == "1"
+    assert environment["NOVCHECK_COHORT_STARTUP_FD"] == "17"
+    assert environment["PYTHONHASHSEED"] == "2"
+    assert "PYTEST_ADDOPTS" not in environment and "PYTEST_PLUGINS" not in environment
