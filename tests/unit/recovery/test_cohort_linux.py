@@ -278,31 +278,142 @@ def test_execution_authority_requires_exact_full_scope_approval(tmp_path, fault)
 @pytest.mark.parametrize("fault", [None, "formula", "arch", "version", "foreign_package"])
 def test_bottle_metadata_binds_publisher_formula_and_exact_keg(tmp_path, fault):
     provision = cohort_module("provision")
-    original = provision.load_provisioning_plan(PLAN).homebrew_changes[1]
-    formula = b"trusted pinned formula fixture\n"
-    package = original.model_copy(update={"source_sha256": hashlib.sha256(formula).hexdigest()})
-    version = package.version + (f"_{package.revision}" if package.revision else "")
-    keg = tmp_path / package.name / version
-    (keg / ".brew").mkdir(parents=True)
-    (keg / ".brew" / (package.name + ".rb")).write_bytes(formula)
-    receipt = {
-        "arch": "arm64",
-        "built_as_bottle": True,
-        "source": {"versions": {"stable": package.version}},
-    }
+    staging, keg, package, archive, official, _ = authenticated_bottle(
+        tmp_path, different_official=False, receipt_fault=fault
+    )
     if fault == "formula":
         (keg / ".brew" / (package.name + ".rb")).write_bytes(b"unapproved formula")
-    elif fault == "arch":
-        receipt["arch"] = "x86_64"
-    elif fault == "version":
-        receipt["source"]["versions"]["stable"] = "99.0"
     elif fault == "foreign_package":
-        (tmp_path / "unlisted-package").mkdir()
-    (keg / "INSTALL_RECEIPT.json").write_text(json.dumps(receipt))
+        (staging / "unlisted-package").mkdir()
     if fault is None:
-        result = provision.inspect_bottle_metadata(tmp_path, package)
+        result = provision.inspect_bottle_metadata(
+            staging, package, archive=archive, official_formula=official
+        )
         assert result.formula_sha256 == package.source_sha256
         assert result.package == package.name and result.keg == keg
     else:
         with pytest.raises(ValueError):
-            provision.inspect_bottle_metadata(tmp_path, package)
+            provision.inspect_bottle_metadata(
+                staging, package, archive=archive, official_formula=official
+            )
+
+
+def authenticated_bottle(tmp_path, *, different_official=True, receipt_fault=None):
+    provision = cohort_module("provision")
+    original = provision.load_provisioning_plan(PLAN).homebrew_changes[1]
+    embedded = b"class Fixture < Formula\nend\n"
+    official = embedded + (b"# published bottle metadata\n" if different_official else b"")
+    published = tmp_path / "published.rb"
+    published.write_bytes(official)
+    staging = tmp_path / "unpacked"
+    version = original.version + (f"_{original.revision}" if original.revision else "")
+    keg = staging / original.name / version
+    (keg / ".brew").mkdir(parents=True)
+    (keg / ".brew" / (original.name + ".rb")).write_bytes(embedded)
+    receipt = {
+        "arch": "x86_64" if receipt_fault == "arch" else "arm64",
+        "built_as_bottle": True,
+        "source": {
+            "versions": {"stable": "99.0" if receipt_fault == "version" else original.version}
+        },
+    }
+    (keg / "INSTALL_RECEIPT.json").write_text(json.dumps(receipt))
+    archive = tmp_path / "bottle.tar.gz"
+    with tarfile.open(archive, "w:gz") as output:
+        output.add(staging / original.name, arcname=original.name)
+    package = original.model_copy(
+        update={
+            "source_sha256": hashlib.sha256(official).hexdigest(),
+            "bottle": original.bottle.model_copy(
+                update={"sha256": hashlib.sha256(archive.read_bytes()).hexdigest()}
+            ),
+        }
+    )
+    return staging, keg, package, archive, published, embedded
+
+
+@pytest.mark.parametrize("fault", [None, "archive", "official", "extracted_receipt"])
+def test_embedded_bottle_formula_and_published_formula_keep_independent_pinned_hashes(
+    tmp_path, fault
+):
+    provision = cohort_module("provision")
+    staging, keg, package, archive, official, embedded = authenticated_bottle(tmp_path)
+    assert hashlib.sha256(embedded).hexdigest() != package.source_sha256
+    if fault == "archive":
+        archive.write_bytes(archive.read_bytes() + b"unapproved bytes")
+    elif fault == "official":
+        official.write_bytes(b"unapproved published formula")
+    elif fault == "extracted_receipt":
+        receipt = keg / "INSTALL_RECEIPT.json"
+        receipt.write_bytes(receipt.read_bytes() + b"\n")
+    if fault is None:
+        observed = provision.inspect_bottle_metadata(
+            staging, package, archive=archive, official_formula=official
+        )
+        assert observed.formula_sha256 == hashlib.sha256(embedded).hexdigest()
+        assert observed.official_formula_sha256 == package.source_sha256
+        assert observed.archive_sha256 == package.bottle.sha256
+    else:
+        with pytest.raises(ValueError):
+            provision.inspect_bottle_metadata(
+                staging, package, archive=archive, official_formula=official
+            )
+
+
+def frozen_formula_metadata(plan):
+    path = Path("tests/fixtures/test_cohort/frozen-formula-metadata.json")
+    metadata = json.loads(path.read_bytes())
+    assert {item["name"] for item in metadata["formulae"]} == {
+        package.name for package in plan.homebrew_changes
+    }
+    return metadata
+
+
+def test_official_formula_sources_use_frozen_core_commit_paths_and_manifest_hashes():
+    provision = cohort_module("provision")
+    plan = provision.load_provisioning_plan(PLAN)
+    metadata = frozen_formula_metadata(plan)
+    artifacts = provision.formula_metadata_artifacts(plan, metadata)
+    assert len(artifacts) == 17
+    qemu = next(item for item in artifacts if item.name == "qemu")
+    assert qemu.url == (
+        "https://raw.githubusercontent.com/Homebrew/homebrew-core/"
+        "87b31c623462c05a194d2d73a964e25cfe1ab9a0/Formula/q/qemu.rb"
+    )
+    assert qemu.sha256 == plan.homebrew_changes[0].source_sha256
+    assert qemu.filename == "qemu.rb" and qemu.kind == "homebrew_formula"
+
+
+def test_lib_formula_source_paths_come_from_the_frozen_snapshot():
+    provision = cohort_module("provision")
+    plan = provision.load_provisioning_plan(PLAN)
+    artifacts = provision.formula_metadata_artifacts(plan, frozen_formula_metadata(plan))
+    ssh = next(item for item in artifacts if item.name == "libssh")
+    assert ssh.url.endswith("/Formula/lib/libssh.rb")
+    assert not ssh.url.endswith("/Formula/l/libssh.rb")
+
+
+@pytest.mark.parametrize(
+    "fault", ["checksum", "commit", "path", "version", "post", "service", "extra"]
+)
+def test_formula_metadata_cannot_substitute_latest_sources_hooks_or_services(fault):
+    provision = cohort_module("provision")
+    plan = provision.load_provisioning_plan(PLAN)
+    metadata = frozen_formula_metadata(plan)
+    qemu = metadata["formulae"][0]
+    if fault == "checksum":
+        qemu["ruby_source_checksum"]["sha256"] = "00" * 32
+    elif fault == "commit":
+        qemu["tap_git_head"] = "11" * 20
+    elif fault == "path":
+        qemu["ruby_source_path"] = "../unlisted.rb"
+    elif fault == "version":
+        qemu["versions"]["stable"] = "99.0"
+    elif fault == "post":
+        qemu["post_install_steps"] = [{"type": "shell", "command": "unapproved"}]
+    elif fault == "service":
+        qemu["service"] = {"run": "unapproved daemon"}
+    else:
+        metadata["formulae"].append(qemu.copy())
+    with pytest.raises(ValueError):
+        provision.formula_metadata_artifacts(plan, metadata)

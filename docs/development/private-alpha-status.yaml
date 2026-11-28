@@ -1,5 +1,5 @@
 schema_version: 1
-updated_utc: '2026-11-28T08:51:23.923343+00:00'
+updated_utc: '2026-11-28T09:56:50.001636+00:00'
 scope: Approved private local browser alpha; no public hosting or wider Phase9 work.
 branch: release/private-browser-alpha-20261114
 restored_checkpoint: 6e8dfc0a146d68cd91f6d1ca10c9f01ca999130e
@@ -563,3 +563,5 @@ workflow_correction_execution:
     P4_named_correction_review_sha256: f8f9d1981f94bc4644f79b88ccc172e6e3811fc2c95068be6fc929534b3a1082
     P4_named_correction_review_artifact: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/runner-replacement-execution-20261126/P4/independent-named-host-readiness-correction-review.md
     P4_source_checkpoint: e18ade78f53c22427a6f3e2327d926552ddbd9f7
+    P5_input_components: 68cases204phases3completeownersPASS; fullRuffformat580/strict30zero; no actual artifact downloads, installation or VM.
+    P5_summary: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/runner-replacement-execution-20261126/P5/input-components-summary.json

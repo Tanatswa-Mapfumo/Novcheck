@@ -6,6 +6,7 @@ import json
 import os
 import re
 import signal
+import stat
 import tarfile
 import time
 import urllib.error
@@ -16,12 +17,15 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import BinaryIO, cast
 
+from pydantic import JsonValue
+
 from scripts.recovery.test_cohort import bootstrap
 from scripts.recovery.test_cohort.provision_models import (
     ArtifactPinV1,
     ArtifactReceiptV1,
     BottleMetadataV1,
     BottlePublisherReceiptV1,
+    FrozenFormulaSnapshotV1,
     PackagePinV1,
     ProvisioningAuthorizationV1,
     ProvisioningDeadlinesV1,
@@ -34,6 +38,7 @@ from scripts.recovery.test_cohort.provision_models import (
 PLAN_SHA256 = "b8c522b11b8038a3d2777f78719820840d346b3946df89a2a20ce108816b4fb2"
 APPROVAL_SHA256 = "9791b8dcc52979152137622b9f4e90897a7203b650a12f00d5c7cb3b9da0e65b"
 APPROVED_PLAN_SHA256 = "0569970de33011abcd171b209a09c4f58c2f7df6fedc139df96d83b16cf79f3a"
+FROZEN_CORE_COMMIT = "87b31c623462c05a194d2d73a964e25cfe1ab9a0"
 PINNED_PLAN = (
     Path(__file__).resolve().parents[3]
     / "docs/superpowers/plans/2026-11-25-private-alpha-runner-runtime-artifacts.json"
@@ -46,6 +51,17 @@ STAGE_SECONDS = {
     "cleanup": 120,
     "persistence": 30,
     "reserve": 30,
+}
+FROZEN_POST_INSTALL_STEPS: dict[str, tuple[dict[str, JsonValue], ...]] = {
+    "gnutls": (
+        {
+            "source": {"path": "{{etc}}/ca-certificates/cert.pem"},
+            "target": {"path": "{{pkgetc}}/cert.pem"},
+            "force": True,
+            "type": "symlink",
+        },
+    ),
+    "glib": ({"path": {"path": "{{HOMEBREW_PREFIX}}/lib/gio/modules"}, "type": "mkdir_p"},),
 }
 
 
@@ -84,6 +100,7 @@ def _assert_pinned_manifest(manifest: ProvisioningPlanV1) -> None:
 
 
 def planned_artifacts(manifest: ProvisioningPlanV1) -> tuple[ArtifactPinV1, ...]:
+    """The19 frozen binary inputs; formula metadata and locked wheels are separate."""
     _assert_pinned_manifest(manifest)
     artifacts: list[ArtifactPinV1] = []
     for package in manifest.homebrew_changes:
@@ -113,6 +130,49 @@ def planned_artifacts(manifest: ProvisioningPlanV1) -> tuple[ArtifactPinV1, ...]
             sha256=manifest.linux_uv.artifact.sha256,
         ),
     ]
+    return tuple(artifacts)
+
+
+def formula_metadata_artifacts(
+    manifest: ProvisioningPlanV1, frozen_metadata: object
+) -> tuple[ArtifactPinV1, ...]:
+    _assert_pinned_manifest(manifest)
+    metadata = FrozenFormulaSnapshotV1.model_validate(frozen_metadata)
+    by_name = {formula.name: formula for formula in metadata.formulae}
+    if len(by_name) != len(metadata.formulae) or set(by_name) != {
+        package.name for package in manifest.homebrew_changes
+    }:
+        raise ValueError("frozen formula metadata has a foreign or duplicate package set")
+    artifacts: list[ArtifactPinV1] = []
+    for package in manifest.homebrew_changes:
+        formula = by_name[package.name]
+        shard = "lib" if package.name.startswith("lib") else package.name[0]
+        expected_path = f"Formula/{shard}/{package.name}.rb"
+        if (
+            formula.tap_git_head != FROZEN_CORE_COMMIT
+            or formula.ruby_source_path != expected_path
+            or formula.ruby_source_checksum != {"sha256": package.source_sha256}
+            or formula.versions.stable != package.version
+            or formula.revision != package.revision
+            or (formula.post_install_steps or ()) != FROZEN_POST_INSTALL_STEPS.get(package.name, ())
+        ):
+            raise ValueError(
+                "formula source/version or post-install scope differs from frozen inputs"
+            )
+        artifacts.append(
+            ArtifactPinV1(
+                name=package.name,
+                kind="homebrew_formula",
+                filename=package.name + ".rb",
+                url=(
+                    "https://raw.githubusercontent.com/Homebrew/homebrew-core/"
+                    + FROZEN_CORE_COMMIT
+                    + "/"
+                    + formula.ruby_source_path
+                ),
+                sha256=package.source_sha256,
+            )
+        )
     return tuple(artifacts)
 
 
@@ -307,7 +367,50 @@ def extract_archive_safely(archive: Path, destination: Path, *, expected_sha256:
         source.extractall(destination, members=members, filter="data")
 
 
-def inspect_bottle_metadata(staging: Path, package: PackagePinV1) -> BottleMetadataV1:
+def _bottle_member_hashes(
+    archive: Path, expected_sha256: str, members: tuple[str, ...]
+) -> dict[str, str]:
+    if archive.is_symlink() or not archive.is_file():
+        raise ValueError("actual approved bottle archive is required")
+    descriptor = os.open(archive, os.O_RDONLY | os.O_NOFOLLOW)
+    hashes: dict[str, str] = {}
+    with os.fdopen(descriptor, "rb") as raw:
+        before = os.fstat(raw.fileno())
+        if not stat.S_ISREG(before.st_mode):
+            raise ValueError("actual regular approved archive is required")
+        if hashlib.file_digest(raw, "sha256").hexdigest() != expected_sha256:
+            raise ValueError("bottle archive differs from the approved publisher digest")
+        raw.seek(0)
+        with tarfile.open(fileobj=raw, mode="r:*") as source:
+            entries = source.getmembers()
+            for name in members:
+                matches = [member for member in entries if str(PurePosixPath(member.name)) == name]
+                if len(matches) != 1 or not matches[0].isfile():
+                    raise ValueError("unambiguous regular metadata member missing from bottle")
+                body = source.extractfile(matches[0])
+                if body is None:
+                    raise ValueError("actual bottle metadata bytes are missing")
+                digest = hashlib.sha256()
+                with body:
+                    while chunk := body.read(1024 * 1024):
+                        digest.update(chunk)
+                hashes[name] = digest.hexdigest()
+        after = os.fstat(raw.fileno())
+        if any(
+            getattr(before, field) != getattr(after, field)
+            for field in ("st_dev", "st_ino", "st_mode", "st_size", "st_mtime_ns", "st_ctime_ns")
+        ):
+            raise ValueError("approved bottle archive changed while reading metadata")
+    return hashes
+
+
+def inspect_bottle_metadata(
+    staging: Path,
+    package: PackagePinV1,
+    *,
+    archive: Path,
+    official_formula: Path,
+) -> BottleMetadataV1:
     version = package.version + (f"_{package.revision}" if package.revision else "")
     rack, keg = staging / package.name, staging / package.name / version
     if (
@@ -326,9 +429,23 @@ def inspect_bottle_metadata(staging: Path, package: PackagePinV1) -> BottleMetad
     receipt = keg / "INSTALL_RECEIPT.json"
     if any(path.is_symlink() or not path.is_file() for path in (formula, receipt)):
         raise ValueError("actual publisher formula and bottle receipt are required")
-    if bootstrap.digest_file(formula) != package.source_sha256:
-        raise ValueError("bottle formula differs from the pinned publisher source digest")
-    metadata = BottlePublisherReceiptV1.model_validate_json(receipt.read_bytes())
+    if (
+        official_formula.is_symlink()
+        or not official_formula.is_file()
+        or bootstrap.digest_file(official_formula) != package.source_sha256
+    ):
+        raise ValueError("official formula differs from the pinned publisher source digest")
+    formula_name = (formula.relative_to(staging)).as_posix()
+    receipt_name = (receipt.relative_to(staging)).as_posix()
+    hashes = _bottle_member_hashes(archive, package.bottle.sha256, (formula_name, receipt_name))
+    actual_formula = bootstrap.digest_file(formula)
+    receipt_bytes = receipt.read_bytes()
+    actual_receipt = hashlib.sha256(receipt_bytes).hexdigest()
+    if actual_formula != hashes[formula_name] or actual_receipt != hashes[receipt_name]:
+        raise ValueError("extracted formula or receipt differs from the authenticated bottle bytes")
+    # Homebrew strips the bottle block from its build formula. The two published
+    # representations have independent authorities; their hashes need not match.
+    metadata = BottlePublisherReceiptV1.model_validate_json(receipt_bytes)
     if metadata.source.versions.stable != package.version:
         raise ValueError("publisher bottle receipt has a foreign version")
     return BottleMetadataV1(
@@ -339,9 +456,13 @@ def inspect_bottle_metadata(staging: Path, package: PackagePinV1) -> BottleMetad
         revision=package.revision,
         keg=keg,
         formula=formula,
-        formula_sha256=package.source_sha256,
+        formula_sha256=actual_formula,
+        official_formula=official_formula,
+        official_formula_sha256=package.source_sha256,
+        archive=archive,
+        archive_sha256=package.bottle.sha256,
         publisher_receipt=receipt,
-        publisher_receipt_sha256=bootstrap.digest_file(receipt),
+        publisher_receipt_sha256=actual_receipt,
         arch=metadata.arch,
     )
 

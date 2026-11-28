@@ -1,0 +1,315 @@
+{
+  "_fixture_provenance": {
+    "source_snapshot_sha256": "526ac2ef1ec85c8951207d5c755aa93cdb1eaaba2ac7d283173f132a8bc526f2",
+    "purpose": "Exact relevant fields from the approved frozen 17-formula snapshot; no guessed shard paths."
+  },
+  "formulae": [
+    {
+      "name": "qemu",
+      "versions": {
+        "stable": "11.1.1",
+        "head": "HEAD",
+        "bottle": true
+      },
+      "revision": 0,
+      "ruby_source_path": "Formula/q/qemu.rb",
+      "ruby_source_checksum": {
+        "sha256": "3d2d1fffbc63a7ab2cf870e3b76a77be9fe8c405785a943e939a69071ac6264a"
+      },
+      "tap_git_head": "87b31c623462c05a194d2d73a964e25cfe1ab9a0",
+      "post_install_defined": false,
+      "post_install_steps": [],
+      "service": null
+    },
+    {
+      "name": "capstone",
+      "versions": {
+        "stable": "5.0.9",
+        "head": "HEAD",
+        "bottle": true
+      },
+      "revision": 0,
+      "ruby_source_path": "Formula/c/capstone.rb",
+      "ruby_source_checksum": {
+        "sha256": "74d7afa733f1f748ad4b71e691b519b865f35e07da778f9b1bc111a5f926dfce"
+      },
+      "tap_git_head": "87b31c623462c05a194d2d73a964e25cfe1ab9a0",
+      "post_install_defined": false,
+      "post_install_steps": [],
+      "service": null
+    },
+    {
+      "name": "dtc",
+      "versions": {
+        "stable": "1.8.1",
+        "head": "HEAD",
+        "bottle": true
+      },
+      "revision": 0,
+      "ruby_source_path": "Formula/d/dtc.rb",
+      "ruby_source_checksum": {
+        "sha256": "0996948d0919552f834245870a8fba81871c583becd2c3c16a15544927fc9060"
+      },
+      "tap_git_head": "87b31c623462c05a194d2d73a964e25cfe1ab9a0",
+      "post_install_defined": false,
+      "post_install_steps": [],
+      "service": null
+    },
+    {
+      "name": "libidn2",
+      "versions": {
+        "stable": "2.3.8",
+        "head": "HEAD",
+        "bottle": true
+      },
+      "revision": 0,
+      "ruby_source_path": "Formula/lib/libidn2.rb",
+      "ruby_source_checksum": {
+        "sha256": "032d48cd71a4c81e9c6a7847b1dc2d3b0a1d1f21a8fa6fead4a7ff1b60df2160"
+      },
+      "tap_git_head": "87b31c623462c05a194d2d73a964e25cfe1ab9a0",
+      "post_install_defined": false,
+      "post_install_steps": [],
+      "service": null
+    },
+    {
+      "name": "libtasn1",
+      "versions": {
+        "stable": "4.21.0",
+        "head": null,
+        "bottle": true
+      },
+      "revision": 0,
+      "ruby_source_path": "Formula/lib/libtasn1.rb",
+      "ruby_source_checksum": {
+        "sha256": "8c0814380e9449c0b9b5cfcbf12e7e44e25e581c8f3909f2467c63bb482bcd2d"
+      },
+      "tap_git_head": "87b31c623462c05a194d2d73a964e25cfe1ab9a0",
+      "post_install_defined": false,
+      "post_install_steps": [],
+      "service": null
+    },
+    {
+      "name": "nettle",
+      "versions": {
+        "stable": "4.0",
+        "head": null,
+        "bottle": true
+      },
+      "revision": 0,
+      "ruby_source_path": "Formula/n/nettle.rb",
+      "ruby_source_checksum": {
+        "sha256": "8135edd1ccf828e5a9550a965bd5f11a862ad028335f451838998f3e5215e4f2"
+      },
+      "tap_git_head": "87b31c623462c05a194d2d73a964e25cfe1ab9a0",
+      "post_install_defined": false,
+      "post_install_steps": [],
+      "service": null
+    },
+    {
+      "name": "p11-kit",
+      "versions": {
+        "stable": "0.26.5",
+        "head": "HEAD",
+        "bottle": true
+      },
+      "revision": 0,
+      "ruby_source_path": "Formula/p/p11-kit.rb",
+      "ruby_source_checksum": {
+        "sha256": "f152829282b7158308897a73d7f459a5e7adadd4a993fee248f2139d460dee06"
+      },
+      "tap_git_head": "87b31c623462c05a194d2d73a964e25cfe1ab9a0",
+      "post_install_defined": false,
+      "post_install_steps": [],
+      "service": null
+    },
+    {
+      "name": "gnutls",
+      "versions": {
+        "stable": "3.8.13",
+        "head": null,
+        "bottle": true
+      },
+      "revision": 2,
+      "ruby_source_path": "Formula/g/gnutls.rb",
+      "ruby_source_checksum": {
+        "sha256": "b67a754af35d495742cc72ad4ee7c25decd90e0586658a40028b77a6c99c359f"
+      },
+      "tap_git_head": "87b31c623462c05a194d2d73a964e25cfe1ab9a0",
+      "post_install_defined": false,
+      "post_install_steps": [
+        {
+          "source": {
+            "path": "{{etc}}/ca-certificates/cert.pem"
+          },
+          "target": {
+            "path": "{{pkgetc}}/cert.pem"
+          },
+          "force": true,
+          "type": "symlink"
+        }
+      ],
+      "service": null
+    },
+    {
+      "name": "libslirp",
+      "versions": {
+        "stable": "4.9.4",
+        "head": null,
+        "bottle": true
+      },
+      "revision": 0,
+      "ruby_source_path": "Formula/lib/libslirp.rb",
+      "ruby_source_checksum": {
+        "sha256": "1e5695f5eb704d0575cee06b80b5c9952f6c9a54fea44861f99562b477a5b476"
+      },
+      "tap_git_head": "87b31c623462c05a194d2d73a964e25cfe1ab9a0",
+      "post_install_defined": false,
+      "post_install_steps": [],
+      "service": null
+    },
+    {
+      "name": "libssh",
+      "versions": {
+        "stable": "0.12.2",
+        "head": "HEAD",
+        "bottle": true
+      },
+      "revision": 0,
+      "ruby_source_path": "Formula/lib/libssh.rb",
+      "ruby_source_checksum": {
+        "sha256": "c89f45eea584318aec45bbe55e31b5aee150f684ef343669900f527439eec1b8"
+      },
+      "tap_git_head": "87b31c623462c05a194d2d73a964e25cfe1ab9a0",
+      "post_install_defined": false,
+      "post_install_steps": [],
+      "service": null
+    },
+    {
+      "name": "libusb",
+      "versions": {
+        "stable": "1.0.30",
+        "head": "HEAD",
+        "bottle": true
+      },
+      "revision": 0,
+      "ruby_source_path": "Formula/lib/libusb.rb",
+      "ruby_source_checksum": {
+        "sha256": "7d30d0241b09b4efe210fe50673b9896cbe1c9d8c0ae90ba156a69c2ed84f56e"
+      },
+      "tap_git_head": "87b31c623462c05a194d2d73a964e25cfe1ab9a0",
+      "post_install_defined": false,
+      "post_install_steps": [],
+      "service": null
+    },
+    {
+      "name": "ncurses",
+      "versions": {
+        "stable": "6.6",
+        "head": null,
+        "bottle": true
+      },
+      "revision": 0,
+      "ruby_source_path": "Formula/n/ncurses.rb",
+      "ruby_source_checksum": {
+        "sha256": "2e35152ac8c0b209f90373090ad3d3a64d7818fc965d6f58142ab1d9fa95f824"
+      },
+      "tap_git_head": "87b31c623462c05a194d2d73a964e25cfe1ab9a0",
+      "post_install_defined": false,
+      "post_install_steps": [],
+      "service": null
+    },
+    {
+      "name": "snappy",
+      "versions": {
+        "stable": "1.3.0",
+        "head": "HEAD",
+        "bottle": true
+      },
+      "revision": 0,
+      "ruby_source_path": "Formula/s/snappy.rb",
+      "ruby_source_checksum": {
+        "sha256": "5e44ede83ab88663e10f0d9a75cec25fca820a4cdff21a29695e8a1caf2ec32f"
+      },
+      "tap_git_head": "87b31c623462c05a194d2d73a964e25cfe1ab9a0",
+      "post_install_defined": false,
+      "post_install_steps": [],
+      "service": null
+    },
+    {
+      "name": "vde",
+      "versions": {
+        "stable": "2.3.3",
+        "head": "HEAD",
+        "bottle": true
+      },
+      "revision": 0,
+      "ruby_source_path": "Formula/v/vde.rb",
+      "ruby_source_checksum": {
+        "sha256": "1d48d707aaff08a2874c7180ff04df89f971210e6b60a7b5894257e6c5948e7f"
+      },
+      "tap_git_head": "87b31c623462c05a194d2d73a964e25cfe1ab9a0",
+      "post_install_defined": false,
+      "post_install_steps": [],
+      "service": null
+    },
+    {
+      "name": "pcre2",
+      "versions": {
+        "stable": "10.48",
+        "head": "HEAD",
+        "bottle": true
+      },
+      "revision": 0,
+      "ruby_source_path": "Formula/p/pcre2.rb",
+      "ruby_source_checksum": {
+        "sha256": "42a64a40a5f0f10e847dbbb51f4e5c5fd8356b6fb0353cb9024b8380b9de17a7"
+      },
+      "tap_git_head": "87b31c623462c05a194d2d73a964e25cfe1ab9a0",
+      "post_install_defined": false,
+      "post_install_steps": [],
+      "service": null
+    },
+    {
+      "name": "glib",
+      "versions": {
+        "stable": "2.90.0",
+        "head": null,
+        "bottle": true
+      },
+      "revision": 0,
+      "ruby_source_path": "Formula/g/glib.rb",
+      "ruby_source_checksum": {
+        "sha256": "b1e77191c8a81816e4451be8159f571d744b0380318fc57c32f675e14796578f"
+      },
+      "tap_git_head": "87b31c623462c05a194d2d73a964e25cfe1ab9a0",
+      "post_install_defined": false,
+      "post_install_steps": [
+        {
+          "path": {
+            "path": "{{HOMEBREW_PREFIX}}/lib/gio/modules"
+          },
+          "type": "mkdir_p"
+        }
+      ],
+      "service": null
+    },
+    {
+      "name": "xz",
+      "versions": {
+        "stable": "5.8.4",
+        "head": null,
+        "bottle": true
+      },
+      "revision": 0,
+      "ruby_source_path": "Formula/x/xz.rb",
+      "ruby_source_checksum": {
+        "sha256": "e5b8bbf09dccb4a1f2ee333ed65b13ee773350a26735ef594ca859d2cf85248e"
+      },
+      "tap_git_head": "87b31c623462c05a194d2d73a964e25cfe1ab9a0",
+      "post_install_defined": false,
+      "post_install_steps": [],
+      "service": null
+    }
+  ]
+}

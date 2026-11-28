@@ -1,5 +1,5 @@
 schema_version: 1
-updated_utc: '2026-11-28T08:51:23.923343+00:00'
+updated_utc: '2026-11-28T09:56:50.001636+00:00'
 current_activity:
   status: PRIVATE_ALPHA_RUNNER_P4_NAMED_HOST_QUALIFIED_P5_ACTIVE
   record: docs/development/private-alpha-status.yaml

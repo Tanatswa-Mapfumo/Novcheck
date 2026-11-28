@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import AwareDatetime, ConfigDict, Field
+from pydantic import AwareDatetime, ConfigDict, Field, JsonValue
 
 from scripts.recovery.test_cohort.models import U32, U64, Digest, FrozenContract
 
@@ -23,6 +23,7 @@ class PackagePinV1(FrozenContract):
     installed: tuple[str, ...]
     bottle: BottlePinV1
     dependencies: tuple[str, ...]
+    # Frozen manifest's legacy Ruby-method flag. Declarative steps are separate.
     post_install: Literal[False]
     source_sha256: Digest
     action: Literal["NEW", "UPGRADE_KEEP_OLD_KEG"]
@@ -127,7 +128,7 @@ class ArtifactReceiptV1(FrozenContract):
 
 class ArtifactPinV1(FrozenContract):
     name: str
-    kind: Literal["bottle", "linux_image", "linux_uv"]
+    kind: Literal["bottle", "linux_image", "linux_uv", "project_wheel", "homebrew_formula"]
     filename: str
     url: str
     sha256: Digest
@@ -165,6 +166,22 @@ class _PublisherSourceV1(_PublisherMetadataSubset):
     versions: _PublisherVersionsV1
 
 
+class FrozenFormulaMetadataV1(_PublisherMetadataSubset):
+    name: str
+    versions: _PublisherVersionsV1
+    revision: U32
+    ruby_source_path: str
+    ruby_source_checksum: dict[str, Digest]
+    tap_git_head: GitCommit
+    post_install_defined: Literal[False]
+    post_install_steps: tuple[dict[str, JsonValue], ...] | None
+    service: None
+
+
+class FrozenFormulaSnapshotV1(_PublisherMetadataSubset):
+    formulae: tuple[FrozenFormulaMetadataV1, ...]
+
+
 class BottlePublisherReceiptV1(_PublisherMetadataSubset):
     arch: Literal["arm64"]
     built_as_bottle: Literal[True]
@@ -180,6 +197,31 @@ class BottleMetadataV1(FrozenContract):
     keg: Path
     formula: Path
     formula_sha256: Digest
+    official_formula: Path
+    official_formula_sha256: Digest
+    archive: Path
+    archive_sha256: Digest
     publisher_receipt: Path
     publisher_receipt_sha256: Digest
     arch: Literal["arm64"]
+
+
+class MediaInputV1(FrozenContract):
+    name: str
+    path: Path
+    sha256: Digest
+    byte_count: U64
+    mode: U32
+
+
+class NoCloudMediaV1(FrozenContract):
+    contract_kind: Literal["novcheck-nocloud-media-v1"]
+    schema_version: Literal[1]
+    path: Path
+    partial_path: Path
+    sha256: Digest
+    byte_count: U64
+    created_utc: AwareDatetime
+    volume_id: Literal["CIDATA"]
+    format: Literal["iso9660-joliet-level3"]
+    inputs: tuple[MediaInputV1, ...]

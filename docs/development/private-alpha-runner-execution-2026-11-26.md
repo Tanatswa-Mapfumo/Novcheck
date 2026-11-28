@@ -573,3 +573,76 @@ preserve the exact request/status records; this is availability evidence only.
 No artifact staging/download, Homebrew modification, installation or VM has run.
 The P5/P6 actual proofs and P7 review remain open under the existing full approval;
 no new ADR, paid/model/search call, AWS or protected-state change occurred.
+
+
+## P5 input components — 68 complete cases, construction still pending
+
+The current input-component checkpoint adds `wheels.py`, `media.py`, their two
+complete unit owners, an exact relevant-field projection of the frozen publisher
+metadata, and corrections to `provision.py`/`provision_models.py` and their owner.
+The complete three-owner final run passed68 cases/204 phases (48 preparation,
+11 wheel selection,9 NoCloud media), each actual exit0, cleanup true and no timeout.
+Its exact command was the existing `run_checks.py` recipe, destination
+`R/P5/input-components-final-green-01`, the three complete
+`tests/unit/recovery/test_cohort_{linux,wheels,media}.py` owners and `--timeout 300`.
+The literal command/log/receipts are retained in that evidence directory. Full
+Ruff lint and format checks pass580 files; strict infrastructure/fixture checks
+report30 files and zero diagnostics. No application or locked-input byte/mode
+changed from the independently reviewed P4 source. Exact new file/source pins
+are in `P5/input-components-summary.json` and `input-components-source`.
+
+Wheel selection requires a matching frozen-export SHA and uv.lock SHA for a wheel
+compatible with the pinned CPython3.12/aarch64/glibc guest; it rejects Windows,
+macOS, x86, musl, wrong Python ABI, sdists, unlisted registries/URLs and hash/version
+mismatches. The actual aarch64 manylinux-boundary regression first failed, then
+passed after correction; the initial missing API RED remains preserved. The
+NoCloud writer uses ordinary file I/O for a CIDATA ISO/Joliet image with exact
+flat names, dual-endian extents, readonly/exclusive publication and actual input
+byte/epoch checks. Its nine missing-interface REDs precede the final wire/payload,
+reproducibility and preservation checks. Primary layout references are linked in
+its source. Actual guest mounting and NoCloud boot remain mandatory P6 evidence;
+these unit checks do not qualify Linux. An earlier media command omitted the
+runner path and exited2 before any test; its log is preserved as operator error.
+
+The provisional equality between an embedded `.brew` formula and full published
+Ruby source was incorrect: Homebrew strips the bottle block from the build copy.
+The corrected inspector requires both the approved bottle archive and separately
+pinned official source. It matches extracted formula/receipt bytes to unique
+regular members of that verified archive and records independent embedded,
+official, archive and receipt hashes. Changed archive/source/extracted metadata
+and all previous architecture/version/namespace faults remain rejected. Four new
+REDs preceded the complete39-case GREEN. The tar I/O protocol typing error and
+its corrected explicit streaming hash are retained with exact source/results;
+no installed/staged real metadata artifact was reinterpreted.
+
+The first cache-path fixture guessed a first-letter shard and passed synthetic
+checks. Applying it to the actual frozen snapshot rejected the five `lib*` sources,
+which use `Formula/lib/`. Two real-data REDs reproduced the error. The fixture is
+now an exact relevant-field projection of the approved snapshot, and source URLs
+use its validated canonical path at the frozen core commit, with unchanged source
+SHA. No alternate/latest path/version or weaker checksum is selected. The failed
+metadata-binding attempt wrote no artifact and changed no host package.
+
+The separate independent metadata scope review is
+`P5/independent-metadata-scope-review.md`, SHA256
+`e5d754a8364c6de30b3bec87bfaea8895f3ad4cf004d8890d301e5d4fecf49a6`.
+It confirms these relationships fit the existing P5 authority and requires no new
+owner decision. `post_install:false` retains its legacy Ruby-method meaning;
+the frozen snapshot separately declares a gnutls certificate symlink and glib
+modules directory. The exact companion binding is
+`P5/frozen-declarative-actions-v1.json`, SHA256
+`a722acb3dc0708a3003b92c3250976afb9ccc231e36d94be80068b97596e44c5`,
+bound to the unchanged manifest, snapshot, core commit, versions and approval.
+It is NOT_EXECUTED and records destination/parent facts as not yet observed.
+Actual collision/parent checks, no overwrite, no service, old-keg/prefix preservation
+and observed completion remain required before these actions execute.
+
+No actual artifact body was downloaded, no Homebrew package/prefix was changed,
+and no VM ran. Full finite `provision_linux` orchestration, trusted installer/media
+command closure, protected-prefix reconciliation, offline bootstrap and P6 remain
+unfinished. In particular, standard Homebrew pour-error cleanup can remove a partial
+new keg; the eventual trusted wrapper must honor the approved no-rollback rule,
+not invoke that default silently. P7 independent whole implementation and separate
+source/platform readiness reviews remain open, as do T8/T9 and formal acceptance.
+No scientific/native gate, production guard/bootstrap/reaper, protected state,
+paid-provider accounting, AWS or restart authority changed.
