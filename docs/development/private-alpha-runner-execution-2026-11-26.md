@@ -646,3 +646,14 @@ not invoke that default silently. P7 independent whole implementation and separa
 source/platform readiness reviews remain open, as do T8/T9 and formal acceptance.
 No scientific/native gate, production guard/bootstrap/reaper, protected state,
 paid-provider accounting, AWS or restart authority changed.
+
+
+## 28 November: owner redirects work to the local Mac product
+
+The owner instructed: “dont focus on operating systems please. I wnt be runnongg on aws anymore”. P5/P6 provisioning, installation and VM implementation have stopped. No installation, artifact-body download or VM execution occurred. AWS remains stopped and must not be contacted. The approved runner plan expressly permits host-only P0–P4 execution with P7 closing only the chosen scope. Existing P5 components at `289ddb32a1eb2cf6e8591f210ee969447cff0a6d`, their 68 passing cases and all original evidence remain preserved. The unimplemented seven-case post-install RED specimen is byte-preserved outside test collection in the ignored P7 evidence directory; its missing-module failure is not a pass or completed implementation.
+
+Current source reconciliation independently recomputes all 605 reviewed P4 files at identical bytes/modes, all 8,097 copied-runtime entries, native source/object/executable/libpython/SDK settings pins, and unchanged T7 application/locked inputs. Current 615-file inventory `f86a2932e5f8e2790b667d695f443334ebb43d6aea592bdf9ffd5880587ea8a9` adds only ten isolated P5 files, with no static imports from the P4 source into the new modules. This reconciliation is not a native rerun or automatic source-grant transfer. Evidence: `P7-host-only-20261128/source-reconciliation.json` under the existing runner execution evidence directory.
+
+Exact new static commands: `.venv/bin/ruff check .` PASS; `.venv/bin/ruff format --check .` PASS (580 files); `.venv/bin/pyright --outputjson` zero errors (260 files); `.venv/bin/pyright scripts/recovery/test_cohort --outputjson` zero errors (29 files). Host implementation review and separate current-source named route applicability are distinct P7 obligations; their outcomes are recorded below when complete. No unchanged native owner or T7 444-case campaign was repeated for these documentation/source-relevance checks.
+
+Next product work is T8 explicit bundle-v3/native report acceptance and the nonmutating saved-schema10 reader, followed by T9 local Mac composition and actual typed-failure/full recorded workflow proofs. Linux-only `run_job` proof is deferred and supplies no Linux support claim. New profile remains disabled; no paid submission is authorized. Whole feature review and formal acceptance remain open.

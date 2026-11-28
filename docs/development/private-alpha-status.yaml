@@ -1,11 +1,11 @@
 schema_version: 1
-updated_utc: '2026-11-28T09:56:50.001636+00:00'
+updated_utc: '2026-11-28T13:46:14.167603+00:00'
 scope: Approved private local browser alpha; no public hosting or wider Phase9 work.
 branch: release/private-browser-alpha-20261114
 restored_checkpoint: 6e8dfc0a146d68cd91f6d1ca10c9f01ca999130e
 source_binding: Current Git HEAD plus source byte/mode manifests in each execution receipt.
 authority:
-  current_instruction: Main workflow execution approval persists with prerequisite checks. 26November owner Approve inline implementation authorizes exact reviewed runner P0–P7 inline implementation and qualification including conditional pinned Linux provisioning; no restart now, paid trial, AWS or live-profile action.
+  current_instruction: 28November owner directs focus on the local product, stop operating-system provisioning, and no future AWS use. Preserve P5 preparation; close chosen P0–P4 host scope under P7 and resume approved T8 reports. Native/scientific gates remain; no paid trial, restart, protected service/config/DB or profile activation.
   handoff: ../local-alpha-evidence/continuation-0551b77-closed-evidence/governing-handoffs/NOVCHECK-CONTINUE-LOCAL-ALPHA.md
   design: docs/superpowers/specs/2026-11-14-novcheck-private-browser-alpha-design.md
   plan: docs/superpowers/plans/2026-11-14-novcheck-private-browser-alpha-plan.md
@@ -21,7 +21,7 @@ environment:
   dependencies: Existing uv.lock unchanged; restored native Mac environment.
   memory: Unrestricted under ADR-042; no memory caps, pressure/paging/headroom vetoes.
   execution: Finite deadlines, exclusive global resource lock, sequential demanding runs.
-stage: LOCAL_RUNNER_P4_NAMED_HOST_QUALIFIED_P5_ACTIVE
+stage: LOCAL_MAC_REPORT_WORK_HOST_ONLY_P7_HANDOFF
 tasks:
   task1_deepseek_transport_config:
     status: COMMITTED_RECORDED_20_PASS
@@ -100,8 +100,8 @@ dependency_readiness:
 implementation_review: WORKFLOW_CORRECTION_IN_PROGRESS_WHOLE_CHANGE_REVIEW_PENDING
 formal_acceptance: OPEN_PHASE8_PHASE9_SYSTEM_NO_WAIVER
 next:
-- Execute approved runner P0–P7 inline with task-gated RED/GREEN and source-bound qualification; T1–T7 receipts remain preserved.
-- T8/T9 remain blocked before dependent feature code until named routes qualify and required runner review closes; full P0–P7 execution including conditional pinned Linux provisioning is approved.
+- Complete the distinct host-only P7 implementation and current-source route reviews, then resume approved T8 batch report development on the local Mac. Preserve T1–T7 and P4 proof identities.
+- P5/P6 OS provisioning and VM work stopped by owner. Linux-only proof is deferred and supplies no Linux support claim; it does not replace or waive required Mac report/native failure proofs.
 - No paid trial/AWS activity;136/169used33unused; implementation/formal acceptance remain OPEN.
 work_checkpoint: 0551b773f4b9127c9a5e511908f73082da26f075
 reboot_recovery:
@@ -519,12 +519,12 @@ workflow_correction_execution:
     status: BLOCKED_BEFORE_DEPENDENT_FEATURE_CODE
     gap_record: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/T0/qualified-route-gap-assessment.md
     feasibility_result: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/runner-design-20261124/feasibility-stage-result.json
-    reason: Replacement P4 corrected fixed controls, all37 original host cases and2 qualification cases pass. Independent correction review now closes P4-NH-01 and grants named host A/B readiness at the preserved P4 source; current P5 additions require later relevance reconciliation, and Linux fresh qualification/P7 handoff remain required. Prior VZ negative feasibility is preserved.
+    reason: P4 independent correction review grants named host report and Darwin routes at the preserved source. Current615-source relevance and distinct P7 host implementation reviews are closing before T8 code. Owner stopped P5/P6 OS work; Linux proof remains deferred separately and is not a blanket prerequisite for host report development.
     T8_legacy_schema10: NONMUTATING_VERSION_AWARE_READER_STILL_REQUIRED_ORIGINAL_ARCHIVE_HASHES_PRESERVED
     runner_implementation_authorized: true
     paid_calls_authorized: false
   runner_replacement_design:
-    status: APPROVED_INLINE_EXECUTION_P4_NAMED_HOST_QUALIFIED_P5_ACTIVE
+    status: HOST_ONLY_P7_HANDOFF_P5_P6_STOPPED_BY_OWNER
     authorization: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/runner-replacement-design-20261124/owner-design-authorization.json
     design: docs/superpowers/specs/2026-11-24-private-alpha-process-cohort-verification-design.md
     design_sha256: 2596ceda1350c9737c8a16d2071557b57bd94ecc39a0c0e776490a7623260a0b
@@ -537,7 +537,7 @@ workflow_correction_execution:
     implementation_planning_authorized: true
     implementation_authorized: true
     native_experiments_authorized: true
-    installation_or_vm_execution_authorized: true
+    installation_or_vm_execution_authorized: false
     runtime_readiness: P4_NAMED_HOST_QUALIFIED_AT_EXACT_PRESERVED_SOURCE_LINUX_BLOCKED
     T8_T9_feature_readiness: BLOCKED
     whole_implementation_review: OPEN
@@ -551,7 +551,7 @@ workflow_correction_execution:
     plan_review_sha256: b501f6ca3f6f502c0d1b5cb3a6d44aad69672d822a42787d53904a65820baba1
     planning_receipt: docs/development/private-alpha-process-cohort-planning-2026-11-25.md
     execution_approval: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/runner-replacement-execution-20261126/owner-plan-execution-approval.json
-    execution_task: P5
+    execution_task: P7_HOST_ONLY
     P0_checkpoint: b53b6e475beb6026855cb888b986a6f4b5f94c40
     P1_receipt: docs/development/private-alpha-runner-execution-2026-11-26.md
     P1_summary: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/runner-replacement-execution-20261126/P1/development-summary.json
@@ -565,3 +565,17 @@ workflow_correction_execution:
     P4_source_checkpoint: e18ade78f53c22427a6f3e2327d926552ddbd9f7
     P5_input_components: 68cases204phases3completeownersPASS; fullRuffformat580/strict30zero; no actual artifact downloads, installation or VM.
     P5_summary: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/runner-replacement-execution-20261126/P5/input-components-summary.json
+
+local_product_focus_20261128:
+  scope: LOCAL_MAC_PRODUCT_T8_THEN_T9_HOST_WORKFLOW
+  owner_instruction: "dont focus on operating systems please. I wnt be runnongg on aws anymore"
+  stopped: P5_P6_PROVISIONING_INSTALLATION_VM_WORK
+  preserved_checkpoint: 289ddb32a1eb2cf6e8591f210ee969447cff0a6d
+  source_reconciliation: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/runner-replacement-execution-20261126/P7-host-only-20261128/source-reconciliation.json
+  P4_source_reuse: All605files_same_bytes_modes_current615_adds_only10_unconsumed_P5_files
+  static: Ruff_lint_and_format580_PASS_configured_Pyright260_zero_runner_Pyright29_zero
+  installation_or_VM_occurred: false
+  Linux_only_proof: DEFERRED_NO_SUPPORT_OR_PASS_CLAIM
+  P7_independent_implementation_review: PENDING
+  separate_current_source_route_review: PENDING
+  formal_acceptance: OPEN
