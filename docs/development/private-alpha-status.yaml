@@ -1,5 +1,5 @@
 schema_version: 1
-updated_utc: '2026-11-28T08:23:54.857842+00:00'
+updated_utc: '2026-11-28T08:45:01.440242+00:00'
 scope: Approved private local browser alpha; no public hosting or wider Phase9 work.
 branch: release/private-browser-alpha-20261114
 restored_checkpoint: 6e8dfc0a146d68cd91f6d1ca10c9f01ca999130e
@@ -21,7 +21,7 @@ environment:
   dependencies: Existing uv.lock unchanged; restored native Mac environment.
   memory: Unrestricted under ADR-042; no memory caps, pressure/paging/headroom vetoes.
   execution: Finite deadlines, exclusive global resource lock, sequential demanding runs.
-stage: LOCAL_RUNNER_P4_CHECKS_PASS_REVIEW_PENDING_P5_PREPARATION
+stage: LOCAL_RUNNER_P4_NAMED_HOST_QUALIFIED_P5_ACTIVE
 tasks:
   task1_deepseek_transport_config:
     status: COMMITTED_RECORDED_20_PASS
@@ -519,12 +519,12 @@ workflow_correction_execution:
     status: BLOCKED_BEFORE_DEPENDENT_FEATURE_CODE
     gap_record: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/T0/qualified-route-gap-assessment.md
     feasibility_result: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/runner-design-20261124/feasibility-stage-result.json
-    reason: Replacement P4 corrected fixed controls, all37 original host cases and2 qualification cases pass. Named correction disposition remains pending after independent reviewer usage limit; Linux fresh qualification and P7 review remain required. Prior VZ negative feasibility is preserved.
+    reason: Replacement P4 corrected fixed controls, all37 original host cases and2 qualification cases pass. Independent correction review now closes P4-NH-01 and grants named host A/B readiness at the preserved P4 source; current P5 additions require later relevance reconciliation, and Linux fresh qualification/P7 handoff remain required. Prior VZ negative feasibility is preserved.
     T8_legacy_schema10: NONMUTATING_VERSION_AWARE_READER_STILL_REQUIRED_ORIGINAL_ARCHIVE_HASHES_PRESERVED
     runner_implementation_authorized: true
     paid_calls_authorized: false
   runner_replacement_design:
-    status: APPROVED_INLINE_EXECUTION_P4_CHECKS_PASS_REVIEW_PENDING_P5_PREPARATION
+    status: APPROVED_INLINE_EXECUTION_P4_NAMED_HOST_QUALIFIED_P5_ACTIVE
     authorization: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/runner-replacement-design-20261124/owner-design-authorization.json
     design: docs/superpowers/specs/2026-11-24-private-alpha-process-cohort-verification-design.md
     design_sha256: 2596ceda1350c9737c8a16d2071557b57bd94ecc39a0c0e776490a7623260a0b
@@ -538,7 +538,7 @@ workflow_correction_execution:
     implementation_authorized: true
     native_experiments_authorized: true
     installation_or_vm_execution_authorized: true
-    runtime_readiness: P4_NATIVE_CHECKS_PASS_NAMED_CORRECTION_REVIEW_PENDING_LINUX_BLOCKED
+    runtime_readiness: P4_NAMED_HOST_QUALIFIED_AT_EXACT_PRESERVED_SOURCE_LINUX_BLOCKED
     T8_T9_feature_readiness: BLOCKED
     whole_implementation_review: OPEN
     formal_acceptance: OPEN
@@ -551,12 +551,15 @@ workflow_correction_execution:
     plan_review_sha256: b501f6ca3f6f502c0d1b5cb3a6d44aad69672d822a42787d53904a65820baba1
     planning_receipt: docs/development/private-alpha-process-cohort-planning-2026-11-25.md
     execution_approval: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/runner-replacement-execution-20261126/owner-plan-execution-approval.json
-    execution_task: P4_REVIEW_PENDING_P5_PREPARATION
+    execution_task: P5
     P0_checkpoint: b53b6e475beb6026855cb888b986a6f4b5f94c40
     P1_receipt: docs/development/private-alpha-runner-execution-2026-11-26.md
     P1_summary: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/runner-replacement-execution-20261126/P1/development-summary.json
 
     P4_corrected_source_sha256: 7084463e659834afdcf3c03ea45f2c7cfdf60e912eb3de94c7a14f58f5fb8ad9
     P4_corrected_proofs: 37 original native cases plus2 qualification cases;79 pure cases reused after annotation-only bytecode-equivalent typing correction; full lint/format and strict checks pass.
-    P4_named_correction_review: PENDING_REVIEWER_USAGE_LIMIT_NO_NEW_GRANT
+    P4_named_correction_review: CLOSED_A_B_QUALIFIED_FOR_NAMED_ROLES_AT_EXACT_PRESERVED_P4_SOURCE
     P4_final_reconciliation: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/runner-replacement-execution-20261126/P4/diagnostic-final-source-reconciliation.json
+    P4_named_correction_review_sha256: f8f9d1981f94bc4644f79b88ccc172e6e3811fc2c95068be6fc929534b3a1082
+    P4_named_correction_review_artifact: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/runner-replacement-execution-20261126/P4/independent-named-host-readiness-correction-review.md
+    P4_source_checkpoint: e18ade78f53c22427a6f3e2327d926552ddbd9f7

@@ -497,3 +497,32 @@ review. It supplies no new grant. All605 corrected source inputs are separately
 retained in `P4/corrected-source-preservation`; the passing development receipts
 remain valid at their recorded source. Independent review will resume when
 available; separately approved P5 preparation may continue meanwhile.
+
+
+## P4 named correction closure
+
+The independent reviewer resumed after the subsequent user continuation and wrote
+`P4/independent-named-host-readiness-correction-review.md`, SHA256
+`f8f9d1981f94bc4644f79b88ccc172e6e3811fc2c95068be6fc929534b3a1082`.
+It closes P4-NH-01 and grants **A report** and **B Darwin worker/launch/JobStore**
+`QUALIFIED_FOR_NAMED_ROLES` at the immutable corrected source checkpoint
+`e18ade78f53c22427a6f3e2327d926552ddbd9f7`, tree
+`f04323e878a7f60823aaba7ca8b01648f3144a61`, and native07 runtime identified above.
+No unresolved Critical/Important finding remains in that bounded review. The
+initial review and quota-interrupted review attempt remain preserved history.
+
+The reviewer independently checked34 fixed controls,39 native cases/117 phases,
+56 sealed owner/collection interpreter records, five actual report seed/hash
+records, unchanged negative/neutral outcomes and the79-case pure reuse. The
+checkpoint's complete bundle and new bare restore have matching HEAD/tree;
+`P4/corrected-checkpoint.json` records that proof. `P4/development-summary.json`
+records the scoped completion and limits. No new ADR or owner decision was needed.
+
+Linux remains BLOCKED and P7 whole-runner implementation review remains OPEN.
+Later P5 additions are excluded from the P4 grant; their presence cannot silently
+change its source identity. Before later consumption, current-source relevance,
+affected runtime qualification and the approved P7 handoff remain required. T8
+v3/schema10/archive semantics and T9's actual typed failure are still future work;
+the neutral fixture and existing report owners replace neither. Formal acceptance
+and positive live novelty assessment remain open. All paid/AWS/protected-state
+restrictions above persist.
