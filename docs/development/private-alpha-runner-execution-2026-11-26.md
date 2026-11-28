@@ -526,3 +526,50 @@ v3/schema10/archive semantics and T9's actual typed failure are still future wor
 the neutral fixture and existing report owners replace neither. Formal acceptance
 and positive live novelty assessment remain open. All paid/AWS/protected-state
 restrictions above persist.
+
+
+## P5 preparation in progress — no provisioning claim
+
+P5 currently adds `scripts/recovery/test_cohort/{provision,provision_models,linux}.py`,
+`tests/unit/recovery/test_cohort_linux.py` and a nonsecret exact owner-record test
+fixture. The latter tests parsing; it creates no runtime execution authority. Common
+host helper/birth/receipt code, application code, production guard/reaper and locked
+dependencies remain unchanged. These new P5 files are outside the P4 grant.
+
+The implementation validates exact manifest/approval bytes and scope, immutable
+input/receipt contracts, publisher formula/keg/architecture metadata, dependency
+order and bottle version/revision/platform names; it streams SHA256 before exclusive
+artifact publication, preserves mismatched partial bytes, prevalidates tar paths
+and applies the data extraction filter, preserves old kegs/unrelated links, clips
+each actual stage/job to the approved budget, retains unknown installer observations
+and builds only the fixed helper-free offline TCG argv. `stage_artifacts` refuses
+operation without actual scope context, common lock, matching durable fence and
+active default-signal kernel deadline. Full `provision_linux` orchestration and
+installation/media assembly remain unfinished; no active execution context exists.
+
+Test-first evidence is `P5/pure-red-01` -> `pure-green-01` (18 cases),
+`stream-and-budget-red-01` -> `stream-and-budget-green-01` (22 cases),
+`dependency-order-red-01` -> `dependency-order-green-01` (27 cases), and
+`authority-metadata-red-01` -> `authority-metadata-green-02` (35 cases).
+Each complete GREEN has actual exit0 and cleanup true. The eight last missing-API
+REDs were followed by a real32PASS/3FAIL: the new authorization model incorrectly
+used64-character content digests for40-character Git commits. Correcting that type
+preserved the original approval bytes; the full35-case owner/105 phases then passed.
+No failed receipt was overwritten. The earlier27-case source's later formatting
+is explicitly full-AST-equivalent in `P5/dependency-format-ast-equivalence.json`.
+
+Final current commands used the existing `run_checks.py` finite recipe, destination
+`R/P5/authority-metadata-green-02`, complete owner
+`tests/unit/recovery/test_cohort_linux.py`, and `--timeout 300`; no live network is
+allowed in that owner. Affected Ruff lint and format checks passed four files;
+`.venv/bin/pyright --outputjson scripts/recovery/test_cohort tests/fixtures/test_cohort/roles.py`
+reported28 files/zero diagnostics in `P5/authority-metadata-pyright-02.json`.
+`P5/authority-metadata-summary.json` and `preparation-35-source` bind the exact scope.
+
+A separate bounded read-only no-fork publisher HEAD preflight returned HTTP200 for
+the exact approved Ubuntu image and Linux uv wheel URLs. It read zero artifact-body
+bytes and verified no content digest. `P5/publisher-head-preflight.py` and its JSON
+preserve the exact request/status records; this is availability evidence only.
+No artifact staging/download, Homebrew modification, installation or VM has run.
+The P5/P6 actual proofs and P7 review remain open under the existing full approval;
+no new ADR, paid/model/search call, AWS or protected-state change occurred.

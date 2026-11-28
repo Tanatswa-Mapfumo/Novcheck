@@ -1,0 +1,19 @@
+{
+  "recorded_utc": "2026-11-26T10:06:22.012828+00:00",
+  "exact_answer": "**Approve inline implementation&#x20;**",
+  "normalized_answer": "Approve inline implementation",
+  "responds_to": "runner-replacement-planning-20261124/owner-plan-execution-decision-request.json",
+  "plan": "docs/superpowers/plans/2026-11-25-private-alpha-process-cohort-verification-plan.md",
+  "plan_sha256": "0569970de33011abcd171b209a09c4f58c2f7df6fedc139df96d83b16cf79f3a",
+  "approved_scope": "INLINE_P0_P7_IMPLEMENTATION_AND_QUALIFICATION_INCLUDING_CONDITIONAL_LINUX_PROVISIONING",
+  "linux_manifest_sha256": "b8c522b11b8038a3d2777f78719820840d346b3946df89a2a20ce108816b4fb2",
+  "linux_changes": "14 new packages; pcre2/glib/xz explicit upgrades if needed",
+  "not_authorized": [
+    "AWS",
+    "PAID_CALLS",
+    "LIVE_PROFILE_ACTIVATION",
+    "ATTENDED_RESTART_NOW"
+  ],
+  "application_baseline": "e46dbfb80dbda3f4d5e9a86f129a4b2b8f895a52",
+  "execution_baseline": "d760ae93f773fbe7eee8ae4b08d228857e440625"
+}
