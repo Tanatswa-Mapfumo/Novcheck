@@ -289,3 +289,44 @@ consumers must be requalified after the final helper/entry change. P3 completion
 P4 full original owners, P5/P6, named reviews and formal acceptance remain open.
 No scientific application, production guard/reaper, AWS, paid submission, protected
 service/config/DB or profile-activation change occurred.
+
+## P3 — scoped development complete
+
+28 November 2026. The typed coordinator CLI, exact runtime binding and native
+qualification gate are complete at P3 scope. All generic collection/run requests
+require actual source/runtime-bound entry, birth and coordinator control results.
+Arbitrary executable, shell, owner and path injection are rejected before birth.
+The real supplied manifest must exactly match the runtime used to frame startup.
+The separate recovery CLI remains unavailable without separately recorded
+attended-restart authority and a changed actual boot; no recovery or restart ran.
+
+Final six complete pure owners passed **62 cases / 186 phases**, actual exit0,
+cleanup true, no timeout: `P3/pure-final-source-green-01/result.json`. Full Ruff
+lint/format566 and strict runner21 passed. Application source remained unchanged
+from the full260-file strict pass. The final native fixed tranche passed all
+**18 entry +10 birth +3 coordinator controls** at the same runtime/source;
+`P3/native-final-fixed-green-01/qualification-result.json` binds the results.
+Native C inputs were unchanged and their verified build was reused. Full
+original/copied environment inventories and every current source byte/mode matched.
+
+The actual coordinator CLI then collected the complete original guard owner:
+**five cases**, actual controller/coordinator exits0, private native READY/ACK,
+actual consuming waits and natural lifetime EOF. No original guard test body
+ran in this collection proof. The explicit socket/plugin/marker policies remained
+active. `P3/first-qualified-collection-01/receipt.json` and its collection inventory
+retain all facts. An owned pending subject marker stays as audit evidence; no
+global fence remains and no uncertain marker was cleared.
+
+Exact commands are preserved in `P3/final-fixed-proof.py`,
+`P3/first-coordinator-collection.py` and their immutable logs/command records.
+The pure command used the existing `run_checks.py` with all six complete
+`test_cohort_*` owners and `--timeout 300`. Final static commands were
+`.venv/bin/ruff check .`, `.venv/bin/ruff format --check .` and
+`.venv/bin/pyright --outputjson scripts/recovery/test_cohort tests/fixtures/test_cohort/roles.py`.
+
+P3 implements the approved design terminal/registration/controller obligations
+and master §§49/61–62 without changing scientific or production guard/reaper code.
+`P3/development-summary.json` binds exact final files and outcomes. P4 full
+original owner execution, the neutral worker/launch proof, named host/Linux
+dependency reviews, P5/P6 and independent whole-runner review remain outstanding.
+This is scoped development, not route readiness or formal acceptance.

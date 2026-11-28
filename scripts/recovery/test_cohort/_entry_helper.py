@@ -271,6 +271,7 @@ def install() -> None:
         "coordinator-canary",
         "metadata-canary",
         "ordinary-admission-refusal",
+        "coordinator-operation",
     }:
         from scripts.recovery.test_cohort.births import admitted_run
 

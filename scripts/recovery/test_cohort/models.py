@@ -385,9 +385,30 @@ class ArtifactPinV1(FrozenContract):
     sha256: Digest
 
 
+class CoordinatorOperationV1(FrozenContract):
+    contract_kind: Literal["novcheck-coordinator-operation-v1"]
+    schema_version: Literal[1]
+    operation: Literal["collect", "run", "verify"]
+    owner: str
+    output: Path
+    inventory: Path | None
+    receipt: Path | None
+
+
+class EntryQualificationV1(FrozenContract):
+    contract_kind: Literal["novcheck-entry-qualification-v1"]
+    schema_version: Literal[1]
+    source_sha256: Digest
+    runtime_sha256: Digest
+    entry_result: ArtifactPinV1
+    birth_result: ArtifactPinV1
+    coordinator_result: ArtifactPinV1
+
+
 class CohortReceiptV1(FrozenContract):
     contract_kind: Literal["novcheck-cohort-receipt-v1"]
     schema_version: Literal[1]
+    policy: Literal["darwin-trusted-test-cohort-v1"] = "darwin-trusted-test-cohort-v1"
     run: CohortRunV1
     owner: str
     state: Literal["PASSED", "FAILED", "INCOMPLETE"]

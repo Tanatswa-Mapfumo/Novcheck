@@ -22,6 +22,12 @@ def startup_script(control_id: str, slots: dict[str, str]) -> str:
             "from scripts.recovery.test_cohort.cli import run_fixed_control; "
             f"run_fixed_control({control_id!r},Path({str(marker)!r}))"
         )
+    if control_id == "coordinator-operation":
+        return (
+            "from pathlib import Path; "
+            "from scripts.recovery.test_cohort.cli import execute_admitted_operation; "
+            f"execute_admitted_operation(Path({str(marker)!r}))"
+        )
     if control_id.startswith("birth-parent-"):
         control = control_id.removeprefix("birth-parent-")
         if control not in {

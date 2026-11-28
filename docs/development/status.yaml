@@ -1,12 +1,12 @@
 schema_version: 1
 updated_utc: '2026-11-26T11:13:48.012366+00:00'
 current_activity:
-  status: PRIVATE_ALPHA_RUNNER_P3_EXECUTION_ACTIVE_OWNED_CONTROL_VERIFIED
+  status: PRIVATE_ALPHA_RUNNER_P3_VERIFIED_P4_EXECUTION_ACTIVE
   record: docs/development/private-alpha-status.yaml
   branch: release/private-browser-alpha-20261114
   restored_checkpoint: 6e8dfc0a146d68cd91f6d1ca10c9f01ca999130e
   source: T1–T7 implemented with scoped development receipts, including integrated batch freeze/reload; new profile disabled. Actual source is bound by task receipts and Git. T8/T9 are blocked before dependent code on qualified execution routes; T10, whole implementation review and formal acceptance remain open.
-  authority: 22November main-plan execution approval persists with prerequisites. Owner Approved authorizes the exact replacement runner design, decisions A/B, detailed planning and independent plan review only. 26November owner Approve inline implementation authorizes reviewed P0–P7 execution including conditional Linux provisioning; P0–P2 scoped development verified; P3 continues under the same approval, no restart now or paid activity. No paid submission/AWS authority.
+  authority: 22November main-plan execution approval persists with prerequisites. Owner Approved authorizes the exact replacement runner design, decisions A/B, detailed planning and independent plan review only. 26November owner Approve inline implementation authorizes reviewed P0–P7 execution including conditional Linux provisioning; P0–P3 scoped development verified; P4 continues under the same approval, no restart now or paid activity. No paid submission/AWS authority.
   aws: USER_CONFIRMED_STOPPED_DO_NOT_RECONNECT_OR_RESTART
   scope: Approved private browser alpha only; Phase9 expansion and formal acceptance remain open.
   historical_checkpoint_note: The active_checkpoint below is the preserved October Phase9 record, not

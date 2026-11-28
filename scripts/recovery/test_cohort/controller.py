@@ -230,6 +230,12 @@ def verify_cohort_receipt(path: Path, *, root: Path) -> CohortReceiptV1:
     receipt = CohortReceiptV1.model_validate_json(path.read_bytes())
     run = receipt.run
     root = root.resolve()
+    observed_host = bootstrap.current_host_identity()
+    if (
+        run.machine_digest != observed_host["machine_digest"]
+        or run.boot_digest != observed_host["boot_digest"]
+    ):
+        raise ValueError("receipt is not for the currently observed host/boot")
     if run.source_root != root or not path.resolve().is_relative_to(run.evidence_root):
         raise ValueError("foreign receipt/source scope")
     _verify_pin(receipt.inventory, evidence=root / ".novelty-harness/alpha-evidence")
@@ -354,6 +360,12 @@ def verify_cohort_receipt(path: Path, *, root: Path) -> CohortReceiptV1:
             raise ValueError("required actual consuming child status is missing or duplicated")
         if birth.actual_pid == observation.root_pid and (not waits or waits[0]["status"] != 0):
             raise ValueError("actual pytest controller wait was not zero")
+        if birth.actual_pid == observation.root_pid and (
+            intent.registered_command.argv != receipt.actual_argv
+            or receipt.actual_argv[-1] != str(receipt.job.path)
+            or receipt.actual_argv[0] != str(receipt.actual_executable)
+        ):
+            raise ValueError("recorded controller argv differs from its actual admitted birth")
     return receipt
 
 

@@ -163,3 +163,119 @@ def test_recorded_receipt_requires_artifact_hashes_and_recomputed_accounting(tmp
     )
     with pytest.raises(ValueError):
         module.verify_cohort_receipt(receipt, root=Path.cwd())
+
+
+@pytest.mark.parametrize("fault", ["shell", "executable", "owner", "output_escape"])
+def test_coordinator_operation_rejects_unregistered_execution_before_birth(tmp_path, fault):
+    cli = importlib.import_module("scripts.recovery.test_cohort.cli")
+    validator = getattr(cli, "validate_operation", None)
+    assert callable(validator), "missing closed coordinator-operation validator"
+    from tests.unit.recovery.test_cohort_births import births_module, run_contract
+
+    run = run_contract(births_module(), tmp_path).model_copy(
+        update={"owners": ("tests/unit/web/test_macos_guard.py",)}
+    )
+    command = {
+        "contract_kind": "novcheck-coordinator-operation-v1",
+        "schema_version": 1,
+        "operation": "collect",
+        "owner": run.owners[0],
+        "output": str(tmp_path / "collection"),
+        "inventory": None,
+        "receipt": None,
+    }
+    assert validator(run, command).operation == "collect"
+    if fault == "shell":
+        command["operation"] = "shell"
+    elif fault == "executable":
+        command["executable"] = "/bin/sh"
+    elif fault == "owner":
+        command["owner"] = "tests/arbitrary.py"
+    else:
+        command["output"] = str(tmp_path.parent / "outside")
+    with pytest.raises(ValueError):
+        validator(run, command)
+    assert not (tmp_path / "births").exists()
+
+
+def test_missing_native_entry_qualification_refuses_dispatch_before_birth(tmp_path):
+    module = (
+        importlib.import_module("scripts.recovery.test_cohort.qualification")
+        if importlib.util.find_spec("scripts.recovery.test_cohort.qualification")
+        else None
+    )
+    assert module is not None, "missing source-bound native entry qualification gate"
+    from tests.unit.recovery.test_cohort_births import births_module, run_contract
+
+    run = run_contract(births_module(), tmp_path)
+    with pytest.raises(ValueError, match="qualification"):
+        module.require_qualified_entry(run, tmp_path / "absent-qualification.json")
+    assert not (tmp_path / "births").exists()
+
+
+def test_unmatched_runtime_object_cannot_substitute_an_arbitrary_helper(tmp_path):
+    bootstrap = importlib.import_module("scripts.recovery.test_cohort.bootstrap")
+    checker = getattr(bootstrap, "validate_runtime_input", None)
+    assert callable(checker), "missing exact supplied-runtime binding"
+    import hashlib
+
+    from tests.unit.recovery.test_cohort_births import births_module, run_contract
+    from tests.unit.recovery.test_cohort_environment import module, runtime_values
+
+    runtime = module("models").RuntimeManifestV1.model_validate(runtime_values(tmp_path))
+    path = tmp_path / "runtime.json"
+    path.write_text(runtime.model_dump_json())
+    run = run_contract(births_module(), tmp_path).model_copy(
+        update={
+            "source_root": runtime.source_root,
+            "source_sha256": runtime.source_sha256,
+            "environment_sha256": runtime.environment_sha256,
+            "runtime_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+        }
+    )
+    assert checker(run, runtime) == runtime
+    substituted = runtime.model_copy(
+        update={"helper": tmp_path / "arbitrary-helper.py", "helper_sha256": "99" * 32}
+    )
+    with pytest.raises(ValueError, match="runtime"):
+        checker(run, substituted)
+    assert not (tmp_path / "births").exists()
+
+
+def test_qualification_cannot_accept_missing_positive_payload_marker(tmp_path):
+    import json
+    import struct
+
+    qualification = importlib.import_module("scripts.recovery.test_cohort.qualification")
+    from tests.unit.recovery.test_cohort_births import births_module, run_contract
+
+    run = run_contract(births_module(), tmp_path)
+    wire = bytearray(148)
+    wire[:8] = b"NVCHKCF1"
+    wire[84:116] = bytes.fromhex(run.source_sha256)
+    wire[116:148] = bytes.fromhex(run.runtime_sha256)
+    wire[8:12] = struct.pack(">I", 1)
+    (tmp_path / "startup.bin").write_bytes(wire)
+    (tmp_path / "outer-intent.json").write_text(
+        json.dumps(
+            {
+                "machine_digest": run.machine_digest,
+                "boot_digest": run.boot_digest,
+            }
+        )
+    )
+    (tmp_path / "receipt.json").write_text(
+        json.dumps(
+            {
+                "failure": None,
+                "outer_cleanup_complete": True,
+                "exit_code": 0,
+                "actual_pid": 407,
+                "raw_wait": [407, 0],
+                "payload_marker": True,
+                "natural_eof_ns": 99,
+            }
+        )
+    )
+    with pytest.raises(ValueError, match="marker"):
+        getattr(qualification, "_case")(tmp_path, run, exits=(0,), payload=True)

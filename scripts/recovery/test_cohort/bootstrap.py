@@ -21,7 +21,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
-    from scripts.recovery.test_cohort.models import ToolReceiptV1, ToolRecipeV1
+    from scripts.recovery.test_cohort.models import (
+        CohortRunV1,
+        CoordinatorOperationV1,
+        RuntimeManifestV1,
+        ToolReceiptV1,
+        ToolRecipeV1,
+    )
 
 FENCE_NAME = "novcheck-macos-execution.blocked"
 CLANG = Path("/Library/Developer/CommandLineTools/usr/bin/clang")
@@ -775,15 +781,164 @@ def qualify_births(
 
 
 def qualify_controller(
-    *, root: Path, evidence: Path, reuse_build: Path | None = None
+    *,
+    root: Path,
+    evidence: Path,
+    reuse_build: Path | None = None,
+    runtime: "RuntimeManifestV1 | None" = None,
 ) -> dict[str, Any]:
     sys.path.insert(0, str(root.resolve()))
     from scripts.recovery.test_cohort.controller_probes import qualify_native_controller
 
-    return qualify_native_controller(root=root, evidence=evidence, reuse_build=reuse_build)
+    return qualify_native_controller(
+        root=root, evidence=evidence, reuse_build=reuse_build, runtime=runtime
+    )
+
+
+def validate_runtime_input(run: "CohortRunV1", runtime: "RuntimeManifestV1") -> "RuntimeManifestV1":
+    from scripts.recovery.test_cohort.models import RuntimeManifestV1
+
+    raw = run.runtime_manifest.read_bytes()
+    actual = RuntimeManifestV1.model_validate_json(raw)
+    if (
+        hashlib.sha256(raw).hexdigest() != run.runtime_sha256
+        or actual != runtime
+        or actual.source_root != run.source_root
+        or actual.source_sha256 != run.source_sha256
+        or actual.environment_sha256 != run.environment_sha256
+    ):
+        raise ValueError("supplied runtime differs from the capability-pinned runtime")
+    return actual
+
+
+def run_coordinator(
+    *,
+    root: Path,
+    runtime: "RuntimeManifestV1",
+    run: "CohortRunV1",
+    operation: "CoordinatorOperationV1",
+) -> dict[str, Any]:
+    """Closed qualified front door; supplied absolute allowances are never reset."""
+    from scripts.recovery.test_cohort.cli import validate_operation
+    from scripts.recovery.test_cohort.entry_probes import fixed_entry_case, source_inventory
+    from scripts.recovery.test_cohort.qualification import require_qualified_entry
+
+    root = root.resolve()
+    # Every demanding route remains fenced, including a malformed or stale request.
+    with admission(root):
+        validate_runtime_input(run, runtime)
+        command = validate_operation(run, operation)
+        host = current_host_identity()
+        reserve = 30 if command.owner.startswith("tests/unit/reporting/") else 10
+        if (
+            run.source_root != root
+            or run.machine_digest != host["machine_digest"]
+            or run.boot_digest != host["boot_digest"]
+            or not run.evidence_root.is_relative_to(root / ".novelty-harness/alpha-evidence")
+            or runtime.source_files != source_inventory(root)
+            or run.cleanup_deadline_ns - run.owner_deadline_ns < (reserve - 1) * 1_000_000_000
+        ):
+            raise ValueError("coordinator source/host/scope differs")
+        require_qualified_entry(
+            run, run.runtime_manifest.parent.parent / "entry-qualification.json"
+        )
+    return fixed_entry_case(
+        root,
+        runtime,
+        run.evidence_root,
+        "coordinator-operation",
+        isolated=True,
+        admitted_run_spec=run,
+        operation=command,
+    )
+
+
+def coordinator_cli(arguments: list[str]) -> int:
+    import argparse
+
+    parser = argparse.ArgumentParser(prog="test-cohort coordinator")
+    parser.add_argument("--runtime", type=Path, required=True)
+    parser.add_argument("--run", type=Path, required=True)
+    subparsers = parser.add_subparsers(dest="operation", required=True)
+    collect = subparsers.add_parser("collect")
+    collect.add_argument("--output", type=Path, required=True)
+    collect.add_argument("--owners", nargs="+", required=True)
+    execute = subparsers.add_parser("run")
+    execute.add_argument("--output", type=Path, required=True)
+    execute.add_argument("--inventory", type=Path, required=True)
+    execute.add_argument("--owner", required=True)
+    verify = subparsers.add_parser("verify")
+    verify.add_argument("--receipt", type=Path, required=True)
+    verify.add_argument("--output", type=Path)
+    options = parser.parse_args([value for value in arguments if value != "--"])
+    root = Path(__file__).resolve().parents[3]
+    for value in (options.runtime, options.run):
+        if not value.absolute().resolve().is_relative_to(root / ".novelty-harness/alpha-evidence"):
+            raise ValueError("coordinator inputs must be owned local evidence")
+    raw = json.loads(options.runtime.read_bytes())
+    if raw.get("source_root") != str(root):
+        raise ValueError("coordinator runtime has a foreign source root")
+    sys.path.insert(0, str(root))
+    from scripts.recovery.test_cohort.models import (
+        CohortRunV1,
+        CoordinatorOperationV1,
+        RuntimeManifestV1,
+    )
+
+    runtime = RuntimeManifestV1.model_validate(raw)
+    run = CohortRunV1.model_validate_json(options.run.read_bytes())
+    if options.operation == "collect":
+        if len(options.owners) != 1:
+            raise ValueError(
+                "one complete owner per finite coordinator; collect remaining owners sequentially"
+            )
+        owner, inventory, receipt = options.owners[0], None, None
+    elif options.operation == "run":
+        owner, inventory, receipt = options.owner, options.inventory, None
+    else:
+        if len(run.owners) != 1:
+            raise ValueError("verify requires one exact owner scope")
+        owner, inventory, receipt = run.owners[0], None, options.receipt
+    operation = CoordinatorOperationV1(
+        contract_kind="novcheck-coordinator-operation-v1",
+        schema_version=1,
+        operation=options.operation,
+        owner=owner,
+        output=options.output or run.evidence_root / "verification",
+        inventory=inventory,
+        receipt=receipt,
+    )
+    result = run_coordinator(root=root, runtime=runtime, run=run, operation=operation)
+    print(json.dumps(result, sort_keys=True))
+    return result["exit_code"] if result["exit_code"] is not None else 1
+
+
+def recovery_cli(arguments: list[str]) -> int:
+    import argparse
+
+    parser = argparse.ArgumentParser(prog="test-cohort recover")
+    parser.add_argument("--incident", type=Path, required=True)
+    parser.add_argument("--authorization", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    options = parser.parse_args(arguments)
+    root = Path(__file__).resolve().parents[3]
+    sys.path.insert(0, str(root))
+    from scripts.recovery.test_cohort.controller import recover_incident
+
+    # This command performs no restart, launch or execution. It is unavailable
+    # without separate attended-restart authority and the observed changed boot.
+    result = recover_incident(
+        options.incident, options.authorization, root=root, evidence=options.output
+    )
+    print(result.model_dump_json())
+    return 0
 
 
 if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "recover":
+        raise SystemExit(recovery_cli(sys.argv[2:]))
+    if len(sys.argv) > 1 and sys.argv[1] == "coordinator":
+        raise SystemExit(coordinator_cli(sys.argv[2:]))
     if len(sys.argv) == 6 and sys.argv[1] == "tool-leaf":
         raise SystemExit(_leaf(Path(sys.argv[2]), sys.argv[3], int(sys.argv[4]), int(sys.argv[5])))
     raise SystemExit("only a fixed authorized bootstrap operation is accepted")

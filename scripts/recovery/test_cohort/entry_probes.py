@@ -14,6 +14,7 @@ from typing import Any
 from scripts.recovery.test_cohort import bootstrap, environment
 from scripts.recovery.test_cohort.models import (
     CohortRunV1,
+    CoordinatorOperationV1,
     DarwinOSObservationV1,
     InventoryEntryV1,
     RuntimeManifestV1,
@@ -140,10 +141,18 @@ def fixed_entry_case(
     seed: str = "1",
     isolated: bool = False,
     continuation: Path | None = None,
+    admitted_run_spec: CohortRunV1 | None = None,
+    operation: CoordinatorOperationV1 | None = None,
 ) -> dict[str, Any]:
     if continuation is not None and control != "ordinary-admission-refusal":
         raise ValueError("owned continuation is limited to its positive refusal control")
+    if (control == "coordinator-operation") != (
+        admitted_run_spec is not None and operation is not None
+    ):
+        raise ValueError("coordinator operation requires its exact typed run and command")
     directory.mkdir(parents=True, exist_ok=False)
+    if operation is not None:
+        bootstrap.write_record_new(directory / "operation.json", operation.model_dump(mode="json"))
     startup_id = (
         control
         if control
@@ -156,11 +165,17 @@ def fixed_entry_case(
             "coordinator-canary",
             "metadata-canary",
             "ordinary-admission-refusal",
+            "coordinator-operation",
         }
         or control.startswith("birth-parent-")
         else "payload"
     )
-    coordinator = control in {"coordinator-canary", "metadata-canary", "ordinary-admission-refusal"}
+    coordinator = control in {
+        "coordinator-canary",
+        "metadata-canary",
+        "ordinary-admission-refusal",
+        "coordinator-operation",
+    }
     role = 1 if control == "observer" or coordinator else 4
     marker = directory / "payload.marker"
     slots = {"marker": str(marker)}
@@ -189,30 +204,55 @@ def fixed_entry_case(
         started_ns = time.monotonic_ns()
         outer_ns = started_ns + 12_000_000_000
         nonce, birth = os.urandom(32).hex(), os.urandom(32).hex()
+        if admitted_run_spec is not None:
+            spec = admitted_run_spec
+            maximum = (
+                1800
+                if operation is not None and operation.owner.startswith("tests/unit/reporting/")
+                else 300
+            )
+            if (
+                spec.source_root != root
+                or spec.evidence_root != directory
+                or spec.runtime_manifest
+                != runtime.executable.parent.parent / "runtime-manifest.json"
+                or spec.runtime_sha256 != bootstrap.digest_file(spec.runtime_manifest)
+                or spec.source_sha256 != runtime.source_sha256
+                or spec.environment_sha256 != runtime.environment_sha256
+                or spec.fence != directory / "subject-fence.json"
+                or not started_ns < spec.startup_deadline_ns <= started_ns + 5_000_000_000
+                or spec.cleanup_deadline_ns + 1_000_000_000 > started_ns + maximum * 1_000_000_000
+            ):
+                raise ValueError("coordinator run identity/startup/enclosing allowance differs")
+            nonce, outer_ns = spec.run_id, spec.cleanup_deadline_ns
         if control.startswith("birth-parent-") or coordinator:
             from scripts.recovery.test_cohort.templates import catalogue_digest
 
             host = bootstrap.current_host_identity()
-            run = CohortRunV1(
-                contract_kind="novcheck-cohort-run-v1",
-                schema_version=1,
-                run_id=nonce,
-                source_root=root,
-                runtime_manifest=runtime.executable.parent.parent / "runtime-manifest.json",
-                source_sha256=runtime.source_sha256,
-                environment_sha256=runtime.environment_sha256,
-                runtime_sha256=bootstrap.digest_file(
-                    runtime.executable.parent.parent / "runtime-manifest.json"
-                ),
-                machine_digest=host["machine_digest"],
-                boot_digest=host["boot_digest"],
-                owner_deadline_ns=outer_ns - 2_000_000_000,
-                startup_deadline_ns=started_ns + 5_000_000_000,
-                cleanup_deadline_ns=outer_ns,
-                owners=(control,),
-                role_registry_sha256=catalogue_digest(root),
-                evidence_root=directory,
-                fence=directory / "subject-fence.json",
+            run = (
+                admitted_run_spec
+                if admitted_run_spec is not None
+                else CohortRunV1(
+                    contract_kind="novcheck-cohort-run-v1",
+                    schema_version=1,
+                    run_id=nonce,
+                    source_root=root,
+                    runtime_manifest=runtime.executable.parent.parent / "runtime-manifest.json",
+                    source_sha256=runtime.source_sha256,
+                    environment_sha256=runtime.environment_sha256,
+                    runtime_sha256=bootstrap.digest_file(
+                        runtime.executable.parent.parent / "runtime-manifest.json"
+                    ),
+                    machine_digest=host["machine_digest"],
+                    boot_digest=host["boot_digest"],
+                    owner_deadline_ns=outer_ns - 2_000_000_000,
+                    startup_deadline_ns=started_ns + 5_000_000_000,
+                    cleanup_deadline_ns=outer_ns,
+                    owners=(control,),
+                    role_registry_sha256=catalogue_digest(root),
+                    evidence_root=directory,
+                    fence=directory / "subject-fence.json",
+                )
             )
             bootstrap.write_record_new(directory / "run.json", run.model_dump(mode="json"))
         incident = bootstrap.birth_incident(
@@ -294,7 +334,9 @@ def fixed_entry_case(
                 "helper_sha256": helper_sha,
                 "guard_sha256": runtime.guard_sha256,
                 "outer_deadline_ns": outer_ns,
-                "startup_deadline_ns": started_ns + 5_000_000_000,
+                "startup_deadline_ns": admitted_run_spec.startup_deadline_ns
+                if admitted_run_spec is not None
+                else started_ns + 5_000_000_000,
                 "descriptors": descriptors,
                 "paths": [
                     {"kind": i, "path": str(path)}
@@ -349,7 +391,12 @@ def fixed_entry_case(
         pin_observed = observer_eof = held_gil_observed = False
         proc: subprocess.Popen[bytes] | None = None
         failure: str | None = None
-        with bootstrap.hard_deadline(14):
+        hard_seconds = (
+            max(0.001, (outer_ns - time.monotonic_ns()) / 1e9 + 1)
+            if admitted_run_spec is not None
+            else 14
+        )
+        with bootstrap.hard_deadline(hard_seconds):
             try:
                 with (directory / "stdout.log").open("xb") as output:
                     proc = subprocess.Popen(
@@ -479,6 +526,13 @@ def fixed_entry_case(
             "subject_fence_retained": (directory / "subject-fence.json").exists(),
         }
         complete = raw_wait is not None and eof_ns is not None
+        if control == "coordinator-operation":
+            terminal = directory / "operation-terminal.json"
+            complete = (
+                complete
+                and terminal.is_file()
+                and json.loads(terminal.read_bytes()).get("all_child_cleanup_accounted") is True
+            )
         if control == "metadata-canary":
             for intent in directory.glob("metadata-canary/metadata-*/intent.json"):
                 tool = intent.with_name("receipt.json")

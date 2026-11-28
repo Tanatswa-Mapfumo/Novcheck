@@ -1,12 +1,13 @@
 """One finite, actual pytest root with no replacement reaper or status repair."""
 
+import json
 import os
 import select
 import signal
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from scripts.recovery.test_cohort import bootstrap, environment
 from scripts.recovery.test_cohort._entry_helper import native_bridge
@@ -166,3 +167,60 @@ def run_pytest_root(
     }
     bootstrap.write_record_new(evidence / "root-observation.json", result)
     return result
+
+
+def cleanup_accounted(run: CohortRunV1, observation: dict[str, Any]) -> bool:
+    """Physical accounting is separate from whether pytest assertions passed."""
+    from scripts.recovery.test_cohort.controller import ORPHAN_NODE
+    from scripts.recovery.test_cohort.models import BirthIntentV1
+
+    if (
+        observation.get("root_wait") is None
+        or observation.get("natural_eof_ns") is None
+        or observation.get("forced_cleanup_ns") is not None
+        or observation.get("pending_births")
+        or observation.get("surviving_births")
+        or observation.get("uncovered_births")
+        or not observation.get("source_same")
+        or not observation.get("observer_zero_writers")
+    ):
+        return False
+    raw = observation["root_wait"]
+    if type(raw) not in (tuple, list):
+        return False
+    parts = cast(list[object] | tuple[object, ...], raw)
+    if len(parts) != 2 or parts[0] != observation.get("root_pid") or not observation.get("births"):
+        return False
+    events = [
+        json.loads(line)
+        for line in (run.evidence_root / "native-events.jsonl").read_text().splitlines()
+    ]
+    for value in observation["births"]:
+        birth = BirthOutcomeV1.model_validate(value)
+        if birth.status != "ACCEPTED_START" or birth.actual_pid is None:
+            return False
+        waits = [
+            event
+            for event in events
+            if event.get("event") == "ACTUAL_WAIT" and event.get("observed") == birth.actual_pid
+        ]
+        if len(waits) == 1:
+            continue
+        intent_path = run.evidence_root / "births" / birth.birth_id / "intent.json"
+        intent = BirthIntentV1.model_validate_json(intent_path.read_bytes())
+        if waits or intent.pytest_node != ORPHAN_NODE or intent.role.value != 5:
+            return False
+        directory = Path(intent.registered_command.argv[-1]).parent
+        parents = [
+            event
+            for event in events
+            if event.get("event") == "ACTUAL_WAIT" and event.get("observed") == intent.parent_pid
+        ]
+        if (
+            len(parents) != 1
+            or os.waitstatus_to_exitcode(parents[0]["status"]) != -signal.SIGKILL
+            or (directory / "supervision.json").exists()
+            or not (directory.parent / "execution.blocked").is_file()
+        ):
+            return False
+    return True
