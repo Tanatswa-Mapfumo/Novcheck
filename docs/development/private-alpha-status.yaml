@@ -858,3 +858,15 @@ live_smoke_run_01_20261212:
   evidence: .novelty-harness/alpha-evidence/20261212/live-smoke-02/
   approval_consumed: true
   further_runs_authorized: 0
+live_smoke_runs_approval_20261212_b:
+  user_approval: "2026-12-12T21:10:14Z owner decision card 'Yes, up to 3 runs, 5 dollars total' (I fix, test and re-run without waiting for you each time: at most 3 more runs and 75 calls, and no new run starts once real spend reaches 5 US dollars)"
+  replaces: remaining 28 calls of the 20:39:59Z approval (overall ledger ceiling now 141 + 75 = 216)
+  terms: at most 3 further runs, reference idea, reference batch profile, each run at most 33 calls (or what remains of 75) including repairs, 90-minute per-run limit, stop at first failure, off-peak only, no new run once cumulative real spend since 20:39Z (incl. run 01's 0.078 USD) reaches 5.00 USD
+  conditions: each run only after the previous failure's fix is tested offline; never re-run unchanged code; same check failing twice in a row stops the series; stop after the first accepted exported report; regression runs paused during a live run; key stays in its protected file
+  per_run_records: .novelty-harness/alpha-evidence/20261212/live-smoke-approval-02.json etc. (one single-use record per run)
+  spend_stop: running stop from per-call usage journal (model-usage-live.jsonl), ceiling = 5.00 USD minus spend of earlier runs
+plan_fix_before_run_02_20261212:
+  head: 5d11a6c
+  changes: "mcu-reference-plan-v2 states constructor rules (feature_attachments/context_bindings only for CONTEXT_ONLY; one binding per material field; statement/label/merge/combination rules); structural review context shows construction_digest (validator required canonical_hash(construction), unseen by model); per-call usage journal; kit --overall-cap; reader report ADR-051 with non-fatal export"
+  tests: "saved live plan rejected twice then constructs with both rules; tests/unit/mcu 124 passed; web+contract 361 passed / 41 failed identical to base; recorded e2e tests/integration/test_reference_batch_alpha.py 3 passed (1428 s) on plan-fix; merged tree 215 focused tests passed; pyright 0; ruff clean"
+  open: bounded re-ask for plan/review rejections is a proposal only (docs/development/reference-plan-recovery-proposal-20261212.md); prompt-audit gaps in alignment, Phase 3, Phase 7 and verifier listed, not fixed
