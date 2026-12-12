@@ -908,3 +908,9 @@ live_smoke_runs_approval_20261212_c:
   amends: live_smoke_runs_approval_20261212_b
   changes: retry step (ADR-053) approved for the live path once tested and independently reviewed, incl. review-step option (a) (quote-only feedback; a retry changing a PASS/FAIL verdict is rejected); one retry per step, counted against the call cap and logged; runs no longer counted by number - as many as fit in the remaining 5.00 USD real spend and remaining approved calls (ledger ceiling 216)
   unchanged: reference idea, forced reference batch profile, off-peak only, 33 calls and 90 minutes per run, stop at first failure surviving its retry, fix tested offline before each re-run, never re-run unchanged code, same check failing twice in a row stops the series, stop after an accepted exported report, one single-use approval record per run
+fixes_before_run_04_20261212:
+  merged: "claude/integration-run4 (3f92812): mcu-structural-review-v3 (evidence rule beside an explicit per-test shape; original_input context block) + ADR-053 bounded re-ask for plan and review (one retry per step, fixed notes, journaled, budgeted) with option (a): missing-evidence review re-ask asks only for quotes and a verdict guard rejects any changed PASS/FAIL"
+  reviews: "ADR-053 independent review CONFORMING WITH FINDINGS (MEDIUM fixed); option (a) independent review CONFORMING WITH FINDINGS (MEDIUM fixed: guard only after missing-evidence rejection)"
+  tests: "tests/unit/mcu + semantic recovery + reference composition 191 passed; pyright 0; ruff clean; recorded e2e tests/integration/test_reference_batch_alpha.py 3 passed (1747 s)"
+  saved_run_03_review: "with literal excerpts the saved review validates; no truncation (finish_reason stop), thinking disabled, schema does not require source_support"
+  not_yet_merged: later-stage prompt gap fixes (verifier, Phase 7 IDs, Phase 3) still in progress on claude/later-stage-prompts
