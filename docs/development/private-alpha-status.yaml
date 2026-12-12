@@ -930,3 +930,14 @@ live_smoke_run_04_20261212:
   first_error: "plan_research DEEPSEEK_INVALID_RESPONSE: finish_reason length at 32768 output tokens (82608 chars); one call must account for 45 branches x 11 query families = 495 entries"
   next: "design change needed (docs/development/research-plan-batching-proposal-20261212.md); no further run until a fix is tested offline"
   evidence: .novelty-harness/alpha-evidence/20261212/live-smoke-05/
+later_stage_prompt_fixes_20261212:
+  branch: claude/later-stage-prompts (6b5feea), merged into claude/research-plan-batching; not yet on main
+  fixed: "Phase 7 prosecutor/defender/rebuttal/judge v2->v3 and batch prosecution/defense v1->v2 (identity rules: classification_id comparisons, repeated packet IDs, ordered need/gap IDs, disjoint judge groups, nearest_comparison_id within basis); search-reviser v1->v2 (complete plan; filters empty unless exact CIR constraint)"
+  skipped:
+    - item: verifier (support-verifier-v1: one judgment per commitment, evidential passages, PARTIALLY_SUPPORTED fields)
+      reason: version string is pinned in six SHA-pinned independently reviewed tests/golden/phase8/*.json files and their manifest; a bump needs a reviewed golden regeneration
+    - item: family applicability (exclusion_reason iff NOT_APPLICABLE; full MCU x family matrix)
+      reason: real recorded responses in tests/fixtures/alpha_magnet_recording.json carry the v1 string, schema accepts only the exact version, and the recording is replayed with no response repair
+    - item: search strategist (filters must equal CIR constraint strings)
+      reason: same recording constraint as family applicability
+  needs_design: BLOCKED undefined for search critic; rebuttal role/argument_ids not visible; align_mcus unresolved pairs not visible (docs/development/later-stage-prompt-gaps-20261212.md on that branch)
