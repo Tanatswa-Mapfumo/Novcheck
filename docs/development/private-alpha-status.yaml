@@ -870,3 +870,19 @@ plan_fix_before_run_02_20261212:
   changes: "mcu-reference-plan-v2 states constructor rules (feature_attachments/context_bindings only for CONTEXT_ONLY; one binding per material field; statement/label/merge/combination rules); structural review context shows construction_digest (validator required canonical_hash(construction), unseen by model); per-call usage journal; kit --overall-cap; reader report ADR-051 with non-fatal export"
   tests: "saved live plan rejected twice then constructs with both rules; tests/unit/mcu 124 passed; web+contract 361 passed / 41 failed identical to base; recorded e2e tests/integration/test_reference_batch_alpha.py 3 passed (1428 s) on plan-fix; merged tree 215 focused tests passed; pyright 0; ruff clean"
   open: bounded re-ask for plan/review rejections is a proposal only (docs/development/reference-plan-recovery-proposal-20261212.md); prompt-audit gaps in alignment, Phase 3, Phase 7 and verifier listed, not fixed
+live_smoke_run_02_20261212:
+  state: FAILED_AT_REFERENCE_RECONCILIATION_CONSTRUCTION_STOPPED_AT_FIRST_FAILURE
+  job_id: 109b9b8a1ebe4b79a8de0fffb95bcfdf
+  head: 030723d
+  approval_record: live-smoke-approval-02.json (21:10:14Z approval, run 1 of 3)
+  started_utc: "2026-12-12T22:06:45Z"
+  elapsed_seconds: 204
+  model_calls: 5 (all SUCCESS, schema VALIDATED; plan used mcu-reference-plan-v2)
+  tokens: {input: 28687, output: 30937}
+  estimated_cost_usd: 0.080
+  cumulative_spend_since_20_39Z_usd: 0.158
+  ledger_after: 146/216
+  first_error: "construct_reconciliation ValueError: every source candidate requires exactly one resolution (reference_reconciliation.py:98); different check from run 01"
+  diagnosis: "The model resolved all 56 inventory references instead of the 10 CANDIDATE references; restricted to candidates the saved plan constructs (v2 fixes held: no attachments, single bindings)."
+  fix: "739236c mcu-reference-plan-v3 states the rule; plan context lists source_candidate_ref_ids; tests on the saved plan; recorded e2e 3 passed (1367 s)"
+  evidence: .novelty-harness/alpha-evidence/20261212/live-smoke-03/
