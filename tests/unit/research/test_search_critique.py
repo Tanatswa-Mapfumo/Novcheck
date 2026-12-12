@@ -84,7 +84,7 @@ async def test_exhausted_revision_is_blocked_not_implicitly_passed():
     data["status"] = "REVISE"
     critic = SearchPlanCritic(SemanticRunner(RecordedLLM({"criticize_search": data})))
     revised = planning_response()
-    revised["prompt_version"] = "search-reviser-v1"
+    revised["prompt_version"] = "search-reviser-v2"
     reviser = SearchPlanReviser(SemanticRunner(RecordedLLM({"revise_search": revised})))
     final, reviews = await review_and_revise(
         plan=plan,

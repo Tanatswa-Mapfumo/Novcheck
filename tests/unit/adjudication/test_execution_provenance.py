@@ -38,7 +38,7 @@ def test_model_supplied_prompt_version_cannot_gain_authority(packet):
     with pytest.raises(Phase7ModelOutputError):
         asyncio.run(adapter.propose(packet))
     assert len(provider.calls) == 2
-    assert all(a.prompt_version == "p7-prosecutor-v2" for a in adapter.audits)
+    assert all(a.prompt_version == "p7-prosecutor-v3" for a in adapter.audits)
 
 
 def test_stale_v1_role_case_cannot_freeze_under_v2_run(tmp_path):

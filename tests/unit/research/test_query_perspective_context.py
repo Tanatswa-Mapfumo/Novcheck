@@ -258,7 +258,7 @@ async def test_native_planner_reviser_critic_accept_real_recorded_overlap(tmp_pa
     assert not plan.reviewed
     revision_data = {
         **recording()["responses"]["plan_research"],
-        "prompt_version": "search-reviser-v1",
+        "prompt_version": "search-reviser-v2",
     }
     revise_review = SearchPlanReview(
         review_id="review_requires_correction",

@@ -63,7 +63,7 @@ class ProsecutionCase(TargetScoped):
     input_needs: tuple[InputClarificationNeed, ...] = ()
     research_gaps: tuple[ResearchGapRequest, ...] = ()
     limitations: tuple[str, ...] = ()
-    prompt_version: str = "p7-prosecutor-v2"
+    prompt_version: str = PROSECUTOR_PROMPT_VERSION
     model_provenance: str | None = None
 
     @model_validator(mode="after")
@@ -110,7 +110,7 @@ class DefenseCase(TargetScoped):
     input_needs: tuple[InputClarificationNeed, ...] = ()
     research_gaps: tuple[ResearchGapRequest, ...] = ()
     limitations: tuple[str, ...] = ()
-    prompt_version: str = "p7-defender-v2"
+    prompt_version: str = DEFENDER_PROMPT_VERSION
     model_provenance: str | None = None
 
     @model_validator(mode="after")
