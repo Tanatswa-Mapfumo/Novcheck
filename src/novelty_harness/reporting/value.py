@@ -31,7 +31,7 @@ class ValueProjection(ReportContract):
         return self
 
 
-def project_value(bundle: "ReportInputBundle") -> tuple[ValueProjection, ...]:
+def project_value(bundle: "ReportBundle") -> tuple[ValueProjection, ...]:
     """The accepted upstream path has no assessed-value issuer or validation basis."""
     from novelty_harness.reporting.bundle import field_ref, native_ref
     from novelty_harness.reporting.models import AuthorityKind
@@ -74,4 +74,4 @@ def project_value(bundle: "ReportInputBundle") -> tuple[ValueProjection, ...]:
 
 
 if TYPE_CHECKING:
-    from novelty_harness.reporting.bundle import ReportInputBundle
+    from novelty_harness.reporting.bundle import ReportBundle

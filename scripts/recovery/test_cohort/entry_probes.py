@@ -218,12 +218,10 @@ def fixed_entry_case(
         outer_ns = started_ns + (299 if control.startswith("host-") else 12) * 1_000_000_000
         nonce, birth = os.urandom(32).hex(), os.urandom(32).hex()
         if admitted_run_spec is not None:
+            from scripts.recovery.test_cohort.original_templates import owner_allowance
+
             spec = admitted_run_spec
-            maximum = (
-                1800
-                if operation is not None and operation.owner.startswith("tests/unit/reporting/")
-                else 300
-            )
+            maximum = owner_allowance(operation.owner)[0] if operation is not None else 300
             if (
                 spec.source_root != root
                 or spec.evidence_root != directory

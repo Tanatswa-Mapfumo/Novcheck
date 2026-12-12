@@ -1,5 +1,8 @@
 """Pinned same-role batch method and complete provider-neutral request projection."""
 
+import json
+from typing import Literal, cast
+
 from pydantic import JsonValue
 
 from novelty_harness.adjudication.batch_models import (
@@ -48,13 +51,43 @@ def batch_method(
     )
 
 
+BatchPacketProjection = Literal["legacy-json-v1", "canonical-typed-v2"]
+
+
+def packet_projection(configuration: dict[str, JsonValue]) -> BatchPacketProjection:
+    config = LLMCallConfig.model_validate(configuration["config"])
+    if "batch_packet_projection" not in config.metadata:
+        return "legacy-json-v1"
+    selected = config.metadata["batch_packet_projection"]
+    if selected == "legacy-json-v1":
+        return "legacy-json-v1"
+    if selected == "canonical-typed-v2":
+        return "canonical-typed-v2"
+    raise ValueError("unsupported explicit batch packet projection")
+
+
 def batch_context(
-    packet: AdjudicationCasePacket, target_ids: tuple[str, ...]
+    packet: AdjudicationCasePacket,
+    target_ids: tuple[str, ...],
+    *,
+    projection_version: str = "legacy-json-v1",
 ) -> tuple[ContextBlock, ...]:
-    display = packet.model_dump(mode="json")
-    display["gate_d_external_fact_bases"] = [
-        item.model_dump(mode="json") for item in gate_d_external_fact_bases(packet)
-    ]
+    if projection_version == "legacy-json-v1":
+        # Persisted metadata without a selector retains its original byte path.
+        display = packet.model_dump(mode="json")
+        display["gate_d_external_fact_bases"] = [
+            item.model_dump(mode="json") for item in gate_d_external_fact_bases(packet)
+        ]
+    elif projection_version == "canonical-typed-v2":
+        # Retain native set semantics until canonicalization; JSON-mode dumping
+        # first would turn unordered sets into order-sensitive arrays.
+        display = cast(dict[str, JsonValue], json.loads(canonical_json(packet)))
+        display["gate_d_external_fact_bases"] = [
+            cast(JsonValue, json.loads(canonical_json(item)))
+            for item in gate_d_external_fact_bases(packet)
+        ]
+    else:
+        raise ValueError("unsupported batch packet projection")
     return (
         ContextBlock(label="case_packet", text=canonical_json(display)),
         ContextBlock(label="selected_target_ids", text=canonical_json(list(target_ids))),
@@ -81,7 +114,11 @@ def role_batch_request(
             trusted_instruction=True,
             text=instruction + UNTRUSTED_CONTEXT_SUFFIX,
         ),
-        *batch_context(packet, configuration.target_ids),
+        *batch_context(
+            packet,
+            configuration.target_ids,
+            projection_version=packet_projection(configuration.configuration),
+        ),
     )
     return {
         "task": task,
@@ -106,6 +143,7 @@ def make_role_batch_configuration(
     partition: BatchPartitionPolicyV1,
     configuration: dict[str, JsonValue],
 ) -> RoleBatchConfigurationV1:
+    packet_projection(configuration)
     _, version, instruction, response = batch_method(role)
     provider = configuration.get("provider")
     if not isinstance(provider, str):

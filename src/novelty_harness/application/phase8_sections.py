@@ -20,7 +20,7 @@ from novelty_harness.reporting.artifacts import (
     ReportCompilationRecord,
     make_report_artifact,
 )
-from novelty_harness.reporting.bundle import ReportInputBundle
+from novelty_harness.reporting.bundle import ReportBundle
 from novelty_harness.reporting.claims import (
     ClaimExtractionProposal,
     build_claim_extraction_context,
@@ -306,7 +306,7 @@ def _verified(
 def _replay_verified_section(
     compilation: ReportCompilationRecord,
     context: SectionContext,
-    bundle: ReportInputBundle,
+    bundle: ReportBundle,
     plan: ReportPlan,
     artifacts: tuple[ReportArtifact, ...],
 ) -> VerifiedSection | None:
@@ -379,7 +379,7 @@ async def assure_report_section(
     compilation: ReportCompilationRecord,
     context: SectionContext,
     *,
-    bundle: ReportInputBundle,
+    bundle: ReportBundle,
     plan: ReportPlan,
     ports: ReportPorts,
     repository: ReportRepository,
@@ -672,7 +672,7 @@ async def assure_report_composition(
     compilation: ReportCompilationRecord,
     sections: tuple[VerifiedSection, ...],
     *,
-    bundle: ReportInputBundle,
+    bundle: ReportBundle,
     ports: ReportPorts,
     repository: ReportRepository,
 ) -> tuple[VerifiedSection, ...]:

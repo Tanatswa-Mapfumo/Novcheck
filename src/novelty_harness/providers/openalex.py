@@ -1,6 +1,8 @@
+from copy import deepcopy
 from datetime import date
+from typing import cast
 
-from pydantic import Field, FiniteFloat, JsonValue
+from pydantic import Field, FiniteFloat, JsonValue, StrictInt, StrictStr
 
 from novelty_harness.domain.enums import EvidenceFamily
 from novelty_harness.domain.idea import NonBlankText
@@ -46,7 +48,23 @@ class Work(WireModel):
     publication_year: int | None = None
     relevance_score: FiniteFloat | None = None
     authorships: list[JsonValue] = Field(default_factory=lambda: list[JsonValue]())
-    abstract_inverted_index: dict[str, list[int]] | None = None
+    abstract_inverted_index: dict[StrictStr, list[StrictInt]] | None = None
+
+
+def _decode_abstract_index(index: dict[str, list[int]]) -> str | None:
+    """Reconstruct positioned tokens with single spaces, never original whitespace."""
+    count = sum(len(positions) for positions in index.values())
+    ordered: dict[int, str] = {}
+    for word, positions in index.items():
+        if not word.strip() or not positions:
+            raise ValueError("invalid abstract token or positions")
+        for position in positions:
+            # Bound against actual supplied positions before indexing/allocating.
+            # Unique N positions inside 0..N-1 also excludes every gap.
+            if type(position) is not int or not 0 <= position < count or position in ordered:
+                raise ValueError("invalid abstract position sequence")
+            ordered[position] = word
+    return " ".join(ordered[position] for position in range(count)) if count else None
 
 
 class WorksMeta(WireModel):
@@ -90,6 +108,32 @@ class OpenAlexProvider(HTTPSearchAdapter):
                 continue
             if published is None:
                 notes.append("Publication date unavailable; chronology unresolved")
+            metadata: dict[str, JsonValue] = {
+                "doi": work.doi,
+                "publication_date": work.publication_date,
+                "publication_year": work.publication_year,
+                "authors": work.authorships,
+                "abstract_available": work.abstract_inverted_index is not None,
+                "provider_local_score": work.relevance_score,
+            }
+            if work.abstract_inverted_index is not None:
+                try:
+                    abstract = _decode_abstract_index(work.abstract_inverted_index)
+                except ValueError as error:
+                    raise provider_error(
+                        self.name,
+                        FailureCategory.PARSE_FAILURE,
+                        "Invalid OpenAlex abstract position index",
+                        query.query_id,
+                        result.call,
+                    ) from error
+                metadata.update(
+                    abstract=abstract,
+                    abstract_inverted_index=cast(JsonValue, deepcopy(work.abstract_inverted_index)),
+                    abstract_projection="openalex-inverted-index-v1",
+                )
+                if abstract is None:
+                    notes.append("OpenAlex supplied an empty abstract index; no abstract text")
             hits.append(
                 SearchResult(
                     source=SourceRef(
@@ -99,14 +143,7 @@ class OpenAlexProvider(HTTPSearchAdapter):
                         canonical_url=work.id,
                     ),
                     rank=rank,
-                    metadata={
-                        "doi": work.doi,
-                        "publication_date": work.publication_date,
-                        "publication_year": work.publication_year,
-                        "authors": work.authorships,
-                        "abstract_available": work.abstract_inverted_index is not None,
-                        "provider_local_score": work.relevance_score,
-                    },
+                    metadata=metadata,
                 )
             )
         return SearchPage(results=hits, next_cursor=wire.meta.next_cursor, call=result.call), tuple(

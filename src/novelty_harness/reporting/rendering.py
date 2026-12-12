@@ -3,8 +3,11 @@
 import codecs
 import hashlib
 import json
+import math
 import re
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from mmap import ACCESS_READ, mmap
 from tempfile import TemporaryFile
@@ -14,6 +17,7 @@ import yaml
 from pydantic import JsonValue
 
 from novelty_harness.domain.reporting import CANONICAL_QUESTIONS
+from novelty_harness.reporting import yaml_io
 from novelty_harness.reporting.citations import ReportCitation, resolve_citation_link
 from novelty_harness.reporting.drafts import DraftBlock
 from novelty_harness.reporting.ir import (
@@ -364,7 +368,81 @@ def _rendition_payload(report: CompiledAssessmentReport, json_text: str) -> Json
     return cast(JsonValue, report.model_dump(mode="json"))
 
 
-def _yaml_text(payload: JsonValue) -> str:
+@dataclass(slots=True)
+class _ValidationYamlProjection:
+    active: bool = True
+    json_text: str | None = None
+    yaml_text: str | None = None
+    renderer_version: str | None = None
+    recipe: object | None = None
+
+
+_VALIDATION_YAML: ContextVar[_ValidationYamlProjection | None] = ContextVar(
+    "report_validation_yaml_projection", default=None
+)
+
+
+@contextmanager
+def validation_yaml_projection() -> Generator[None, None, None]:
+    """Reuse pure formatting only inside one native render/parity pair."""
+    projection = _ValidationYamlProjection()
+    token = _VALIDATION_YAML.set(projection)
+    try:
+        yield
+    finally:
+        # Copied/child contexts can retain this object after reset: close it
+        # first so they cannot later repopulate it outside the owning operation.
+        projection.active = False
+        projection.json_text = projection.yaml_text = None
+        projection.renderer_version = None
+        projection.recipe = None
+        _VALIDATION_YAML.reset(token)
+
+
+def _plain_json_tree(payload: JsonValue) -> bool:
+    pending: list[object] = [payload]
+    seen: set[int] = set()
+    while pending:
+        item = pending.pop()
+        if type(item) in (dict, list):
+            identity = id(item)
+            if identity in seen:
+                return False
+            seen.add(identity)
+            if type(item) is dict:
+                mapping = cast(dict[object, object], item)
+                if any(type(key) is not str for key in mapping):
+                    return False
+                pending.extend(mapping.values())
+            else:
+                pending.extend(cast(list[object], item))
+        elif type(item) is float:
+            if not math.isfinite(item):
+                return False
+        elif item is not None and type(item) not in (str, bool, int):
+            return False
+    return True
+
+
+def _same_json_payload(payload: JsonValue, text: str) -> bool:
+    if not _plain_json_tree(payload):
+        return False
+    encoder = json.JSONEncoder(
+        sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False
+    )
+    offset = 0
+    try:
+        for chunk in encoder.iterencode(payload):
+            end = offset + len(chunk)
+            if text[offset:end] != chunk:
+                return False
+            offset = end
+    except (ValueError, TypeError, RecursionError):
+        return False
+    return offset == len(text)
+
+
+def _emit_yaml_text(payload: JsonValue) -> str:
     # Use the same safe Python emitter and options. Its nodes are disposed before
     # reading the completed output, so a complete StringIO and the final text
     # do not coexist with those temporary representations. The private unnamed
@@ -377,6 +455,45 @@ def _yaml_text(payload: JsonValue) -> str:
         # over-allocation. Returned text and externally written bytes stay exact.
         with mmap(stream.fileno(), 0, access=ACCESS_READ) as encoded:
             return codecs.decode(encoded, "utf-16-le")
+
+
+_YAML_IO_RECIPE = (
+    TemporaryFile,
+    mmap,
+    codecs.decode,
+    ACCESS_READ,
+    _emit_yaml_text,
+    _emit_yaml_text.__code__,
+)
+
+
+def _yaml_text(payload: JsonValue) -> str:
+    projection = _VALIDATION_YAML.get()
+    if (
+        projection is None
+        or not projection.active
+        or projection.renderer_version != "p8-render-v1"
+        or projection.json_text is None
+        or dump_report_yaml is not yaml_io.dump_report_yaml
+        or TemporaryFile is not _YAML_IO_RECIPE[0]
+        or mmap is not _YAML_IO_RECIPE[1]
+        or codecs.decode is not _YAML_IO_RECIPE[2]
+        or type(ACCESS_READ) is not int
+        or ACCESS_READ != _YAML_IO_RECIPE[3]
+        or _emit_yaml_text is not _YAML_IO_RECIPE[4]
+        or _emit_yaml_text.__code__ is not _YAML_IO_RECIPE[5]
+    ):
+        return _emit_yaml_text(payload)
+    recipe = yaml_io.known_yaml_recipe()
+    if recipe is None or not _same_json_payload(payload, projection.json_text):
+        return _emit_yaml_text(payload)
+    if projection.yaml_text is not None and projection.recipe is recipe:
+        return projection.yaml_text
+    text = _emit_yaml_text(payload)
+    if projection.active and yaml_io.known_yaml_recipe() is recipe:
+        projection.yaml_text = text
+        projection.recipe = recipe
+    return text
 
 
 def _validated_render_report(
@@ -409,6 +526,12 @@ def _rendition_parts(
     json_text = canonical_json(report)
     yield "json", json_text, _digest(report, renderer_version, "json", json_text)
     payload = _rendition_payload(report, json_text)
+    projection = _VALIDATION_YAML.get()
+    if projection is not None and projection.active and projection.json_text is None:
+        # Only this internally revalidated renderer may seed the identity. The
+        # actual YAML payload still has to match every character before reuse.
+        projection.json_text = json_text
+        projection.renderer_version = renderer_version
     del json_text
     yaml_text = _yaml_text(payload)
     del payload

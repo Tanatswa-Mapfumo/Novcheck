@@ -67,3 +67,26 @@ def test_output_allowance_rejects_values_outside_approved_bounds(limit):
             max_output_tokens=limit,
             _env_file=None,
         )
+
+
+def test_reference_batch_profile_requires_explicit_selection():
+    values = {"DEEPSEEK_API_KEY": "recorded-key", "password": "recorded-password"}
+    default = settings_type()(**values, _env_file=None)
+    assert default.execution_profile == "legacy-v1"
+    selected = settings_type()(
+        **values, execution_profile="private-alpha-reference-batch-v1", _env_file=None
+    )
+    assert selected.execution_profile == "private-alpha-reference-batch-v1"
+    assert selected.max_model_calls == default.max_model_calls
+    assert selected.deadline_seconds == default.deadline_seconds
+
+
+@pytest.mark.parametrize("profile", ["unknown", "", "reference-v2"])
+def test_unknown_execution_profile_is_rejected(profile):
+    with pytest.raises(ValueError):
+        settings_type()(
+            DEEPSEEK_API_KEY="recorded-key",
+            password="recorded-password",
+            execution_profile=profile,
+            _env_file=None,
+        )

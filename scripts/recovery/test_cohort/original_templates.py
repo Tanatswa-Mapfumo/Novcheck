@@ -19,7 +19,25 @@ WORKER = "tests/unit/web/test_macos_live_worker.py"
 BUNDLE = "tests/unit/reporting/test_bundle_identity.py"
 PROJECTION = "tests/unit/reporting/test_record_projection_policy.py"
 HOST_QUALIFICATION = "tests/integration/test_local_cohort_qualification.py"
-OWNERS = (GUARD, SUPERVISION, WORKER, BUNDLE, PROJECTION, HOST_QUALIFICATION)
+BATCH_REPORT = "tests/integration/test_batch_report_identity.py"
+BUDGET_FAILURE = "tests/integration/test_private_alpha_budget_failure.py"
+OWNERS = (
+    GUARD,
+    SUPERVISION,
+    WORKER,
+    BUNDLE,
+    PROJECTION,
+    HOST_QUALIFICATION,
+    BATCH_REPORT,
+    BUDGET_FAILURE,
+)
+
+
+def owner_allowance(owner: str) -> tuple[int, int]:
+    """Closed complete-owner outer/cleanup allocation, never an operation deadline."""
+    if owner not in OWNERS:
+        raise ValueError("unregistered owner has no execution allowance")
+    return (1800, 30) if owner in {BUNDLE, PROJECTION, BATCH_REPORT} else (300, 10)
 
 
 def _tree(root: Path, path: str) -> ast.Module:
@@ -105,18 +123,32 @@ def render_original(
 ) -> tuple[Role, tuple[str, ...]]:
     slots = OriginalCommandSlotsV1.model_validate(value)
     kind, arguments = slots.command_kind, slots.arguments
-    if kind in {"report-build", "report-reload", "projection"}:
+    if kind in {
+        "report-build",
+        "report-reload",
+        "batch-report-build",
+        "batch-report-reload",
+        "projection",
+    }:
         _exact_slots(slots, set() if kind == "projection" else {"arguments"})
         if kind == "projection":
             script = _constant(root, PROJECTION, "_CHILD")
         else:
-            if len(arguments) != (1 if kind == "report-build" else 4):
+            expected_count = {
+                "report-build": 1,
+                "report-reload": 4,
+                "batch-report-build": 3,
+                "batch-report-reload": 4,
+            }[kind]
+            if len(arguments) != expected_count:
                 raise ValueError("unregistered report argument shape")
             _confined(arguments[0], evidence)
             if any(not re.fullmatch(r"[A-Za-z0-9_-]{1,200}", token) for token in arguments[1:]):
                 raise ValueError("invalid persisted report identifier slot")
             script = _constant(
-                root, BUNDLE, "_NATIVE_BUILD" if kind == "report-build" else "_NATIVE_RELOAD"
+                root,
+                BATCH_REPORT if kind.startswith("batch-report-") else BUNDLE,
+                "_NATIVE_BUILD" if kind.endswith("-build") else "_NATIVE_RELOAD",
             )
         return Role.REPORT_LEAF, (str(executable), "-B", "-c", script, *arguments)
     if kind == "guard":
@@ -211,9 +243,7 @@ def render_original(
             "-m",
             "novelty_harness.web.worker",
         )
-    if kind == "launch-supervisor":
-        from scripts.recovery.test_cohort.neutral import verify_neutral_authority
-
+    if kind in {"launch-supervisor", "budget-launch-supervisor"}:
         _exact_slots(slots, {"arguments", "artifact_sha256"})
         if len(arguments) != 4 or not arguments[1].isdigit() or int(arguments[1]) < 3:
             raise ValueError("invalid fixed production launch arguments")
@@ -223,7 +253,16 @@ def render_original(
             or hashlib.sha256(config.read_bytes()).hexdigest() != slots.artifact_sha256
         ):
             raise ValueError("production launch config/guard differs")
-        verify_neutral_authority(evidence, config=config)
+        if kind == "budget-launch-supervisor":
+            from scripts.recovery.test_cohort.budget_failure import verify_budget_authority
+
+            authority = verify_budget_authority(evidence, config=config)
+            if authority["job_id"] != directory.name:
+                raise ValueError("typed-budget launch differs from its exact owned job")
+        else:
+            from scripts.recovery.test_cohort.neutral import verify_neutral_authority
+
+            verify_neutral_authority(evidence, config=config)
         # The exact unchanged create_launcher producer must still name this module.
         source = _function(root, "src/novelty_harness/web/launch.py", "create_launcher")
         if "novelty_harness.web.launch" not in {
@@ -241,7 +280,7 @@ def render_original(
             str(directory),
             *arguments[1:],
         )
-    if kind in {"production-child", "pytest-controller"}:
+    if kind in {"production-child", "budget-production-child", "pytest-controller"}:
         _exact_slots(slots, {"arguments", "artifact_sha256"})
         if len(arguments) != 1:
             raise ValueError("one fixed recipe path is required")
@@ -258,6 +297,8 @@ def render_original(
                 *arguments,
             )
         data = json.loads(recipe.read_bytes())
+        if kind == "budget-production-child" and data["module"] != "novelty_harness.web.worker":
+            raise ValueError("typed-budget child requires the fixed worker module")
         if data["module"] == "scripts.recovery.pytest_child":
             job = _confined(data["arguments"][0], evidence)
             actual = json.loads(job.read_bytes())
@@ -276,7 +317,13 @@ def render_original(
                 raise ValueError("unregistered production worker arguments")
             for argument in data["arguments"][:2]:
                 _confined(argument, evidence)
-            if Path(data["arguments"][1]).exists():
+            if kind == "budget-production-child":
+                from scripts.recovery.test_cohort.budget_failure import verify_budget_authority
+
+                authority = verify_budget_authority(evidence, config=Path(data["arguments"][1]))
+                if authority["job_id"] != Path(data["arguments"][0]).name:
+                    raise ValueError("typed-budget child differs from its exact owned job")
+            elif Path(data["arguments"][1]).exists():
                 from scripts.recovery.test_cohort.neutral import verify_neutral_authority
 
                 verify_neutral_authority(evidence, config=Path(data["arguments"][1]))
@@ -318,6 +365,8 @@ def match_original_argv(
         for kind, owner, name in (
             ("report-build", BUNDLE, "_NATIVE_BUILD"),
             ("report-reload", BUNDLE, "_NATIVE_RELOAD"),
+            ("batch-report-build", BATCH_REPORT, "_NATIVE_BUILD"),
+            ("batch-report-reload", BATCH_REPORT, "_NATIVE_RELOAD"),
             ("projection", PROJECTION, "_CHILD"),
         ):
             if argv[3] == _constant(root, owner, name):
@@ -366,7 +415,10 @@ def match_original_argv(
         config = _confined(argv[7], evidence)
         candidates.append(
             {
-                "command_kind": "launch-supervisor",
+                "command_kind": "budget-launch-supervisor"
+                if (evidence / "budget-failure-authority.json").exists()
+                or (evidence / "budget-failure-authority.json").is_symlink()
+                else "launch-supervisor",
                 "arguments": argv[5:],
                 "artifact_sha256": hashlib.sha256(config.read_bytes()).hexdigest(),
             }
@@ -382,7 +434,12 @@ def match_original_argv(
         path = _confined(argv[5], evidence)
         candidates.append(
             {
-                "command_kind": "production-child"
+                "command_kind": (
+                    "budget-production-child"
+                    if (evidence / "budget-failure-authority.json").exists()
+                    or (evidence / "budget-failure-authority.json").is_symlink()
+                    else "production-child"
+                )
                 if argv[4] == "novelty_harness.web.macos_child"
                 else "pytest-controller",
                 "arguments": (str(path),),

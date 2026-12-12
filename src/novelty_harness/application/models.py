@@ -28,7 +28,7 @@ from novelty_harness.domain.ids import AssessmentId, SourceId
 from novelty_harness.domain.reporting import Phase7FrozenSummary as Phase7FrozenSummary
 from novelty_harness.domain.research import CoverageEntry
 from novelty_harness.ports.reporting import ReportPorts
-from novelty_harness.reporting.models import ReportOptions
+from novelty_harness.reporting.models import AnyBundlePolicyVersion, ReportOptions
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,6 +49,7 @@ class ReportCompilationRequest:
     options: ReportOptions
     ports: ReportPorts | None = None
     attempt_token: str | None = None
+    bundle_version: AnyBundlePolicyVersion = "p8-bundle-v2"
 
     def __post_init__(self) -> None:
         if not isinstance(cast(object, self.options), ReportOptions):
@@ -56,6 +57,8 @@ class ReportCompilationRequest:
         ReportOptions.model_validate_json(self.options.model_dump_json())
         if self.ports is not None and not isinstance(cast(object, self.ports), ReportPorts):
             raise ValueError("Phase 8 request requires ReportPorts")
+        if self.bundle_version not in ("p8-bundle-v1", "p8-bundle-v2", "p8-bundle-v3"):
+            raise ValueError("Phase 8 request has an unsupported bundle policy")
 
 
 class AssessmentSummary(ContractModel):

@@ -51,7 +51,7 @@ class ObligationSatisfaction(ReportScoped):
     fallback_transformation_ref: NonBlank | None = None
 
 
-def derive_coverage_obligations(bundle: "ReportInputBundle") -> tuple[CoverageObligation, ...]:
+def derive_coverage_obligations(bundle: "ReportBundle") -> tuple[CoverageObligation, ...]:
     """Mandatory authority is independent of any planner or display configuration."""
     from novelty_harness.adjudication.roles import ProsecutionCase
     from novelty_harness.domain.enums import VerdictState
@@ -163,12 +163,12 @@ def derive_coverage_obligations(bundle: "ReportInputBundle") -> tuple[CoverageOb
 
 
 if TYPE_CHECKING:
-    from novelty_harness.reporting.bundle import ReportInputBundle
+    from novelty_harness.reporting.bundle import ReportBundle
     from novelty_harness.reporting.verification import VerifiedSection
 
 
 def check_report_coverage(
-    sections: tuple["VerifiedSection", ...], bundle: "ReportInputBundle"
+    sections: tuple["VerifiedSection", ...], bundle: "ReportBundle"
 ) -> tuple[ObligationSatisfaction, ...]:
     """Join every mandatory visible home; membership never proves textual entailment."""
     from novelty_harness.reporting.claims import validate_claim_extraction

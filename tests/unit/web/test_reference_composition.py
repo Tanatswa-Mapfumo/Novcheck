@@ -1,0 +1,286 @@
+"""Immutable budget recording and actual HTTP-counter composition boundaries."""
+
+import json
+
+import httpx
+import pytest
+
+from novelty_harness.application.execution_budget import (
+    initial_pending_work,
+    partition_targets,
+    plan_execution_budget,
+)
+from novelty_harness.ports.execution_budget import WireCallSnapshotV1
+from novelty_harness.web import assessment
+from novelty_harness.web.config import AlphaSettings
+from tests.fixtures.reference_batch import reference_inputs
+
+
+def fixture_plan():
+    from novelty_harness.domain.mcu import MCUGraph
+
+    idea, left, _ = reference_inputs()
+    graph = MCUGraph(
+        idea_id=idea.idea_id, mcus=(left.candidates[0].mcu,), provenance=idea.provenance
+    )
+    partition = partition_targets(tuple(m.mcu_id for m in graph.mcus))
+    return plan_execution_budget(
+        graph=graph,
+        partition=partition,
+        pending=initial_pending_work(graph, partition),
+        snapshot=WireCallSnapshotV1(
+            journal_id="recorded",
+            prefix_digest="a" * 64,
+            last_ordinal=0,
+            limit=33,
+            reserved_count=0,
+            remaining=33,
+        ),
+    )
+
+
+def test_execution_budget_plan_recording_is_append_only_and_idempotent(tmp_path):
+    recorder = assessment.ExecutionBudgetPlanRecorder(tmp_path)
+    plan = fixture_plan()
+    recorder.record(plan)
+    path = tmp_path / "execution-budget-plans" / (plan.plan_id + ".json")
+    original = path.read_bytes()
+    identity = (path.stat().st_ino, path.stat().st_mtime_ns)
+    assert json.loads(original) == plan.model_dump(mode="json")
+    recorder.record(plan)
+    assert path.read_bytes() == original
+    assert (path.stat().st_ino, path.stat().st_mtime_ns) == identity
+    path.write_bytes(b"preserved-corrupt-plan")
+    with pytest.raises(ValueError):
+        recorder.record(plan)
+    assert path.read_bytes() == b"preserved-corrupt-plan"
+
+
+def test_execution_budget_recorder_preserves_symbolic_link_output(tmp_path):
+    recorder = assessment.ExecutionBudgetPlanRecorder(tmp_path)
+    plan = fixture_plan()
+    directory = tmp_path / "execution-budget-plans"
+    directory.mkdir()
+    original = tmp_path / "original-plan.json"
+    original.write_bytes(b"previous evidence")
+    (directory / (plan.plan_id + ".json")).symlink_to(original)
+    with pytest.raises(ValueError):
+        recorder.record(plan)
+    assert original.read_bytes() == b"previous evidence"
+    assert (directory / (plan.plan_id + ".json")).is_symlink()
+
+
+@pytest.mark.asyncio
+async def test_reference_profile_requires_the_identified_actual_wire_hook_before_any_model_work(
+    tmp_path,
+):
+    from tests.fixtures.phase1 import make_fixture
+
+    settings = AlphaSettings.model_validate(
+        {
+            "DEEPSEEK_API_KEY": "recorded-only",
+            "password": "recorded-owner-password",
+            "execution_profile": "private-alpha-reference-batch-v1",
+        }
+    )
+    seen = []
+
+    def wire(request):
+        seen.append(request)
+        pytest.fail("unhooked reference composition dispatched model work")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(wire)) as client:
+        with pytest.raises(ValueError, match="identified.*wire|wire.*hook"):
+            await assessment._run_with_clients(
+                make_fixture().request,
+                settings=settings,
+                data_dir=tmp_path,
+                progress=lambda _: None,
+                model_client=client,
+                research_client=client,
+            )
+    assert seen == []
+    assert not (tmp_path / "model-attempts.jsonl").exists()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("profile", ["legacy-v1", "private-alpha-reference-batch-v1"])
+async def test_live_entry_supplies_its_actual_shared_counter_and_hook(
+    tmp_path, monkeypatch, profile
+):
+    from tests.fixtures.phase1 import make_fixture
+
+    class CompositionObserved(Exception):
+        pass
+
+    original_client = httpx.AsyncClient
+    wire_calls = []
+
+    def wire(request):
+        wire_calls.append(request)
+        return httpx.Response(200, json={"recorded_transport_only": True})
+
+    def client_factory(**kwargs):
+        # Keep real timeout/redirect/event-hook configuration from the entry.
+        return original_client(transport=httpx.MockTransport(wire), **kwargs)
+
+    async def observe(request, *, model_budget, model_client, research_client, **kwargs):
+        hooks = model_client.event_hooks["request"]
+        assert len(hooks) == 1
+        assert hooks[0].__self__ is model_budget
+        assert hooks[0].__func__ is assessment.WireBudget.before_request
+        assert model_budget.path == tmp_path / "model-attempts.jsonl"
+        assert model_budget.limit == 33 and model_budget.category == "model"
+        assert model_budget.snapshot().reserved_count == 0
+        assert research_client.event_hooks["request"][0].__self__ is not model_budget
+        await model_client.post("https://api.deepseek.com/chat/completions", json={"fixture": True})
+        assert model_budget.snapshot().reserved_count == 1
+        raise CompositionObserved
+
+    monkeypatch.setattr(assessment.httpx, "AsyncClient", client_factory)
+    monkeypatch.setattr(assessment, "_run_with_clients", observe)
+    settings = AlphaSettings.model_validate(
+        {
+            "DEEPSEEK_API_KEY": "recorded-only",
+            "password": "recorded-owner-password",
+            "execution_profile": profile,
+            "max_model_calls": 33,
+        }
+    )
+    with pytest.raises(CompositionObserved):
+        await assessment.run_live_assessment(
+            make_fixture().request,
+            settings=settings,
+            data_dir=tmp_path,
+            progress=lambda _: None,
+        )
+    assert len(wire_calls) == 1
+    assert len((tmp_path / "model-attempts.jsonl").read_text().splitlines()) == 1
+    assert not (tmp_path / "runs").exists()
+
+
+def test_budget_plan_recorder_preserves_a_linked_plan_directory(tmp_path):
+    other = tmp_path / "retained-other-directory"
+    other.mkdir()
+    (tmp_path / "execution-budget-plans").symlink_to(other, target_is_directory=True)
+    recorder = assessment.ExecutionBudgetPlanRecorder(tmp_path)
+    with pytest.raises(ValueError):
+        recorder.record(fixture_plan())
+    assert list(other.iterdir()) == []
+    assert (tmp_path / "execution-budget-plans").is_symlink()
+
+
+@pytest.mark.parametrize("identity", ["../retained-evidence", "execbudget_" + "0" * 64])
+def test_budget_plan_recorder_rejects_a_noncanonical_identity(tmp_path, identity):
+    recorder = assessment.ExecutionBudgetPlanRecorder(tmp_path)
+    original = tmp_path / "retained-evidence.json"
+    original.write_bytes(b"previous evidence")
+    changed = fixture_plan().model_copy(update={"plan_id": identity})
+    with pytest.raises(ValueError):
+        recorder.record(changed)
+    directory = tmp_path / "execution-budget-plans"
+    assert not directory.exists() or list(directory.iterdir()) == []
+    assert original.read_bytes() == b"previous evidence"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("profile", ["legacy-v1", "private-alpha-reference-batch-v1"])
+@pytest.mark.parametrize("boundary", ["understanding", "batch", "report", "budget"])
+async def test_explicit_profile_composes_native_inputs_without_claiming_a_report(
+    tmp_path,
+    monkeypatch,
+    profile,
+    boundary,
+):
+    from tests.fixtures.phase1 import make_fixture
+    from tests.unit.mcu.test_reference_understanding import ReferenceLLM
+
+    class RecordedProvider(ReferenceLLM):
+        observations = ()
+        diagnostics = ()
+
+    provider = RecordedProvider()
+    monkeypatch.setattr(assessment, "DeepSeekProvider", lambda *args, **kwargs: provider)
+    original_understanding = assessment.UnderstandingComponents
+    understanding = []
+
+    def construct(*args, **kwargs):
+        actual = original_understanding(*args, **kwargs)
+        understanding.append(actual)
+        return actual
+
+    monkeypatch.setattr(assessment, "UnderstandingComponents", construct)
+    observed = []
+
+    class CompositionObserved(Exception):
+        pass
+
+    async def capture(**kwargs):
+        observed.append(kwargs)
+        raise CompositionObserved
+
+    # Stop at the composition boundary; this creates no adjudication/report and
+    # cannot count as the separately required real HTTP/native workflow proof.
+    monkeypatch.setattr(assessment, "run_vertical_slice", capture)
+    settings = AlphaSettings.model_validate(
+        {
+            "DEEPSEEK_API_KEY": "recorded-only",
+            "password": "recorded-owner-password",
+            "execution_profile": profile,
+            "max_model_calls": 33,
+            "max_report_calls": 0,
+        }
+    )
+    budget = assessment.WireBudget(tmp_path / "model-attempts.jsonl", limit=33, category="model")
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _: pytest.fail("unexpected HTTP dispatch")),
+        event_hooks={"request": [budget.before_request]},
+    ) as client:
+        with pytest.raises(CompositionObserved):
+            await assessment._run_with_clients(
+                make_fixture().request,
+                settings=settings,
+                data_dir=tmp_path,
+                progress=lambda _: None,
+                model_client=client,
+                research_client=client,
+                model_budget=budget,
+            )
+    (call,) = observed
+    reference = profile == "private-alpha-reference-batch-v1"
+    if boundary == "understanding":
+        assert understanding[0].reconciliation_profile == (
+            "mcu-reference-plan-v1" if reference else "legacy-v1"
+        )
+    elif boundary == "batch":
+        ports = call["phase7"]
+        if reference:
+            assert ports.target_roles == {} and ports.batch_roles is None
+            assert ports.batch_roles_factory is not None
+            assert isinstance(ports.execution_budget, assessment.ExecutionBudgetPlanRecorder)
+        else:
+            assert ports.target_roles and ports.batch_roles_factory is None
+            assert ports.execution_budget is None
+    elif boundary == "report":
+        request = call["phase8"]
+        assert request.bundle_version == ("p8-bundle-v3" if reference else "p8-bundle-v2")
+        assert request.options.limits.max_calls == 0
+        if reference:
+            assert request.ports is not None
+            assert all(
+                getattr(request.ports, field) is None
+                for field in ["planner", "writer", "extractor", "verifier"]
+            )
+    else:
+        plan = json.loads((tmp_path / "execution-budget-plan-v1.json").read_text())
+        assert plan["partition"]["profile"] == (
+            "phase7-role-batch-v1" if reference else "legacy-v1"
+        )
+        assert plan["partition"]["target_ids"] == list(
+            assessment.graph_target_ids(call["components"].normalizer.graph)
+        )
+        if reference:
+            stored = tmp_path / "execution-budget-plans" / (plan["plan_id"] + ".json")
+            assert json.loads(stored.read_text()) == plan
+            assert plan["first_pass_calls"] == 2 * len(plan["partition"]["groups"])
+    assert not (tmp_path / "runs").exists()

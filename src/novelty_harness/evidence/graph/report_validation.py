@@ -15,7 +15,11 @@ from novelty_harness.reporting.ir import (
     snapshot_compiled_report,
     validate_report_ir,
 )
-from novelty_harness.reporting.rendering import render_compiled_report, validate_rendition_parity
+from novelty_harness.reporting.rendering import (
+    render_compiled_report,
+    validate_rendition_parity,
+    validation_yaml_projection,
+)
 from novelty_harness.reporting.repository import ReportAuthorityError
 
 
@@ -80,10 +84,11 @@ def validate_compiled_report_in_session(
         ):
             raise ReportAuthorityError("compiled method, configuration or execution refs differ")
         del bundle, artifacts, closure, provenance, expected
-        renditions = render_compiled_report(
-            proposed, renderer_version=compilation.options.render_policy_version
-        )
-        validate_rendition_parity(proposed, renditions)
+        with validation_yaml_projection():
+            renditions = render_compiled_report(
+                proposed, renderer_version=compilation.options.render_policy_version
+            )
+            validate_rendition_parity(proposed, renditions)
         return proposed, current
     except ValueError as error:
         if isinstance(error, ReportAuthorityError):

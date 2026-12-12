@@ -14,6 +14,64 @@ def templates():
         pytest.fail(f"missing original source producer: {exc.name}")
 
 
+def test_actual_batch_report_owner_keeps_report_allowance_without_expanding_mechanical_owners():
+    module = templates()
+    assert module.owner_allowance("tests/integration/test_batch_report_identity.py") == (1800, 30)
+    assert module.owner_allowance("tests/unit/reporting/test_bundle_identity.py") == (1800, 30)
+    assert module.owner_allowance("tests/unit/reporting/test_record_projection_policy.py") == (
+        1800,
+        30,
+    )
+    for owner in (module.GUARD, module.SUPERVISION, module.WORKER, module.HOST_QUALIFICATION):
+        assert module.owner_allowance(owner) == (300, 10)
+    with pytest.raises(ValueError):
+        module.owner_allowance("tests/unit/reporting/unregistered.py")
+
+
+@pytest.mark.parametrize(
+    "kind,name,ids",
+    [
+        ("batch-report-build", "_NATIVE_BUILD", ("assessment", "adjudication")),
+        ("batch-report-reload", "_NATIVE_RELOAD", ("assessment", "report", "adjudication")),
+    ],
+)
+def test_batch_report_producer_uses_only_pinned_literal_and_confined_arguments(
+    tmp_path, kind, name, ids
+):
+    module = templates()
+    root = Path.cwd()
+    program = literal(root, "tests/integration/test_batch_report_identity.py", name)
+    argv = (
+        "/owned/runtime/bin/python",
+        "-B",
+        "-c",
+        program,
+        str(tmp_path / "native.sqlite3"),
+        *ids,
+    )
+    template, slots = module.match_original_argv(
+        argv, root=root, evidence=tmp_path, guard=tmp_path / "guard.dylib"
+    )
+    assert template == "original-source-v1" and slots["command_kind"] == kind
+    role, actual = module.render_original(
+        slots,
+        executable=Path(argv[0]),
+        root=root,
+        evidence=tmp_path,
+        guard=tmp_path / "guard.dylib",
+    )
+    assert role.value == 3 and actual == argv
+    for altered in [
+        (*argv[:3], program + "\nprint('injected')", *argv[4:]),
+        (*argv[:4], "/outside", *ids),
+        (*argv, "extra"),
+    ]:
+        with pytest.raises(ValueError):
+            module.match_original_argv(
+                altered, root=root, evidence=tmp_path, guard=tmp_path / "guard.dylib"
+            )
+
+
 def literal(root, path, name):
     tree = ast.parse((root / path).read_text())
     for node in tree.body:

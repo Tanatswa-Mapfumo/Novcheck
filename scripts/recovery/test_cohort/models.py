@@ -271,6 +271,8 @@ class OriginalCommandSlotsV1(FrozenContract):
     command_kind: Literal[
         "report-build",
         "report-reload",
+        "batch-report-build",
+        "batch-report-reload",
         "projection",
         "guard",
         "supervisor",
@@ -279,6 +281,8 @@ class OriginalCommandSlotsV1(FrozenContract):
         "production-child",
         "pytest-controller",
         "launch-supervisor",
+        "budget-launch-supervisor",
+        "budget-production-child",
     ]
     arguments: tuple[str, ...] = ()
     directory: Path | None = None

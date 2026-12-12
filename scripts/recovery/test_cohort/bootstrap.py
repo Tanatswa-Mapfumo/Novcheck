@@ -821,6 +821,7 @@ def run_coordinator(
     """Closed qualified front door; supplied absolute allowances are never reset."""
     from scripts.recovery.test_cohort.cli import validate_operation
     from scripts.recovery.test_cohort.entry_probes import fixed_entry_case, source_inventory
+    from scripts.recovery.test_cohort.original_templates import owner_allowance
     from scripts.recovery.test_cohort.qualification import require_qualified_entry
 
     root = root.resolve()
@@ -829,7 +830,7 @@ def run_coordinator(
         validate_runtime_input(run, runtime)
         command = validate_operation(run, operation)
         host = current_host_identity()
-        reserve = 30 if command.owner.startswith("tests/unit/reporting/") else 10
+        _, reserve = owner_allowance(command.owner)
         if (
             run.source_root != root
             or run.machine_digest != host["machine_digest"]

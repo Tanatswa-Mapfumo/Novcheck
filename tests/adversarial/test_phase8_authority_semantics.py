@@ -629,28 +629,63 @@ def test_rehashed_actual_instruction_cannot_authorize_loaded_report(acceptance_c
 
 
 def test_report_success_trace_follows_commit_and_cannot_authorize_text(acceptance_case):
+    import sqlite3
+    from contextlib import closing
+    from pathlib import Path
+
     from novelty_harness.application.phase8_tracing import publish_report_events
     from novelty_harness.reporting.execution import ReportExecutionRecord
+    from novelty_harness.runtime.tracing.hashing import canonical_hash
     from novelty_harness.runtime.tracing.sinks import InMemoryTraceSink
 
     compilation, proposed, _ = _report_candidate(acceptance_case, generative=True)
+
+    def report_header(report):
+        scope = report.scope
+        assert scope == compilation.scope
+        return (
+            report.report_id,
+            report.compilation_id,
+            scope.assessment_id,
+            scope.adjudication_id,
+            scope.assessment_context_id,
+            scope.phase6_snapshot_id,
+            report.ir.bundle_digest,
+            canonical_hash(report.ir),
+            report.accepted_at.isoformat(),
+        )
+
+    database = Path(acceptance_case.repository.engine.url.database).resolve()
+
+    def assert_external_commit(expected_header):
+        # Observe commit visibility through a fresh independent read-only
+        # connection. Full native validation remains before/after publication
+        # and in the production publisher before it delivers any event.
+        with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as connection:
+            rows = connection.execute(
+                "SELECT report_id, compilation_id, assessment_id, adjudication_id, "
+                "context_id, snapshot_id, bundle_digest, ir_digest, accepted_at "
+                "FROM compiled_reports WHERE report_id = ?",
+                (expected_header[0],),
+            ).fetchall()
+        assert rows, "accepted report is not externally committed"
+        assert rows == [expected_header]
+
+    with pytest.raises(AssertionError, match="accepted report is not externally committed"):
+        assert_external_commit(report_header(proposed))
     report_id = acceptance_case.repository.accept_compiled_report(
         compilation.compilation_id, proposed
     )
     accepted = acceptance_case.repository.load_compiled_report(
         compilation.scope.assessment_id, report_id=report_id
     )
+    expected_header = report_header(accepted)
     calls = []
 
     class FailingSink(InMemoryTraceSink):
         def emit(self, event):
-            # A separate native read must already see acceptance before success delivery.
-            assert (
-                acceptance_case.repository.load_compiled_report(
-                    compilation.scope.assessment_id, report_id=report_id
-                )
-                == accepted
-            )
+            # A fresh external reader must see acceptance before success delivery.
+            assert_external_commit(expected_header)
             calls.append(event)
             if event.reason_code == "REPORT_STATUS_ACCEPTED":
                 raise OSError("recorded delivery failure after acceptance")
@@ -714,28 +749,43 @@ def test_full_generative_report_repair_acceptance_replay_and_revocation(acceptan
         def __init__(self):
             super().__init__()
             self.localized = ScriptedSections()
+            self.localized_calls = []
+
+        async def local_operation(self, name, context):
+            try:
+                return await getattr(self.localized, name)(context)
+            finally:
+                # The real compiler persists and validates complete requests.
+                # This observer needs only operation order and repair ownership;
+                # retaining every full context adds no assertion coverage.
+                self.localized_calls.extend(
+                    (operation, observed.cluster.origin_id if operation == "repair" else None)
+                    for operation, observed in self.localized.calls
+                )
+                self.localized.calls.clear()
+                self.localized.repair_contexts.clear()
 
         async def write(self, context):
             if context.question_id == 2:
                 self.operation("write", 2)
-                return await self.localized.write(context)
+                return await self.local_operation("write", context)
             return await super().write(context)
 
         async def extract(self, context):
             if context.draft.question_id == 2:
                 self.operation("extract", 2)
-                return await self.localized.extract(context)
+                return await self.local_operation("extract", context)
             return await super().extract(context)
 
         async def verify(self, context):
             if context.draft.question_id == 2:
                 self.operation("verify", 2)
-                return await self.localized.verify(context)
+                return await self.local_operation("verify", context)
             return await super().verify(context)
 
         async def repair(self, context):
             self.operation("repair", context.cluster.question_id)
-            return await self.localized.repair(context)
+            return await self.local_operation("repair", context)
 
     port = RepairingCompiler()
     ports = ReportPorts(planner=port, writer=port, extractor=port, verifier=port)
@@ -746,10 +796,9 @@ def test_full_generative_report_repair_acceptance_replay_and_revocation(acceptan
     )
     assert_complete(acceptance_case, report)
     assert any(b.origin == "GENERATIVE_ACCEPTED" for s in report.ir.sections for b in s.blocks)
-    repairs = Counter(
-        context.cluster.origin_id for name, context in port.localized.calls if name == "repair"
-    )
+    repairs = Counter(origin for name, origin in port.localized_calls if name == "repair")
     assert repairs and all(count == 1 for count in repairs.values())
+    assert not port.localized.calls and not port.localized.repair_contexts
     artifacts = acceptance_case.repository.load_report_artifacts(report.compilation_id)
     repair_executions = [
         a
@@ -758,7 +807,7 @@ def test_full_generative_report_repair_acceptance_replay_and_revocation(acceptan
         and a.document.role == ReportSemanticRole.REPAIR
     ]
     assert len(repair_executions) == sum(repairs.values())
-    calls = tuple(port.calls), tuple(port.localized.calls)
+    calls = tuple(port.calls), tuple(port.localized_calls)
     replay = compile_report(
         acceptance_case,
         token="integrated-closure",
@@ -767,7 +816,7 @@ def test_full_generative_report_repair_acceptance_replay_and_revocation(acceptan
         repository=acceptance_case.repository,
     )
     assert replay == report
-    assert (tuple(port.calls), tuple(port.localized.calls)) == calls
+    assert (tuple(port.calls), tuple(port.localized_calls)) == calls
     assert upstream_rows(acceptance_case) == before
     writer = RunArtifactWriter(tmp_path / "exports")
     paths = export_compiled_report(
@@ -795,7 +844,7 @@ def test_full_generative_report_repair_acceptance_replay_and_revocation(acceptan
             artifact_writer=writer,
         )
     assert tuple(path.read_bytes() for path in paths) == original_bytes
-    assert (tuple(port.calls), tuple(port.localized.calls)) == calls
+    assert (tuple(port.calls), tuple(port.localized_calls)) == calls
 
 
 def test_complete_fallback_cannot_hide_missing_value_or_uncertainty(acceptance_case, tmp_path):

@@ -14,6 +14,7 @@ NonBlank = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)
 Digest = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{64}$")]
 QuestionId = Literal[1, 2, 3, 4, 5, 6, 7, 8, 9]
 BundlePolicyVersion = Literal["p8-bundle-v1", "p8-bundle-v2"]
+AnyBundlePolicyVersion = Literal["p8-bundle-v1", "p8-bundle-v2", "p8-bundle-v3"]
 
 
 class ReportContract(ContractModel):
@@ -68,6 +69,12 @@ class AuthorityKind(StrEnum):
     SOURCE_VERSION = "SOURCE_VERSION"
     LINEAGE = "LINEAGE"
     VALUE_BASIS = "VALUE_BASIS"
+    BATCH_CONFIGURATION = "BATCH_CONFIGURATION"
+    BATCH_ATTEMPT = "BATCH_ATTEMPT"
+    BATCH_OUTCOME = "BATCH_OUTCOME"
+    WIRE_RESERVATION = "WIRE_RESERVATION"
+    WIRE_CHECKPOINT = "WIRE_CHECKPOINT"
+    SHARED_GENERATION = "SHARED_GENERATION"
 
 
 class AuthorityRef(ReportContract):

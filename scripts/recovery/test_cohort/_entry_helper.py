@@ -230,7 +230,13 @@ def install() -> None:
     if child_intent.is_file():
         run = admit_registered_child(context, tuple(sys.orig_argv))
         install_birth_observer(run)
-        if context["role"] == 5 and (run.evidence_root / "neutral-authority.json").is_file():
+        if context["role"] == 5 and os.path.lexists(
+            run.evidence_root / "budget-failure-authority.json"
+        ):
+            from scripts.recovery.test_cohort.budget_failure import install_budget_boundary
+
+            install_budget_boundary(run)
+        elif context["role"] == 5 and (run.evidence_root / "neutral-authority.json").is_file():
             from scripts.recovery.test_cohort.neutral import install_neutral_boundary
 
             install_neutral_boundary(run)

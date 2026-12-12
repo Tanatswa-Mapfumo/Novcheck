@@ -1,11 +1,11 @@
 schema_version: 1
-updated_utc: '2026-11-28T13:46:14.167603+00:00'
+updated_utc: '2026-12-02T20:24:57.881178+00:00'
 scope: Approved private local browser alpha; no public hosting or wider Phase9 work.
 branch: release/private-browser-alpha-20261114
 restored_checkpoint: 6e8dfc0a146d68cd91f6d1ca10c9f01ca999130e
 source_binding: Current Git HEAD plus source byte/mode manifests in each execution receipt.
 authority:
-  current_instruction: 28November owner directs focus on the local product, stop operating-system provisioning, and no future AWS use. Preserve P5 preparation; close chosen P0–P4 host scope under P7 and resume approved T8 reports. Native/scientific gates remain; no paid trial, restart, protected service/config/DB or profile activation.
+  current_instruction: 29November owner explicitly requests the restart-based incident development hold be ignored and local development continue without restarting the Mac. One exact legacy marker released by owner override; historical cleanup stays UNKNOWN. Scientific validators and actual exit/cleanup requirements for new verification remain. Prior instruction stops OS provisioning, VM work and AWS use; no paid trial or protected service/config/DB/profile activation.
   handoff: ../local-alpha-evidence/continuation-0551b77-closed-evidence/governing-handoffs/NOVCHECK-CONTINUE-LOCAL-ALPHA.md
   design: docs/superpowers/specs/2026-11-14-novcheck-private-browser-alpha-design.md
   plan: docs/superpowers/plans/2026-11-14-novcheck-private-browser-alpha-plan.md
@@ -21,7 +21,7 @@ environment:
   dependencies: Existing uv.lock unchanged; restored native Mac environment.
   memory: Unrestricted under ADR-042; no memory caps, pressure/paging/headroom vetoes.
   execution: Finite deadlines, exclusive global resource lock, sequential demanding runs.
-stage: LOCAL_MAC_REPORT_WORK_HOST_ONLY_P7_HANDOFF
+stage: T9_REFERENCE_INTEGRATION_PHYSICAL_STORAGE_CORRECTION_AFFECTED_VERIFICATION_PENDING
 tasks:
   task1_deepseek_transport_config:
     status: COMMITTED_RECORDED_20_PASS
@@ -100,7 +100,8 @@ dependency_readiness:
 implementation_review: WORKFLOW_CORRECTION_IN_PROGRESS_WHOLE_CHANGE_REVIEW_PENDING
 formal_acceptance: OPEN_PHASE8_PHASE9_SYSTEM_NO_WAIVER
 next:
-- Complete the distinct host-only P7 implementation and current-source route reviews, then resume approved T8 batch report development on the local Mac. Preserve T1–T7 and P4 proof identities.
+- Incident override/preflight and both unchanged-code dependency-swap diagnostics completed; original UNKNOWN cleanup and failures remain historical. No restart is required for continued authorized local development.
+- Verify the routine test-local compact observer correction once, then assess measured cost before any full40 repeat. Phase7 scoped implementation review passes; T8 report-consuming readiness/full owner/archive/whole review and T9 web/full workflow remain open. Old partial owners cannot be stitched into PASS.
 - P5/P6 OS provisioning and VM work stopped by owner. Linux-only proof is deferred and supplies no Linux support claim; it does not replace or waive required Mac report/native failure proofs.
 - No paid trial/AWS activity;136/169used33unused; implementation/formal acceptance remain OPEN.
 work_checkpoint: 0551b773f4b9127c9a5e511908f73082da26f075
@@ -422,7 +423,7 @@ workflow_correction_planning:
   owner_plan_approval: APPROVED_2026_11_22
   execution_authorization: INLINE_EXECUTING_PLANS_APPROVED_2026_11_22
   implementation: T0_IN_PROGRESS_NO_NEW_PROFILE_ENABLED
-  dependency_readiness: NAMED_T0_T4_GRANTS_RETAINED_T8_T9_ROUTE_BLOCKED
+  dependency_readiness: NAMED_T0_T4_AND_HOST_A_B_DEVELOPMENT_READY_FEATURE_PROOFS_PENDING
   blocked_native_scope:
   - T8_report_cross_process_route_and_new_v3_identity_proof
   - T9_changed_Darwin_worker_launch_route_and_fresh_typed_failure_proof
@@ -440,9 +441,9 @@ workflow_correction_planning:
 workflow_correction_execution:
   authorization: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/owner-plan-execution-approval.json
   baseline: 9571554da0fe67f7885a8c20da8ed13820446327
-  stage: T7_VERIFIED_T8_T9_ROUTE_BLOCKED
+  stage: T8_LOCAL_MAC_REPORTS_IMPLEMENTED_NATIVE_PROOFS_ACTIVE
   ledger: .superpowers/sdd/2026-11-21-private-alpha-workflow-correction-implementation-plan/progress.md
-  dependency_readiness: NAMED_T0_T4_GRANTS_RETAINED_T8_T9_ROUTE_BLOCKED
+  dependency_readiness: NAMED_T0_T4_AND_HOST_A_B_DEVELOPMENT_READY_FEATURE_PROOFS_PENDING
   new_paid_authority: 0
   formal_acceptance: OPEN
   T1:
@@ -516,10 +517,10 @@ workflow_correction_execution:
     legacy_frozen_models: BYTE_IDENTICAL_TO_T6
     formal_acceptance: OPEN
   T8_T9:
-    status: BLOCKED_BEFORE_DEPENDENT_FEATURE_CODE
+    status: HOST_DEPENDENCIES_READY_T8_IMPLEMENTATION_ACTIVE_LINUX_DEFERRED
     gap_record: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/T0/qualified-route-gap-assessment.md
     feasibility_result: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/runner-design-20261124/feasibility-stage-result.json
-    reason: P4 independent correction review grants named host report and Darwin routes at the preserved source. Current615-source relevance and distinct P7 host implementation reviews are closing before T8 code. Owner stopped P5/P6 OS work; Linux proof remains deferred separately and is not a blanket prerequisite for host report development.
+    reason: P4 independent correction review grants named host report and Darwin routes at the preserved source. Current615-source relevance and distinct P7 host implementation reviews pass; T8 report development can proceed. Owner stopped P5/P6 OS work; Linux proof remains deferred separately and is not a blanket prerequisite for host report development.
     T8_legacy_schema10: NONMUTATING_VERSION_AWARE_READER_STILL_REQUIRED_ORIGINAL_ARCHIVE_HASHES_PRESERVED
     runner_implementation_authorized: true
     paid_calls_authorized: false
@@ -539,7 +540,7 @@ workflow_correction_execution:
     native_experiments_authorized: true
     installation_or_vm_execution_authorized: false
     runtime_readiness: P4_NAMED_HOST_QUALIFIED_AT_EXACT_PRESERVED_SOURCE_LINUX_BLOCKED
-    T8_T9_feature_readiness: BLOCKED
+    T8_T9_feature_readiness: HOST_DEVELOPMENT_DEPENDENCIES_READY_FEATURE_PROOFS_PENDING
     whole_implementation_review: OPEN
     formal_acceptance: OPEN
     design_approval_record: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/runner-replacement-planning-20261124/owner-design-approval-and-planning-authorization.json
@@ -551,7 +552,7 @@ workflow_correction_execution:
     plan_review_sha256: b501f6ca3f6f502c0d1b5cb3a6d44aad69672d822a42787d53904a65820baba1
     planning_receipt: docs/development/private-alpha-process-cohort-planning-2026-11-25.md
     execution_approval: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/runner-replacement-execution-20261126/owner-plan-execution-approval.json
-    execution_task: P7_HOST_ONLY
+    execution_task: HOST_SCOPE_COMPLETE_RETURN_TO_T8
     P0_checkpoint: b53b6e475beb6026855cb888b986a6f4b5f94c40
     P1_receipt: docs/development/private-alpha-runner-execution-2026-11-26.md
     P1_summary: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/runner-replacement-execution-20261126/P1/development-summary.json
@@ -576,6 +577,241 @@ local_product_focus_20261128:
   static: Ruff_lint_and_format580_PASS_configured_Pyright260_zero_runner_Pyright29_zero
   installation_or_VM_occurred: false
   Linux_only_proof: DEFERRED_NO_SUPPORT_OR_PASS_CLAIM
-  P7_independent_implementation_review: PENDING
-  separate_current_source_route_review: PENDING
+  P7_independent_implementation_review: PASS_CHOSEN_HOST_SCOPE_NO_CRITICAL_IMPORTANT
+  separate_current_source_route_review: A_B_APPLICABLE_FOR_HOST_DEVELOPMENT_FRESH_FINAL_SOURCE_NATIVE_DISPATCH_REQUIRED
   formal_acceptance: OPEN
+
+T8_report_development_20261128:
+  status: IMPLEMENTED_VERIFICATION_RESUMED_OWNER_INCIDENT_OVERRIDE
+  required: Explicit_bundle_v3_parent_closure_shared_generations_nonmutating_schema10_reader
+  first_checks: 22cases66phases3completeownersPASS
+  registration_checks: 63cases189phases5completeownersPASS
+  interrupted_full_owner: T8/batch-report-green-01_INCOMPLETE_exit_minus15_cleanup_true
+  interruption_reason: Stop_redundant_second_compile_after_finding_acceptance_timestamp_test_error
+  preserved_native_accepted_report: p8report_99b4bb4a22ff883911c56d51e864bb5888d036dcf2f2778d9b4b2e3c49fe88d6
+  corrected_parity_test: Capture_actual_VERIFIED_copy_before_native_accept_then_accept_same_report_through_both_storage_paths
+  static: Ruff_PASS_format584_PASS_strict_application261_and_runner29_zero_JS_syntax_PASS
+  remaining: Two_failure_diagnosis_complete_required_owners_original_archive_architecture_statics_source_reconciliation_and_independent_T8_review
+  production_profile: DISABLED
+  formal_acceptance: OPEN
+
+current_execution_hold_20261129:
+  status: EXACT_INCIDENT_HOLD_RELEASED_BY_EXPLICIT_OWNER_OVERRIDE
+  current619_source_sha256: 6a42875adbddd531a42e84b151561c429c32b5fdd12c12fa7fd08775f93f1e36
+  current_source_copy: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/T8/required-owner-source-04
+  preserved_complete_owners: 8_owners_96_cases_288_phases_original_source_identity_not_new_execution
+  preserved_native_reports: 3_owners_5_cases_15_phases_original42a_source_7432_runtime
+  focused_observer: PASS_one_case_570.31655_seconds_exit0_cleanuptrue
+  full_owner05: INCOMPLETE_two_failed_calls_ten_passed_calls_clean_operator_interruption_exit_minus15_no_timeout_885.0026seconds
+  failed_checks: Historical_CONTEXT_and_SOURCE_VERSION_failures_preserved_fresh_diagnostic02_both_PASS_unchanged_source_exit0_cleanuptrue_no_disk_causality_claim
+  diagnostic01: INCOMPLETE_pytest_session_exitstatus3_outer_exit120_native_wait_supervision_and_cleanup_receipt_missing
+  diagnostic_cleanup: UNKNOWN
+  global_fence: EXACT_LEGACY_MARKER_ARCHIVED_AND_RELEASED_BY_OWNER_OVERRIDE
+  owner_override_receipt: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/T8/owner-incident-override-20261129/override-completed.json
+  fence_sha256: d410e65fda7086bd0e7a33940133d176d8dacd9969410d2dc72cd7243ccbd8f6
+  incident: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/T8/disk-exhaustion-incident-20261129.json
+  incident_review: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/T8/disk-exhaustion-independent-recovery-review-20261129.md
+  recovery_procedure: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/T8/legacy-fence-attended-recovery-procedure-20261129.md
+  recovery_procedure_sha256: ce9c9f5736d4b478ea50a01a32111d8e53c8b593438fed3c20dd3347805f4ea9
+  independent_procedure_review: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/T8/legacy-fence-procedure-independent-review-20261129.md
+  independent_procedure_review_sha256: 428d9d6b18188f36dcfbee1e157d35369ac3552340de1f46b0fdc85ef3834af9
+  recovery_authority: EXPLICIT_OWNER_OPERATIONAL_OVERRIDE_NO_RESTART_NO_CLEANUP_CLAIM
+  preservation: Lossless_per_file_verified_archives_old_inactive_duplicate_DB_payloads_only_original_manifests_kept_original319_also_archived_without_removal_diagnostic320_untouched
+  preservation_receipts: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/T8/cold-archives-20261129
+  work_preservation: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/T8/pre-restart-source-preservation-20261129
+  demanding_admission: RESUMED_BY_OWNER_INCIDENT_OVERRIDE_FUTURE_RUNS_REQUIRE_ACTUAL_NATIVE_RECEIPTS
+  implementation_review: OPEN
+  T9: BOUNDED_PURE_DATA_AND_TYPED_FAILURE_BOUNDARY_IMPLEMENTED_NATIVE_PROOF_PENDING
+  paid_submissions_authorised: 0
+  aws_vm_os_provisioning: STOPPED
+  production_profile: DISABLED
+  formal_acceptance: OPEN
+
+T9_bounded_worker_development_20261129:
+  status: IMPLEMENTED_NATIVE_PROOF_AND_SCOPED_REVIEW_PASS
+  scope: Closed_typed_failure_reader_worker_main_catch_launch_main_safe_refinement_stale_output_preservation_and_optin_data_selectors
+  scheduling_review: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/T8/T9-bounded-dependency-scheduling-review-20261129.md
+  native_development_readiness: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/T9/native-boundary-dependency-readiness-review-20261129.md
+  pure_data: 63_cases_3_whole_owners_PASS_at_pure_slice_green02
+  worker_boundary: 79_cases_5_whole_owners_PASS_at_worker_boundary_green01_after_6_intended_RED_failures
+  helper_registration: Earlier82_cases_preserved_final_foreign_job_assertion_in_complete170_case_final_pure_run_PASS
+  native_proof: 29_cases_3_whole_native_owners_87_phases_PASS_plus_distinct_generic_neutral_control
+  native_result: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/T9/native-boundary-owners-green-02/result.json
+  final_pure_owners: 170_cases_13_whole_owners_510_phases_PASS
+  final_source626: 9e3d9d0afe769749c1a4b2fb5338366864c6978a17b6b9d42c97df5325c0ad95
+  final_source_snapshot: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/T9/native-boundary-source-02
+  final_native_runtime: b9880f3de8bb0e694a7f10a4bf65dea037f71cff13bd90508e1eccdb38e70b4c
+  final_native_fixed_controls: 31_PASS_at_native_preflight02
+  static_evidence: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/T9/native-boundary-static-results-02.json
+  scoped_implementation_review: PASS_51b6f4d89a2b6cf214ce2d637d444834063a959d7128a3f682b47058fe06a72d
+  Phase7_only_scheduling_review: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/T9/phase7-only-dependency-scheduling-review-20261129.md
+  next_dependency_checks: COMPLETE_Phase7_upstream144_and_independent_readiness_PASS_separate_from_T8_report_core
+  report_composition: NOT_STARTED_T8_BOUNDED_DEPENDENCY_CLOSURE_OPEN
+  full_recorded_workflow_and_scale: NOT_EXECUTED
+  profile_activation: NONE
+  paid_submissions: NONE
+  formal_acceptance: OPEN
+
+T9_Phase7_factory_budget_20261129:
+  status: IMPLEMENTED_SCOPED_VERIFICATION_AND_INDEPENDENT_REVIEW_PASS
+  named_dependency_readiness: PASS_e9c5f6ae12d462e7d6434fda9e0da3d4b1b9aa72ba0aa2eb38bdff147f2799f5
+  prerequisite_complete_owners: 144_cases_432_phases_4_whole_owners_PASS
+  factory_native: 5_cases_complete_owner_PASS_actual_FrozenV2_both_research_reseal_routes_failclosed_negatives
+  budget_helpers: 5_cases_complete_owner_PASS_actual_native_completion_receipts
+  budget_schedule_callbacks: 3_cases_complete_owner_PASS_rebuttal_primary_reversedorder_and_futurealternate_reserve
+  orchestrator_budget_wiring: 2_cases_complete_owner_PASS_no_required_dispatch_after_known_infeasible_plan
+  final_typing_clarification: Defensive_factory_result_checked_as_object_preserving_invalid_return_rejection
+  final_source_entries: 632
+  final_source_sha256: 870dcfda48f237e3563bda10dc8d98121986158f7b8bbdb2b9b219197a7a5789
+  source_snapshot: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/T9/phase7-source-01
+  remaining: Phase7_slice_complete_report_consuming_T9_web_vertical_workflow_and_saved_scale_still_open
+  research_semantic_work: Explicit_UNKNOWN_until_actual_schedule_known_no_invented_model_call_count
+  web_vertical_report_composition: NOT_STARTED_T8_BOUNDED_REPORT_CORE_STILL_OPEN
+  full_recorded_workflow_savedscale_paid_readiness_formal_acceptance: OPEN
+
+T8_report_authority_checkpoint_20261129:
+  state: INCOMPLETE_TIMEOUT_CORRECTION_FOCUSED_VERIFICATION_PENDING
+  source_before: 870dcfda48f237e3563bda10dc8d98121986158f7b8bbdb2b9b219197a7a5789
+  phase7_compatibility: Five_complete_owners_202_cases_606_phases_PASS_exit0_cleanuptrue
+  Phase7_final_review: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/T9/phase7-factory-budget-final-disposition-20261129.md
+  Phase7_final_review_sha256: 2e4e939fa2ae1aef9e02d05eab1cb6a923334af08a4b943d2c37726e5c7ae0c8
+  report_result: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/T8/phase7-source-report-authority-green-01/result.json
+  report_complete_cases: 32
+  report_whole_owner_pass: false
+  actual_native_exit: -15
+  cleanup_complete: true
+  timed_out: true
+  elapsed_seconds: 3600.096190250013
+  current632_source: 7d3189fbedae300c2c6ed5f68cece5e79e67a55ff64e0d7d25c2d1dbd45b222c
+  only_source_delta: Test_local_compact_observations_in_full_generative_report_case_all_native_calls_assertions_and_deadlines_retained
+  no_product_latency_or_validator_change: true
+  named_report_consuming_readiness: CONDITION_NOT_MET_FULL40_PASS_REQUIRED
+  new_profile: DISABLED
+  paid_submissions: NONE
+  formal_acceptance: OPEN
+
+T9_reference_integration_20261130:
+  status: IMPLEMENTED_REVIEWED_SCOPE_FOCUSED_CORRECTIONS_PASS_COMPLETE_AFFECTED_OWNERS_PENDING
+  source_sha256: 208f2e0cc01fc35aa288e08422c4724d2707210f8d1727393990a031c3e75e06
+  named_fallback_only_start_review: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/T9/independent-fallback-only-composition-dependency-readiness-20261129.md
+  profile_boundary: Earlier16_complete_cases_PASS_final_recheck_pending_after_versioned_metadata_selection
+  request_projection: Earlier3_complete_cases_PASS_expanded12_case_owner_and_native_registration_reload_controls_pending
+  abstract_decoder: 17_complete_cases_PASS_shared_provider_and_actual_pipeline_owners_pending
+  packet_version_decision: docs/architecture/decisions/ADR-049-versioned-batch-packet-projection.md
+  actual_recorded_workflow: INCOMPLETE_SQLITE_FULL_AND_DIAGNOSTIC_ENOSPC_NO_ACCEPTED_REPORT
+  actual_recorded_responses_before_report: 21
+  native_frozen_v2_reached: true
+  native_exit: 1
+  native_cleanup_complete: true
+  native_timed_out: false
+  native_elapsed_seconds: 357.6701667919988
+  new_incident_fence: ABSENT_NO_RESTART_REQUIRED
+  physical_read_scope_review: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/T9/report-artifact-key-read-scope-assessment-20261130.md
+  native_sorter_fault_red: One_actual_native_case_FAILED_exit1_cleanuptrue_105_11seconds
+  native_sorter_fault_green: One_actual_native_case_PASSED_exit0_cleanuptrue_108_21seconds
+  complete_row_integrity_controls: 17_cases_PASSED_exit0_cleanuptrue_no_timeout
+  report_payload_amplification: Pinned_fallback_v1_representation_unchanged_separate_versioned_policy_design_required_for_compaction
+  next: Complete_final_affected_contract_storage_native_and_legacy_owners_then_review_before_one_fresh_full_recorded_workflow
+  whole_T8_T9_implementation_review: OPEN
+  formal_acceptance: OPEN
+  new_profile_activation: NONE
+  paid_submissions: NONE
+  aws_os_vm: STOPPED
+
+T9_continuation_20261201:
+  status: FIRST12_COMPLETE_OWNERS_209_PASS_REPORT_STORE_TIMEOUT_NOT_WHOLE_PASS
+  source_sha256: fb3a5e0dc7a341c2eb6949654eb89362bc50be5926a05268b15273eb11c0f6d4
+  previous_verification_source: 208f2e0cc01fc35aa288e08422c4724d2707210f8d1727393990a031c3e75e06
+  affected_result: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/T9/reference-integration-affected-green-01/result.json
+  report_store: INCOMPLETE_22_COMPLETE_CALLS_NATIVE_MINUS15_CLEANUP_TRUE_TIMEOUT1800
+  new_fixture_branch: Explicit_canonical_typed_v2_native_multiset_case_default_None_unchanged
+  cross_process_proof: PASS_ONE_COMPLETE_NATIVE_OWNER_SOURCE_FB3A_RUNTIME_3B994_ACTUAL_EXIT0_CLEANUP
+  full_workflow_scale_whole_T8_T9_formal: OPEN
+  paid_submission_AWS_OS_VM_service_profile_activation: NONE
+
+T9_native_cross_process_20261201:
+  source_sha256: fb3a5e0dc7a341c2eb6949654eb89362bc50be5926a05268b15273eb11c0f6d4
+  runtime_sha256: 3b9940340236249408d5af9f2ade7ca3197b9c95624d39f6bc6b01c4826a97fa
+  state: ONE_COMPLETE_CANONICAL_PACKET_NATIVE_IDENTITY_OWNER_PASS
+  actual_exit: 0
+  call_seconds: 870.737988500041
+  evidence: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/T9/canonical-packet-native-identity-green-20261201-01/result.json
+  scientific_scope: Native_fixture_report_not_Novcheck_live_selfassessment
+  source_review: CONFORMING_COMPLETION_INCOMPLETE_a94d2927
+  route_review: READY_ONLY_IDENTITY_OWNER_5387c50d
+  final_receipt_review: PASS_834642a8_NATIVE_ACTUAL_PROOF_CONDITION_SATISFIED
+  full_recorded_workflow_scale_whole_T8_T9_formal: OPEN
+
+T9_continuation_20261202:
+  source_sha256: b4ff101c38b5736e093c3f8d843f54cdefd743f1b84c67a61876c2947656f80d
+  source_entries: 638
+  code_change: Test_only_progress_checkpoints_actual_monotonic_timing_no_native_validator_patch
+  production_and_original_assertions: UNCHANGED_FROM_FB3A
+  previous_full_recorded_run: INTERRUPTED_INCOMPLETE_NOT_TIMEOUT_NOT_FUNCTIONAL_FAILURE
+  native_exit: -15
+  native_cleanup_complete: true
+  native_elapsed_seconds: 694.1426142080454
+  report_state: VERIFIED_ZERO_ACCEPTED
+  prior_outer_batch_and_result: ABSENT_NOT_RECONSTRUCTED
+  new_phase7_architecture: COMPLETE_3_CASES_PASS_EXIT0_CLEANUP_TRUE
+  reused_owners: Six_complete_owners_66_cases_exact_source_applicability_3e5ec8fc
+  performance_scope_review: 79cbd353_A_and_narrow_exact_predicate_B_conforming_NO_IMPLEMENTATION
+  next: One_observable_full_recorded_owner_after_independent_test_only_delta_applicability
+  legacy_assessment_9_store_29_full40_archive_saved_scale_whole_T8_T9_T10_formal: OPEN
+  paid_AWS_OS_VM_protected_service_profile_actions: NONE
+
+T9_legacy_assessment_20261202:
+  source_sha256: b4ff101c38b5736e093c3f8d843f54cdefd743f1b84c67a61876c2947656f80d
+  state: ONE_COMPLETE_LEGACY_ASSESSMENT_OWNER_PASS
+  cases: 9
+  native_exit: 0
+  cleanup_complete: true
+  timed_out: false
+  elapsed_seconds: 707.7597547910409
+  evidence: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/T9/reference-legacy-assessment-green-20261202-01/result.json
+  actual_native_report_and_exports: PASS_DEFAULT_LEGACY_PROFILE
+  new_reference_workflow: FRESH_OBSERVABLE_RETRY_NEXT
+  original_21_owner_manifest: Twenty_complete_distinct_owner_contracts_satisfied_separate_actual_proofs_report_store29_INCOMPLETE
+  whole_T8_T9_formal: OPEN
+
+T9_native_report_profile_20261202:
+  state: INCOMPLETE_DIAGNOSTIC_CLEANUP_COMPLETE_DUPLICATE_HEADER_FIX_REVIEW
+  source_sha256: 03367df7502832a1b673b9ac299a2fca848b1404d79aa522ced6a33b893e9882
+  evidence: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/T9/native-report-profile-terminal-20261202-01.json
+  native_exit: -15
+  cleanup_complete: true
+  timed_out: true
+  elapsed_seconds: 300.1943845000351
+  original_and_copy_database_unchanged: true
+  complete_workflow_proof: false
+  next: Independent routine single-header-read scope review, then exact RED/GREEN; no unchanged full retry.
+
+T9_single_header_read_20261205:
+  state: NATIVE_FIVE_CASE_PASS_REFERENCE_RETRY_PROOF_REVIEW_PENDING
+  source_sha256: 7faebc62ff0bec1b11b5b39bfae527ad422a0e5a30db8b3d2ac0d4b30121337f
+  mechanical_regression: RED_2_INTENDED_FAILURES_26_PASS_THEN_GREEN_28_CASES_84_PHASES
+  native_owner: tests/unit/evidence/graph/test_report_segment_authority.py
+  complete_native_cases: 5
+  passed_native_phases: 15
+  native_exit: 0
+  cleanup_complete: true
+  timed_out: false
+  native_elapsed_seconds: 1052.7281529579777
+  statics: ALL_SIX_PASS_605_FORMATTED_263_APP_30_RUNNER
+  independent_source_review: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/T9/independent-single-header-read-implementation-20261205.md
+  terminal_evidence: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/T9/single-header-native-terminal-20261205-01.json
+  full_reference_workflow_scale_archive_whole_T8_T9_formal: OPEN
+
+T9_reference_retry04_20261205:
+  state: OWNER_TIMEOUT_INCOMPLETE_CLEANUP_CONFIRMED
+  source_sha256: 7faebc62ff0bec1b11b5b39bfae527ad422a0e5a30db8b3d2ac0d4b30121337f
+  native_exit: -15
+  cleanup_complete: true
+  timed_out: true
+  elapsed_seconds: 1800.8379299999215
+  completed_cases: 0
+  operation_returned: false
+  committed_header_observed: true
+  report_readback_export_complete: false
+  evidence: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/T9/reference-alpha-timeout-terminal-20261205-04.json
+  next: Bounded retained-artifact performance diagnosis; no unchanged full retry.

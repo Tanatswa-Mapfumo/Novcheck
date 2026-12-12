@@ -38,7 +38,7 @@ from novelty_harness.reporting.artifacts import (
     report_artifact_semantic_content,
     report_status_event_id,
 )
-from novelty_harness.reporting.bundle import ReportInputBundle
+from novelty_harness.reporting.bundle import ReportBundle
 from novelty_harness.reporting.claims import ClaimExtractionProposal, validate_claim_extraction
 from novelty_harness.reporting.drafts import (
     SectionDraft,
@@ -310,7 +310,10 @@ def _load_report_document(
     return stored, document
 
 
-def _accepted_header_id(session: Session, compilation: ReportCompilationRecord) -> str | None:
+def _load_accepted_report_header(
+    session: Session, compilation: ReportCompilationRecord
+) -> CompiledAssessmentReport | None:
+    """Parse and check the current header; this does not validate native closure."""
     row = session.scalar(
         select(CompiledReportRow).where(
             CompiledReportRow.compilation_id == compilation.compilation_id
@@ -345,14 +348,19 @@ def _accepted_header_id(session: Session, compilation: ReportCompilationRecord) 
         scope.phase6_snapshot_id,
     ):
         raise ReportAuthorityError("accepted report header columns, identity or scope differ")
-    return row.report_id
+    return stored
+
+
+def _accepted_header_id(session: Session, compilation: ReportCompilationRecord) -> str | None:
+    stored = _load_accepted_report_header(session, compilation)
+    return stored.report_id if stored is not None else None
 
 
 def _validate_artifact_bindings(
     compilation: ReportCompilationRecord,
     artifact: ReportArtifact,
     artifacts: tuple[ReportArtifact, ...],
-    bundle: ReportInputBundle,
+    bundle: ReportBundle,
     *,
     accepted_report_id: str | None = None,
 ) -> None:
@@ -606,7 +614,7 @@ def _validate_artifact_bindings(
 def _validate_composition_input(
     context: CompositionContext,
     compilation: ReportCompilationRecord,
-    bundle: ReportInputBundle,
+    bundle: ReportBundle,
     artifacts: tuple[ReportArtifact, ...],
 ) -> None:
     if (
@@ -699,7 +707,7 @@ def _validate_repair_document(
     compilation: ReportCompilationRecord,
     artifact: ReportArtifact,
     artifacts: tuple[ReportArtifact, ...],
-    bundle: ReportInputBundle,
+    bundle: ReportBundle,
     plan: ReportPlan,
 ) -> None:
     document = artifact.document
@@ -823,53 +831,66 @@ def _validate_repair_document(
 def _read_report_artifact_documents(
     session: Session, compilation_locator: str
 ) -> tuple[ReportArtifact, ...]:
-    # Keep the complete typed closure, but release each serialized row after
-    # strict decoding and exact byte/column comparison. The cursor is closed
-    # before native cross-artifact validation uses this same transaction.
+    # Sort only keys: SQLite otherwise spills entire serialized payloads into
+    # its ORDER BY sorter before yield_per can stream any rows. Keep the same
+    # transaction snapshot and complete native validation for every fresh row.
     documents: list[ReportArtifact] = []
     statement = (
-        select(ReportArtifactRow)
+        select(ReportArtifactRow.artifact_id)
         .where(ReportArtifactRow.compilation_id == compilation_locator)
         .order_by(ReportArtifactRow.artifact_id)
-        .execution_options(yield_per=1)
     )
-    with session.scalars(statement) as rows:
-        for row in rows:
-            artifact = ReportArtifact.model_validate_json(row.document_json)
-            scope = artifact.scope
-            if (
-                artifact.artifact_id,
-                artifact.compilation_id,
-                scope.assessment_id,
-                scope.adjudication_id,
-                scope.assessment_context_id,
-                scope.phase6_snapshot_id,
-                artifact.kind.value,
-                artifact.question_id,
-                artifact.cluster_origin_id,
-                artifact.execution_ref,
-                canonical_json(artifact),
-            ) != (
-                row.artifact_id,
-                row.compilation_id,
-                row.assessment_id,
-                row.adjudication_id,
-                row.context_id,
-                row.snapshot_id,
-                row.kind,
-                row.question_id,
-                row.cluster_origin_id,
-                row.execution_artifact_id,
-                row.document_json,
-            ):
-                raise ReportAuthorityError("persisted report artifact columns or content differ")
-            documents.append(artifact)
-            del row
+    with session.scalars(statement) as keys:
+        identifiers = tuple(keys)
+    for identifier in identifiers:
+        # Refresh from actual SQL rather than adopting a cached ORM identity.
+        with session.scalars(
+            select(ReportArtifactRow)
+            .where(ReportArtifactRow.artifact_id == identifier)
+            .execution_options(populate_existing=True)
+        ) as rows:
+            row = rows.one_or_none()
+        if (
+            row is None
+            or row.artifact_id != identifier
+            or row.compilation_id != compilation_locator
+        ):
+            raise ReportAuthorityError("persisted report artifact key or compilation differs")
+        artifact = ReportArtifact.model_validate_json(row.document_json)
+        scope = artifact.scope
+        if (
+            artifact.artifact_id,
+            artifact.compilation_id,
+            scope.assessment_id,
+            scope.adjudication_id,
+            scope.assessment_context_id,
+            scope.phase6_snapshot_id,
+            artifact.kind.value,
+            artifact.question_id,
+            artifact.cluster_origin_id,
+            artifact.execution_ref,
+            canonical_json(artifact),
+        ) != (
+            row.artifact_id,
+            row.compilation_id,
+            row.assessment_id,
+            row.adjudication_id,
+            row.context_id,
+            row.snapshot_id,
+            row.kind,
+            row.question_id,
+            row.cluster_origin_id,
+            row.execution_artifact_id,
+            row.document_json,
+        ):
+            raise ReportAuthorityError("persisted report artifact columns or content differ")
+        documents.append(artifact)
+        del row
     return tuple(documents)
 
 
 def load_report_artifacts_in_session(
-    session: Session, compilation: ReportCompilationRecord, bundle: ReportInputBundle
+    session: Session, compilation: ReportCompilationRecord, bundle: ReportBundle
 ) -> tuple[ReportArtifact, ...]:
     artifacts = _read_report_artifact_documents(session, compilation.compilation_id)
     accepted_id = _accepted_header_id(session, compilation)
@@ -883,7 +904,7 @@ def load_report_artifacts_in_session(
 
 def revalidate_report_bundle_in_session(
     session: Session, loader: Callable[..., Phase6AssessmentView], record: ReportCompilationRecord
-) -> ReportInputBundle:
+) -> ReportBundle:
     bundle = load_report_input_bundle_in_session(
         session,
         loader,
@@ -1233,9 +1254,9 @@ def load_compiled_report_in_session(
         raise ReportAuthorityError(
             "accepted report locator is missing or belongs to another assessment"
         )
-    stored = _load_report_document(session, row)[0]
     compilation = load_report_compilation_in_session(session, row.compilation_id)
-    if _accepted_header_id(session, compilation) != report_id:
+    stored = _load_accepted_report_header(session, compilation)
+    if stored is None or stored.report_id != report_id:
         raise ReportAuthorityError("accepted report locator differs from its immutable manifest")
     stored, current = validate_compiled_report_in_session(
         session, load_view_in_session, compilation.compilation_id, stored

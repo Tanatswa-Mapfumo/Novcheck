@@ -29,7 +29,7 @@ class UncertaintyItem(ReportContract):
     historical: bool = False
 
 
-def project_uncertainty(bundle: "ReportInputBundle") -> tuple[UncertaintyItem, ...]:
+def project_uncertainty(bundle: "ReportBundle") -> tuple[UncertaintyItem, ...]:
     """Describe recorded uncertainty; do not resolve it or infer search saturation."""
     from novelty_harness.reporting.bundle import basis_json, field_ref, native_ref
     from novelty_harness.reporting.models import AuthorityKind, authority_dependency_id
@@ -314,4 +314,4 @@ def project_uncertainty(bundle: "ReportInputBundle") -> tuple[UncertaintyItem, .
 
 
 if TYPE_CHECKING:
-    from novelty_harness.reporting.bundle import ReportInputBundle
+    from novelty_harness.reporting.bundle import ReportBundle

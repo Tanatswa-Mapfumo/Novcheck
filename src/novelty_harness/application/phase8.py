@@ -22,7 +22,7 @@ from novelty_harness.reporting.artifacts import (
     ReportStatusEvent,
     report_status_event_id,
 )
-from novelty_harness.reporting.bundle import ReportInputBundle
+from novelty_harness.reporting.bundle import ReportBundle
 from novelty_harness.reporting.citations import build_citation_registry
 from novelty_harness.reporting.drafts import build_section_context
 from novelty_harness.reporting.execution import (
@@ -34,6 +34,7 @@ from novelty_harness.reporting.execution import (
 )
 from novelty_harness.reporting.ir import CompiledAssessmentReport, build_report_ir, report_id
 from novelty_harness.reporting.models import (
+    AnyBundlePolicyVersion,
     QuestionId,
     ReportOptions,
     ReportSemanticRole,
@@ -94,7 +95,7 @@ def _advance(
     )
 
 
-def _configuration(bundle: ReportInputBundle, ports: ReportPorts) -> ReportCompilationConfiguration:
+def _configuration(bundle: ReportBundle, ports: ReportPorts) -> ReportCompilationConfiguration:
     selected = {
         ReportSemanticRole.PLANNER: ports.planner,
         ReportSemanticRole.WRITER: ports.writer,
@@ -119,7 +120,7 @@ def _configuration(bundle: ReportInputBundle, ports: ReportPorts) -> ReportCompi
 
 async def _plan(
     compilation: ReportCompilationRecord,
-    bundle: ReportInputBundle,
+    bundle: ReportBundle,
     ports: ReportPorts,
     repository: ReportRepository,
 ) -> ReportPlan:
@@ -192,10 +193,13 @@ async def compile_assessment_report(
     ports: ReportPorts | None = None,
     options: ReportOptions,
     attempt_token: str | None = None,
+    bundle_version: AnyBundlePolicyVersion = "p8-bundle-v2",
 ) -> CompiledAssessmentReport:
     """A separate presentation attempt never reopens evidence or adjudication."""
     selected = ports or ReportPorts()
-    bundle = repository.load_report_input_bundle(assessment_id, adjudication_id=adjudication_id)
+    bundle = repository.load_report_input_bundle(
+        assessment_id, adjudication_id=adjudication_id, bundle_version=bundle_version
+    )
     compilation = repository.begin_report_compilation(
         assessment_id,
         adjudication_id=adjudication_id,

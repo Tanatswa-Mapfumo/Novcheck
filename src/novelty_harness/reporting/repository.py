@@ -4,10 +4,10 @@ from typing import Protocol
 
 from novelty_harness.domain.ids import AssessmentId
 from novelty_harness.reporting.artifacts import ReportArtifact, ReportCompilationRecord
-from novelty_harness.reporting.bundle import ReportInputBundle
+from novelty_harness.reporting.bundle import ReportBundle
 from novelty_harness.reporting.execution import ReportCompilationConfiguration
 from novelty_harness.reporting.ir import CompiledAssessmentReport
-from novelty_harness.reporting.models import BundlePolicyVersion, ReportOptions
+from novelty_harness.reporting.models import AnyBundlePolicyVersion, ReportOptions
 
 
 class ReportAuthorityError(ValueError):
@@ -20,8 +20,8 @@ class ReportRepository(Protocol):
         assessment_id: AssessmentId,
         *,
         adjudication_id: str,
-        bundle_version: BundlePolicyVersion = "p8-bundle-v2",
-    ) -> ReportInputBundle: ...
+        bundle_version: AnyBundlePolicyVersion = "p8-bundle-v2",
+    ) -> ReportBundle: ...
 
     def begin_report_compilation(
         self,

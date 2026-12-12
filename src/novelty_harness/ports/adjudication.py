@@ -3,7 +3,7 @@
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from novelty_harness.adjudication.context import SealedAssessmentContext
 from novelty_harness.adjudication.judge import JudgeFinding
@@ -20,8 +20,15 @@ from novelty_harness.adjudication.roles import (
     RoleArgument,
 )
 from novelty_harness.ports.adjudication_batch import BatchDefensePort, BatchProsecutionPort
-from novelty_harness.ports.execution_budget import BatchExecutionBudgetPort, BatchPartitionPolicyV1
+from novelty_harness.ports.execution_budget import (
+    BatchExecutionBudgetPort,
+    BatchPartitionPolicyV1,
+    ExecutionBudgetPlanSink,
+)
 from novelty_harness.runtime.tracing.sinks import TraceSink
+
+if TYPE_CHECKING:
+    from novelty_harness.adjudication.repository import Phase7AdjudicationRepository
 
 
 class ProsecutionPort(Protocol):
@@ -79,6 +86,12 @@ class Phase7BatchRoles:
     budget: BatchExecutionBudgetPort
 
 
+class Phase7BatchRolesFactory(Protocol):
+    def bind(
+        self, *, repository: "Phase7AdjudicationRepository", packet: AdjudicationCasePacket
+    ) -> Phase7BatchRoles: ...
+
+
 @dataclass(frozen=True, slots=True)
 class Phase7Ports:
     prosecutor: ProsecutionPort
@@ -92,8 +105,21 @@ class Phase7Ports:
     alternate_judge: EvidenceJudgePort | None = None
     target_roles: Mapping[str, Phase7TargetRoles] = field(default_factory=_empty_target_roles)
     batch_roles: Phase7BatchRoles | None = None
+    batch_roles_factory: Phase7BatchRolesFactory | None = None
+    execution_budget: ExecutionBudgetPlanSink | None = None
 
     def __post_init__(self) -> None:
-        if self.batch_roles is not None and self.target_roles:
-            raise ValueError("Batch and individual target-role composition cannot be mixed")
+        if (
+            sum(
+                (
+                    self.batch_roles is not None,
+                    self.batch_roles_factory is not None,
+                    bool(self.target_roles),
+                )
+            )
+            > 1
+        ):
+            raise ValueError(
+                "Batch factory, direct batch and target-role composition cannot be mixed"
+            )
         object.__setattr__(self, "target_roles", MappingProxyType(dict(self.target_roles)))

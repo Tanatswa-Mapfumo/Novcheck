@@ -5,7 +5,7 @@ from typing import Literal
 from pydantic import Field, model_validator
 
 from novelty_harness.domain.enums import VerdictState
-from novelty_harness.reporting.bundle import ReportInputBundle, native_ref
+from novelty_harness.reporting.bundle import ReportBundle, native_ref
 from novelty_harness.reporting.models import (
     AuthorityKind,
     AuthorityRef,
@@ -55,7 +55,7 @@ class ValidationRequirement(ReportContract):
 
 
 def validate_report_basis_refs(
-    refs: tuple[AuthorityRef, ...], bundle: ReportInputBundle, target_ids: tuple[str, ...]
+    refs: tuple[AuthorityRef, ...], bundle: ReportBundle, target_ids: tuple[str, ...]
 ) -> None:
     """Exact admitted record joins, never textual entailment or experimental authority."""
     validate_authority_refs(refs, bundle.scope)
@@ -72,7 +72,7 @@ def validate_report_basis_refs(
 
 
 def validate_validation_requirement(
-    proposal: ValidationRequirement, bundle: ReportInputBundle
+    proposal: ValidationRequirement, bundle: ReportBundle
 ) -> ValidationRequirement:
     try:
         proposal = ValidationRequirement.model_validate(proposal.model_dump(mode="json"))
@@ -138,7 +138,7 @@ def validate_validation_requirement(
     return proposal
 
 
-def minimum_validation_requirements(bundle: ReportInputBundle) -> tuple[ValidationRequirement, ...]:
+def minimum_validation_requirements(bundle: ReportBundle) -> tuple[ValidationRequirement, ...]:
     requirements: list[ValidationRequirement] = []
     envelopes = {e.target.id: e for e in bundle.language_envelopes}
 

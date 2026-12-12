@@ -7,6 +7,7 @@ import threading
 from pathlib import Path
 
 from novelty_harness.web.config import read_private_settings
+from novelty_harness.web.job_failures import require_fresh_worker_outputs, safe_worker_error_code
 from novelty_harness.web.jobs import JobStore, Launcher
 from novelty_harness.web.macos_supervision import run_guarded_module
 from novelty_harness.web.worker import WorkerReport, reject_nested_launch
@@ -69,6 +70,7 @@ def main() -> int:
     descriptor = int(sys.argv[2])
     store = JobStore(directory.parent, launcher=reject_nested_launch, recover=False)
     try:
+        require_fresh_worker_outputs(directory)
         settings = read_private_settings(config)
         outcome = run_guarded_module(
             "novelty_harness.web.worker",
@@ -82,7 +84,7 @@ def main() -> int:
         if outcome.error_code is not None or outcome.result is None:
             store.fail(
                 directory.name,
-                outcome.error_code or "WORKER_RESULT_INVALID",
+                safe_worker_error_code(directory, outcome) or "WORKER_RESULT_INVALID",
                 interrupted=outcome.timed_out or not outcome.cleanup_complete,
             )
             return 1

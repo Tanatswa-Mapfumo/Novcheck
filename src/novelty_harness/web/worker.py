@@ -72,10 +72,12 @@ def run_job(
 
 def main() -> int:
     """Fixed native-guarded production entry. No callable/module dispatch input."""
+    from novelty_harness.application.execution_budget import AssessmentBudgetInfeasible
     from novelty_harness.domain.assessment import AssessmentRequest
     from novelty_harness.domain.ids import new_idea_id
     from novelty_harness.web.assessment import run_live_assessment
     from novelty_harness.web.config import read_private_settings
+    from novelty_harness.web.job_failures import TypedWorkerFailureV1
     from novelty_harness.web.jobs import atomic_json
     from novelty_harness.web.macos_guard import verify_native_guard
 
@@ -111,6 +113,15 @@ def main() -> int:
         )
         atomic_json(directory / "worker-result.json", transport.model_dump(mode="json"))
         return 0
+    except AssessmentBudgetInfeasible:
+        failure = TypedWorkerFailureV1(
+            contract_kind="private-alpha-typed-worker-failure-v1",
+            schema_version=1,
+            job_id=directory.name,
+            error_code="ASSESSMENT_BUDGET_INFEASIBLE",
+        )
+        atomic_json(directory / "worker-failure.json", failure.model_dump(mode="json"))
+        return 1
     except Exception:
         # Full provider/validation exception prose can contain user or secret data.
         # Native artifacts and structured audits retain the actual failure state.

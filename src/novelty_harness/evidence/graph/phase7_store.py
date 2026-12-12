@@ -6,7 +6,7 @@ from typing import cast
 from uuid import uuid4
 
 from pydantic import JsonValue
-from sqlalchemy import Engine, select
+from sqlalchemy import Engine, inspect, select
 from sqlalchemy.orm import Session
 
 from novelty_harness.adjudication.batch_frozen import (
@@ -115,12 +115,42 @@ from novelty_harness.evidence.graph.phase7_models import (
     Phase7RunRow,
     Phase7RunTransitionRow,
 )
+from novelty_harness.evidence.graph.sqlalchemy_models import SchemaVersionRow
 from novelty_harness.evidence.mapping.dimensions import (
     build_combination_comparison_profile,
     build_mcu_comparison_profile,
 )
 from novelty_harness.runtime.budgets.controller import BudgetUsage
 from novelty_harness.runtime.tracing.hashing import canonical_hash, canonical_json
+
+
+def _batch_history_registered(session: Session, run_id: str) -> bool:
+    """A schema10 replay has no batch tables; never create them just to read it."""
+    versions = tuple(session.scalars(select(SchemaVersionRow.version)))
+    if versions == (10,):
+        batch_tables = {
+            "phase7_role_batch_configurations",
+            "phase7_role_batch_attempts",
+            "phase7_role_batch_attempt_outcomes",
+            "phase7_role_batch_items",
+            "phase7_wire_reservations",
+            "phase7_wire_checkpoints",
+            "phase7_wire_checkpoint_rows",
+            "phase7_frozen_batch_dependencies",
+        }
+        if batch_tables.intersection(inspect(session.connection()).get_table_names()):
+            raise Phase7AuthorityError("schema10 metadata conflicts with batch history tables")
+        return False
+    if versions != (11,):
+        raise Phase7AuthorityError("unsupported or ambiguous Phase7 read schema")
+    return (
+        session.scalar(
+            select(RoleBatchConfigurationRow.configuration_id).where(
+                RoleBatchConfigurationRow.run_id == run_id
+            )
+        )
+        is not None
+    )
 
 
 def load_phase7_qualifications(
@@ -1003,14 +1033,7 @@ def record_phase7_artifact(
         if profile is None:
             raise Phase7AuthorityError("Qualification target is absent from packet")
         with Session(engine) as qualification_session:
-            batch_method_active = (
-                qualification_session.scalar(
-                    select(RoleBatchConfigurationRow.configuration_id).where(
-                        RoleBatchConfigurationRow.run_id == run_id
-                    )
-                )
-                is not None
-            )
+            batch_method_active = _batch_history_registered(qualification_session, run_id)
         defaults = _default_qualifications(
             context,
             TargetRef(kind=profile.target_kind, id=profile.target_id),
@@ -1570,14 +1593,8 @@ def _validate_phase7_freeze_in_session(
             require_bindings=session.get(Phase7FrozenManifestRow, proposed.adjudication_id)
             is not None,
         )
-    elif (
-        any(isinstance(a, Phase7ArtifactV3) for a in artifacts)
-        or session.scalar(
-            select(RoleBatchConfigurationRow.configuration_id).where(
-                RoleBatchConfigurationRow.run_id == run_id
-            )
-        )
-        is not None
+    elif any(isinstance(a, Phase7ArtifactV3) for a in artifacts) or _batch_history_registered(
+        session, run_id
     ):
         raise Phase7AuthorityError("Batch history requires the explicit frozen v2 contract")
     if set(proposed.dependency_ids) != {item.artifact_id for item in artifacts}:

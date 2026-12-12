@@ -51,7 +51,7 @@ def test_saved_native_report_reloads_with_exact_original_exports(tmp_path):
             report_id, assessment_id = connection.execute(
                 "SELECT report_id, assessment_id FROM compiled_reports"
             ).fetchone()
-        repository = SqlAlchemyEvidenceGraphRepository(path)
+        repository = SqlAlchemyEvidenceGraphRepository(path, read_only=True)
         try:
             profile = cProfile.Profile()
             started = time.perf_counter()

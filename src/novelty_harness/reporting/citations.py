@@ -10,7 +10,7 @@ from novelty_harness.domain.base import UTCDateTime
 from novelty_harness.domain.ids import ClassificationId, PassageId, SourceId, SourceVersionId
 from novelty_harness.evidence.normalization.models import SourceAccessState
 from novelty_harness.evidence.passages.models import PassageLocator
-from novelty_harness.reporting.bundle import ReportInputBundle, SourceMetadataObservation
+from novelty_harness.reporting.bundle import ReportBundle, SourceMetadataObservation
 from novelty_harness.reporting.claims import ClaimBasisLink, validate_claim_extraction
 from novelty_harness.reporting.models import (
     AuthorityKind,
@@ -161,7 +161,7 @@ def resolve_citation_link(citation: ReportCitation) -> str | None:
 
 
 def build_citation_registry(
-    sections: tuple[VerifiedSection, ...], bundle: ReportInputBundle
+    sections: tuple[VerifiedSection, ...], bundle: ReportBundle
 ) -> CitationRegistry:
     if not sections:
         raise ReportProposalError("citations require actual public sections")
@@ -359,7 +359,7 @@ def build_citation_registry(
 
 
 def validate_citation_registry(
-    registry: CitationRegistry, sections: tuple[VerifiedSection, ...], bundle: ReportInputBundle
+    registry: CitationRegistry, sections: tuple[VerifiedSection, ...], bundle: ReportBundle
 ) -> None:
     try:
         registry = _revalidate_citation_registry(registry)

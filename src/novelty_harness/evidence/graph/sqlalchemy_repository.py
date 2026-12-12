@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Literal, cast
 
 from pydantic import BaseModel, JsonValue
-from sqlalchemy import Engine, create_engine, event, select
+from sqlalchemy import URL, Engine, create_engine, event, select
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
@@ -56,7 +56,7 @@ from novelty_harness.evidence.graph.assessment_view import (
     Phase6AssessmentAuthorityError,
     Phase6AssessmentView,
 )
-from novelty_harness.evidence.graph.migrations import ensure_schema
+from novelty_harness.evidence.graph.migrations import ensure_schema, schema_version
 from novelty_harness.evidence.graph.models import (
     PHASE6_EDGE_KINDS,
     GraphEdge,
@@ -151,10 +151,10 @@ from novelty_harness.evidence.verification.integrity import VerifiedEvidenceChai
 from novelty_harness.evidence.verification.models import VerifiedEvidenceEdge
 from novelty_harness.ports.execution_budget import BatchDispatchJournalPort
 from novelty_harness.reporting.artifacts import ReportArtifact, ReportCompilationRecord
-from novelty_harness.reporting.bundle import ReportInputBundle
+from novelty_harness.reporting.bundle import ReportBundle
 from novelty_harness.reporting.execution import ReportCompilationConfiguration
 from novelty_harness.reporting.ir import CompiledAssessmentReport
-from novelty_harness.reporting.models import BundlePolicyVersion, ReportOptions
+from novelty_harness.reporting.models import AnyBundlePolicyVersion, ReportOptions
 from novelty_harness.runtime.tracing.hashing import canonical_hash, canonical_json
 
 
@@ -241,8 +241,18 @@ def _phase6_commit_id(
     )
 
 
-def _sqlite_engine(database: Path | None) -> Engine:
-    if database is None:
+def _sqlite_engine(database: Path | None, *, read_only: bool = False) -> Engine:
+    if read_only:
+        if database is None or database.is_symlink() or not database.is_file():
+            raise ValueError("read-only replay requires an existing regular database")
+        engine = create_engine(
+            URL.create(
+                "sqlite",
+                database=database.absolute().as_uri(),
+                query={"mode": "ro", "uri": "true"},
+            )
+        )
+    elif database is None:
         engine = create_engine(
             "sqlite://",
             connect_args={"check_same_thread": False},
@@ -263,10 +273,18 @@ def _sqlite_engine(database: Path | None) -> Engine:
 class SqlAlchemyEvidenceGraphRepository:
     """First storage implementation of the evidence graph repository protocol."""
 
-    def __init__(self, database: Path | str | None = None) -> None:
+    def __init__(self, database: Path | str | None = None, *, read_only: bool = False) -> None:
         path = Path(database) if database is not None else None
-        self._engine = _sqlite_engine(path)
-        ensure_schema(self._engine)
+        self._engine = _sqlite_engine(path, read_only=read_only)
+        try:
+            if read_only:
+                if schema_version(self._engine) not in {10, 11}:
+                    raise ValueError("unsupported report replay schema; no migration attempted")
+            else:
+                ensure_schema(self._engine)
+        except BaseException:
+            self._engine.dispose()
+            raise
 
     @property
     def engine(self) -> Engine:
@@ -319,8 +337,8 @@ class SqlAlchemyEvidenceGraphRepository:
         assessment_id: AssessmentId,
         *,
         adjudication_id: str,
-        bundle_version: BundlePolicyVersion = "p8-bundle-v2",
-    ) -> ReportInputBundle:
+        bundle_version: AnyBundlePolicyVersion = "p8-bundle-v2",
+    ) -> ReportBundle:
         return _load_report_input_bundle(
             self._engine,
             self._load_phase6_assessment_in_session,

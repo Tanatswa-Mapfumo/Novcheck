@@ -20,6 +20,7 @@ from novelty_harness.adjudication.batch_models import (
 )
 from novelty_harness.adjudication.batch_prompts import (
     batch_method,
+    packet_projection,
     role_batch_request,
     validate_role_batch_response,
 )
@@ -107,6 +108,7 @@ def batch_packet_in_session(
 def _validate_configuration(
     value: RoleBatchConfigurationV1, run: Phase7RunRecord, packet: AdjudicationCasePacket
 ) -> None:
+    packet_projection(value.configuration)
     task, version, instruction, response_model = batch_method(value.role)
     del task
     if (

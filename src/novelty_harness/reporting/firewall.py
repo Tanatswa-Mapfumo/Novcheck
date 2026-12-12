@@ -7,7 +7,7 @@ from pydantic import model_validator
 
 from novelty_harness.adjudication.frozen import LanguagePermissionClass
 from novelty_harness.domain.enums import PrecedentState, VerdictState
-from novelty_harness.reporting.bundle import ReportInputBundle
+from novelty_harness.reporting.bundle import ReportBundle
 from novelty_harness.reporting.claims import (
     ClaimExtractionProposal,
     ClaimUse,
@@ -93,7 +93,7 @@ _CONTENT_KINDS = {
 
 
 def check_report_recommendations(
-    proposals: tuple[ValidationRequirement, ...], bundle: ReportInputBundle
+    proposals: tuple[ValidationRequirement, ...], bundle: ReportBundle
 ) -> tuple[ValidationRequirement, ...]:
     """Bind prospective records; embedded premises still need semantic verification."""
     from novelty_harness.reporting.models import ReportProposalError
@@ -105,7 +105,7 @@ def check_report_recommendations(
 
 
 def check_report_wording(
-    proposals: tuple[ClaimWording, ...], bundle: ReportInputBundle
+    proposals: tuple[ClaimWording, ...], bundle: ReportBundle
 ) -> tuple[ClaimWording, ...]:
     """Bind target permissions, without accepting arbitrary wording text."""
     from novelty_harness.reporting.models import ReportProposalError
@@ -116,7 +116,7 @@ def check_report_wording(
     return checked
 
 
-def _content_closure_ids(claim: ReportClaim, bundle: ReportInputBundle) -> set[str]:
+def _content_closure_ids(claim: ReportClaim, bundle: ReportBundle) -> set[str]:
     """Follow content authority, never source metadata alone, to committed comparisons."""
     content = {r.native_id for r in claim.basis_candidates if r.kind in _CONTENT_KINDS}
     result = set(content)
@@ -136,7 +136,7 @@ def _content_closure_ids(claim: ReportClaim, bundle: ReportInputBundle) -> set[s
 def check_report_claims(
     draft: SectionDraft,
     extraction: ClaimExtractionProposal,
-    bundle: ReportInputBundle,
+    bundle: ReportBundle,
     plan: ReportPlan,
 ) -> FirewallResult:
     violations: list[FirewallViolation] = []

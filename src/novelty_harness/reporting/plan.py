@@ -19,7 +19,7 @@ from novelty_harness.evidence.mapping.dimensions import MCUComparisonProfile
 from novelty_harness.mcu.overrides import MCUVersion
 from novelty_harness.reporting.bundle import (
     LanguageEnvelope,
-    ReportInputBundle,
+    ReportBundle,
     SourceMetadataObservation,
 )
 from novelty_harness.reporting.models import (
@@ -193,7 +193,7 @@ def allowed_question_categories(question_id: QuestionId) -> tuple[ReportClaimCat
 
 
 def _required_limitation_refs(
-    question: QuestionPlan, bundle: ReportInputBundle
+    question: QuestionPlan, bundle: ReportBundle
 ) -> tuple[AuthorityRef, ...]:
     selected = {r.native_id for r in question.evidence_refs}
     return tuple(
@@ -211,9 +211,7 @@ def _required_limitation_refs(
     )
 
 
-def _check_intent(
-    intent: PlannedClaimIntent, question: QuestionPlan, bundle: ReportInputBundle
-) -> None:
+def _check_intent(intent: PlannedClaimIntent, question: QuestionPlan, bundle: ReportBundle) -> None:
     if intent.category not in _ALLOWED_CATEGORIES[question.question_id]:
         raise ReportProposalError("claim intent is disallowed for this question")
     if intent.target is not None:
@@ -290,7 +288,7 @@ def _check_intent(
 
 
 def _validate_structure(
-    proposal: ReportPlanProposal, bundle: ReportInputBundle, options: ReportOptions, *, limits: bool
+    proposal: ReportPlanProposal, bundle: ReportBundle, options: ReportOptions, *, limits: bool
 ) -> None:
     if proposal.scope != bundle.scope or proposal.bundle_digest != bundle.bundle_digest:
         raise ReportProposalError("plan scope or bundle digest differs")
@@ -367,7 +365,7 @@ def _validate_structure(
 
 
 def _validated_plan(
-    proposal: ReportPlanProposal, bundle: ReportInputBundle, *, fallback: bool
+    proposal: ReportPlanProposal, bundle: ReportBundle, *, fallback: bool
 ) -> ReportPlan:
     refs = tuple(
         dict.fromkeys(
@@ -394,7 +392,7 @@ def _validated_plan(
 
 
 def validate_report_plan(
-    proposal: ReportPlanProposal, bundle: ReportInputBundle, options: ReportOptions
+    proposal: ReportPlanProposal, bundle: ReportBundle, options: ReportOptions
 ) -> ReportPlan:
     try:
         proposal = ReportPlanProposal.model_validate(proposal.model_dump(mode="json"))
@@ -406,9 +404,7 @@ def validate_report_plan(
         raise ReportProposalError("plan proposal violates a strict structural contract") from exc
 
 
-def build_coverage_plan(
-    bundle: ReportInputBundle, compilation: "ReportCompilationRecord"
-) -> ReportPlan:
+def build_coverage_plan(bundle: ReportBundle, compilation: "ReportCompilationRecord") -> ReportPlan:
     if (bundle.scope, bundle.bundle_digest) != (compilation.scope, compilation.bundle_digest):
         raise ReportProposalError("coverage plan attempt differs from bundle")
     refs = tuple(d.authority_ref for d in bundle.dependency_manifest if d.authority_ref is not None)
@@ -457,7 +453,7 @@ def build_coverage_plan(
 
 
 def build_planner_context(
-    bundle: ReportInputBundle, compilation: "ReportCompilationRecord"
+    bundle: ReportBundle, compilation: "ReportCompilationRecord"
 ) -> PlannerContext:
     if (compilation.scope, compilation.bundle_digest) != (bundle.scope, bundle.bundle_digest):
         raise ReportProposalError("planner context attempt differs from bundle")

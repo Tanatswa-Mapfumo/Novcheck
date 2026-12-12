@@ -5,6 +5,8 @@ from typing import Annotated, Literal, cast
 
 from pydantic import BaseModel, Field, JsonValue, model_validator
 
+from novelty_harness.adjudication.batch_frozen import FrozenAdjudicationV2
+from novelty_harness.adjudication.batch_models import AnyPhase7Artifact, RoleBatchClosureV1
 from novelty_harness.adjudication.context import Phase7InputManifest
 from novelty_harness.adjudication.counterfactual import CounterfactualLocalization
 from novelty_harness.adjudication.frozen import (
@@ -187,10 +189,92 @@ class ReportInputBundle(ReportContract):
         return self
 
 
-def report_bundle_digest(bundle: ReportInputBundle) -> str:
+class SharedGenerationProjectionV1(ReportContract):
+    contract_kind: Literal["phase8-shared-generation-projection-v1"] = (
+        "phase8-shared-generation-projection-v1"
+    )
+    configuration_id: NonBlank
+    invocation_id: NonBlank
+    outcome_id: NonBlank
+    reservation_id: NonBlank
+    role: Literal["PROSECUTION", "DEFENSE"]
+    status: Literal["ACCEPTED", "REJECTED"]
+    response_hash: Digest
+    target_ids: tuple[NonBlank, ...]
+    item_artifact_ids: tuple[NonBlank, ...]
+
+
+class AdjudicationReportingClosureV3(ReportContract):
+    contract_kind: Literal["phase8-adjudication-reporting-closure-v3"] = (
+        "phase8-adjudication-reporting-closure-v3"
+    )
+    scope: ReportScope
+    phase6_view: Phase6AssessmentView
+    role_cases: tuple[RoleProjection, ...]
+    rebuttals: tuple[RebuttalCase, ...]
+    judge_runs: tuple[CounterbalanceRun, ...]
+    judge_comparisons: tuple[CounterbalanceComparison, ...]
+    judge_resolutions: tuple[JudgeResolution, ...]
+    research_dispositions: tuple[ResearchGapDisposition, ...]
+    upstream_artifacts: tuple[AnyPhase7Artifact, ...]
+    superseded_context_refs: tuple[AuthorityRef, ...] = ()
+    batch_parents: RoleBatchClosureV1
+    shared_generations: tuple[SharedGenerationProjectionV1, ...]
+
+
+class ReportInputBundleV3(ReportContract):
+    """Sibling contract: old bundle fields/defaults and digest policy stay intact."""
+
+    contract_kind: Literal["phase8-report-input-bundle-v3"] = "phase8-report-input-bundle-v3"
+    scope: ReportScope
+    as_of: date
+    bundle_version: Literal["p8-bundle-v3"] = "p8-bundle-v3"
+    bundle_digest: Digest
+    frozen_adjudication: FrozenAdjudicationV2
+    input_manifest_ref: AuthorityRef
+    cir: CanonicalIdeaRepresentation
+    graph_or_version: MCUGraph | MCUVersion
+    target_profiles: tuple[MCUComparisonProfile, ...]
+    target_findings: tuple[TargetFinding, ...]
+    overall_finding: OverallFinding
+    gate_findings: tuple[GateProjection, ...]
+    qualifications: tuple[QualificationProjection, ...]
+    eligible_comparisons: tuple[CommittedComparisonView, ...]
+    authorized_relations: tuple[AuthorizedGraphRelation, ...]
+    cited_passages: tuple[CitedPassageView, ...]
+    source_metadata: tuple[SourceMetadataObservation, ...]
+    research_state: Phase7InputManifest
+    input_needs: tuple[InputClarificationNeed, ...]
+    research_gaps: tuple[ResearchGapRequest, ...]
+    judge_resolutions_and_limitations: AdjudicationReportingClosureV3
+    counterfactuals: tuple[CounterfactualLocalization, ...]
+    value_projection: tuple[ValueProjection, ...] = ()
+    language_envelopes: tuple[LanguageEnvelope, ...] = ()
+    coverage_obligations: tuple[CoverageObligation, ...] = ()
+    dependency_manifest: tuple[ReportDependency, ...]
+    audit_refs: tuple[str, ...]
+
+    @model_validator(mode="after")
+    def exact_projections(self) -> "ReportInputBundleV3":
+        from novelty_harness.reporting.batch_bundle import validate_batch_bundle
+
+        validate_batch_bundle(self)
+        return self
+
+
+ReportBundle = Annotated[
+    ReportInputBundle | ReportInputBundleV3, Field(discriminator="contract_kind")
+]
+
+
+def report_bundle_digest(bundle: ReportBundle) -> str:
     if bundle.bundle_version == "p8-bundle-v1":
         # Preserve the original algorithm exactly for persisted v1 attempts.
         return canonical_hash(bundle.model_dump(mode="json", exclude={"bundle_digest"}))
+    if bundle.bundle_version == "p8-bundle-v3":
+        from novelty_harness.reporting.batch_bundle import batch_bundle_digest
+
+        return batch_bundle_digest(bundle)
     if bundle.bundle_version != "p8-bundle-v2":
         raise ValueError("report bundle policy is unsupported")
     # Preserve set semantics until canonical serialization; ordered sequences
@@ -273,7 +357,7 @@ def project_source_metadata(
 
 
 def native_ref(
-    bundle: ReportInputBundle,
+    bundle: ReportBundle,
     kind: AuthorityKind,
     *,
     native_id: str | None = None,
@@ -314,7 +398,7 @@ def field_ref(parent: AuthorityRef, value: object, *path: str | int) -> Authorit
     )
 
 
-def derive_language_envelopes(bundle: ReportInputBundle) -> tuple[LanguageEnvelope, ...]:
+def derive_language_envelopes(bundle: ReportBundle) -> tuple[LanguageEnvelope, ...]:
     """Copy target permission; the overall class union grants no target permission."""
     from novelty_harness.reporting.uncertainty import project_uncertainty
 

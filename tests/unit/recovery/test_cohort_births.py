@@ -39,6 +39,29 @@ def run_contract(births, tmp_path):
     )
 
 
+@pytest.mark.parametrize(
+    "kind,ids",
+    [
+        ("batch-report-build", ("assessment", "adjudication")),
+        ("batch-report-reload", ("assessment", "report", "adjudication")),
+    ],
+)
+def test_batch_report_registration_requires_its_exact_admitted_owner(tmp_path, kind, ids):
+    births = births_module()
+    owner = "tests/integration/test_batch_report_identity.py"
+    run = run_contract(births, tmp_path).model_copy(update={"owners": (owner,)})
+    run.runtime_manifest.write_text(json.dumps({"guard": str(tmp_path / "guard.dylib")}))
+    slots = {"command_kind": kind, "arguments": (str(tmp_path / "native.sqlite3"), *ids)}
+    with births.registry_scope(run, executable=Path(sys.executable)):
+        argv = births.command_argv("original-source-v1", slots)
+        assert len(births.register_command("original-source-v1", slots, argv)) == 64
+    wrong = run.model_copy(update={"owners": ("tests/unit/reporting/test_bundle_identity.py",)})
+    with births.registry_scope(wrong, executable=Path(sys.executable)):
+        with pytest.raises(ValueError):
+            births.register_command("original-source-v1", slots, argv)
+    assert not (tmp_path / "births").exists()
+
+
 def test_mutated_unregistered_argv_is_rejected_before_birth(tmp_path):
     births = births_module()
     run = run_contract(births, tmp_path)

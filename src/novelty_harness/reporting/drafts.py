@@ -34,7 +34,7 @@ from novelty_harness.reporting.bundle import (
     GateProjection,
     LanguageEnvelope,
     QualificationProjection,
-    ReportInputBundle,
+    ReportBundle,
     RoleProjection,
     SourceMetadataObservation,
 )
@@ -217,7 +217,7 @@ def lens_instruction(lens: ReportLens) -> str:
 
 
 def build_section_context(
-    bundle: ReportInputBundle,
+    bundle: ReportBundle,
     plan: ReportPlan,
     *,
     question_id: QuestionId,
@@ -350,7 +350,7 @@ def build_section_context(
 
 
 def project_section_authority(
-    bundle: ReportInputBundle, comparisons: tuple[CommittedComparisonView, ...]
+    bundle: ReportBundle, comparisons: tuple[CommittedComparisonView, ...]
 ) -> SectionAuthority:
     """Public typed meaning shared by separate stateless report tasks."""
     selected_comparisons = {c.comparison.classification.classification_id for c in comparisons}

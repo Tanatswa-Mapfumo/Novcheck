@@ -5,6 +5,7 @@ import fcntl
 import hashlib
 import json
 import os
+import stat
 import traceback
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
@@ -16,6 +17,8 @@ import httpx
 from pydantic import JsonValue
 
 from novelty_harness.adjudication.batch_models import WireLedgerCheckpointV1, WireReservationV2
+from novelty_harness.adjudication.packet import AdjudicationCasePacket
+from novelty_harness.adjudication.repository import Phase7AdjudicationRepository
 from novelty_harness.application.evidence_phase5 import GRAPH_REF, Phase5EvidenceComponents
 from novelty_harness.application.evidence_phase6 import Phase6EvidenceComponents
 from novelty_harness.application.execution_budget import (
@@ -26,6 +29,10 @@ from novelty_harness.application.execution_budget import (
     require_budget_feasible,
 )
 from novelty_harness.application.models import ReportCompilationRequest, VerticalSliceComponents
+from novelty_harness.application.phase7_batch_model_adapter import (
+    BatchDefenseModelAdapter,
+    BatchProsecutionModelAdapter,
+)
 from novelty_harness.application.phase7_model_adapter import (
     DefenseModelAdapter,
     EvidenceJudgeModelAdapter,
@@ -46,8 +53,12 @@ from novelty_harness.domain.mcu import MCU, MCUGraph
 from novelty_harness.evidence.graph.sqlalchemy_repository import SqlAlchemyEvidenceGraphRepository
 from novelty_harness.intake.pipeline import UnderstandingComponents
 from novelty_harness.mcu.overrides import MCUVersion
-from novelty_harness.ports.adjudication import Phase7Ports, Phase7TargetRoles
-from novelty_harness.ports.execution_budget import BatchDispatchJournalPort, WireCallSnapshotV1
+from novelty_harness.ports.adjudication import Phase7BatchRoles, Phase7Ports, Phase7TargetRoles
+from novelty_harness.ports.execution_budget import (
+    BatchDispatchJournalPort,
+    ExecutionBudgetPlanV1,
+    WireCallSnapshotV1,
+)
 from novelty_harness.ports.models import (
     ContextBlock,
     LLMCallConfig,
@@ -79,7 +90,7 @@ from novelty_harness.runtime.dispatch_identity import (
     current_dispatch_journal,
 )
 from novelty_harness.runtime.semantic.structured import SemanticRunner
-from novelty_harness.runtime.tracing.hashing import canonical_hash
+from novelty_harness.runtime.tracing.hashing import canonical_hash, canonical_json
 from novelty_harness.runtime.tracing.models import TraceEvent
 from novelty_harness.runtime.wire_records import parse_wire_rows
 from novelty_harness.web.config import AlphaSettings
@@ -351,6 +362,87 @@ class WireBudget:
                 bound_journal.mirror_reservation(reservation)
 
 
+class ExecutionBudgetPlanRecorder:
+    """Preserve each canonical plan once without replacing earlier evidence."""
+
+    def __init__(self, data_dir: Path) -> None:
+        self.data_dir = data_dir
+
+    def record(self, plan: ExecutionBudgetPlanV1) -> None:
+        identity = "execbudget_" + canonical_hash(plan.model_dump(mode="json", exclude={"plan_id"}))
+        if plan.plan_id != identity:
+            raise ValueError("execution budget plan identity differs from its contents")
+        encoded = (canonical_json(plan) + "\n").encode("utf-8")
+        directory = self.data_dir / "execution-budget-plans"
+        created = False
+        try:
+            directory.mkdir(mode=0o700)
+            created = True
+        except FileExistsError:
+            pass
+        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        try:
+            directory_fd = os.open(directory, flags)
+        except OSError as error:
+            raise ValueError("execution budget plan directory must be a real directory") from error
+        try:
+            if created:
+                parent_fd = os.open(self.data_dir, flags)
+                try:
+                    os.fsync(parent_fd)
+                finally:
+                    os.close(parent_fd)
+            filename = identity + ".json"
+            try:
+                descriptor = os.open(
+                    filename,
+                    os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                    0o600,
+                    dir_fd=directory_fd,
+                )
+            except FileExistsError:
+                try:
+                    descriptor = os.open(
+                        filename,
+                        os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                        dir_fd=directory_fd,
+                    )
+                except OSError as error:
+                    raise ValueError("existing budget plan must be a regular file") from error
+                with os.fdopen(descriptor, "rb") as stream:
+                    info = os.fstat(stream.fileno())
+                    if (
+                        not stat.S_ISREG(info.st_mode)
+                        or info.st_size != len(encoded)
+                        or stream.read(len(encoded) + 1) != encoded
+                    ):
+                        raise ValueError("existing execution budget plan differs; preserved")
+            else:
+                with os.fdopen(descriptor, "wb") as stream:
+                    stream.write(encoded)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+
+
+@dataclass(frozen=True, slots=True)
+class _ReferenceBatchRolesFactory:
+    runner: Callable[[], SemanticRunner]
+    budget: WireBudget
+
+    def bind(
+        self, *, repository: Phase7AdjudicationRepository, packet: AdjudicationCasePacket
+    ) -> Phase7BatchRoles:
+        return Phase7BatchRoles(
+            BatchProsecutionModelAdapter(self.runner(), repository=repository),
+            BatchDefenseModelAdapter(self.runner(), repository=repository),
+            partition_targets(tuple(packet.target_ids)),
+            self.budget,
+        )
+
+
 class _AuditedModelProvider:
     """Persist the already credential-checked provider result before native validation.
 
@@ -475,6 +567,7 @@ async def run_live_assessment(
             progress=progress,
             model_client=model_client,
             research_client=research_client,
+            model_budget=model_budget,
         )
         if model_budget.exhausted:
             raise BudgetExhausted("Model budget exhausted; no completed assessment claimed")
@@ -489,7 +582,21 @@ async def _run_with_clients(
     progress: Callable[[str], None],
     model_client: httpx.AsyncClient,
     research_client: httpx.AsyncClient,
+    model_budget: WireBudget | None = None,
 ) -> AlphaAssessmentResult:
+    reference_profile = settings.execution_profile == "private-alpha-reference-batch-v1"
+    if reference_profile and (
+        model_budget is None
+        or model_budget.category != "model"
+        or model_budget.limit != settings.max_model_calls
+        or model_budget.path.absolute() != (data_dir / "model-attempts.jsonl").absolute()
+        or model_client.event_hooks["request"] != [model_budget.before_request]
+    ):
+        raise ValueError("reference composition requires its identified actual wire hook")
+    wire_budget = model_budget or WireBudget(
+        data_dir / "model-attempts.jsonl", limit=settings.max_model_calls, category="model"
+    )
+    plan_recorder = ExecutionBudgetPlanRecorder(data_dir) if reference_profile else None
     provider = DeepSeekProvider(
         model_client,
         api_key=settings.api_key.get_secret_value(),
@@ -500,17 +607,18 @@ async def _run_with_clients(
     runners: list[SemanticRunner] = []
     audited_provider = _AuditedModelProvider(provider, data_dir / "model-results.jsonl")
 
-    def runner(*, thinking: bool = False) -> SemanticRunner:
+    def runner(*, thinking: bool = False, batch: bool = False) -> SemanticRunner:
+        metadata: dict[str, JsonValue] = (
+            {"deepseek_thinking": "enabled", "deepseek_reasoning_effort": "low"} if thinking else {}
+        )
+        if batch:
+            metadata["batch_packet_projection"] = "canonical-typed-v2"
         result = SemanticRunner(
             audited_provider,
             config=LLMCallConfig(
                 model=settings.model,
                 temperature=0,
-                metadata=(
-                    {"deepseek_thinking": "enabled", "deepseek_reasoning_effort": "low"}
-                    if thinking
-                    else {}
-                ),
+                metadata=metadata,
             ),
         )
         runners.append(result)
@@ -531,11 +639,20 @@ async def _run_with_clients(
         runners.append(understanding_runner)
         prepared = await PreparedUnderstanding.prepare(
             request,
-            components=UnderstandingComponents(understanding_runner),
+            components=UnderstandingComponents(
+                understanding_runner,
+                reconciliation_profile="mcu-reference-plan-v1"
+                if reference_profile
+                else "legacy-v1",
+            ),
             failure_dir=data_dir / "preparation",
         )
         target_ids = graph_target_ids(prepared.graph)
-        partition = partition_targets(target_ids, profile="legacy-v1", max_targets=1)
+        partition = partition_targets(
+            target_ids,
+            profile="phase7-role-batch-v1" if reference_profile else "legacy-v1",
+            max_targets=8 if reference_profile else 1,
+        )
         pending = initial_pending_work(
             prepared.graph,
             partition,
@@ -548,15 +665,15 @@ async def _run_with_clients(
         )
         budget_plan = plan_execution_budget(
             graph=prepared.graph,
-            snapshot=WireBudget(
-                data_dir / "model-attempts.jsonl", limit=settings.max_model_calls, category="model"
-            ).snapshot(),
+            snapshot=wire_budget.snapshot(),
             partition=partition,
             pending=pending,
         )
         (data_dir / "execution-budget-plan-v1.json").write_text(
             budget_plan.model_dump_json(indent=2)
         )
+        if plan_recorder is not None:
+            plan_recorder.record(budget_plan)
         require_budget_feasible(budget_plan)
         registry = ProviderRegistry()
         openalex = OpenAlexRetrievalProvider(runtime)
@@ -571,13 +688,17 @@ async def _run_with_clients(
             max_full_text_fetches=0,
             max_elapsed_seconds=settings.deadline_seconds,
         )
-        targets = {
-            target: Phase7TargetRoles(
-                ProsecutionModelAdapter(runner(), target_id=target),
-                DefenseModelAdapter(runner(), target_id=target),
-            )
-            for target in target_ids
-        }
+        targets = (
+            {}
+            if reference_profile
+            else {
+                target: Phase7TargetRoles(
+                    ProsecutionModelAdapter(runner(), target_id=target),
+                    DefenseModelAdapter(runner(), target_id=target),
+                )
+                for target in target_ids
+            }
+        )
         sink = _ProgressSink(progress)
         phase7 = Phase7Ports(
             prosecutor=ProsecutionModelAdapter(runner()),
@@ -587,6 +708,10 @@ async def _run_with_clients(
             judge=EvidenceJudgeModelAdapter(runner()),
             target_roles=targets,
             trace_sink=sink,
+            batch_roles_factory=_ReferenceBatchRolesFactory(lambda: runner(batch=True), wire_budget)
+            if reference_profile
+            else None,
+            execution_budget=plan_recorder,
         )
         legacy = _UnusedLegacyPorts()
         writer = RunArtifactWriter(data_dir / "runs")
@@ -624,13 +749,16 @@ async def _run_with_clients(
                         max_calls=settings.max_report_calls, max_repairs_total=2
                     ),
                 ),
-                ReportPorts(
+                ReportPorts(trace_sink=sink)
+                if reference_profile and settings.max_report_calls == 0
+                else ReportPorts(
                     planner=ReportModelAdapter(runner()),
                     writer=ReportModelAdapter(runner()),
                     extractor=ReportModelAdapter(runner()),
                     verifier=ReportModelAdapter(runner()),
                     trace_sink=sink,
                 ),
+                bundle_version="p8-bundle-v3" if reference_profile else "p8-bundle-v2",
             ),
         )
         if any(item.outcome == "DEEPSEEK_CALL_BUDGET" for item in provider.observations):

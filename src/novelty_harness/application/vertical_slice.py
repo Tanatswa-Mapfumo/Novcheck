@@ -978,6 +978,7 @@ async def run_vertical_slice(
                             ports=report_ports,
                             options=phase8.options,
                             attempt_token=phase8.attempt_token,
+                            bundle_version=phase8.bundle_version,
                         )
                         export_compiled_report(
                             record.assessment_id,

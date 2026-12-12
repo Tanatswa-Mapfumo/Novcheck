@@ -1,7 +1,7 @@
 """Independent Phase 7 first passes and durable role artifacts."""
 
 import asyncio
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Literal
 
 from novelty_harness.adjudication.execution import phase7_artifact_id
@@ -51,6 +51,7 @@ from novelty_harness.ports.adjudication import (
     ProsecutionPort,
     RebuttalPort,
 )
+from novelty_harness.ports.execution_budget import MandatorySemanticCall
 from novelty_harness.runtime.tracing.hashing import canonical_hash, canonical_json
 
 
@@ -210,6 +211,8 @@ async def run_rebuttals(
     prosecutor_port: RebuttalPort,
     defender_port: RebuttalPort,
     repository: Phase7AdjudicationRepository,
+    *,
+    before_dispatch: Callable[[tuple[MandatorySemanticCall, ...]], None] | None = None,
 ) -> tuple[RebuttalCase, ...]:
     """Permit one packet-bound rebuttal per role for material disputes only."""
 
@@ -268,6 +271,13 @@ async def run_rebuttals(
         for port in (prosecutor_port, defender_port)
     ]
     try:
+        if before_dispatch is not None:
+            before_dispatch(
+                tuple(
+                    ("REBUTTAL", f"rebuttal:{selected_target}:{role}", (selected_target,))
+                    for role in ("PROSECUTOR", "DEFENDER")
+                )
+            )
         prosecution_rebuttal, defense_rebuttal = await asyncio.gather(
             prosecutor_port.propose(authoritative_packet, selected_ids, defenses[selected_target]),
             defender_port.propose(
@@ -345,6 +355,9 @@ async def run_neutral_judging(
     gate_facts_by_target: Mapping[str, GateFacts],
     judge_port: EvidenceJudgePort,
     repository: Phase7AdjudicationRepository,
+    *,
+    before_dispatch: Callable[[tuple[MandatorySemanticCall, ...]], None] | None = None,
+    future_judge_config_ids: tuple[str, ...] = (),
 ) -> tuple[CounterbalanceRun, ...]:
     """Judge every committed dispute, counterbalancing each material consequence."""
 
@@ -474,6 +487,17 @@ async def run_neutral_judging(
             run_id, expected_state=run.state, next_state=Phase7RunState.JUDGING
         )
     results: list[CounterbalanceRun] = []
+    scheduled_work: tuple[MandatorySemanticCall, ...] = tuple(
+        ("JUDGE", f"judge:{dispute.dispute_id}:{config_id}:{','.join(order)}", (dispute.target_id,))
+        for dispute, _, orders in schedules
+        for order in orders
+    )
+    future_work: tuple[MandatorySemanticCall, ...] = tuple(
+        ("JUDGE", f"judge:{dispute.dispute_id}:{model}:{','.join(order)}", (dispute.target_id,))
+        for model in future_judge_config_ids
+        for dispute, _, orders in schedules
+        for order in orders
+    )
     try:
         for dispute, arguments, orders in schedules:
             pair: list[CounterbalanceRun] = []
@@ -482,6 +506,8 @@ async def run_neutral_judging(
                     raise Phase7AuthorityError(
                         "Judge model/config changed between counterbalanced calls"
                     )
+                if before_dispatch is not None:
+                    before_dispatch((*scheduled_work[len(results) :], *future_work))
                 finding = await judge_port.judge(
                     authoritative,
                     arguments,

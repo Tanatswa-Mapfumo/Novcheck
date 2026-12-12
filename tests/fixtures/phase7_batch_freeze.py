@@ -22,12 +22,41 @@ from tests.unit.adjudication.test_roles import build_packet, scope, valid_case
 from tests.unit.web.test_wire_dispatch_identity import recorded_post
 
 
-def build_frozen_batch_case(directory: Path):
+def build_frozen_batch_case(directory: Path, *, projection_version=None):
     assert hasattr(adjudication, "Phase7BatchRoles"), "opt-in batch composition missing"
     assert importlib.util.find_spec("novelty_harness.adjudication.batch_frozen") is not None
     packet = build_packet(directory)
     database = graph_database(directory)
     repository = SqlAlchemyEvidenceGraphRepository(database)
+    if projection_version is not None:
+        from novelty_harness.adjudication.packet import build_adjudication_case
+        from novelty_harness.domain.enums import EvidenceFamily
+        from novelty_harness.research.coverage import CoverageCell, CoverageState
+        from novelty_harness.research.query_taxonomy import QueryFamily
+
+        assert projection_version == "canonical-typed-v2"
+        manifest = packet.manifest.model_copy(
+            update={
+                "coverage_cells": (
+                    CoverageCell(
+                        mcu_id=packet.manifest.mcu_graph.mcus[0].mcu_id,
+                        evidence_family=EvidenceFamily.SCHOLARLY,
+                        state=CoverageState.PLANNED,
+                        planned_query_families=frozenset(QueryFamily),
+                        configured_providers=("openalex", "crossref"),
+                    ),
+                )
+            }
+        )
+        context = repository.seal_phase7_context(
+            packet.assessment_id, snapshot_id=packet.phase6_snapshot_id, manifest=manifest
+        )
+        packet = build_adjudication_case(
+            context,
+            repository.load_phase6_assessment(
+                packet.assessment_id, snapshot_id=packet.phase6_snapshot_id
+            ),
+        )
     primary = valid_case(packet)
 
     def recorded_roles(value, seen, count):
@@ -58,6 +87,15 @@ def build_frozen_batch_case(directory: Path):
         async with recorded_batch_transport(
             (repository, None, packet), directory, mutate=recorded_roles
         ) as t:
+            if projection_version is not None:
+                t.runner.config = t.runner.config.model_copy(
+                    update={
+                        "metadata": {
+                            **t.runner.config.metadata,
+                            "batch_packet_projection": projection_version,
+                        }
+                    }
+                )
             sink = InMemoryTraceSink()
             ports = replace(
                 _real_ports(packet),

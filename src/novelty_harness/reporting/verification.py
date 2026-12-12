@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Literal
 from pydantic import model_validator
 
 from novelty_harness.adjudication.frozen import OverallFinding, TargetFinding
-from novelty_harness.reporting.bundle import LanguageEnvelope, ReportInputBundle
+from novelty_harness.reporting.bundle import LanguageEnvelope, ReportBundle
 from novelty_harness.reporting.claims import (
     ClaimBasisLink,
     ClaimExtractionProposal,
@@ -196,7 +196,7 @@ class CompositionCheck(ReportScoped):
 def build_claim_verification_context(
     draft: SectionDraft,
     extraction: ClaimExtractionProposal,
-    bundle: ReportInputBundle,
+    bundle: ReportBundle,
     plan: ReportPlan,
 ) -> ClaimVerificationContext:
     draft = SectionDraft.model_validate(draft.model_dump(mode="json"))
@@ -386,7 +386,7 @@ def section_extraction(section: VerifiedSection) -> ClaimExtractionProposal:
 
 def build_composition_context(
     sections: tuple[VerifiedSection, ...],
-    bundle: ReportInputBundle,
+    bundle: ReportBundle,
     compilation: "ReportCompilationRecord",
 ) -> CompositionContext:
     from novelty_harness.reporting.obligations import check_report_coverage

@@ -67,6 +67,7 @@ from novelty_harness.adjudication.roles import (
     neutral_review_issues,
 )
 from novelty_harness.application.phase7_batches import run_independent_batched_first_passes
+from novelty_harness.application.phase7_budget import check_phase7_budget
 from novelty_harness.application.phase7_model_adapter import (
     Phase7ModelCallRecord,
     Phase7ModelOutputError,
@@ -81,7 +82,8 @@ from novelty_harness.application.phase7_roles import (
 from novelty_harness.domain.base import utc_now
 from novelty_harness.domain.enums import AssessmentStage, TraceStatus, VerdictState
 from novelty_harness.domain.ids import AssessmentId
-from novelty_harness.ports.adjudication import Phase7Ports
+from novelty_harness.ports.adjudication import Phase7BatchRoles, Phase7Ports
+from novelty_harness.ports.execution_budget import MandatorySemanticCall
 from novelty_harness.runtime.budgets.controller import DIMENSIONS, BudgetUsage
 from novelty_harness.runtime.config.models import BudgetLimits
 from novelty_harness.runtime.tracing.hashing import canonical_hash
@@ -177,12 +179,37 @@ async def _run_phase7_attempt(
     try:
         issued: list[str] = list(prior_issued)
         while True:
+            batch_roles = ports.batch_roles
+            if ports.batch_roles_factory is not None:
+                bound = cast(
+                    object, ports.batch_roles_factory.bind(repository=repository, packet=packet)
+                )
+                if not isinstance(bound, Phase7BatchRoles):
+                    raise Phase7AuthorityError("Batch factory binding must return Phase7BatchRoles")
+                batch_roles = bound
+
+            def before_work(work: tuple[MandatorySemanticCall, ...]) -> None:
+                if ports.execution_budget is None:
+                    return
+                if batch_roles is None:
+                    raise Phase7AuthorityError("Execution budget callback requires batch binding")
+                check_phase7_budget(
+                    run_id=run_id,
+                    packet=packet,
+                    repository=repository,
+                    partition=batch_roles.partition,
+                    budget=batch_roles.budget,
+                    sink=ports.execution_budget,
+                    mandatory_work=work,
+                )
+
+            before_work(())
             if ports.target_roles and frozenset(ports.target_roles) != packet.target_ids:
                 raise Phase7AuthorityError(
                     "Configured role target universe differs from repository case"
                 )
-            if ports.batch_roles is not None:
-                batch = ports.batch_roles
+            if batch_roles is not None:
+                batch = batch_roles
                 await run_independent_batched_first_passes(
                     run_id,
                     packet,
@@ -307,6 +334,7 @@ async def _run_phase7_attempt(
                     )
                 ),
             )
+            before_work(())
             continuation = await dispatch_research_gap(
                 run_id, request, packet, budget, ports.research_escalation, repository
             )
@@ -350,7 +378,13 @@ async def _run_phase7_attempt(
             )
         )
         rebuttals = await run_rebuttals(
-            run_id, packet, disputes, ports.prosecutor_rebuttal, ports.defender_rebuttal, repository
+            run_id,
+            packet,
+            disputes,
+            ports.prosecutor_rebuttal,
+            ports.defender_rebuttal,
+            repository,
+            before_dispatch=before_work if ports.execution_budget is not None else None,
         )
         disputes = tuple(
             d
@@ -373,7 +407,7 @@ async def _run_phase7_attempt(
                 repository.load_phase7_qualifications(
                     context.context_id, target, method_version="phase7-adjudication-v2"
                 )
-                if ports.batch_roles is not None
+                if batch_roles is not None
                 else repository.load_phase7_qualifications(context.context_id, target)
             )
             facts[target.id] = GateFacts(
@@ -385,7 +419,16 @@ async def _run_phase7_attempt(
                 domain=domain,
             )
         judge_runs = await run_neutral_judging(
-            run_id, packet, disputes, facts, ports.judge, repository
+            run_id,
+            packet,
+            disputes,
+            facts,
+            ports.judge,
+            repository,
+            before_dispatch=before_work if ports.execution_budget is not None else None,
+            future_judge_config_ids=(ports.alternate_judge.model_config_id,)
+            if ports.alternate_judge is not None
+            else (),
         )
         alternate_runs: tuple[CounterbalanceRun, ...] = ()
         if disputes and ports.alternate_judge is not None:
@@ -396,6 +439,7 @@ async def _run_phase7_attempt(
                 facts,
                 ports.alternate_judge,
                 repository,
+                before_dispatch=before_work if ports.execution_budget is not None else None,
             )
         comparisons: list[CounterbalanceComparison] = []
         resolutions: list[JudgeResolution] = []
@@ -459,6 +503,7 @@ async def _run_phase7_attempt(
                         )
                     ),
                 )
+                before_work(())
                 continuation = await dispatch_research_gap(
                     run_id, request, packet, budget, ports.research_escalation, repository
                 )
@@ -509,7 +554,7 @@ async def _run_phase7_attempt(
                 repository.load_phase7_qualifications(
                     context.context_id, target, method_version="phase7-adjudication-v2"
                 )
-                if ports.batch_roles is not None
+                if batch_roles is not None
                 else repository.load_phase7_qualifications(context.context_id, target)
             )
             record("ROBUSTNESS_QUALIFICATION", robustness)
@@ -603,9 +648,9 @@ async def _run_phase7_attempt(
             limiting_factors=tuple(sorted(limits)),
             unresolved_questions=tuple(sorted(questions)),
         )
-        if ports.batch_roles is not None:
+        if batch_roles is not None:
             closure = repository.load_role_batch_closure(run_id)
-            checkpoint = ports.batch_roles.budget.checkpoint(
+            checkpoint = batch_roles.budget.checkpoint(
                 repository.role_batch_dispatch_journal(run_id)
             )
             values = proposed.model_dump(mode="json")

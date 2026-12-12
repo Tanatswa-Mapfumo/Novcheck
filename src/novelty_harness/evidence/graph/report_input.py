@@ -7,8 +7,9 @@ from pydantic import BaseModel
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
+from novelty_harness.adjudication.batch_frozen import FrozenAdjudicationV2
+from novelty_harness.adjudication.batch_models import AnyPhase7Artifact
 from novelty_harness.adjudication.counterfactual import CounterfactualLocalization
-from novelty_harness.adjudication.frozen import FrozenAdjudication
 from novelty_harness.adjudication.gates import (
     GateAFinding,
     GateBFinding,
@@ -31,22 +32,27 @@ from novelty_harness.adjudication.roles import DefenseCase, ProsecutionCase, Reb
 from novelty_harness.domain.ids import AssessmentId
 from novelty_harness.evidence.graph.assessment_ledger import phase6_candidate_record_id
 from novelty_harness.evidence.graph.assessment_view import Phase6AssessmentView
+from novelty_harness.evidence.graph.phase7_batch_store import load_role_batch_closure_in_session
 from novelty_harness.evidence.graph.phase7_store import (
     load_frozen_adjudication_in_session,
     load_phase7_artifacts_in_session,
     load_phase7_context_in_session,
 )
+from novelty_harness.reporting.batch_bundle import batch_parent_documents, shared_generations
 from novelty_harness.reporting.bundle import (
     AdjudicationReportingClosure,
+    AdjudicationReportingClosureV3,
+    ReportBundle,
     ReportInputBundle,
+    ReportInputBundleV3,
     derive_language_envelopes,
     project_source_metadata,
     report_bundle_digest,
 )
 from novelty_harness.reporting.models import (
+    AnyBundlePolicyVersion,
     AuthorityKind,
     AuthorityRef,
-    BundlePolicyVersion,
     ReportDependency,
     ReportScope,
     authority_dependency_id,
@@ -59,7 +65,7 @@ from novelty_harness.runtime.tracing.hashing import canonical_hash
 
 
 def _documents[T: BaseModel](
-    artifacts: tuple[Phase7Artifact, ...], kind: str, model: type[T]
+    artifacts: tuple[AnyPhase7Artifact, ...], kind: str, model: type[T]
 ) -> tuple[T, ...]:
     return tuple(model.model_validate_json(a.document_json) for a in artifacts if a.kind == kind)
 
@@ -70,11 +76,11 @@ def load_report_input_bundle_in_session(
     assessment_id: AssessmentId,
     *,
     adjudication_id: str,
-    bundle_version: BundlePolicyVersion = "p8-bundle-v2",
-) -> ReportInputBundle:
+    bundle_version: AnyBundlePolicyVersion = "p8-bundle-v2",
+) -> ReportBundle:
     """Reuse upstream validation; this reader has no mutation or semantic capabilities."""
     try:
-        if bundle_version not in ("p8-bundle-v1", "p8-bundle-v2"):
+        if bundle_version not in ("p8-bundle-v1", "p8-bundle-v2", "p8-bundle-v3"):
             raise ReportAuthorityError("report bundle policy is unsupported")
         frozen = load_frozen_adjudication_in_session(
             session,
@@ -82,7 +88,7 @@ def load_report_input_bundle_in_session(
             assessment_id,
             adjudication_id=adjudication_id,
         )
-        if not isinstance(frozen, FrozenAdjudication):
+        if isinstance(frozen, FrozenAdjudicationV2) != (bundle_version == "p8-bundle-v3"):
             raise ReportAuthorityError(
                 "Batch frozen findings require the separately supported bundle v3 policy"
             )
@@ -92,13 +98,15 @@ def load_report_input_bundle_in_session(
         )
         view = load_view(assessment_id, snapshot_id=frozen.phase6_snapshot_id)
         loaded_artifacts = load_phase7_artifacts_in_session(session, frozen.run_id)
-        if any(not isinstance(a, Phase7Artifact) for a in loaded_artifacts):
+        if bundle_version != "p8-bundle-v3" and any(
+            not isinstance(a, Phase7Artifact) for a in loaded_artifacts
+        ):
             raise ReportAuthorityError(
                 "Batch artifacts require the separately supported bundle v3 policy"
             )
         artifacts = tuple(
             sorted(
-                (a for a in loaded_artifacts if isinstance(a, Phase7Artifact)),
+                loaded_artifacts,
                 key=lambda a: a.artifact_id,
             )
         )
@@ -265,7 +273,7 @@ def load_report_input_bundle_in_session(
                 session, load_view, assessment_id, context_id=identifier
             )
             history.append(add(AuthorityKind.SUPERSESSION, identifier, ancestor))
-        closure = AdjudicationReportingClosure(
+        closure_data = dict(
             scope=scope,
             phase6_view=view,
             role_cases=roles,
@@ -279,6 +287,28 @@ def load_report_input_bundle_in_session(
             upstream_artifacts=artifacts,
             superseded_context_refs=tuple(history),
         )
+        closure: AdjudicationReportingClosure | AdjudicationReportingClosureV3
+        if isinstance(frozen, FrozenAdjudicationV2):
+            parents = load_role_batch_closure_in_session(
+                session, load_view_in_session, frozen.run_id
+            )
+            parents = parents.model_copy(
+                update={
+                    "checkpoints": tuple(
+                        c
+                        for c in parents.checkpoints
+                        if c.checkpoint_id == frozen.wire_ledger_checkpoint_id
+                    )
+                }
+            )
+            closure = AdjudicationReportingClosureV3.model_validate(
+                closure_data
+                | {"batch_parents": parents, "shared_generations": shared_generations(parents)}
+            )
+            for kind, identifier, document in batch_parent_documents(parents):
+                add(kind, identifier, document)
+        else:
+            closure = AdjudicationReportingClosure.model_validate(closure_data)
         dependencies = tuple(
             ReportDependency(
                 dependency_kind="UPSTREAM",
@@ -288,12 +318,8 @@ def load_report_input_bundle_in_session(
             )
             for identity, ref in sorted(refs.items())
         )
-        bundle = ReportInputBundle(
-            contract_kind=(
-                "phase8-report-input-bundle-v1"
-                if bundle_version == "p8-bundle-v1"
-                else "phase8-report-input-bundle-v2"
-            ),
+        bundle_data = dict(
+            contract_kind=("phase8-report-input-bundle-" + bundle_version.rsplit("-", 1)[-1]),
             bundle_version=bundle_version,
             scope=scope,
             as_of=view.as_of,
@@ -319,6 +345,11 @@ def load_report_input_bundle_in_session(
             dependency_manifest=dependencies,
             audit_refs=view.audit_refs,
         )
+        bundle: ReportBundle = (
+            ReportInputBundleV3.model_validate(bundle_data)
+            if isinstance(frozen, FrozenAdjudicationV2)
+            else ReportInputBundle.model_validate(bundle_data)
+        )
         envelopes = derive_language_envelopes(bundle)
         value_projection = project_value(bundle)
         obligations = derive_coverage_obligations(bundle)
@@ -342,7 +373,7 @@ def load_report_input_bundle_in_session(
             )
             for identity, ref in sorted(refs.items())
         )
-        bundle = ReportInputBundle.model_validate(
+        bundle = type(bundle).model_validate(
             bundle.model_dump(mode="json")
             | {
                 "language_envelopes": envelopes,
@@ -364,8 +395,8 @@ def load_report_input_bundle(
     assessment_id: AssessmentId,
     *,
     adjudication_id: str,
-    bundle_version: BundlePolicyVersion = "p8-bundle-v2",
-) -> ReportInputBundle:
+    bundle_version: AnyBundlePolicyVersion = "p8-bundle-v2",
+) -> ReportBundle:
     with Session(engine) as session:
         session.connection().exec_driver_sql("BEGIN")
         bundle = load_report_input_bundle_in_session(

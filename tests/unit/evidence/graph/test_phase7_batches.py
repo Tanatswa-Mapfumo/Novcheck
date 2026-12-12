@@ -1072,3 +1072,68 @@ async def test_unknown_charged_batch_attempt_cannot_publish_frozen_findings(worl
         assert t.budget.snapshot().reserved_count == 2
         with pytest.raises(Phase7AuthorityError, match="unknown|unobserved"):
             t.budget.checkpoint(repository.role_batch_dispatch_journal(actual_run))
+
+
+def changed_projection(configuration, selection):
+    import copy
+
+    from novelty_harness.runtime.tracing.hashing import canonical_hash
+
+    values = copy.deepcopy(configuration.configuration)
+    values["config"]["metadata"]["batch_packet_projection"] = selection
+    changed = configuration.model_copy(
+        update={
+            "configuration": values,
+            "model_config_id": "p7batchmodel_" + canonical_hash(values),
+        }
+    )
+    return changed.model_copy(
+        update={
+            "configuration_id": "p7batchconfig_"
+            + canonical_hash(changed.model_dump(mode="json", exclude={"configuration_id"}))
+        }
+    )
+
+
+def test_unknown_explicit_projection_cannot_register_natively(world):
+    repository, run, _ = world
+    original = config_for(world)
+    changed = changed_projection(original, None)
+    with pytest.raises(ValueError):
+        repository.register_role_batch_configuration(run.run_id, changed)
+    assert repository.load_role_batch_closure(run.run_id).configurations == ()
+
+
+def test_unknown_projection_cannot_be_hidden_in_coherently_rehashed_stored_config(world):
+    from novelty_harness.runtime.tracing.hashing import canonical_json
+
+    repository, run, _ = world
+    original = config_for(world)
+    repository.register_role_batch_configuration(run.run_id, original)
+    changed = changed_projection(original, "unreviewed")
+    with repository.engine.begin() as connection:
+        connection.execute(
+            text(
+                "UPDATE phase7_role_batch_configurations "
+                "SET configuration_id=:new, document_json=:body WHERE configuration_id=:old"
+            ),
+            {
+                "new": changed.configuration_id,
+                "body": canonical_json(changed),
+                "old": original.configuration_id,
+            },
+        )
+    with pytest.raises(ValueError):
+        repository.load_role_batch_closure(run.run_id)
+
+
+def test_explicit_projection_creates_new_native_configuration_identity(world):
+    repository, run, _ = world
+    original = config_for(world)
+    legacy = changed_projection(original, "legacy-json-v1")
+    corrected = changed_projection(original, "canonical-typed-v2")
+    assert len({c.configuration_id for c in (original, legacy, corrected)}) == 3
+    assert len({c.model_config_id for c in (original, legacy, corrected)}) == 3
+    assert original.configuration["config"]["metadata"] == {}
+    repository.register_role_batch_configuration(run.run_id, corrected)
+    assert repository.load_role_batch_closure(run.run_id).configurations == (corrected,)

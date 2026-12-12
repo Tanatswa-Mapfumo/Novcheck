@@ -7,7 +7,7 @@ from pydantic import Field
 from novelty_harness.adjudication.frozen import LanguagePermissionClass
 from novelty_harness.adjudication.models import TargetRef
 from novelty_harness.domain.enums import VerdictState
-from novelty_harness.reporting.bundle import ReportInputBundle, native_ref
+from novelty_harness.reporting.bundle import ReportBundle, native_ref
 from novelty_harness.reporting.models import (
     AuthorityKind,
     AuthorityRef,
@@ -33,7 +33,7 @@ class ClaimWording(ReportContract):
     violation_reason_codes: tuple[NonBlank, ...] = ()
 
 
-def validate_claim_wording(wording: ClaimWording, bundle: ReportInputBundle) -> ClaimWording:
+def validate_claim_wording(wording: ClaimWording, bundle: ReportBundle) -> ClaimWording:
     try:
         wording = ClaimWording.model_validate(wording.model_dump(mode="json"))
         envelope = next((e for e in bundle.language_envelopes if e.target == wording.target), None)
@@ -71,7 +71,7 @@ def validate_claim_wording(wording: ClaimWording, bundle: ReportInputBundle) -> 
     return wording
 
 
-def safe_claim_wording(bundle: ReportInputBundle) -> tuple[ClaimWording, ...]:
+def safe_claim_wording(bundle: ReportBundle) -> tuple[ClaimWording, ...]:
     records: list[ClaimWording] = []
     for envelope in bundle.language_envelopes:
         ref = native_ref(bundle, AuthorityKind.TARGET_FINDING, target_id=envelope.target.id)

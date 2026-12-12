@@ -139,6 +139,8 @@ def _guard(run: CohortRunV1, template: str) -> Path | None:
 
 def _authorize_original_owner(run: CohortRunV1, slots: OriginalCommandSlotsV1) -> None:
     from scripts.recovery.test_cohort.original_templates import (
+        BATCH_REPORT,
+        BUDGET_FAILURE,
         BUNDLE,
         GUARD,
         HOST_QUALIFICATION,
@@ -150,14 +152,27 @@ def _authorize_original_owner(run: CohortRunV1, slots: OriginalCommandSlotsV1) -
     owners = {
         "report-build": {BUNDLE},
         "report-reload": {BUNDLE},
+        "batch-report-build": {BATCH_REPORT},
+        "batch-report-reload": {BATCH_REPORT},
         "projection": {PROJECTION},
         "guard": {GUARD},
         "supervisor": {SUPERVISION},
         "live-worker": {WORKER},
         "direct-negative": {WORKER},
         "production-child": {SUPERVISION, WORKER, HOST_QUALIFICATION},
+        "budget-production-child": {BUDGET_FAILURE},
         "launch-supervisor": {HOST_QUALIFICATION},
-        "pytest-controller": {BUNDLE, PROJECTION, GUARD, SUPERVISION, WORKER, HOST_QUALIFICATION},
+        "budget-launch-supervisor": {BUDGET_FAILURE},
+        "pytest-controller": {
+            BUNDLE,
+            PROJECTION,
+            GUARD,
+            SUPERVISION,
+            WORKER,
+            HOST_QUALIFICATION,
+            BATCH_REPORT,
+            BUDGET_FAILURE,
+        },
     }
     if not set(run.owners).intersection(owners[slots.command_kind]):
         raise ValueError("original source producer is outside the exact admitted owner scope")

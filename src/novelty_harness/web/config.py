@@ -24,6 +24,7 @@ class AlphaSettings(BaseSettings):
     max_documents: int = Field(default=12, ge=1, le=12)
     max_deep_rounds: int = Field(default=1, ge=0, le=1)
     deadline_seconds: int = Field(default=1800, ge=60, le=1800)
+    execution_profile: Literal["legacy-v1", "private-alpha-reference-batch-v1"] = "legacy-v1"
 
     @field_validator("api_key", "password")
     @classmethod

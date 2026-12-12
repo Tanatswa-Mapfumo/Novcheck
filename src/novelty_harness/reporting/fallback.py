@@ -11,7 +11,7 @@ from pydantic import BaseModel, JsonValue
 from novelty_harness.adjudication.roles import DefenseCase, ProsecutionCase
 from novelty_harness.domain.reporting import CANONICAL_QUESTIONS
 from novelty_harness.evidence.passages.models import PassageRecord
-from novelty_harness.reporting.bundle import ReportInputBundle, native_ref
+from novelty_harness.reporting.bundle import ReportBundle, native_ref
 from novelty_harness.reporting.claims import (
     ClaimBasisLink,
     ClaimTarget,
@@ -22,9 +22,9 @@ from novelty_harness.reporting.claims import (
 )
 from novelty_harness.reporting.drafts import CitationToken, DraftBlock, SectionDraft
 from novelty_harness.reporting.models import (
+    AnyBundlePolicyVersion,
     AuthorityKind,
     AuthorityRef,
-    BundlePolicyVersion,
     Digest,
     QuestionId,
     ReportClaimCategory,
@@ -90,7 +90,7 @@ def _ordered_record_sets(native: object, wire: JsonValue) -> JsonValue:
 
 
 def _record_text(
-    label: str, document: BaseModel, *, bundle_version: BundlePolicyVersion = "p8-bundle-v1"
+    label: str, document: BaseModel, *, bundle_version: AnyBundlePolicyVersion = "p8-bundle-v1"
 ) -> str:
     """Display public recorded fields, never execution or observational provenance."""
     excluded = {
@@ -153,7 +153,7 @@ def passage_text(passage: PassageRecord) -> str:
 
 
 def render_fallback_section(
-    bundle: ReportInputBundle,
+    bundle: ReportBundle,
     compilation: ReportCompilationRecord,
     *,
     question_id: QuestionId,
@@ -168,7 +168,7 @@ def render_fallback_section(
 
 
 def _render_fallback_for_run(
-    bundle: ReportInputBundle,
+    bundle: ReportBundle,
     run_id: str,
     question_id: QuestionId,
     obligation_ids: tuple[str, ...] | None = None,
@@ -634,7 +634,7 @@ def _render_fallback_for_run(
 
 
 def validate_fallback_section(
-    section: VerifiedSection, bundle: ReportInputBundle, compilation: ReportCompilationRecord
+    section: VerifiedSection, bundle: ReportBundle, compilation: ReportCompilationRecord
 ) -> None:
     section = VerifiedSection.model_validate(section.model_dump(mode="json"))
     expected = render_fallback_section(bundle, compilation, question_id=section.draft.question_id)
@@ -642,7 +642,7 @@ def validate_fallback_section(
         raise ReportProposalError("fallback differs from exact pinned transformation")
 
 
-def validate_fallback_content(section: VerifiedSection, bundle: ReportInputBundle) -> None:
+def validate_fallback_content(section: VerifiedSection, bundle: ReportBundle) -> None:
     """Known transformations can be checked without inventing compilation authority."""
     section = VerifiedSection.model_validate_json(section.model_dump_json(), strict=True)
     if section.scope != bundle.scope:

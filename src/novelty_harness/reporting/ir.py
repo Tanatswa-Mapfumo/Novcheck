@@ -21,7 +21,7 @@ from novelty_harness.reporting.artifacts import (
     report_artifact_semantic_content,
     report_artifact_snapshot_id,
 )
-from novelty_harness.reporting.bundle import ReportInputBundle
+from novelty_harness.reporting.bundle import ReportBundle
 from novelty_harness.reporting.citations import CitationRegistry, validate_citation_registry
 from novelty_harness.reporting.claims import ClaimBasisLink, ClaimExtractionProposal, ReportClaim
 from novelty_harness.reporting.drafts import DraftBlock, SectionDraft, SectionDraftFragment
@@ -420,7 +420,7 @@ def _execution(
 
 def _section_sources(
     section: VerifiedSection,
-    bundle: ReportInputBundle,
+    bundle: ReportBundle,
     compilation: ReportCompilationRecord,
     plan: ReportPlan,
     artifacts: tuple[ReportArtifact, ...],
@@ -524,7 +524,7 @@ def _section_sources(
 
 def _composition(
     sections: tuple[VerifiedSection, ...],
-    bundle: ReportInputBundle,
+    bundle: ReportBundle,
     compilation: ReportCompilationRecord,
     artifacts: tuple[ReportArtifact, ...],
 ) -> None:
@@ -602,7 +602,7 @@ def _validated_ir_artifacts(
 
 
 def build_report_ir(
-    bundle: ReportInputBundle,
+    bundle: ReportBundle,
     compilation: ReportCompilationRecord,
     sections: tuple[VerifiedSection, ...],
     citations: CitationRegistry,
@@ -784,7 +784,7 @@ def derive_compact_summary(ir: ReportIR) -> CompactSummary:
 
 def validate_report_ir(
     ir: ReportIR,
-    bundle: ReportInputBundle,
+    bundle: ReportBundle,
     compilation: ReportCompilationRecord,
     artifacts: tuple[ReportArtifact, ...],
 ) -> None:

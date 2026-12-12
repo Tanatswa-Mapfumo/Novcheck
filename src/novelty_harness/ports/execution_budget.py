@@ -26,6 +26,7 @@ WorkStage = Literal[
     "JUDGE",
     "RESEARCH_ESCALATION",
 ]
+MandatorySemanticCall = tuple[WorkStage, str, tuple[str, ...]]
 Role = Literal["PROSECUTION", "DEFENSE"]
 
 
@@ -176,6 +177,10 @@ class ExecutionBudgetPlanV1(BudgetRecord):
 
 class ExecutionBudgetPort(Protocol):
     def snapshot(self) -> WireCallSnapshotV1: ...
+
+
+class ExecutionBudgetPlanSink(Protocol):
+    def record(self, plan: ExecutionBudgetPlanV1) -> None: ...
 
 
 class BatchDispatchJournalPort(Protocol):

@@ -7,7 +7,7 @@ from pydantic import Field, JsonValue, model_validator
 
 from novelty_harness.domain.base import UTCDateTime
 from novelty_harness.reporting.models import (
-    BundlePolicyVersion,
+    AnyBundlePolicyVersion,
     Digest,
     NonBlank,
     ReportContract,
@@ -169,7 +169,7 @@ class ReportCompilationConfiguration(ReportContract):
         return self
 
 
-def bundle_policy_version(configuration: ReportCompilationConfiguration) -> BundlePolicyVersion:
+def bundle_policy_version(configuration: ReportCompilationConfiguration) -> AnyBundlePolicyVersion:
     """Select the exact persisted registry; never guess a stored attempt's policy."""
     selected = set(configuration.deterministic_versions)
     if selected == set(DETERMINISTIC_VERSIONS):
@@ -177,6 +177,9 @@ def bundle_policy_version(configuration: ReportCompilationConfiguration) -> Bund
     legacy = (set(DETERMINISTIC_VERSIONS) - {"p8-bundle-v2"}) | {"p8-bundle-v1"}
     if selected == legacy:
         return "p8-bundle-v1"
+    batch = (set(DETERMINISTIC_VERSIONS) - {"p8-bundle-v2"}) | {"p8-bundle-v3"}
+    if selected == batch:
+        return "p8-bundle-v3"
     raise ValueError("report deterministic policies are unapproved or incomplete")
 
 

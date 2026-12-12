@@ -15,6 +15,7 @@ from novelty_harness.adjudication.batch_models import (
 from novelty_harness.adjudication.batch_prompts import (
     batch_context,
     batch_method,
+    packet_projection,
     role_batch_request,
     validate_role_batch_response,
 )
@@ -121,7 +122,11 @@ class _BatchModelAdapter:
                 response = await local.run(
                     SemanticTaskSpec(task, version, response_model),
                     instruction,
-                    batch_context(packet, target_ids),
+                    batch_context(
+                        packet,
+                        target_ids,
+                        projection_version=packet_projection(configuration.configuration),
+                    ),
                 )
             validated = validate_role_batch_response(self.role, packet, target_ids, response)
         except (SemanticOutputValidationError, ValueError) as error:
