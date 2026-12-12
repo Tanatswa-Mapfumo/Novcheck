@@ -8,6 +8,7 @@ from pydantic import JsonValue
 from novelty_harness.domain.enums import AssessmentStage, TraceStatus
 from novelty_harness.domain.ids import AssessmentId
 from novelty_harness.reporting.ir import CompiledAssessmentReport
+from novelty_harness.reporting.reader import render_reader_report, validate_reader_renditions
 from novelty_harness.reporting.rendering import ReportRenditions, render_compiled_report
 from novelty_harness.reporting.repository import ReportRepository
 from novelty_harness.runtime.artifacts.writer import RunArtifactWriter
@@ -51,6 +52,32 @@ def export_compiled_report(
     if trace_sink is not None:
         _trace_export(report, renditions, completed, trace_sink, failed=False)
     return paths[0], paths[1], paths[2]
+
+
+def export_reader_report(
+    assessment_id: AssessmentId,
+    *,
+    report_id: str,
+    repository: ReportRepository,
+    artifact_writer: RunArtifactWriter,
+    idea_text: str | None = None,
+) -> tuple[Path, Path]:
+    """ADR-051: write the reader report and evidence appendix beside the full exports.
+
+    Both files are re-derived from the repository-authoritative report and checked
+    against a deterministic re-render; they never replace or alter report.md/json/yaml.
+    """
+    report = repository.load_compiled_report(assessment_id, report_id=report_id)
+    renditions = render_reader_report(report, idea_text=idea_text)
+    validate_reader_renditions(report, renditions, idea_text=idea_text)
+    directory = f"reports/{report.report_id}"
+    summary = artifact_writer.write_text(
+        assessment_id, f"{directory}/summary.md", renditions.summary
+    )
+    evidence = artifact_writer.write_text(
+        assessment_id, f"{directory}/evidence.md", renditions.evidence
+    )
+    return summary, evidence
 
 
 def _trace_export(

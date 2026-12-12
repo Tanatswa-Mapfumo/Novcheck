@@ -1,0 +1,887 @@
+"""ADR-051: a short reader report and an evidence appendix rendered from one report.
+
+Both files are deterministic projections of an accepted ``CompiledAssessmentReport``.
+They add no claim, never re-decide a verdict and confer no authority: every summary
+line points at an appendix entry, and the appendix carries the recorded fields with
+their identifiers. Phrases come from fixed tables keyed by recorded codes, so the
+language for a part can never exceed that part's recorded verdict and permission.
+"""
+
+import hashlib
+import json
+import re
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from typing import Literal
+
+from pydantic import JsonValue
+
+from novelty_harness.adjudication.frozen import LanguagePermissionClass, TargetFinding
+from novelty_harness.domain.enums import EvidenceFamily, ValueMaturity, VerdictState
+from novelty_harness.reporting.citations import ReportCitation
+from novelty_harness.reporting.ir import CompiledAssessmentReport
+from novelty_harness.reporting.models import ReportProposalError
+from novelty_harness.reporting.uncertainty import UncertaintyItem
+
+READER_RENDERER_VERSION = "p8-render-reader-v1"
+
+# A recorded text longer than this is shown in the appendix as a summary line with
+# its size and digest; the complete text stays in the full report export.
+LONG_RECORD_CHARS = 2000
+MAX_SUMMARY_SOURCES = 3
+MAX_SUMMARY_RECOMMENDATIONS = 3
+
+VERDICT_SHORT: dict[VerdictState, str] = {
+    VerdictState.STRONG_EVIDENCE_OF_NOVELTY: "Strong evidence it is new",
+    VerdictState.POTENTIALLY_NOVEL: "Possibly new",
+    VerdictState.MIXED_CONTRIBUTION_SPECIFIC: "Mixed",
+    VerdictState.NOT_NOVEL_AT_CLAIMED_LEVEL: "Not new as described",
+    VerdictState.UNASSESSABLE: "Undecided",
+}
+
+VERDICT_SENTENCE: dict[VerdictState, str] = {
+    VerdictState.STRONG_EVIDENCE_OF_NOVELTY: (
+        "Strong evidence supports this being new, relative to the public sources "
+        "reviewed as of {as_of}."
+    ),
+    VerdictState.POTENTIALLY_NOVEL: (
+        "This may be new relative to the sources reviewed as of {as_of}, but some "
+        "checks are incomplete."
+    ),
+    VerdictState.MIXED_CONTRIBUTION_SPECIFIC: (
+        "Different parts of the idea have different results, so there is no single "
+        "answer for the whole idea."
+    ),
+    VerdictState.NOT_NOVEL_AT_CLAIMED_LEVEL: (
+        "Earlier work already does this as described. This says nothing about its value."
+    ),
+    VerdictState.UNASSESSABLE: (
+        "No decision could be reached. This is not a sign that it is new or that it is not."
+    ),
+}
+
+# Wording a reader may use, keyed by the recorded permission class. The class is
+# the ceiling Phase 7 set for the part; the phrase never claims more.
+PERMISSION_WORDING: dict[LanguagePermissionClass, str] = {
+    LanguagePermissionClass.CLAIM_SPECIFIC_NEGATIVE: (
+        "{scope} is not new as described, based on the sources reviewed as of {as_of}."
+    ),
+    LanguagePermissionClass.SCOPED_POTENTIAL: (
+        "{scope} may be new relative to the sources reviewed as of {as_of}; some checks "
+        "are incomplete."
+    ),
+    LanguagePermissionClass.QUALIFIED_STRONG_POSITIVE: (
+        "Strong evidence supports novelty of {scope} relative to the publicly "
+        "discoverable evidence reviewed as of {as_of}."
+    ),
+    LanguagePermissionClass.MIXED_BY_TARGET: (
+        "Results differ by part; state each part's result separately."
+    ),
+    LanguagePermissionClass.ABSTENTION: "No novelty claim can be made yet about {scope}.",
+    LanguagePermissionClass.COVERAGE_LIMITATION: (
+        "Any statement covers only the sources actually searched."
+    ),
+    LanguagePermissionClass.SEPARATE_VALUE_FINDING: (
+        "Any benefit must be stated separately from novelty."
+    ),
+}
+
+# Plain-language meaning of the limitation codes Phase 7 records. A code missing
+# here is shown verbatim and flagged; a unit test keeps this table complete.
+LIMITATION_WORDS: dict[str, str] = {
+    "budget_stopped": "The search stopped early because its budget ran out.",
+    "provider_or_access_blocked": (
+        "Some kinds of source had no working search provider, or could not be opened."
+    ),
+    "material_external_gap": "Evidence that could matter was not available to the search.",
+    "judge_scope_disagrees_with_phase6_chain": (
+        "The judge did not accept the evidence-stage match for exactly this part."
+    ),
+    "contribution_not_localized": "Where the contribution lies could not be pinned down.",
+    "closest_phase6_comparison_unresolved": (
+        "The comparison with the closest earlier work was left unresolved."
+    ),
+    "counterfactual_or_judge_basis_unresolved": (
+        "The judge's basis for the difference was left unresolved."
+    ),
+    "coverage_not_converged": "Search coverage had not settled when the search ended.",
+    "historical_research_unknown": "Whether older sources were searched is not recorded.",
+    "input_clarification_required": "The description needs clarifying before a decision.",
+    "role_or_judge_input_clarification_required": (
+        "The reviewers asked for clarification of the description."
+    ),
+    "judge_contribution_unresolved": "The judge could not settle what the contribution is.",
+    "mechanism_unspecified": "The description does not say how it works.",
+    "unknown_material_mechanism": "An important part of how it works is not described.",
+    "no_new_yield_is_not_saturation": (
+        "Later searches found nothing new, which is not proof that nothing exists."
+    ),
+    "no_relevant_assessed_comparison": "No relevant earlier work was compared in detail.",
+    "no_target_comparison": "No earlier work was compared with this part.",
+    "research_plan_unreviewed": "The search plan was not reviewed.",
+    "reviewed_scope_only": "The result covers only the reviewed scope.",
+    "strong_coverage_not_established": "Search coverage was not strong enough for a firm answer.",
+    "unassessed_candidate": "At least one candidate source was not assessed.",
+    "unknown_combination_topology": "How the parts connect is not clear from the description.",
+    "unresolved_graph_decomposition": "The idea could not be split into stable parts.",
+    "unresolved_relationship_direction": (
+        "The direction of a relationship between parts is unclear."
+    ),
+    "unresolved_proposed_research_gap": "A proposed follow-up search was not carried out.",
+    "phase2_exploratory": "The description was only detailed enough for an exploratory check.",
+    "phase2_insufficient": "The description was not detailed enough for a full assessment.",
+    "phase6_coverage_limited": "The evidence comparison covered only part of what was searched.",
+    "phase6_unassessable_comparison": "A comparison with earlier work could not be assessed.",
+    "phase6_unresolved_or_contradictory_comparison": (
+        "A comparison with earlier work was unresolved or contradictory."
+    ),
+}
+
+FAMILY_WORDS: dict[EvidenceFamily, str] = {
+    EvidenceFamily.SCHOLARLY: "research papers",
+    EvidenceFamily.PATENT: "patents",
+    EvidenceFamily.SOFTWARE: "software",
+    EvidenceFamily.PRODUCT: "products",
+    EvidenceFamily.GENERAL_WEB: "the general web",
+    EvidenceFamily.STANDARDS: "standards",
+    EvidenceFamily.REGULATORY_GOVERNMENT: "regulatory and government sources",
+    EvidenceFamily.GREY_LITERATURE: "reports and grey literature",
+    EvidenceFamily.HISTORICAL_ARCHIVAL: "historical archives",
+}
+
+ACCESS_WORDS: dict[str, str] = {
+    "FULL_TEXT": "full text read",
+    "ABSTRACT_ONLY": "abstract only",
+    "METADATA_ONLY": "title and details only",
+    "BLOCKED": "could not be opened",
+}
+
+COVERAGE_WORDS: dict[str, str] = {
+    "NOT_APPLICABLE": "not applicable",
+    "EXCLUDED_WITH_RATIONALE": "excluded, with a recorded reason",
+    "PLANNED": "planned, not searched",
+    "READY_FOR_SCREENING": "found, not yet screened",
+    "SCREENED": "searched and screened",
+    "DEGRADED": "searched, but incomplete",
+    "BLOCKED_NO_PROVIDER": "no search provider",
+    "BLOCKED_PLAN_DEFECT": "blocked by a search-plan problem",
+    "PROVIDER_FAILURE": "provider failed",
+}
+
+MATURITY_WORDS: dict[ValueMaturity, str] = {
+    ValueMaturity.CLAIMED: "claimed, not tested",
+    ValueMaturity.PLAUSIBLE: "plausible, not tested",
+    ValueMaturity.SUPPORTED: "supported by evidence",
+    ValueMaturity.DEMONSTRATED: "demonstrated",
+}
+
+_CHALLENGE = ("recorded challenge", "recorded challenges")
+_EXAMPLE = ("recorded example", "recorded examples")
+_UNCERTAINTY = ("recorded uncertainty item", "recorded uncertainty items")
+_UNSUPPORTED_PREFIX = "Unsupported example to avoid:"
+_FIELD_RECORD = re.compile(r"^([a-z_]+): ([\[{].*)$", re.S)
+
+
+@dataclass(frozen=True)
+class ReaderRenditions:
+    report_id: str
+    summary: str
+    evidence: str
+    summary_digest: str
+    evidence_digest: str
+    renderer_version: str = READER_RENDERER_VERSION
+    contract_kind: Literal["phase8-reader-renditions-v1"] = "phase8-reader-renditions-v1"
+
+
+def _text(value: str) -> str:
+    """Inert one-line text: recorded strings cannot open links, images or markup."""
+    flat = " ".join(value.split())
+    return re.sub(r"([\\`*_\[\]<>#|!])", r"\\\1", flat)
+
+
+def _cell(value: str) -> str:
+    return _text(value)
+
+
+def _quote(scope: str) -> str:
+    """A part named in the user's words, quoted without its closing full stop."""
+    return '"' + _text(scope.strip().rstrip(".")) + '"'
+
+
+def _count(number: int, singular: str, plural: str) -> str:
+    return f"{number} {singular if number == 1 else plural}"
+
+
+def _digest(report_id: str, kind: str, content: str) -> str:
+    payload = json.dumps(
+        {
+            "report_id": report_id,
+            "renderer_version": READER_RENDERER_VERSION,
+            "format": kind,
+            "content": content,
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+    )
+    return hashlib.sha256(payload.encode()).hexdigest()
+
+
+def _record_field(reason: str) -> tuple[str, JsonValue] | None:
+    """A ``field: <canonical JSON>`` reason recorded by the uncertainty projection."""
+    match = _FIELD_RECORD.match(reason)
+    if match is None:
+        return None
+    try:
+        return match.group(1), json.loads(match.group(2))
+    except ValueError:
+        return None
+
+
+def _json(text: str) -> JsonValue:
+    try:
+        return json.loads(text)
+    except ValueError:
+        return None
+
+
+def _short_record(text: str) -> str:
+    """Show a recorded string whole unless it is a long record; then name it."""
+    if len(text) <= LONG_RECORD_CHARS:
+        return _text(text)
+    field = _record_field(text)
+    label = field[0] if field is not None else "recorded record"
+    digest = hashlib.sha256(text.encode()).hexdigest()
+    return (
+        f"{_text(label)}: recorded record of {len(text):,} characters, "
+        f"sha256 {digest[:16]}…; full text in the complete report export"
+    )
+
+
+@dataclass(frozen=True)
+class _Part:
+    number: int
+    finding: TargetFinding
+
+    @property
+    def anchor(self) -> str:
+        return f"E{self.number}"
+
+
+class _View:
+    """Indexes over one accepted report; every value is read, none is inferred."""
+
+    def __init__(self, report: CompiledAssessmentReport) -> None:
+        self.report = report
+        self.ir = report.ir
+        self.as_of = self.ir.as_of.isoformat()
+        self.parts = tuple(_Part(i, f) for i, f in enumerate(self.ir.target_findings, 1))
+        self.part_by_id = {p.finding.target_id: p for p in self.parts}
+        claims = {c.claim_id: c for c in self.ir.material_claims}
+        self.citation_targets: dict[int, tuple[str, ...]] = {}
+        for citation in self.ir.citation_registry.citations:
+            targets = dict.fromkeys(
+                scope.target.id
+                for claim_id in citation.claim_ids
+                if claim_id in claims
+                for scope in claims[claim_id].target_scopes
+                if scope.target.id in self.part_by_id
+            )
+            self.citation_targets[citation.display_number] = tuple(targets)
+        self.citations = tuple(
+            sorted(self.ir.citation_registry.citations, key=lambda c: c.display_number)
+        )
+        limitations: dict[str, int] = {}
+        for text in self._all_limitation_texts():
+            limitations.setdefault(text, len(limitations) + 1)
+        self.limitation_numbers = limitations
+
+    def _all_limitation_texts(self) -> Iterable[str]:
+        for finding in self.ir.target_findings:
+            yield from finding.limiting_factors
+        yield from self.ir.overall_finding.limiting_factors
+        for wording in (
+            *self.ir.supported_and_qualified_wording,
+            *self.ir.unsupported_wording_examples,
+        ):
+            yield from wording.necessary_limitations
+        for requirement in self.ir.validation_requirements:
+            yield from requirement.limitations
+        for citation in self.ir.citation_registry.citations:
+            yield from citation.limitations
+        yield from self.ir.coverage_summary.limitations
+        yield from self.ir.report_limitations
+
+    def scope_label(self, target_id: str) -> str:
+        part = self.part_by_id.get(target_id)
+        return part.finding.claim_scope if part is not None else target_id
+
+    def humanize(self, text: str) -> str:
+        """Replace recorded target ids by the part they name; adds no meaning."""
+        for part in self.parts:
+            text = text.replace(part.finding.target_id, _quote(part.finding.claim_scope))
+        return text
+
+    def decisive(self, citation: ReportCitation, target_id: str) -> bool:
+        part = self.part_by_id[target_id]
+        return citation.comparison_id in part.finding.decisive_phase6_ids
+
+    def citations_for(self, target_id: str) -> tuple[ReportCitation, ...]:
+        linked = [c for c in self.citations if target_id in self.citation_targets[c.display_number]]
+        return tuple(
+            sorted(linked, key=lambda c: (not self.decisive(c, target_id), c.display_number))
+        )
+
+    def uncertainty(self, kind: str) -> tuple[UncertaintyItem, ...]:
+        return tuple(u for u in self.ir.uncertainty_summary if u.upstream_kind == kind)
+
+    def recorded(self, kind: str) -> JsonValue:
+        for item in self.uncertainty(kind):
+            field = _record_field(item.reason)
+            if field is not None:
+                return field[1]
+        return None
+
+    def coverage_cells(self) -> tuple[dict[str, JsonValue], ...]:
+        cells: list[dict[str, JsonValue]] = []
+        for item in self.uncertainty("COVERAGE_CELL"):
+            value = _json(item.reason)
+            if isinstance(value, dict):
+                cells.append({**value, "_state": item.state})
+        return tuple(cells)
+
+    def all_codes(self) -> tuple[str, ...]:
+        codes = dict.fromkeys(code for part in self.parts for code in part.finding.limiting_factors)
+        return tuple(codes)
+
+
+def _family(value: JsonValue) -> str:
+    try:
+        return FAMILY_WORDS[EvidenceFamily(str(value))]
+    except ValueError:
+        return _text(str(value))
+
+
+def _year(citation: ReportCitation) -> str:
+    published = citation.source_metadata.source.dates.publication_date
+    return str(published.year) if published is not None else "date not recorded"
+
+
+def _access(citation: ReportCitation) -> str:
+    state = str(citation.passage_access_state)
+    return ACCESS_WORDS.get(state, _text(state))
+
+
+def _source_line(citation: ReportCitation) -> str:
+    source = citation.source_metadata.source
+    access = ACCESS_WORDS.get(
+        str(citation.passage_access_state), str(citation.passage_access_state)
+    )
+    title = _text(source.canonical_title)
+    return f'"{title}" ({_year(citation)}, {access}) [R{citation.display_number}]'
+
+
+def _limitation_sentence(code: str) -> str:
+    words = LIMITATION_WORDS.get(code)
+    return words if words is not None else f"Other recorded limitation: {_text(code)}."
+
+
+def _main_reason(view: _View, part: _Part) -> str:
+    finding = part.finding
+    decisive = [
+        c for c in view.citations_for(finding.target_id) if view.decisive(c, finding.target_id)
+    ]
+    if finding.verdict == VerdictState.NOT_NOVEL_AT_CLAIMED_LEVEL and decisive:
+        return "Earlier work was judged to cover this part"
+    for code in finding.limiting_factors:
+        if code in LIMITATION_WORDS and code not in {
+            "budget_stopped",
+            "provider_or_access_blocked",
+            "material_external_gap",
+        }:
+            return LIMITATION_WORDS[code].rstrip(".")
+    if finding.limiting_factors:
+        return _limitation_sentence(finding.limiting_factors[0]).rstrip(".")
+    return "No limitation recorded"
+
+
+def _summary(view: _View, idea_text: str | None) -> str:
+    ir = view.ir
+    overall = ir.overall_finding.verdict
+    lines: list[str] = ["# Novelty report", ""]
+    if idea_text is not None and idea_text.strip():
+        lines += [f"> {_text(idea_text)}", ""]
+    providers = view.recorded("PROVIDERS_ATTEMPTED")
+    searched = (
+        ", ".join(_text(str(p)) for p in providers)
+        if isinstance(providers, list) and providers
+        else "not recorded"
+    )
+    lines += [f"Checked against public sources up to {view.as_of}. Search providers: {searched}."]
+    codes = view.all_codes()
+    caveats = [
+        LIMITATION_WORDS[c] for c in ("budget_stopped", "provider_or_access_blocked") if c in codes
+    ]
+    if caveats:
+        lines += ["", " ".join(caveats) + " Read the results with that in mind. [U]"]
+    lines += [
+        "",
+        "## The answer",
+        "",
+        f"**{VERDICT_SHORT[overall]}.** {VERDICT_SENTENCE[overall].format(as_of=view.as_of)}",
+        "",
+    ]
+    for part in view.parts:
+        f = part.finding
+        lines.append(
+            f"- {_quote(f.claim_scope)}: {VERDICT_SHORT[f.verdict].lower()}. "
+            f"{VERDICT_SENTENCE[f.verdict].format(as_of=view.as_of)} [{part.anchor}]"
+        )
+    lines += [
+        "",
+        "## Your idea, part by part",
+        "",
+        "| Part | Result | Closest earlier work | Main reason |",
+        "| --- | --- | --- | --- |",
+    ]
+    for part in view.parts:
+        f = part.finding
+        linked = view.citations_for(f.target_id)
+        closest = _source_line(linked[0]) if linked else "None compared"
+        if linked and not view.decisive(linked[0], f.target_id):
+            closest += ", matched but not accepted as decisive"
+        kind = (
+            " (how the parts combine)"
+            if f.whole_configuration or f.target_kind == "COMBINATION"
+            else ""
+        )
+        lines.append(
+            f"| {_cell(f.claim_scope.strip().rstrip('.'))}{kind} | "
+            f"{VERDICT_SHORT[f.verdict]} | {closest} | "
+            f"{_main_reason(view, part)} [{part.anchor}] |"
+        )
+    lines += ["", *_questions(view)]
+    lines += [
+        "",
+        "---",
+        "",
+        "Full evidence: evidence.md. Complete record: report.json.",
+        f"Report {_text(view.report.report_id)}; "
+        f"adjudication {_text(view.report.scope.adjudication_id)}.",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def _questions(view: _View) -> list[str]:
+    ir = view.ir
+    out: list[str] = []
+
+    def section(number: int, title: str, body: Sequence[str]) -> None:
+        out.extend([f"## {number}. {title}", "", *body, ""])
+
+    section(
+        1,
+        "What is proposed",
+        [
+            f"- {_quote(p.finding.claim_scope)}"
+            + (" (how the parts combine)" if p.finding.target_kind == "COMBINATION" else "")
+            + f" [{p.anchor}]"
+            for p in view.parts
+        ],
+    )
+
+    by_source: dict[str, list[ReportCitation]] = {}
+    for citation in view.citations:
+        by_source.setdefault(str(citation.source_id), []).append(citation)
+    sources: list[str] = []
+    for group in list(by_source.values())[:MAX_SUMMARY_SOURCES]:
+        compared = "; ".join(
+            dict.fromkeys(
+                _quote(view.scope_label(t)) + (" (decisive)" if view.decisive(c, t) else "")
+                for c in group
+                for t in view.citation_targets[c.display_number]
+            )
+        )
+        refs = "".join(f"[R{c.display_number}]" for c in group[1:])
+        sources.append(
+            f"- {_source_line(group[0])}{refs}. Compared with: {compared or 'no part recorded'}."
+        )
+    remaining = len(by_source) - len(sources)
+    if remaining > 0:
+        sources.append(
+            f"- {_count(remaining, 'more source', 'more sources')} in the evidence appendix. [R]"
+        )
+    section(
+        2,
+        "Closest existing work",
+        sources or ["No earlier work was cited. That is not proof that none exists. [U]"],
+    )
+
+    established = [
+        p for p in view.parts if p.finding.verdict == VerdictState.NOT_NOVEL_AT_CLAIMED_LEVEL
+    ]
+    section(
+        3,
+        "Already established",
+        [
+            f"- {_quote(p.finding.claim_scope)}. Do not present this part as original. [{p.anchor}]"
+            for p in established
+        ]
+        or [
+            "No part was shown to be already established by the sources reviewed. "
+            "That is not proof that none exists. [U]"
+        ],
+    )
+
+    candidates = [
+        p
+        for p in view.parts
+        if p.finding.verdict
+        in {VerdictState.STRONG_EVIDENCE_OF_NOVELTY, VerdictState.POTENTIALLY_NOVEL}
+    ]
+    undecided = [p for p in view.parts if p.finding.verdict == VerdictState.UNASSESSABLE]
+    body = [
+        f"- {_quote(p.finding.claim_scope)}: "
+        f"{VERDICT_SHORT[p.finding.verdict].lower()}. [{p.anchor}]"
+        for p in candidates
+    ]
+    if not candidates:
+        body.append("No part survived as a novelty candidate.")
+    if undecided:
+        body.append(
+            "Undecided, not ruled out: "
+            + "; ".join(f"{_quote(p.finding.claim_scope)} [{p.anchor}]" for p in undecided)
+            + "."
+        )
+    section(4, "Where novelty may live", body)
+
+    against: list[str] = []
+    for part in view.parts:
+        for citation in view.citations_for(part.finding.target_id):
+            if view.decisive(citation, part.finding.target_id):
+                against.append(
+                    f"- {_source_line(citation)} was judged decisive against "
+                    f"{_quote(part.finding.claim_scope)}. [{part.anchor}]"
+                )
+        if part.finding.challenged_phase6_ids:
+            against.append(
+                f"- {_count(len(part.finding.challenged_phase6_ids), *_CHALLENGE)} to"
+                f" {_quote(part.finding.claim_scope)}. [{part.anchor}]"
+            )
+    section(5, "Strongest evidence against", against or ["No verified challenge was recorded. [U]"])
+
+    value: list[str] = []
+    for projection in ir.value_availability:
+        if projection.kind == "ATTRIBUTED_INPUT_CLAIM" and projection.claim:
+            label = projection.attributed_maturity_label
+            state = MATURITY_WORDS[label] if label is not None else "not assessed"
+            value.append(
+                f"- You state: {_quote(projection.claim)}. This is your claim ({state}). [V]"
+            )
+        elif projection.kind == "AUTHORITATIVE_VALUE_FINDING" and projection.claim:
+            state = (
+                MATURITY_WORDS[projection.maturity]
+                if projection.maturity is not None
+                else "not recorded"
+            )
+            value.append(f"- {_quote(projection.claim)}: {state}. [V]")
+        elif projection.kind == "NO_VALUE_ASSESSMENT":
+            value.append(
+                "- No independent assessment of benefit was made. "
+                "Novelty and value are separate. [V]"
+            )
+    section(6, "Does the difference matter", value or ["No value information was recorded. [V]"])
+
+    recommendations: list[str] = []
+    seen_rec: set[tuple[str, str]] = set()
+    for number, requirement in enumerate(ir.validation_requirements, 1):
+        key = (requirement.purpose, requirement.proposed_method)
+        if key in seen_rec:
+            continue
+        seen_rec.add(key)
+        parts = ", ".join(_quote(view.scope_label(t)) for t in requirement.target_ids)
+        recommendations.append(
+            f"- {_text(view.humanize(requirement.purpose))}: "
+            f"{_text(view.humanize(requirement.proposed_method))}"
+            + (f" For: {parts}." if parts else "")
+            + f" [P{number}]"
+        )
+        if len(recommendations) == MAX_SUMMARY_RECOMMENDATIONS:
+            break
+    if len(seen_rec) < len({(r.purpose, r.proposed_method) for r in ir.validation_requirements}):
+        recommendations.append("- More in the evidence appendix. [P]")
+    section(
+        7, "What would need to be shown", recommendations or ["No recommendation was recorded. [P]"]
+    )
+
+    say: list[str] = []
+    for number, wording in enumerate(ir.supported_and_qualified_wording, 1):
+        phrase = PERMISSION_WORDING[wording.language_class].format(
+            scope=_quote(wording.claim_scope), as_of=view.as_of
+        )
+        say.append(f"- Say: {phrase} [W{number}]")
+    if any(p.finding.verdict != VerdictState.STRONG_EVIDENCE_OF_NOVELTY for p in view.parts):
+        say.append("- Avoid: saying the whole idea is new, or that nobody has done it.")
+    if ir.unsupported_wording_examples:
+        say.append(
+            f"- {_count(len(ir.unsupported_wording_examples), *_EXAMPLE)} of wording to avoid. [W]"
+        )
+    section(8, "What you can say today", say)
+
+    section(9, "What was not checked", _not_checked(view))
+    return out
+
+
+def _not_checked(view: _View) -> list[str]:
+    lines: list[str] = []
+    codes = view.all_codes()
+    if "budget_stopped" in codes:
+        lines.append(f"- {LIMITATION_WORDS['budget_stopped']} [U]")
+    cells = view.coverage_cells()
+    blocked = sorted(
+        {str(c.get("evidence_family")) for c in cells if c["_state"] == "BLOCKED_NO_PROVIDER"}
+    )
+    if blocked:
+        names = ", ".join(_family(f) for f in blocked)
+        lines.append(
+            "- No search provider for "
+            f"{_count(len(blocked), 'kind of source', 'kinds of source')}: "
+            f"{names}. [C]"
+        )
+    degraded = [
+        c for c in cells if c["_state"] in {"DEGRADED", "PROVIDER_FAILURE", "BLOCKED_PLAN_DEFECT"}
+    ]
+    if degraded:
+        lines.append(
+            f"- {_count(len(degraded), 'search was', 'searches were')} incomplete or failed. [C]"
+        )
+    partial = [c for c in view.citations if str(c.passage_access_state) != "FULL_TEXT"]
+    if partial:
+        lines.append(
+            f"- {_count(len(partial), 'cited passage', 'cited passages')} came from less than "
+            "the full text. [R]"
+        )
+    for kind, text in (
+        (
+            "INPUT_UNKNOWN",
+            ("detail the description leaves open", "details the description leaves open"),
+        ),
+        ("INPUT_NEED", ("clarification needed from you", "clarifications needed from you")),
+        (
+            "RESEARCH_GAP",
+            ("follow-up search not carried out", "follow-up searches not carried out"),
+        ),
+    ):
+        count = len(view.uncertainty(kind))
+        if count:
+            lines.append(f"- {_count(count, *text)}. [U]")
+    other = [c for c in codes if c not in LIMITATION_WORDS]
+    if other:
+        lines.append(
+            f"- {_count(len(other), 'other recorded limitation', 'other recorded limitations')}. "
+            "[U]"
+        )
+    lines.append(
+        "- Full list: "
+        f"{_count(len(view.ir.uncertainty_summary), *_UNCERTAINTY)} "
+        "in the evidence appendix. [U]"
+    )
+    return lines
+
+
+def _evidence(view: _View) -> str:
+    ir = view.ir
+    report = view.report
+    out: list[str] = [
+        "# Evidence appendix",
+        "",
+        f"Report {_text(report.report_id)}. Assessment {_text(report.scope.assessment_id)}. "
+        f"Adjudication {_text(report.scope.adjudication_id)}. Cutoff {view.as_of}.",
+        "",
+        "Every entry below is copied from the accepted report. Long records are named "
+        "with their size and digest; their full text is in report.json.",
+        "",
+        "## E. Findings by part",
+        "",
+        f"Overall: {ir.overall_finding.verdict.value} "
+        f"({VERDICT_SHORT[ir.overall_finding.verdict]}).",
+        "",
+    ]
+    for part in view.parts:
+        f = part.finding
+        out += [
+            f"### {part.anchor}. {_text(f.claim_scope)}",
+            "",
+            f"- Target: {_text(f.target_id)} ({_text(str(f.target_kind))}"
+            + (", whole configuration" if f.whole_configuration else "")
+            + ")",
+            f"- Verdict: {f.verdict.value} ({VERDICT_SHORT[f.verdict]})",
+            "- Permitted language: " + ", ".join(c.value for c in f.language_permission),
+            "- Gates: "
+            + ", ".join(_text(g) for g in (f.gate_a_id, f.gate_b_id, f.gate_c_id, f.gate_d_id)),
+            "- Decisive: "
+            + (", ".join(_text(i) for i in f.decisive_phase6_ids) or "none recorded"),
+            "- Supporting: "
+            + (", ".join(_text(i) for i in f.supporting_phase6_ids) or "none recorded"),
+            "- Challenged: "
+            + (", ".join(_text(i) for i in f.challenged_phase6_ids) or "none recorded"),
+            "- Limitations:",
+            *(
+                f"  - {_text(code)}: {_limitation_sentence(code)} "
+                f"[L{view.limitation_numbers[code]}]"
+                for code in f.limiting_factors
+            ),
+            "",
+        ]
+    out += ["## R. Sources", ""]
+    for citation in view.citations:
+        source = citation.source_metadata.source
+        locator = citation.locator
+        link = citation.external_link or ""
+        safe_link = link if re.fullmatch(r"https://[^\s<>()\[\]`|]+", link) else ""
+        out += [
+            f"### R{citation.display_number}. {_text(source.canonical_title)}",
+            "",
+            f"- Published: {_year(citation)}; type {_text(str(source.source_type))}; "
+            f"access {_access(citation)}",
+            f"- Link: {_text(safe_link) if safe_link else 'not recorded'}",
+            f"- Source {_text(str(citation.source_id))}; "
+            f"version {_text(str(citation.source_version_id))}; "
+            f"passage {_text(str(citation.passage_id))}; "
+            f"comparison {_text(citation.comparison_id)}",
+            f"- Locator: {_text(str(locator.kind))} {_text(locator.label or '')}, characters "
+            f"{locator.char_start}-{locator.char_end}",
+            "- Compared with: "
+            + (
+                "; ".join(
+                    _quote(view.scope_label(t))
+                    + (" (decisive)" if view.decisive(citation, t) else "")
+                    for t in view.citation_targets[citation.display_number]
+                )
+                or "no part recorded"
+            ),
+            "- Limitations: "
+            + (
+                ", ".join(f"[L{view.limitation_numbers[x]}]" for x in citation.limitations)
+                or "none recorded"
+            ),
+            "",
+        ]
+    out += ["## C. Search coverage", ""]
+    cells = view.coverage_cells()
+    if cells:
+        out += [
+            "| Part | Kind of source | State | Results inspected |",
+            "| --- | --- | --- | --- |",
+        ]
+        for cell in cells:
+            state = str(cell["_state"])
+            out.append(
+                f"| {_cell(view.scope_label(str(cell.get('mcu_id'))))} | "
+                f"{_family(cell.get('evidence_family'))} | "
+                f"{COVERAGE_WORDS.get(state, _text(state))} | "
+                f"{_text(str(cell.get('inspected_results')))} |"
+            )
+    else:
+        out.append("No coverage cells recorded.")
+    out += ["", "## V. Value", ""]
+    for projection in ir.value_availability:
+        label = projection.attributed_maturity_label
+        out.append(
+            f"- {projection.kind}: {_text(projection.claim) if projection.claim else 'no claim'}; "
+            f"maturity {projection.maturity.value if projection.maturity else 'not assessed'}; "
+            f"attributed label {label.value if label is not None else 'none'}"
+        )
+    out += ["", "## W. Wording", ""]
+    for number, wording in enumerate(ir.supported_and_qualified_wording, 1):
+        out.append(
+            f"- W{number} ({wording.use}, {wording.language_class.value}): "
+            f"{_text(wording.wording_text)} "
+            "Limitations: "
+            + ", ".join(f"[L{view.limitation_numbers[x]}]" for x in wording.necessary_limitations)
+        )
+    for wording in ir.unsupported_wording_examples:
+        text = wording.wording_text.removeprefix(_UNSUPPORTED_PREFIX).strip()
+        out.append(
+            f"- Avoid ({', '.join(_text(c) for c in wording.violation_reason_codes)}): "
+            f"{_text(text)}"
+        )
+    out += ["", "## P. What would need to be shown", ""]
+    for number, requirement in enumerate(ir.validation_requirements, 1):
+        out += [
+            f"### P{number}. {_text(requirement.purpose)}",
+            "",
+            f"- For: {', '.join(_text(view.scope_label(t)) for t in requirement.target_ids)}",
+            f"- Method: {_text(requirement.proposed_method)}",
+            f"- Baseline: {_text(requirement.generic_baseline_description or 'not recorded')}",
+            "- Measurements: "
+            + ("; ".join(_text(m) for m in requirement.proposed_measurements) or "none recorded"),
+            "- Success criterion: "
+            + (
+                f"{_text(criterion.text)} (a proposed choice to justify)"
+                if (criterion := requirement.proposed_success_criterion) is not None
+                else "not recorded"
+            ),
+            "- Limitations: "
+            + (
+                ", ".join(f"[L{view.limitation_numbers[x]}]" for x in requirement.limitations)
+                or "none recorded"
+            ),
+            "",
+        ]
+    out += ["## U. Uncertainty", ""]
+    for item in ir.uncertainty_summary:
+        target = f" ({_text(view.scope_label(item.target.id))})" if item.target is not None else ""
+        out.append(
+            f"- {_text(item.upstream_kind)} {_text(item.state)}{target}: "
+            f"{_short_record(item.reason)} "
+            f"[{_text(item.uncertainty_id)}]"
+        )
+    out += ["", "## L. Limitations", ""]
+    for text, number in view.limitation_numbers.items():
+        out.append(f"- L{number}. {_short_record(text)}")
+    out += ["", "## Report limitations", ""]
+    out += [f"- [L{view.limitation_numbers[x]}]" for x in ir.report_limitations] or [
+        "- none recorded"
+    ]
+    out.append("")
+    return "\n".join(out)
+
+
+def render_reader_report(
+    report: CompiledAssessmentReport, *, idea_text: str | None = None
+) -> ReaderRenditions:
+    """Render the reader report and its evidence appendix from one accepted report."""
+    view = _View(report)
+    summary = _summary(view, idea_text)
+    evidence = _evidence(view)
+    return ReaderRenditions(
+        report_id=report.report_id,
+        summary=summary,
+        evidence=evidence,
+        summary_digest=_digest(report.report_id, "summary", summary),
+        evidence_digest=_digest(report.report_id, "evidence", evidence),
+    )
+
+
+_ANCHOR = re.compile(r"\[([A-Z])(\d*)\]")
+
+
+def validate_reader_renditions(
+    report: CompiledAssessmentReport,
+    renditions: ReaderRenditions,
+    *,
+    idea_text: str | None = None,
+) -> None:
+    """Re-render and require identical bytes, and that every summary reference resolves."""
+    expected = render_reader_report(report, idea_text=idea_text)
+    if expected != renditions:
+        raise ReportProposalError("reader rendition differs from its deterministic re-render")
+    sections = {m.group(1) for m in re.finditer(r"^## ([A-Z])\. ", renditions.evidence, re.M)}
+    entries = set(re.findall(r"^### ([A-Z]\d+)\. ", renditions.evidence, re.M))
+    entries |= set(re.findall(r"^- ([A-Z]\d+)[ .(]", renditions.evidence, re.M))
+    for match in _ANCHOR.finditer(renditions.summary):
+        letter, number = match.group(1), match.group(2)
+        if letter not in sections or (number and f"{letter}{number}" not in entries):
+            raise ReportProposalError(f"reader reference [{letter}{number}] has no appendix entry")

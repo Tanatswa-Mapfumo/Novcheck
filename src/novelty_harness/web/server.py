@@ -239,6 +239,8 @@ def _handler(app: AlphaServer) -> type[BaseHTTPRequestHandler]:
                     "md": "text/plain; charset=utf-8",
                     "json": "application/json",
                     "yaml": "text/plain; charset=utf-8",
+                    "summary.md": "text/plain; charset=utf-8",
+                    "evidence.md": "text/plain; charset=utf-8",
                 }[kind]
                 self._download(artifact, mime, kind)
             except (FileNotFoundError, KeyError, ValueError):

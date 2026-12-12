@@ -15,6 +15,11 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator
 
+# ADR-051: the reader report and evidence appendix are optional extras; the three
+# complete exports stay mandatory for every succeeded job.
+REQUIRED_FORMATS = frozenset({"md", "json", "yaml"})
+REPORT_FORMATS = REQUIRED_FORMATS | {"summary.md", "evidence.md"}
+
 
 class AlphaSubmission(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -213,11 +218,11 @@ class JobStore:
         job_id = record.job_id
         if record.state not in {"queued", "running", "interrupted"}:
             raise ValueError("job already terminated")
-        if set(outputs) != {"md", "json", "yaml"}:
+        if not REQUIRED_FORMATS <= set(outputs):
             raise ValueError("all three report formats are required")
         artifacts: dict[str, ArtifactFile] = {}
         for kind, path in outputs.items():
-            if kind not in {"md", "json", "yaml"}:
+            if kind not in REPORT_FORMATS:
                 raise ValueError("unsupported report format")
             checked = self._checked_path(job_id, path)
             artifacts[kind] = ArtifactFile(
@@ -248,7 +253,7 @@ class JobStore:
 
     def artifact(self, job_id: str, kind: str) -> Path:
         record = self._load(job_id)
-        if kind not in {"md", "json", "yaml"} or record.state != "succeeded":
+        if kind not in REPORT_FORMATS or record.state != "succeeded":
             raise FileNotFoundError("report is not available")
         artifact = record.artifacts.get(kind)
         if artifact is None:

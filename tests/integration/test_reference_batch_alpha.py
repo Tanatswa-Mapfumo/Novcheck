@@ -18,6 +18,7 @@ from novelty_harness.application.phase8_exports import export_compiled_report
 from novelty_harness.domain.assessment import AssessmentRequest
 from novelty_harness.evidence.graph.sqlalchemy_repository import SqlAlchemyEvidenceGraphRepository
 from novelty_harness.reporting.bundle import ReportInputBundleV3
+from novelty_harness.reporting.reader import render_reader_report, validate_reader_renditions
 from novelty_harness.reporting.repository import ReportAuthorityError
 from novelty_harness.runtime.artifacts.writer import RunArtifactWriter
 from novelty_harness.web.assessment import run_live_assessment
@@ -141,7 +142,8 @@ def test_recorded_reference_batch_workflow_freezes_accepts_reloads_exports(refer
     world = reference_workflow
     world.checkpoint("accepted_reload_and_exports.start")
     recording = world.recording
-    assert set(world.result.outputs) == {"json", "yaml", "md"}
+    # ADR-051: the reference profile adds the reader report and evidence appendix.
+    assert set(world.result.outputs) == {"json", "yaml", "md", "summary.md", "evidence.md"}
     assert all(p.is_file() and p.stat().st_size for p in world.result.outputs.values())
     repository = open_repository(world)
     try:
@@ -165,6 +167,15 @@ def test_recorded_reference_batch_workflow_freezes_accepts_reloads_exports(refer
             f.model_dump(mode="json") for f in frozen.target_findings
         ]
         assert QUALIFIER in world.result.outputs["md"].read_text().replace("\\.", ".")
+        summary = world.result.outputs["summary.md"].read_text()
+        evidence = world.result.outputs["evidence.md"].read_text()
+        validate_reader_renditions(
+            accepted,
+            render_reader_report(accepted, idea_text=world.request.input_text),
+            idea_text=world.request.input_text,
+        )
+        assert summary == render_reader_report(accepted, idea_text=world.request.input_text).summary
+        assert len(summary.encode()) < 50_000 and len(evidence.encode()) < 1_000_000
     finally:
         repository.close()
     assert recording.tasks.count("phase7_batch_prosecution") == 1

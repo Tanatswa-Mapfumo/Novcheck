@@ -39,7 +39,10 @@ from novelty_harness.application.phase7_model_adapter import (
     ProsecutionModelAdapter,
     RebuttalModelAdapter,
 )
-from novelty_harness.application.phase8_exports import export_compiled_report
+from novelty_harness.application.phase8_exports import (
+    export_compiled_report,
+    export_reader_report,
+)
 from novelty_harness.application.phase8_model_adapter import ReportModelAdapter
 from novelty_harness.application.research import Phase3ResearchComponents
 from novelty_harness.application.research_phase4 import Phase4ResearchComponents
@@ -777,12 +780,24 @@ async def _run_with_clients(
                 artifact_writer=writer,
                 trace_sink=sink,
             )
+            outputs = {"md": md_path, "json": json_path, "yaml": yaml_path}
+            if reference_profile:
+                # ADR-051: the reader report and appendix are added beside, never
+                # instead of, the complete exports.
+                summary_path, evidence_path = export_reader_report(
+                    result.record.assessment_id,
+                    report_id=result.report.report_id,
+                    repository=repository,
+                    artifact_writer=writer,
+                    idea_text=request.input_text,
+                )
+                outputs |= {"summary.md": summary_path, "evidence.md": evidence_path}
         finally:
             repository.close()
         return AlphaAssessmentResult(
             result.record.assessment_id,
             result.report.report_id,
-            {"md": md_path, "json": json_path, "yaml": yaml_path},
+            outputs,
         )
     finally:
         with (data_dir / "semantic-calls.jsonl").open("w") as stream:

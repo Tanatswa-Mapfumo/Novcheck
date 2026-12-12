@@ -28,11 +28,18 @@ async function poll(jobId) {
     $("status-title").textContent = job.state === "succeeded" ? "Your report is ready" : "Assessment progress";
     if (job.state === "succeeded") {
       $("downloads").replaceChildren();
-      for (const format of ["md", "json", "yaml"]) {
+      const labels = {
+        "summary.md": "Short report (2 pages)",
+        "evidence.md": "Evidence appendix",
+        "md": "Full report · Markdown",
+        "json": "JSON",
+        "yaml": "YAML",
+      };
+      for (const format of ["summary.md", "evidence.md", "md", "json", "yaml"]) {
         if (!job.formats.includes(format)) continue;
         const link = document.createElement("a");
         link.href = "/api/jobs/" + encodeURIComponent(jobId) + "/report." + format;
-        link.textContent = format === "md" ? "Download report · Markdown" : format.toUpperCase();
+        link.textContent = labels[format];
         $("downloads").append(link);
       }
       $("downloads").hidden = false;

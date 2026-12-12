@@ -217,3 +217,36 @@ def test_recovery_and_completion_share_one_locked_current_state_transition(tmp_p
     assert store.get(job_id)["state"] == "succeeded"
     assert store.get(job_id)["assessment_id"] == "a"
     assert store.get(job_id)["formats"] == ["json", "md", "yaml"]
+
+
+def test_reader_report_extras_publish_beside_the_three_required_formats(tmp_path):
+    _, store_type = api()
+    store = store_type(tmp_path, launcher=lambda directory, fd: 1)
+    job_id = store.submit(submission())["job_id"]
+    outputs = _completed_outputs(store, job_id)
+    for kind in ("summary.md", "evidence.md"):
+        path = store.directory(job_id) / ("report." + kind)
+        path.write_text("Transport-only reader bytes, no scientific authority")
+        outputs[kind] = path
+    store.complete(job_id, outputs, assessment_id="a", report_id="r")
+    assert store.get(job_id)["formats"] == ["evidence.md", "json", "md", "summary.md", "yaml"]
+    assert store.artifact(job_id, "summary.md").read_text().startswith("Transport-only")
+
+
+def test_extras_never_replace_a_required_format_or_admit_unknown_kinds(tmp_path):
+    _, store_type = api()
+    store = store_type(tmp_path, launcher=lambda directory, fd: 1)
+    job_id = store.submit(submission())["job_id"]
+    outputs = _completed_outputs(store, job_id)
+    extra = store.directory(job_id) / "report.summary.md"
+    extra.write_text("Transport-only reader bytes")
+    with pytest.raises(ValueError, match="all three"):
+        store.complete(
+            job_id,
+            {"md": outputs["md"], "json": outputs["json"], "summary.md": extra},
+            assessment_id="a",
+            report_id="r",
+        )
+    with pytest.raises(ValueError, match="unsupported"):
+        store.complete(job_id, {**outputs, "pdf": extra}, assessment_id="a", report_id="r")
+    assert store.get(job_id)["state"] == "queued"

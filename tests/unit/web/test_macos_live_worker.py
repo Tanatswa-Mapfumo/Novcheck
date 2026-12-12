@@ -86,3 +86,29 @@ def test_direct_worker_entry_cannot_dispatch_without_native_guard(tmp_path):
     )
     assert process.returncode != 0, "unbootstrapped worker must not be a successful no-op"
     assert not (tmp_path / "model-attempts.jsonl").exists()
+
+
+@pytest.mark.parametrize(
+    "outputs,accepted",
+    [
+        (
+            {
+                "md": "/o/r.md",
+                "json": "/o/r.json",
+                "yaml": "/o/r.yaml",
+                "summary.md": "/o/s.md",
+                "evidence.md": "/o/e.md",
+            },
+            True,
+        ),
+        ({"md": "/o/r.md", "json": "/o/r.json", "summary.md": "/o/s.md"}, False),
+        ({"md": "/o/r.md", "json": "/o/r.json", "yaml": "/o/r.yaml", "pdf": "/o/r.pdf"}, False),
+    ],
+)
+def test_worker_result_admits_only_the_reader_extras(tmp_path, outputs, accepted):
+    from novelty_harness.web import macos_supervision
+
+    result = {"assessment_id": "a", "report_id": "r", "outputs": outputs}
+    (tmp_path / "worker-result.json").write_text(json.dumps(result))
+    expected = result if accepted else None
+    assert macos_supervision._read_worker_result(tmp_path) == expected

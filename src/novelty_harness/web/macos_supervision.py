@@ -14,7 +14,7 @@ from typing import cast
 
 from pydantic import JsonValue
 
-from novelty_harness.web.jobs import atomic_json
+from novelty_harness.web.jobs import REPORT_FORMATS, REQUIRED_FORMATS, atomic_json
 from novelty_harness.web.macos_child import BootstrapModule, MacBootstrapRecipe
 from novelty_harness.web.macos_guard import verify_native_guard
 from novelty_harness.web.supervision import OwnedResult, validate_deadline
@@ -28,7 +28,7 @@ def _read_worker_result(directory: Path) -> dict[str, JsonValue] | None:
         if path.is_symlink() or path.stat().st_size > 1024 * 1024:
             return None
         report = WorkerReport.model_validate_json(path.read_bytes(), strict=True)
-        if set(report.outputs) != {"md", "json", "yaml"}:
+        if not REQUIRED_FORMATS <= set(report.outputs) <= REPORT_FORMATS:
             return None
         return report.model_dump(mode="json")
     except (OSError, ValueError):
