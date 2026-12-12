@@ -233,11 +233,6 @@ PLAN_TERMINAL = frozenset(
     }
 )
 
-_SUPPORT = (
-    "Each non-null structural judgment, true or false, needs source_support containing "
-    "literal original-input excerpts. An unknown judgment remains null; do not force a pass."
-)
-
 REVIEW_NOTES: Mapping[str, tuple[str, str]] = {
     "structural review is bound to foreign source/plan/construction": (
         "REVIEW_DIGEST_BINDING",
@@ -258,14 +253,16 @@ REVIEW_NOTES: Mapping[str, tuple[str, str]] = {
         "REVIEW_TEST_REFERENCE",
         "Each structural test mcu_ids lists distinct MCU IDs of the actual construction.",
     ),
-    "meaning-level structural judgment requires input support": ("REVIEW_TEST_SUPPORT", _SUPPORT),
 }
 
 # A scope judgment that is not VALID is a scientific outcome, not a format slip:
 # re-asking would pressure the model toward VALID. Conservation messages concern
-# the fixed construction, which a review re-ask cannot change.
+# the fixed construction, which a review re-ask cannot change. An unsupported
+# structural judgment is terminal too: any feedback could invite the model to turn a
+# negative finding into null instead of supporting it (independent review MEDIUM-1).
 REVIEW_TERMINAL = frozenset(
     {
+        "meaning-level structural judgment requires input support",
         "context applicability/scope is unresolved; do not publish context-only graph",
         "critic prompt version mismatch",
         "every input candidate requires one explicit resolution",

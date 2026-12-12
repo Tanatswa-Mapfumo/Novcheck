@@ -281,6 +281,8 @@ def test_every_constructor_and_validator_message_is_classified_exactly_once():
     assert plan_side == set(module.PLAN_NOTES) | module.PLAN_TERMINAL
     assert not set(module.PLAN_NOTES) & module.PLAN_TERMINAL
     assert review_side <= set(module.REVIEW_NOTES) | module.REVIEW_TERMINAL
+    # A negative structural finding is never re-asked toward null.
+    assert "meaning-level structural judgment requires input support" in module.REVIEW_TERMINAL
     assert not set(module.REVIEW_NOTES) & module.REVIEW_TERMINAL
     for notes in (module.PLAN_NOTES, module.REVIEW_NOTES):
         for message, (category, note) in notes.items():

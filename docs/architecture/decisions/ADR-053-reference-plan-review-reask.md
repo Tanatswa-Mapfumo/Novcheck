@@ -30,3 +30,13 @@ Live smoke run 01 ended when `construct_reconciliation` rejected a schema-valid 
 
 - Worst case per step: 2 re-ask attempts, each of which may itself use the existing 3-attempt schema recovery. All of these are real, budgeted calls.
 - If this ADR is rejected, revert the three files. The flow returns to a single attempt.
+
+## Independent review (2026-12-12)
+
+Verdict: CONFORMING WITH FINDINGS, no blocking findings.
+- MEDIUM-1 fixed: "meaning-level structural judgment requires input support" is now
+  review-terminal. Any feedback for it could invite the model to replace a negative
+  structural finding with null instead of supporting it.
+- LOW findings are left open: the review-side coverage subset check, AST coverage of
+  literal raises only (it fails safe), RuntimeError chaining when no audit exists, and
+  missing tests for provider-failure/deadline on retry and review rejected-1 naming.
