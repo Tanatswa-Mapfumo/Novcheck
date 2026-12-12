@@ -681,7 +681,12 @@ async def _run_with_clients(
             partition,
             known_tail=(
                 ("FAMILY", "phase3:family"),
-                ("PLANNER", "phase3:plan"),
+                # ADR-054: the reference profile plans once per MCU.
+                *(
+                    tuple(("PLANNER", f"phase3:plan:{i}") for i in range(len(prepared.graph.mcus)))
+                    if reference_profile
+                    else (("PLANNER", "phase3:plan"),)
+                ),
                 ("SEARCH_CRITIC", "phase3:critic"),
             ),
             mcu_version_digest=getattr(prepared, "mcu_version_digest", None),
@@ -749,9 +754,10 @@ async def _run_with_clients(
             artifact_writer=writer,
             research=Phase3ResearchComponents(
                 EvidenceFamilyApplicabilityAssessor(runner()),
-                SearchStrategist(runner(thinking=True)),
+                # ADR-054: only the explicit reference profile plans and revises per MCU.
+                SearchStrategist(runner(thinking=True), per_mcu_batches=reference_profile),
                 SearchPlanCritic(runner()),
-                SearchPlanReviser(runner()),
+                SearchPlanReviser(runner(), per_mcu_batches=reference_profile),
                 ScreeningExecutor(registry, policy),
             ),
             adaptive_research=Phase4ResearchComponents(

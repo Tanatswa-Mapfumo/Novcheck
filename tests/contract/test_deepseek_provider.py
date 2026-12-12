@@ -803,3 +803,58 @@ async def test_critic_guidance_is_task_scoped_with_unchanged_wire_modes(task, th
     assert payload["stream"] is True
     assert payload["response_format"] == {"type": "json_object"}
     assert "tools" not in payload
+
+
+@pytest.mark.asyncio
+async def test_planner_accounting_supplement_applies_to_each_per_mcu_batch():
+    """ADR-054: each batch is a plan_research call whose supplied branches are one MCU's."""
+    from novelty_harness.research.models import EvidenceFamilyAssessment
+    from novelty_harness.research.planning import SearchStrategist
+    from novelty_harness.research.prompts import STRATEGIST_BATCH_VERSION
+    from novelty_harness.runtime.semantic.structured import SemanticRunner
+    from tests.fixtures.phase1 import make_fixture
+    from tests.fixtures.phase3 import applicability_response, planning_response
+
+    fixture = make_fixture()
+    sent = []
+
+    def wire(request):
+        payload = json.loads(request.content)
+        sent.append(payload)
+        blocks = {b["label"]: b["text"] for b in json.loads(payload["messages"][1]["content"])}
+        supplied = {row["mcu_id"] for row in json.loads(blocks["applicability"])}
+        data = planning_response()
+        reply = {
+            "prompt_version": STRATEGIST_BATCH_VERSION,
+            "intents": [q for q in data["intents"] if q["mcu_id"] in supplied],
+            "omissions": [o for o in data["omissions"] if o["mcu_id"] in supplied],
+        }
+        return httpx.Response(200, json=completion(json.dumps(reply)))
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(wire)) as client:
+        provider = provider_type()(client, api_key="recorded-key")
+        plan = await SearchStrategist(SemanticRunner(provider), per_mcu_batches=True).build_plan(
+            assessment_id="asm_query_accounting",
+            as_of=fixture.idea.context.temporal_cutoff,
+            idea=fixture.idea,
+            mcus=fixture.graph.mcus,
+            combinations=fixture.graph.combinations,
+            applicability=[
+                EvidenceFamilyAssessment.model_validate(
+                    {
+                        k: v
+                        for k, v in row.items()
+                        if k not in {"exclusion_basis", "exclusion_support"}
+                    }
+                )
+                for row in applicability_response()["assessments"]
+            ],
+        )
+    assert len(sent) == len(fixture.graph.mcus) == 2
+    for payload, mcu in zip(sent, fixture.graph.mcus, strict=True):
+        system = payload["messages"][0]["content"]
+        assert "Planner accounting contract: for EACH supplied plausible" in system
+        assert "Plan only for the supplied MCU branches" in system
+        blocks = {b["label"]: b["text"] for b in json.loads(payload["messages"][1]["content"])}
+        assert {row["mcu_id"] for row in json.loads(blocks["applicability"])} == {mcu.mcu_id}
+    assert len(plan.intents) == 162

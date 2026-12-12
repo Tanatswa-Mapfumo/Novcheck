@@ -1,6 +1,8 @@
 from collections.abc import Sequence
 from typing import Literal
 
+from pydantic import JsonValue
+
 from novelty_harness.domain.base import ContractModel
 from novelty_harness.domain.idea import CanonicalIdeaRepresentation
 from novelty_harness.domain.mcu import MCU
@@ -10,11 +12,18 @@ from novelty_harness.research.models import (
     QueryOmission,
     ResearchPlan,
     SearchIntent,
+    SearchPlanIssue,
     SearchPlanReview,
 )
-from novelty_harness.research.planning import validate_strategy
-from novelty_harness.research.prompts import REVISER, REVISER_VERSION
+from novelty_harness.research.planning import rekey_query, validate_strategy
+from novelty_harness.research.prompts import (
+    REVISER,
+    REVISER_SLICE,
+    REVISER_SLICE_VERSION,
+    REVISER_VERSION,
+)
 from novelty_harness.runtime.semantic.structured import SemanticRunner, SemanticTaskSpec
+from novelty_harness.runtime.tracing.hashing import canonical_json
 
 
 class RevisionProposal(ContractModel):
@@ -23,9 +32,39 @@ class RevisionProposal(ContractModel):
     omissions: tuple[QueryOmission, ...]
 
 
+class SliceRevisionProposal(ContractModel):
+    prompt_version: Literal["search-reviser-mcu-slice-v1"]
+    intents: tuple[SearchIntent, ...]
+    omissions: tuple[QueryOmission, ...]
+
+
+def issue_scope(plan: ResearchPlan, issue: SearchPlanIssue) -> set[str]:
+    """MCUs an issue names directly or through its query IDs; empty means plan-wide."""
+    owner = {q.query_id: q.mcu_id for q in plan.intents}
+    scope = {owner[q] for q in issue.query_ids if q in owner}
+    if issue.mcu_id is not None:
+        scope.add(issue.mcu_id)
+    return scope
+
+
+def affected_mcus(plan: ResearchPlan, review: SearchPlanReview) -> tuple[str, ...]:
+    """Slices to revise: MCUs with non-INFO issues; all when any is plan-wide or none."""
+    affected: set[str] = set()
+    for issue in review.issues:
+        if issue.severity == "INFO":
+            continue
+        scope = issue_scope(plan, issue)
+        if not scope:
+            return plan.mcu_ids
+        affected |= scope
+    return tuple(m for m in plan.mcu_ids if m in affected) or plan.mcu_ids
+
+
 class SearchPlanReviser:
-    def __init__(self, runner: SemanticRunner) -> None:
+    def __init__(self, runner: SemanticRunner, *, per_mcu_batches: bool = False) -> None:
+        # ADR-054: per_mcu_batches is opt-in; the default whole-plan call is unchanged.
         self.runner = runner
+        self.per_mcu_batches = per_mcu_batches
 
     async def revise(
         self,
@@ -37,6 +76,8 @@ class SearchPlanReviser:
     ) -> ResearchPlan:
         if review.plan_hash != plan.content_hash() or review.status != "REVISE":
             raise ValueError("revision requires this plan's REVISE review")
+        if self.per_mcu_batches:
+            return await self._revise_slices(idea=idea, plan=plan, review=review, mcus=mcus)
         proposal = await self.runner.run(
             SemanticTaskSpec("revise_search", REVISER_VERSION, RevisionProposal),
             REVISER,
@@ -61,6 +102,92 @@ class SearchPlanReviser:
                 **plan.model_dump(),
                 "intents": proposal.intents,
                 "omissions": proposal.omissions,
+                "reviewed": False,
+                "review_id": None,
+                "review": None,
+            }
+        )
+        validate_strategy(revised, idea, mcus=mcus)
+        return revised
+
+    async def _revise_slices(
+        self,
+        *,
+        idea: CanonicalIdeaRepresentation,
+        plan: ResearchPlan,
+        review: SearchPlanReview,
+        mcus: Sequence[MCU] | None,
+    ) -> ResearchPlan:
+        by_id = {m.mcu_id: m for m in mcus} if mcus is not None else {}
+        replaced: dict[str, tuple[tuple[SearchIntent, ...], tuple[QueryOmission, ...]]] = {}
+        for mcu_id in affected_mcus(plan, review):
+            index = plan.mcu_ids.index(mcu_id)
+            piece: dict[str, JsonValue] = {
+                "mcu_id": mcu_id,
+                "combination_ids": list(plan.combination_ids),
+                "family_assessments": [
+                    a.model_dump(mode="json") for a in plan.family_assessments if a.mcu_id == mcu_id
+                ],
+                "intents": [q.model_dump(mode="json") for q in plan.intents if q.mcu_id == mcu_id],
+                "omissions": [
+                    o.model_dump(mode="json") for o in plan.omissions if o.mcu_id == mcu_id
+                ],
+            }
+            issues: list[JsonValue] = [
+                i.model_dump(mode="json")
+                for i in review.issues
+                if not issue_scope(plan, i) or mcu_id in issue_scope(plan, i)
+            ]
+            mcu = by_id.get(mcu_id)
+            proposal = await self.runner.run(
+                SemanticTaskSpec("revise_search", REVISER_SLICE_VERSION, SliceRevisionProposal),
+                REVISER_SLICE,
+                [
+                    ContextBlock(label="idea", text=idea.model_dump_json()),
+                    ContextBlock(
+                        label="planning_scope",
+                        text=canonical_json(
+                            {"mcu_index": index, "mcu_id": mcu_id, "mcu_count": len(plan.mcu_ids)}
+                        ),
+                    ),
+                    ContextBlock(label="plan", text=canonical_json(piece)),
+                    ContextBlock(
+                        label="review",
+                        text=canonical_json(
+                            {
+                                "review_id": review.review_id,
+                                "status": review.status,
+                                "issues": issues,
+                            }
+                        ),
+                    ),
+                    *(
+                        [ContextBlock(label="mcus", text="[" + mcu.model_dump_json() + "]")]
+                        if mcu is not None
+                        else []
+                    ),
+                ],
+            )
+            if any(item.mcu_id != mcu_id for item in (*proposal.intents, *proposal.omissions)):
+                raise ValueError("a slice revision may change only its supplied MCU")
+            replaced[mcu_id] = (
+                tuple(rekey_query(q, index, keep_prefixed=True) for q in proposal.intents),
+                proposal.omissions,
+            )
+        intents: list[SearchIntent] = []
+        omissions: list[QueryOmission] = []
+        for mcu_id in plan.mcu_ids:
+            if mcu_id in replaced:
+                intents.extend(replaced[mcu_id][0])
+                omissions.extend(replaced[mcu_id][1])
+            else:
+                intents.extend(q for q in plan.intents if q.mcu_id == mcu_id)
+                omissions.extend(o for o in plan.omissions if o.mcu_id == mcu_id)
+        revised = ResearchPlan.model_validate(
+            {
+                **plan.model_dump(),
+                "intents": tuple(intents),
+                "omissions": tuple(omissions),
                 "reviewed": False,
                 "review_id": None,
                 "review": None,

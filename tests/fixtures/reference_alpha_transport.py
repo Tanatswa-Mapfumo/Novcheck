@@ -246,7 +246,11 @@ def research_plan(blocks):
                         else [],
                     }
                 )
-    return {"prompt_version": "search-strategist-v1", "intents": intents, "omissions": omissions}
+    # ADR-054: the reference profile sends one batch per MCU with a planning_scope.
+    version = (
+        "search-strategist-mcu-batch-v1" if "planning_scope" in blocks else "search-strategist-v1"
+    )
+    return {"prompt_version": version, "intents": intents, "omissions": omissions}
 
 
 class ReferenceHTTPRecording:
