@@ -1,7 +1,7 @@
 """DeepSeek structured transport. Schema and scientific authority stay in the harness."""
 
 import json
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from typing import cast
 
@@ -184,6 +184,7 @@ class DeepSeekProvider:
         model: str = "deepseek-flash",
         max_calls: int = 60,
         max_output_tokens: int = 8192,
+        on_observation: Callable[[DeepSeekObservation], None] | None = None,
     ) -> None:
         if not api_key.strip() or "\n" in api_key or "\r" in api_key:
             raise ValueError("DEEPSEEK_API_KEY is required and must be a single line")
@@ -197,6 +198,9 @@ class DeepSeekProvider:
         self._calls = 0
         self._observations: list[DeepSeekObservation] = []
         self._diagnostics: list[DeepSeekDiagnostic] = []
+        # Observer only: publishes per-call usage (no request/response content or key)
+        # as each call finishes, so a caller can watch real spend during a run.
+        self._on_observation = on_observation
 
     @property
     def observations(self) -> tuple[DeepSeekObservation, ...]:
@@ -348,11 +352,12 @@ class DeepSeekProvider:
             raw: str | None = None,
             failure: str | None = None,
         ) -> StructuredResult:
-            self._observations.append(
-                DeepSeekObservation(
-                    request_hash, actual_model, input_tokens, output_tokens, failure or "SUCCESS"
-                )
+            observation = DeepSeekObservation(
+                request_hash, actual_model, input_tokens, output_tokens, failure or "SUCCESS"
             )
+            self._observations.append(observation)
+            if self._on_observation is not None:
+                self._on_observation(observation)
             self._diagnostics.append(
                 DeepSeekDiagnostic(
                     request_hash,

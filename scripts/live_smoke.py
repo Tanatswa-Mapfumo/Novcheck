@@ -168,7 +168,12 @@ def supervisor_import_root() -> Path:
 
 
 def validate_approval(
-    record: dict[str, Any], *, cap: int, deadline: int, prior_calls: int
+    record: dict[str, Any],
+    *,
+    cap: int,
+    deadline: int,
+    prior_calls: int,
+    overall_cap: int = OVERALL_CALL_CAP,
 ) -> list[str]:
     """Return every mismatch between the owner approval record and this run."""
     expected: dict[str, Any] = {
@@ -179,7 +184,7 @@ def validate_approval(
         "authorized_submissions": 1,
         "automatic_resubmission": False,
         "maximum_output_tokens_per_call": MAX_OUTPUT_TOKENS,
-        "overall_cap": OVERALL_CALL_CAP,
+        "overall_cap": overall_cap,
         "prior_actual_calls": prior_calls,
     }
     problems = [
@@ -193,8 +198,8 @@ def validate_approval(
     approved_deadline = record.get("deadline_seconds")
     if not isinstance(approved_deadline, int) or approved_deadline < deadline:
         problems.append(f"deadline_seconds {approved_deadline!r} does not cover {deadline}")
-    if prior_calls + cap > OVERALL_CALL_CAP:
-        problems.append(f"{prior_calls}+{cap} exceeds overall cap {OVERALL_CALL_CAP}")
+    if prior_calls + cap > overall_cap:
+        problems.append(f"{prior_calls}+{cap} exceeds overall cap {overall_cap}")
     return problems
 
 
@@ -246,7 +251,9 @@ def running_spend(
         return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
 
     reserved = len(rows("model-attempts.jsonl"))
-    observed = rows("model-observations.jsonl")
+    # Per-call usage is journaled as each call finishes; the end-of-run file is the
+    # fallback for jobs from code without the live journal.
+    observed = rows("model-usage-live.jsonl") or rows("model-observations.jsonl")
     measured = 0.0
     unmeasured = 0
     for row in observed:
@@ -305,13 +312,13 @@ def preflight(args: argparse.Namespace) -> tuple[list[Check], dict[str, Any]]:
     jobs_dir = args.config.parent / "data" / "jobs"
     if jobs_dir.is_dir():
         total, jobs = ledger_total(jobs_dir)
-        remaining = OVERALL_CALL_CAP - total
+        remaining = args.overall_cap - total
         facts.update(ledger_calls=total, ledger_jobs=jobs, remaining_overall=remaining)
         checks.append(
             Check(
                 "overall_ledger",
                 remaining >= args.cap,
-                f"{total}/{OVERALL_CALL_CAP} used across {jobs} jobs; {remaining} remaining",
+                f"{total}/{args.overall_cap} used across {jobs} jobs; {remaining} remaining",
             )
         )
         checks.append(admission_free(jobs_dir))
@@ -379,6 +386,7 @@ def preflight(args: argparse.Namespace) -> tuple[list[Check], dict[str, Any]]:
                 cap=args.cap,
                 deadline=args.deadline_seconds,
                 prior_calls=int(facts.get("ledger_calls", -1)),
+                overall_cap=args.overall_cap,
             )
             consumed = consumed_approvals(args.evidence_root)
             digest = hashlib.sha256(args.approval_record.read_bytes()).hexdigest()
@@ -505,7 +513,7 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
         "source": facts.get("head"),
         "prior_actual_model_attempts": facts.get("ledger_calls"),
         "max_new_attempts": args.cap,
-        "overall_attempt_cap": OVERALL_CALL_CAP,
+        "overall_attempt_cap": args.overall_cap,
         "deadline_seconds": args.deadline_seconds,
         "derived_config": str(derived),
         "effective_settings": effective,
@@ -557,7 +565,7 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
     summary.update(
         kit_elapsed_seconds=(datetime.now(UTC) - started).total_seconds(),
         ledger_calls_after=total,
-        remaining_overall_after=OVERALL_CALL_CAP - total,
+        remaining_overall_after=args.overall_cap - total,
         kit_observation_timed_out=state not in {"succeeded", "failed", "interrupted"},
         spend=running_spend(
             job_dir,
@@ -590,6 +598,8 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--price-output-per-mtok", type=float)
     parser.add_argument("--max-spend", type=float)
     parser.add_argument("--native-guard-dir", type=Path)
+    # The owner-approved overall ledger ceiling; the approval record must name it.
+    parser.add_argument("--overall-cap", type=int, default=OVERALL_CALL_CAP)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--dry-run", action="store_true")
     mode.add_argument("--i-approve-paid-run", action="store_true")

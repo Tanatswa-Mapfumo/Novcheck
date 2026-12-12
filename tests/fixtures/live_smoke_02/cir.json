@@ -1,0 +1,42 @@
+{
+ "claimed_advantages": [
+  {
+   "dimension": "user_claim",
+   "maturity": "CLAIMED",
+   "schema_version": "0.1",
+   "statement": "The relay controller uses less energy than a fixed timer."
+  }
+ ],
+ "combination_ids": [],
+ "constraints": [],
+ "context": {
+  "application_setting": "Only indoors.",
+  "domains": [],
+  "schema_version": "0.1",
+  "temporal_cutoff": "2026-11-29"
+ },
+ "idea_id": "idea_cba3b7428cf643d58a4f0b123c892923",
+ "mcu_ids": [],
+ "original_input": "Sensor controls relay. Timer controls lamp. Sensor enables Timer. Only indoors. The relay controller uses less energy than a fixed timer.",
+ "original_input_ref": "request.json#/input_text",
+ "problem": {
+  "schema_version": "0.1",
+  "significance_claims": [],
+  "statement": "Problem unspecified in supplied input.",
+  "target_users_or_context": null
+ },
+ "provenance": {
+  "component": "FaithfulIdeaNormalizer",
+  "detail": "Extractive grounding; prompt normalization-v1; model-assisted.",
+  "kind": "implemented",
+  "schema_version": "0.1"
+ },
+ "schema_version": "0.1",
+ "title": null,
+ "unknowns": [
+  "It is ambiguous whether 'fixed timer' refers to the Timer mentioned earlier or a different timer.",
+  "It is ambiguous whether 'relay controller' refers to the relay itself or a separate controller device.",
+  "Problem unspecified in supplied input."
+ ],
+ "user_supplied_evidence": []
+}

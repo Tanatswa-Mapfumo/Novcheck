@@ -1,0 +1,641 @@
+{
+  "schema_version": "0.1",
+  "contract_kind": "mcu-reference-plan-v1",
+  "inventory_id": "mcuinv_8eaa72e2076d433a028c0413e58074a6963997a71319296c7d823d8985e7584d",
+  "groups": [
+    {
+      "schema_version": "0.1",
+      "group_id": "G1",
+      "label_ref": "mcuref_99925dcf937fefbb110468da96b929f1ebb9fd8ec974e28b25f8988a94a924a0",
+      "materials": [
+        {
+          "schema_version": "0.1",
+          "field": "statement",
+          "source": {
+            "schema_version": "0.1",
+            "kind": "SOURCE_FIELD",
+            "ref_id": "mcuref_8c7381f9b8f0788c6a5bff4ea0b9981c4d7a7ad69650e12cc57abac5e4ab1906"
+          }
+        },
+        {
+          "schema_version": "0.1",
+          "field": "statement",
+          "source": {
+            "schema_version": "0.1",
+            "kind": "SOURCE_FIELD",
+            "ref_id": "mcuref_8875d04edf30470e71325f8c0ec510545c887f549e3433f35df4ac79c07c00f9"
+          }
+        }
+      ]
+    },
+    {
+      "schema_version": "0.1",
+      "group_id": "G2",
+      "label_ref": "mcuref_4c8fd5379a5325a7aeceefc1844aff68f9bf6ab7cc9696681efdc554d38cfa5b",
+      "materials": [
+        {
+          "schema_version": "0.1",
+          "field": "statement",
+          "source": {
+            "schema_version": "0.1",
+            "kind": "SOURCE_FIELD",
+            "ref_id": "mcuref_739dc4dfdaedf470b22711b0c4dff8c0e3c5deaa2183901015e26b8fb27cabd8"
+          }
+        },
+        {
+          "schema_version": "0.1",
+          "field": "statement",
+          "source": {
+            "schema_version": "0.1",
+            "kind": "SOURCE_FIELD",
+            "ref_id": "mcuref_e7503afbdc4971b768010aea9ee0da583476f7b7c375f60ccc4b0139fc393c3b"
+          }
+        }
+      ]
+    },
+    {
+      "schema_version": "0.1",
+      "group_id": "G3",
+      "label_ref": "mcuref_5557d42fc4f848783bec128bd4cc0cc587ab526be418bbb9a40b6c4a85b40c56",
+      "materials": [
+        {
+          "schema_version": "0.1",
+          "field": "statement",
+          "source": {
+            "schema_version": "0.1",
+            "kind": "SOURCE_FIELD",
+            "ref_id": "mcuref_5f62902f2d7322a4d7e15a2e79307de97b9130875f0aaeefee49f13e3ba472cb"
+          }
+        },
+        {
+          "schema_version": "0.1",
+          "field": "statement",
+          "source": {
+            "schema_version": "0.1",
+            "kind": "SOURCE_FIELD",
+            "ref_id": "mcuref_0ed3bd6af869ac4312ed5df140befe2ce4ff0df7785f0c03bd6cc236a02fd0fc"
+          }
+        }
+      ]
+    },
+    {
+      "schema_version": "0.1",
+      "group_id": "G4",
+      "label_ref": "mcuref_62c086b24a4e362323c0456d23cbeeeb94e59b0f6564b247c58cb27b4437ed14",
+      "materials": [
+        {
+          "schema_version": "0.1",
+          "field": "statement",
+          "source": {
+            "schema_version": "0.1",
+            "kind": "SOURCE_FIELD",
+            "ref_id": "mcuref_9f3059c09bd0b9878b2c7cd1017f5402e398c7e98c790f532feefd99a2e46b77"
+          }
+        },
+        {
+          "schema_version": "0.1",
+          "field": "statement",
+          "source": {
+            "schema_version": "0.1",
+            "kind": "SOURCE_FIELD",
+            "ref_id": "mcuref_394650e55f218b486999d0bec85a9eb06f365d9989d552890571e1b191ebd313"
+          }
+        }
+      ]
+    },
+    {
+      "schema_version": "0.1",
+      "group_id": "G5",
+      "label_ref": "mcuref_89775a77d52d9f8ddf61d76551d2c41acaa0c56af34efed6661ec693ab80a76b",
+      "materials": [
+        {
+          "schema_version": "0.1",
+          "field": "statement",
+          "source": {
+            "schema_version": "0.1",
+            "kind": "SOURCE_FIELD",
+            "ref_id": "mcuref_b534b66d24323fd17fb5f65e251b8910b84effb161a8a7ba2bf450303906d260"
+          }
+        },
+        {
+          "schema_version": "0.1",
+          "field": "statement",
+          "source": {
+            "schema_version": "0.1",
+            "kind": "SOURCE_FIELD",
+            "ref_id": "mcuref_92cc12fbd3b9b438a69ddeac2da196bdd40bfa403cadf89d95f0421313722e93"
+          }
+        }
+      ]
+    }
+  ],
+  "resolutions": [
+    {
+      "schema_version": "0.1",
+      "source_ref_id": "mcuref_2d5ac599f796cfbd970c9f07ddf454733a96d993fb7a229305d64db6662d6b06",
+      "output_group_ids": [
+        "G1"
+      ],
+      "disposition": "REPRESENTED",
+      "reason": "Merged equivalent sensor controls relay from left with right mcu_001.",
+      "feature_routes": [
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_c0649c8e8e5f42b5e1ba01f5531a3d7af59b38f9254acaa2d9f94f85c07caf7e",
+          "group_ids": [
+            "G1"
+          ]
+        },
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_cdd47cb15012dc9722a4cc2509c31ac24de0c6664cc1496e8c0f38644a6649de",
+          "group_ids": [
+            "G1"
+          ]
+        }
+      ],
+      "edge_routes": [
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_fc5caf7aee8082d136ea719349704cb35eb4a3cd77d026a2bda25fd3ff44f4b9",
+          "group_ids": [
+            "G1"
+          ]
+        }
+      ],
+      "material_routes": [
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_8c7381f9b8f0788c6a5bff4ea0b9981c4d7a7ad69650e12cc57abac5e4ab1906",
+          "group_ids": [
+            "G1"
+          ],
+          "shared": false
+        }
+      ]
+    },
+    {
+      "schema_version": "0.1",
+      "source_ref_id": "mcuref_e79900ab82b7baac5b220753ead59b81e20320ea23323c92142ace5afabfefe0",
+      "output_group_ids": [
+        "G1"
+      ],
+      "disposition": "REPRESENTED",
+      "reason": "Merged equivalent sensor controls relay from right with left mcu_sensor_controls_relay.",
+      "feature_routes": [
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_1ec0f250d0c95170787bad6711bc60d0e242b27cd11583ab383a7f34ea05ef94",
+          "group_ids": [
+            "G1"
+          ]
+        },
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_ca90a756e2fe4d4cc190666dcfbc26b217a658e4913f3ad3e5bb6b6e3a415395",
+          "group_ids": [
+            "G1"
+          ]
+        }
+      ],
+      "edge_routes": [
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_b3d57dd69f501120acd068a003fc8c2f3f30728f8ced467d0bc08a235637dc27",
+          "group_ids": [
+            "G1"
+          ]
+        }
+      ],
+      "material_routes": [
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_8875d04edf30470e71325f8c0ec510545c887f549e3433f35df4ac79c07c00f9",
+          "group_ids": [
+            "G1"
+          ],
+          "shared": false
+        }
+      ]
+    },
+    {
+      "schema_version": "0.1",
+      "source_ref_id": "mcuref_79c72391dec2df5a0708c6597c019fdd9a440101963d5f653f7cf50d11745472",
+      "output_group_ids": [
+        "G2"
+      ],
+      "disposition": "REPRESENTED",
+      "reason": "Merged equivalent timer controls lamp from left with right mcu_002.",
+      "feature_routes": [
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_a26346d32e04ee3a810332391935e3c857b3eea4fe34324a7592148427dfadb4",
+          "group_ids": [
+            "G2"
+          ]
+        },
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_d8837a62e1bc4d5dcc3f3b379fafe6d4727127b9b90a4c90ffed60609aa44122",
+          "group_ids": [
+            "G2"
+          ]
+        }
+      ],
+      "edge_routes": [
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_52d4c00d3fc3e0ddca65c0edcf1e2853b71d0427953eff83eee5b7befcc8f17b",
+          "group_ids": [
+            "G2"
+          ]
+        }
+      ],
+      "material_routes": [
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_739dc4dfdaedf470b22711b0c4dff8c0e3c5deaa2183901015e26b8fb27cabd8",
+          "group_ids": [
+            "G2"
+          ],
+          "shared": false
+        }
+      ]
+    },
+    {
+      "schema_version": "0.1",
+      "source_ref_id": "mcuref_e65fb47bf3831285cc7269f5e92dc8762c0b87a5946abbf434b8343443ef0989",
+      "output_group_ids": [
+        "G2"
+      ],
+      "disposition": "REPRESENTED",
+      "reason": "Merged equivalent timer controls lamp from right with left mcu_timer_controls_lamp.",
+      "feature_routes": [
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_b5f598985d269d6e9d73a2ffda2dc9051b6b14f83030d0f888f87107cab64043",
+          "group_ids": [
+            "G2"
+          ]
+        },
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_90124c7d7c08512c4840f295ad2bcf382fb572771e1faff18aee4a754c90ec1c",
+          "group_ids": [
+            "G2"
+          ]
+        }
+      ],
+      "edge_routes": [
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_d2b0ba3ebfaabd416365094207d90d831c5ca58b2f1a943a63e8fd4fd4b313df",
+          "group_ids": [
+            "G2"
+          ]
+        }
+      ],
+      "material_routes": [
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_e7503afbdc4971b768010aea9ee0da583476f7b7c375f60ccc4b0139fc393c3b",
+          "group_ids": [
+            "G2"
+          ],
+          "shared": false
+        }
+      ]
+    },
+    {
+      "schema_version": "0.1",
+      "source_ref_id": "mcuref_2f929b581ea54b872d50960a8d957007c1e4465c80f2c8de47cf3fa5661642cd",
+      "output_group_ids": [
+        "G3"
+      ],
+      "disposition": "REPRESENTED",
+      "reason": "Merged equivalent sensor enables Timer from left with right mcu_003.",
+      "feature_routes": [
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_433daa76aa766e4b014f86e0cddc21a79d995f8529d9207f3095e4f5c6f7742f",
+          "group_ids": [
+            "G3"
+          ]
+        },
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_8f446468e593b5b9d25b3c72e5002027a4dee5acc482600eb71880dad51c1ee0",
+          "group_ids": [
+            "G3"
+          ]
+        }
+      ],
+      "edge_routes": [
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_2f6fa7c7de4baabe66affc4e32459f129ffebc98a96836ab0d8a1cde7fa4db4d",
+          "group_ids": [
+            "G3"
+          ]
+        }
+      ],
+      "material_routes": [
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_5f62902f2d7322a4d7e15a2e79307de97b9130875f0aaeefee49f13e3ba472cb",
+          "group_ids": [
+            "G3"
+          ],
+          "shared": false
+        }
+      ]
+    },
+    {
+      "schema_version": "0.1",
+      "source_ref_id": "mcuref_9be52128ad221a0b04850c7dc638a553da2302937889f56f2cb133f40fbc703e",
+      "output_group_ids": [
+        "G3"
+      ],
+      "disposition": "REPRESENTED",
+      "reason": "Merged equivalent sensor enables Timer from right with left mcu_sensor_enables_timer.",
+      "feature_routes": [
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_e262f191637ecacffcfa190ef057c3defc58a6ac042f23a1636ef2a12651a97a",
+          "group_ids": [
+            "G3"
+          ]
+        },
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_c53974c66ca425a306bd2e37271f33a76f3470e37b14985492386783754b31e2",
+          "group_ids": [
+            "G3"
+          ]
+        }
+      ],
+      "edge_routes": [
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_8f77e21e7aa2ffdc2785fd0c5cef48fbbc2d53d82145e935a9c00e15123ac9c0",
+          "group_ids": [
+            "G3"
+          ]
+        }
+      ],
+      "material_routes": [
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_0ed3bd6af869ac4312ed5df140befe2ce4ff0df7785f0c03bd6cc236a02fd0fc",
+          "group_ids": [
+            "G3"
+          ],
+          "shared": false
+        }
+      ]
+    },
+    {
+      "schema_version": "0.1",
+      "source_ref_id": "mcuref_35fcbd51ab4307585426a95f7a083345edc9eaad67c835c51fd69b785243ec60",
+      "output_group_ids": [
+        "G4"
+      ],
+      "disposition": "REPRESENTED",
+      "reason": "Merged only indoors from left with right mcu_004; right adds f_indoors feature.",
+      "feature_routes": [],
+      "edge_routes": [],
+      "material_routes": [
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_9f3059c09bd0b9878b2c7cd1017f5402e398c7e98c790f532feefd99a2e46b77",
+          "group_ids": [
+            "G4"
+          ],
+          "shared": false
+        }
+      ]
+    },
+    {
+      "schema_version": "0.1",
+      "source_ref_id": "mcuref_856ef0d9e68e2212c192a4565fa6f93b821f81627e47f44a625aff757009d554",
+      "output_group_ids": [
+        "G4"
+      ],
+      "disposition": "REPRESENTED",
+      "reason": "Merged only indoors from right with left mcu_only_indoors; preserves f_indoors feature.",
+      "feature_routes": [
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_0118e2f26564e4ac82ba38dc4c974f256735a585e097773bb1be0141131f0191",
+          "group_ids": [
+            "G4"
+          ]
+        }
+      ],
+      "edge_routes": [],
+      "material_routes": [
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_394650e55f218b486999d0bec85a9eb06f365d9989d552890571e1b191ebd313",
+          "group_ids": [
+            "G4"
+          ],
+          "shared": false
+        }
+      ]
+    },
+    {
+      "schema_version": "0.1",
+      "source_ref_id": "mcuref_678a140457816534b9a79d2e610287294b425f1baefc66f30f06f4b9728d4068",
+      "output_group_ids": [
+        "G5"
+      ],
+      "disposition": "REPRESENTED",
+      "reason": "Merged energy comparison from left with right mcu_005; right adds f_energy.",
+      "feature_routes": [
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_8650ac1e2f6cf730069ca9253110955edd6a0f2b887c97396bdf8a211395b7db",
+          "group_ids": [
+            "G5"
+          ]
+        },
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_122fc16452c1313791248c15864a041be4c78c8c0658441385530869b5f8e623",
+          "group_ids": [
+            "G5"
+          ]
+        }
+      ],
+      "edge_routes": [
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_a5d17fd821bbd73d30c740766083eb5335d3e1c457ed5a3935e2c85071e0ab22",
+          "group_ids": [
+            "G5"
+          ]
+        }
+      ],
+      "material_routes": [
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_b534b66d24323fd17fb5f65e251b8910b84effb161a8a7ba2bf450303906d260",
+          "group_ids": [
+            "G5"
+          ],
+          "shared": false
+        }
+      ]
+    },
+    {
+      "schema_version": "0.1",
+      "source_ref_id": "mcuref_cd93b7cb5acc718c9b24b570756b40106df699c82ddebea1393d58cac449dbe1",
+      "output_group_ids": [
+        "G5"
+      ],
+      "disposition": "REPRESENTED",
+      "reason": "Merged energy comparison from right with left mcu_energy_comparison; preserves f_energy.",
+      "feature_routes": [
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_3f0c0d8276915685dab4b655233242ae4377dcddb4d6abb32e330b5279fd7d31",
+          "group_ids": [
+            "G5"
+          ]
+        },
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_5658b438a21e29767d03e2a456b5f84581cd2bbc47498ffc9a0538d80685c051",
+          "group_ids": [
+            "G5"
+          ]
+        },
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_abf78c22c153ad4c15944c935f24151cdd84390aecf98a5ee7fd405eb28b0cc0",
+          "group_ids": [
+            "G5"
+          ]
+        }
+      ],
+      "edge_routes": [
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_aa0e0878276992ffabbcfc6435d81df2c957de1fceda34ae949b9f86c5fe0477",
+          "group_ids": [
+            "G5"
+          ]
+        }
+      ],
+      "material_routes": [
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_92cc12fbd3b9b438a69ddeac2da196bdd40bfa403cadf89d95f0421313722e93",
+          "group_ids": [
+            "G5"
+          ],
+          "shared": false
+        }
+      ]
+    }
+  ],
+  "context_bindings": [],
+  "feature_attachments": [
+    {
+      "schema_version": "0.1",
+      "source_ref_id": "mcuref_c0649c8e8e5f42b5e1ba01f5531a3d7af59b38f9254acaa2d9f94f85c07caf7e",
+      "group_id": "G1"
+    },
+    {
+      "schema_version": "0.1",
+      "source_ref_id": "mcuref_cdd47cb15012dc9722a4cc2509c31ac24de0c6664cc1496e8c0f38644a6649de",
+      "group_id": "G1"
+    },
+    {
+      "schema_version": "0.1",
+      "source_ref_id": "mcuref_1ec0f250d0c95170787bad6711bc60d0e242b27cd11583ab383a7f34ea05ef94",
+      "group_id": "G1"
+    },
+    {
+      "schema_version": "0.1",
+      "source_ref_id": "mcuref_ca90a756e2fe4d4cc190666dcfbc26b217a658e4913f3ad3e5bb6b6e3a415395",
+      "group_id": "G1"
+    },
+    {
+      "schema_version": "0.1",
+      "source_ref_id": "mcuref_a26346d32e04ee3a810332391935e3c857b3eea4fe34324a7592148427dfadb4",
+      "group_id": "G2"
+    },
+    {
+      "schema_version": "0.1",
+      "source_ref_id": "mcuref_d8837a62e1bc4d5dcc3f3b379fafe6d4727127b9b90a4c90ffed60609aa44122",
+      "group_id": "G2"
+    },
+    {
+      "schema_version": "0.1",
+      "source_ref_id": "mcuref_b5f598985d269d6e9d73a2ffda2dc9051b6b14f83030d0f888f87107cab64043",
+      "group_id": "G2"
+    },
+    {
+      "schema_version": "0.1",
+      "source_ref_id": "mcuref_90124c7d7c08512c4840f295ad2bcf382fb572771e1faff18aee4a754c90ec1c",
+      "group_id": "G2"
+    },
+    {
+      "schema_version": "0.1",
+      "source_ref_id": "mcuref_433daa76aa766e4b014f86e0cddc21a79d995f8529d9207f3095e4f5c6f7742f",
+      "group_id": "G3"
+    },
+    {
+      "schema_version": "0.1",
+      "source_ref_id": "mcuref_8f446468e593b5b9d25b3c72e5002027a4dee5acc482600eb71880dad51c1ee0",
+      "group_id": "G3"
+    },
+    {
+      "schema_version": "0.1",
+      "source_ref_id": "mcuref_e262f191637ecacffcfa190ef057c3defc58a6ac042f23a1636ef2a12651a97a",
+      "group_id": "G3"
+    },
+    {
+      "schema_version": "0.1",
+      "source_ref_id": "mcuref_c53974c66ca425a306bd2e37271f33a76f3470e37b14985492386783754b31e2",
+      "group_id": "G3"
+    },
+    {
+      "schema_version": "0.1",
+      "source_ref_id": "mcuref_0118e2f26564e4ac82ba38dc4c974f256735a585e097773bb1be0141131f0191",
+      "group_id": "G4"
+    },
+    {
+      "schema_version": "0.1",
+      "source_ref_id": "mcuref_8650ac1e2f6cf730069ca9253110955edd6a0f2b887c97396bdf8a211395b7db",
+      "group_id": "G5"
+    },
+    {
+      "schema_version": "0.1",
+      "source_ref_id": "mcuref_122fc16452c1313791248c15864a041be4c78c8c0658441385530869b5f8e623",
+      "group_id": "G5"
+    },
+    {
+      "schema_version": "0.1",
+      "source_ref_id": "mcuref_3f0c0d8276915685dab4b655233242ae4377dcddb4d6abb32e330b5279fd7d31",
+      "group_id": "G5"
+    },
+    {
+      "schema_version": "0.1",
+      "source_ref_id": "mcuref_5658b438a21e29767d03e2a456b5f84581cd2bbc47498ffc9a0538d80685c051",
+      "group_id": "G5"
+    },
+    {
+      "schema_version": "0.1",
+      "source_ref_id": "mcuref_abf78c22c153ad4c15944c935f24151cdd84390aecf98a5ee7fd405eb28b0cc0",
+      "group_id": "G5"
+    }
+  ],
+  "unresolved_disagreements": [
+    "It is ambiguous whether 'fixed timer' refers to the Timer mentioned earlier or a different timer.",
+    "It is ambiguous whether 'relay controller' refers to the relay itself or a separate controller device.",
+    "Problem unspecified in supplied input."
+  ]
+}

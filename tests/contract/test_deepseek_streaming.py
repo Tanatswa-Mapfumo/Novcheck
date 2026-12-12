@@ -221,3 +221,30 @@ async def test_interrupted_stream_discards_partial_content_without_retry():
     assert result.data == {} and result.raw_text is None
     assert "private-transport-error-detail" not in result.model_dump_json()
     assert provider.observations[0].actual_model is None
+
+
+@pytest.mark.asyncio
+async def test_each_observation_is_published_when_the_call_finishes():
+    seen = []
+
+    def wire(request):
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream; charset=utf-8"},
+            stream=ByteChunks(encode(events())),
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(wire)) as client:
+        provider = DeepSeekProvider(
+            client, api_key="recorded-key", model="deepseek-v4-pro", on_observation=seen.append
+        )
+        await provider.generate_structured(
+            task="t", schema={"type": "object"}, context=[], config=LLMCallConfig()
+        )
+        assert len(seen) == 1
+        await provider.generate_structured(
+            task="t", schema={"type": "object"}, context=[], config=LLMCallConfig()
+        )
+    assert seen == list(provider.observations)
+    assert (seen[0].input_tokens, seen[0].output_tokens) == (25, 8)
+    assert "recorded-key" not in repr(seen)
