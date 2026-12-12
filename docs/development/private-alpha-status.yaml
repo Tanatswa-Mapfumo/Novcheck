@@ -946,3 +946,6 @@ per_unit_research_planning_approval_20261212:
   state: APPROVED_PENDING_TESTS_AND_INDEPENDENT_REVIEW
   design: docs/development/research-plan-batching-proposal-20261212.md option 1; ADR-054 on claude/research-plan-batching
   conditions: merge only after unit tests, independent review and recorded e2e pass; per-run call cap stated before the run (max 45, never above approved calls left); all other run limits unchanged
+live_smoke_per_run_cap_20261212:
+  user_approval: "2026-12-12T23:54:59Z owner decision card 'Yes, raise it to 45' on 'Raise the live-run limit from 33 to 45 calls per run?' (card: The per-run limit goes from 33 to 45 calls in scripts/live_smoke.py and web/config.py, still inside the 56 calls and 5 dollars you approved.)"
+  change: HARD_CALL_CAP and LIVE_SMOKE_MAX_MODEL_CALLS 33 -> 45 (claude/research-plan-batching); web default and all other limits unchanged
