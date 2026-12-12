@@ -903,3 +903,8 @@ live_smoke_run_03_20261212:
   diagnosis: "All six structural tests had a non-null passed with empty source_support (REMOVAL false/MATERIAL: combination judged redundant; five true). The prompt asks for literal support for definite judgments; the model omitted it."
   next: "Per coordinator 22:13Z relay, the last approved run is not spent on another prompt-only fix; waiting for the owner's answer on the retry step (ADR-053, branch claude/reference-plan-reask 142deee, unmerged)."
   evidence: .novelty-harness/alpha-evidence/20261212/live-smoke-04/
+live_smoke_runs_approval_20261212_c:
+  user_approval: "2026-12-12T22:44:43Z owner decision card 'Yes to both' on 'Approve a retry step and more runs within the same 5 dollars?' (card: I add a step that sends a rejected plan back to the model once with the error, and I may use as many runs as fit in the 5 dollars and 65 calls you already approved.)"
+  amends: live_smoke_runs_approval_20261212_b
+  changes: retry step (ADR-053) approved for the live path once tested and independently reviewed, incl. review-step option (a) (quote-only feedback; a retry changing a PASS/FAIL verdict is rejected); one retry per step, counted against the call cap and logged; runs no longer counted by number - as many as fit in the remaining 5.00 USD real spend and remaining approved calls (ledger ceiling 216)
+  unchanged: reference idea, forced reference batch profile, off-peak only, 33 calls and 90 minutes per run, stop at first failure surviving its retry, fix tested offline before each re-run, never re-run unchanged code, same check failing twice in a row stops the series, stop after an accepted exported report, one single-use approval record per run
