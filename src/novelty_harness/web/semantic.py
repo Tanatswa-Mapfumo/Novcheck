@@ -26,6 +26,7 @@ from novelty_harness.mcu.reference_prompts import REFERENCE_A_VERSION, REFERENCE
 from novelty_harness.ports.llm import LLMProvider
 from novelty_harness.ports.models import ContextBlock, LLMCallConfig, StructuredResult
 from novelty_harness.runtime.semantic.structured import (
+    SemanticCallAudit,
     SemanticOutputValidationError,
     SemanticRunner,
     SemanticTaskSpec,
@@ -330,6 +331,49 @@ class AlphaSemanticRunner(SemanticRunner):
         self.recovery_dir = recovery_dir
         self._invocation_lock = asyncio.Lock()
 
+    def _append_recovery_row(self, row: dict[str, JsonValue]) -> None:
+        self.recovery_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        fd = os.open(
+            self.recovery_dir / "recovery-attempts.jsonl",
+            os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW,
+            0o600,
+        )
+        with os.fdopen(fd, "a") as stream:
+            stream.write(json.dumps(row) + "\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+
+    def record_native_rejection(
+        self,
+        *,
+        policy: str,
+        task: str,
+        attempt: int,
+        max_attempts: int,
+        category: str,
+        audit: SemanticCallAudit,
+    ) -> None:
+        """Append one ADR-053 reference re-ask rejection; the caller owns the loop.
+
+        Only fixed policy/category identifiers and hashes are journaled, never the
+        native exception text or the rejected proposal.
+        """
+        self._append_recovery_row(
+            {
+                "policy": policy,
+                "task": task,
+                "attempt": attempt,
+                "max_attempts": max_attempts,
+                "will_retry": attempt < max_attempts,
+                "error_type": "ValueError",
+                "native_category": category,
+                "schema_issues": [],
+                "semantic_request_hash": audit.request_hash,
+                "provider_request_hash": audit.call.request_hash,
+                "response_hash": audit.response_hash,
+            }
+        )
+
     async def run[T: BaseModel](
         self,
         spec: SemanticTaskSpec[T],
@@ -470,16 +514,7 @@ class AlphaSemanticRunner(SemanticRunner):
                     "provider_request_hash": audit.call.request_hash,
                     "response_hash": audit.response_hash,
                 }
-                self.recovery_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-                fd = os.open(
-                    self.recovery_dir / "recovery-attempts.jsonl",
-                    os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW,
-                    0o600,
-                )
-                with os.fdopen(fd, "a") as stream:
-                    stream.write(json.dumps(row) + "\n")
-                    stream.flush()
-                    os.fsync(stream.fileno())
+                self._append_recovery_row(row)
                 if attempt == 3:
                     raise
                 rejected = ContextBlock(
