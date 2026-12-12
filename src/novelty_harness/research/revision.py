@@ -13,11 +13,12 @@ from novelty_harness.research.models import (
     SearchPlanReview,
 )
 from novelty_harness.research.planning import validate_strategy
+from novelty_harness.research.prompts import REVISER, REVISER_VERSION
 from novelty_harness.runtime.semantic.structured import SemanticRunner, SemanticTaskSpec
 
 
 class RevisionProposal(ContractModel):
-    prompt_version: Literal["search-reviser-v1"]
+    prompt_version: Literal["search-reviser-v2"]
     intents: tuple[SearchIntent, ...]
     omissions: tuple[QueryOmission, ...]
 
@@ -37,9 +38,8 @@ class SearchPlanReviser:
         if review.plan_hash != plan.content_hash() or review.status != "REVISE":
             raise ValueError("revision requires this plan's REVISE review")
         proposal = await self.runner.run(
-            SemanticTaskSpec("revise_search", "search-reviser-v1", RevisionProposal),
-            "Apply the structured corrections. Preserve neutral intent and applicability. "
-            "Return corrected intents and explicit omissions, not an approval.",
+            SemanticTaskSpec("revise_search", REVISER_VERSION, RevisionProposal),
+            REVISER,
             [
                 ContextBlock(label="idea", text=idea.model_dump_json()),
                 ContextBlock(label="plan", text=plan.model_dump_json()),

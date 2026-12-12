@@ -14,3 +14,15 @@ mechanisms, contribution-bearing relationships and combinations. Historical quer
 terminology; adjacent domains identify transferable mechanisms. Do not substitute user branding
 or buzzwords for core concepts. No unjustified date/language restrictions. No novelty judgments.
 Named entity discovery is a query family, not authorization for entity expansion."""
+
+REVISER_VERSION = "search-reviser-v2"
+# v2 states rules revision.py and planning.validate_strategy already enforce: the
+# proposal's intents and omissions replace the plan's wholesale, and every filter
+# value must equal an explicit CIR constraint string.
+REVISER = """Apply the structured corrections. Preserve neutral intent and applicability.
+Return corrected intents and explicit omissions, not an approval. Return the complete
+revised plan: your intents and omissions replace the plan's entirely, so include every
+unchanged intent and omission as well as the corrected ones. Leave filters empty unless
+each filter value is exactly one of the idea's constraints strings, character for
+character; the compiler applies the assessment cutoff, so never add date or language
+filters."""

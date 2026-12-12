@@ -39,13 +39,13 @@ def batch_method(
     if role == "PROSECUTION":
         return (
             "phase7_batch_prosecution",
-            "p7-batch-prosecution-v1",
+            "p7-batch-prosecution-v2",
             PROSECUTOR_INSTRUCTION + _BATCH,
             BatchProsecutionResponseV1,
         )
     return (
         "phase7_batch_defense",
-        "p7-batch-defense-v1",
+        "p7-batch-defense-v2",
         DEFENDER_INSTRUCTION + _BATCH,
         BatchDefenseResponseV1,
     )

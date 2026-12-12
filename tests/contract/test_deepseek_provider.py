@@ -628,7 +628,7 @@ async def test_reviser_contract_keeps_invalid_outputs_rejected_by_native_guards(
 
     plan, _ = await build()
     response = planning_response()
-    response["prompt_version"] = "search-reviser-v1"
+    response["prompt_version"] = "search-reviser-v2"
     if defect == "accounting":
         response["omissions"] = []
         message = "every plausible branch needs diverse queries and explicit omissions"
@@ -718,7 +718,7 @@ async def test_reviser_contract_preserves_valid_native_plan_without_granting_app
         issues=(),
         critic_prompt_version="search-critic-v1",
     )
-    response = {**planning_response(), "prompt_version": "search-reviser-v1"}
+    response = {**planning_response(), "prompt_version": "search-reviser-v2"}
     if historical_metadata_overlap:
         for query in response["intents"]:
             if query["query_family"] == "HISTORICAL_TERMINOLOGY":
