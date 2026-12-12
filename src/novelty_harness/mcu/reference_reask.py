@@ -24,6 +24,9 @@ from novelty_harness.runtime.tracing.hashing import canonical_json
 POLICY = "alpha-reference-reask-v1"
 MAX_ATTEMPTS = 2
 REJECTED_LABEL = "reference_rejected_proposal"
+# A re-ask guard rejection (see ``run_with_reask(guard=...)``) is always terminal.
+VERDICT_CHANGED = "structural review re-ask changed a verdict"
+VERDICT_CATEGORY = "REVIEW_VERDICT_CHANGED"
 
 _ROUTES = (
     "A split resolution routes every feature, edge and material fact the source owns "
@@ -253,16 +256,24 @@ REVIEW_NOTES: Mapping[str, tuple[str, str]] = {
         "REVIEW_TEST_REFERENCE",
         "Each structural test mcu_ids lists distinct MCU IDs of the actual construction.",
     ),
+    # Quotes only: the note never invites a different verdict, and the re-ask is
+    # guarded by ``preserve_structural_verdicts`` (any verdict change is terminal).
+    "meaning-level structural judgment requires input support": (
+        "REVIEW_STRUCTURAL_SUPPORT",
+        "Every structural test whose passed is true or false must carry source_support "
+        "excerpts copied character-for-character from the canonical_idea original_input. "
+        "Keep every structural test's passed value and severity exactly as in the rejected "
+        "proposal; only add the literal excerpts.",
+    ),
 }
 
 # A scope judgment that is not VALID is a scientific outcome, not a format slip:
 # re-asking would pressure the model toward VALID. Conservation messages concern
-# the fixed construction, which a review re-ask cannot change. An unsupported
-# structural judgment is terminal too: any feedback could invite the model to turn a
-# negative finding into null instead of supporting it (independent review MEDIUM-1).
+# the fixed construction, which a review re-ask cannot change. A re-ask that changes
+# a structural verdict is terminal (option (a), replacing review MEDIUM-1's ban).
 REVIEW_TERMINAL = frozenset(
     {
-        "meaning-level structural judgment requires input support",
+        VERDICT_CHANGED,
         "context applicability/scope is unresolved; do not publish context-only graph",
         "critic prompt version mismatch",
         "every input candidate requires one explicit resolution",
@@ -304,25 +315,21 @@ async def run_with_reask[T: BaseModel, R](
     notes: Mapping[str, tuple[str, str]],
     judge: str,
     on_proposal: Callable[[T, bool], None] | None = None,
+    guard: Callable[[T, T], None] | None = None,
 ) -> tuple[T, R]:
-    """Return the proposal and ``check``'s result; at most one fixed-note re-ask."""
+    """Return the proposal and ``check``'s result; at most one fixed-note re-ask.
+
+    ``guard(first, retry)`` runs on the re-ask before ``check``; any exception it
+    raises is terminal and the re-asked proposal is not accepted.
+    """
     feedback = ""
     rejected: tuple[ContextBlock, ...] = ()
+    first: T | None = None
     for attempt in range(1, MAX_ATTEMPTS + 1):
         start = len(runner.audits)
         proposal = await runner.run(spec, instruction + feedback, (*context, *rejected))
-        try:
-            checked = check(proposal)
-        except Exception as error:  # every rejection keeps its actual proposal artifact
-            entry = notes.get(str(error)) if type(error) is ValueError else None
-            if entry is None:
-                if on_proposal is not None:
-                    on_proposal(proposal, True)
-                raise
-            final = attempt == MAX_ATTEMPTS
-            if on_proposal is not None:
-                on_proposal(proposal, final)
-            category, note = entry
+
+        def journal(category: str, error: Exception) -> None:
             audits = runner.audits[start:]
             if isinstance(runner, NativeRejectionJournal):
                 if not audits:
@@ -335,8 +342,32 @@ async def run_with_reask[T: BaseModel, R](
                     category=category,
                     audit=audits[-1],
                 )
+
+        if guard is not None and first is not None:
+            try:
+                guard(first, proposal)
+            except Exception as error:
+                if on_proposal is not None:
+                    on_proposal(proposal, True)
+                if type(error) is ValueError:
+                    journal(VERDICT_CATEGORY, error)
+                raise
+        try:
+            checked = check(proposal)
+        except Exception as error:  # every rejection keeps its actual proposal artifact
+            entry = notes.get(str(error)) if type(error) is ValueError else None
+            if entry is None:
+                if on_proposal is not None:
+                    on_proposal(proposal, True)
+                raise
+            final = attempt == MAX_ATTEMPTS
+            if on_proposal is not None:
+                on_proposal(proposal, final)
+            category, note = entry
+            journal(category, error)
             if final:
                 raise
+            first = proposal
             rejected = (
                 ContextBlock(
                     label=REJECTED_LABEL, text=canonical_json(proposal.model_dump(mode="json"))

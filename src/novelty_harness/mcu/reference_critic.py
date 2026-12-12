@@ -29,7 +29,12 @@ from novelty_harness.mcu.reference_prompts import (
     REFERENCE_REVIEW_INSTRUCTION,
     REFERENCE_REVIEW_VERSION,
 )
-from novelty_harness.mcu.reference_reask import PLAN_NOTES, REVIEW_NOTES, run_with_reask
+from novelty_harness.mcu.reference_reask import (
+    PLAN_NOTES,
+    REVIEW_NOTES,
+    VERDICT_CHANGED,
+    run_with_reask,
+)
 from novelty_harness.mcu.reference_reconciliation import construct_reconciliation
 from novelty_harness.mcu.source_inventory import MCUSourceInventoryV1, build_source_inventory
 from novelty_harness.ports.models import ContextBlock
@@ -136,6 +141,20 @@ async def review_constructed_reconciliation(
     )
 
 
+def preserve_structural_verdicts(first: StructuralReviewV2, retry: StructuralReviewV2) -> None:
+    """ADR-053 option (a): a review re-ask may add support, never change a verdict.
+
+    Every structural test of the rejected first proposal, including ``passed=None``,
+    must reappear in the re-ask with identical ``passed`` and ``severity``.
+    """
+    again: dict[str, list[tuple[bool | None, str]]] = {}
+    for test in retry.structural_tests:
+        again.setdefault(test.test_name, []).append((test.passed, test.severity))
+    for test in first.structural_tests:
+        if again.get(test.test_name) != [(test.passed, test.severity)]:
+            raise ValueError(VERDICT_CHANGED)
+
+
 def _validate_review(
     idea: CanonicalIdeaRepresentation,
     left: MCUDecomposition,
@@ -238,6 +257,7 @@ async def reconcile_reference_decompositions(
         notes=REVIEW_NOTES,
         judge="validator",
         on_proposal=emitter("mcu_structural_review_v2.json"),
+        guard=preserve_structural_verdicts,
     )
     common = derive_reconciliation_result(left, right, alignment, native)
     return ReconciliationResultV2.model_validate(

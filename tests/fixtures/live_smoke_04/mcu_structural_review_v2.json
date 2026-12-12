@@ -1,0 +1,101 @@
+{
+  "schema_version": "0.1",
+  "prompt_version": "mcu-structural-review-v2",
+  "inventory_digest": "2765dcac51073178792508e23f779ae5cd3f3f52f8870674c7b8b56ec753c406",
+  "plan_digest": "3e8ab901e506f67b651ce27ff3cc7b5c5b6f411dc421653ab6cbae43f651f2fe",
+  "construction_digest": "f45ab0208556a77f3c11af03c9a261c07be6ac9d7dad9d9d5c96a20b96e127a2",
+  "structural_tests": [
+    {
+      "schema_version": "0.1",
+      "test_name": "REMOVAL",
+      "mcu_ids": [
+        "mcu_ref_e6f29c6f57688dae98b62f5d150088f1",
+        "mcu_ref_6df9a0d2d04c9cd36bfa759ca276685a",
+        "mcu_ref_c0d8d02fa3206b7a0dda9747f9472cdd",
+        "mcu_ref_ef59fe9f6ac8304c15b76a0e336309fe",
+        "mcu_ref_80940b7e0c88489445b97216a7c7ffcd"
+      ],
+      "passed": false,
+      "severity": "MATERIAL",
+      "explanation": "Removing any of the five MCUs would lose source support. However, the constructed combination 'comb_ref_4113e0cacc43e86038c7ab39d960fcc4' is redundant: it only repeats the statements of its two member MCUs without adding relationships or new source material. Its removal would not affect source coverage, so the graph contains a removable non-MCU component, failing the REMOVAL test.",
+      "source_support": []
+    },
+    {
+      "schema_version": "0.1",
+      "test_name": "INDEPENDENCE",
+      "mcu_ids": [
+        "mcu_ref_e6f29c6f57688dae98b62f5d150088f1",
+        "mcu_ref_6df9a0d2d04c9cd36bfa759ca276685a",
+        "mcu_ref_c0d8d02fa3206b7a0dda9747f9472cdd",
+        "mcu_ref_ef59fe9f6ac8304c15b76a0e336309fe",
+        "mcu_ref_80940b7e0c88489445b97216a7c7ffcd"
+      ],
+      "passed": true,
+      "severity": "INFO",
+      "explanation": "Each MCU captures a distinct source sentence: sensor-relay control, timer-lamp control, sensor-enables-timer, indoor constraint, and energy advantage. There is no duplicate or overlapping MCU that subsumes another; shared concepts (Sensor, Timer) are used in different relationships, maintaining independence.",
+      "source_support": []
+    },
+    {
+      "schema_version": "0.1",
+      "test_name": "RELATIONSHIP_PRESERVATION",
+      "mcu_ids": [
+        "mcu_ref_e6f29c6f57688dae98b62f5d150088f1",
+        "mcu_ref_6df9a0d2d04c9cd36bfa759ca276685a",
+        "mcu_ref_c0d8d02fa3206b7a0dda9747f9472cdd",
+        "mcu_ref_ef59fe9f6ac8304c15b76a0e336309fe",
+        "mcu_ref_80940b7e0c88489445b97216a7c7ffcd"
+      ],
+      "passed": true,
+      "severity": "INFO",
+      "explanation": "All relationships expressed in the original input are preserved within the MCUs: sensor controls relay, timer controls lamp, sensor enables timer, and the comparative energy relationship. No inter-MCU relationship is implied by the source, so none is required.",
+      "source_support": []
+    },
+    {
+      "schema_version": "0.1",
+      "test_name": "MERGE",
+      "mcu_ids": [
+        "mcu_ref_e6f29c6f57688dae98b62f5d150088f1",
+        "mcu_ref_6df9a0d2d04c9cd36bfa759ca276685a",
+        "mcu_ref_c0d8d02fa3206b7a0dda9747f9472cdd",
+        "mcu_ref_ef59fe9f6ac8304c15b76a0e336309fe",
+        "mcu_ref_80940b7e0c88489445b97216a7c7ffcd"
+      ],
+      "passed": true,
+      "severity": "INFO",
+      "explanation": "No two MCUs should be merged: each corresponds to a separate atomic statement from the source. The shared features (Sensor, Timer) do not indicate a single combined MCU because they participate in distinct relationships with different objects.",
+      "source_support": []
+    },
+    {
+      "schema_version": "0.1",
+      "test_name": "PARAPHRASE_STABILITY",
+      "mcu_ids": [
+        "mcu_ref_e6f29c6f57688dae98b62f5d150088f1",
+        "mcu_ref_6df9a0d2d04c9cd36bfa759ca276685a",
+        "mcu_ref_c0d8d02fa3206b7a0dda9747f9472cdd",
+        "mcu_ref_ef59fe9f6ac8304c15b76a0e336309fe",
+        "mcu_ref_80940b7e0c88489445b97216a7c7ffcd"
+      ],
+      "passed": true,
+      "severity": "INFO",
+      "explanation": "Labels and statements are direct quotations from the original input with no paraphrase. The only addition is an inferred 'uses energy' edge in the energy-advantage MCU, which is supported by the comparative phrase 'uses less energy than' and does not constitute a paraphrase.",
+      "source_support": []
+    },
+    {
+      "schema_version": "0.1",
+      "test_name": "SPECIFICITY",
+      "mcu_ids": [
+        "mcu_ref_e6f29c6f57688dae98b62f5d150088f1",
+        "mcu_ref_6df9a0d2d04c9cd36bfa759ca276685a",
+        "mcu_ref_c0d8d02fa3206b7a0dda9747f9472cdd",
+        "mcu_ref_ef59fe9f6ac8304c15b76a0e336309fe",
+        "mcu_ref_80940b7e0c88489445b97216a7c7ffcd"
+      ],
+      "passed": true,
+      "severity": "INFO",
+      "explanation": "Each MCU remains at the specification level of the source sentence. The energy-advantage MCU includes an extra edge 'uses energy' that is derivable from 'uses less energy than', which does not over- or under-specify beyond the source.",
+      "source_support": []
+    }
+  ],
+  "context_binding_reviews": [],
+  "unresolved_disagreements": []
+}

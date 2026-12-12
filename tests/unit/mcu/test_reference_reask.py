@@ -281,9 +281,183 @@ def test_every_constructor_and_validator_message_is_classified_exactly_once():
     assert plan_side == set(module.PLAN_NOTES) | module.PLAN_TERMINAL
     assert not set(module.PLAN_NOTES) & module.PLAN_TERMINAL
     assert review_side <= set(module.REVIEW_NOTES) | module.REVIEW_TERMINAL
-    # A negative structural finding is never re-asked toward null.
-    assert "meaning-level structural judgment requires input support" in module.REVIEW_TERMINAL
+    # Unsupported judgments get a quotes-only re-ask guarded against verdict changes.
+    assert "meaning-level structural judgment requires input support" in module.REVIEW_NOTES
+    assert module.VERDICT_CHANGED in module.REVIEW_TERMINAL
     assert not set(module.REVIEW_NOTES) & module.REVIEW_TERMINAL
     for notes in (module.PLAN_NOTES, module.REVIEW_NOTES):
         for message, (category, note) in notes.items():
             assert message not in note and category.isupper()
+
+
+# Option (a): unsupported structural judgments get one quotes-only re-ask, and the
+# re-ask may not change any verdict or severity of the rejected first proposal.
+SUPPORT = "meaning-level structural judgment requires input support"
+LIVE_04 = Path(__file__).parents[2] / "fixtures" / "live_smoke_04"
+
+
+def unsupported_fail(data):
+    for test in data["structural_tests"]:
+        test["source_support"] = []
+    data["structural_tests"][0].update(passed=False, severity="MATERIAL")
+
+
+def supported_fail(data):
+    data["structural_tests"][0].update(passed=False, severity="MATERIAL")
+
+
+def fail_to_null(data):
+    data["structural_tests"][0].update(passed=None, severity="MATERIAL")
+
+
+def pass_to_fail(data):
+    data["structural_tests"][0].update(passed=False, severity="MATERIAL")
+    data["structural_tests"][1].update(passed=False)
+
+
+def still_unsupported(data):
+    unsupported_fail(data)
+
+
+class QueuedRunner:
+    """Returns queued proposals; records each instruction and context."""
+
+    def __init__(self, *proposals):
+        self.pending = list(proposals)
+        self.requests = []
+        self.audits = []
+
+    async def run(self, spec, instruction, context):
+        self.requests.append((instruction, tuple(context)))
+        return self.pending.pop(0)
+
+
+def live_04():
+    from novelty_harness.mcu.models import MCUDecomposition
+    from novelty_harness.mcu.reference_critic import StructuralReviewV2
+    from novelty_harness.mcu.reference_models import ReconciliationConstructionV1
+
+    def load(model, name):
+        return model.model_validate_json((LIVE_04 / name).read_text())
+
+    return (
+        load(CanonicalIdeaRepresentation, "cir.json"),
+        load(MCUDecomposition, "mcu_candidates_A.json"),
+        load(MCUDecomposition, "mcu_candidates_B.json"),
+        load(ReconciliationConstructionV1, "mcu_reconciliation_construction_v1.json"),
+        load(StructuralReviewV2, "mcu_structural_review_v2.json"),
+    )
+
+
+def verdicts(review):
+    return [(t.test_name, t.passed, t.severity) for t in review.structural_tests]
+
+
+def with_tests(review, change):
+    return review.model_copy(
+        update={
+            "structural_tests": tuple(change(i, t) for i, t in enumerate(review.structural_tests))
+        }
+    )
+
+
+async def run_live_04(retry_change):
+    from novelty_harness.mcu import reference_critic
+
+    idea, left, right, construction, saved = live_04()
+    retry = with_tests(saved, lambda i, t: retry_change(i, t, idea.original_input))
+    runner = QueuedRunner(saved, retry)
+    result = await reask().run_with_reask(
+        runner,
+        reference_critic._REVIEW_SPEC,
+        "review",
+        (),
+        check=lambda p: reference_critic._validate_review(idea, left, right, construction, p),
+        notes=reask().REVIEW_NOTES,
+        judge="validator",
+        guard=reference_critic.preserve_structural_verdicts,
+    )
+    return saved, retry, runner, result
+
+
+def quote(i, t, text):
+    return t.model_copy(update={"source_support": (text[: 20 + i],)})
+
+
+@pytest.mark.asyncio
+async def test_saved_live_04_unsupported_review_is_reasked_for_quotes_and_accepted():
+    idea, left, right, construction, saved = live_04()
+    from novelty_harness.mcu.reference_critic import _validate_review
+
+    with pytest.raises(ValueError) as caught:
+        _validate_review(idea, left, right, construction, saved)
+    assert type(caught.value) is ValueError and str(caught.value) == SUPPORT
+    assert ("REMOVAL", False, "MATERIAL") in verdicts(saved)
+
+    saved, retry, runner, (review, _) = await run_live_04(quote)
+    assert len(runner.requests) == 2 and review is retry
+    assert verdicts(review) == verdicts(saved)
+    category, note = reask().REVIEW_NOTES[SUPPORT]
+    text = runner.requests[1][0]
+    assert note in text and category in text and SUPPORT not in text
+    for word in ("null", "unknown", "none"):
+        assert word not in note.casefold()
+
+
+@pytest.mark.asyncio
+async def test_saved_live_04_reask_that_drops_a_verdict_is_terminal():
+    def to_null(i, t, text):
+        return (
+            quote(i, t, text).model_copy(update={"passed": None}) if i == 0 else quote(i, t, text)
+        )
+
+    with pytest.raises(ValueError) as caught:
+        await run_live_04(to_null)
+    assert str(caught.value) == reask().VERDICT_CHANGED
+
+
+@pytest.mark.asyncio
+async def test_unsupported_review_reask_with_same_verdicts_is_accepted(tmp_path):
+    provider = ReferenceLLM(review_change=review_sequence(unsupported_fail, supported_fail))
+    result = await reconcile(provider, alpha(provider, tmp_path))
+    assert len(calls(provider, "review_mcu_structure")) == 2
+    [row] = rows(tmp_path)
+    assert row["native_category"] == reask().REVIEW_NOTES[SUPPORT][0] and row["will_retry"]
+    assert result.review_digest
+
+
+@pytest.mark.parametrize("retry", [fail_to_null, pass_to_fail])
+@pytest.mark.asyncio
+async def test_unsupported_review_reask_that_changes_a_verdict_is_terminal(tmp_path, retry):
+    names = []
+    from novelty_harness.mcu.reference_critic import reconcile_reference_decompositions
+
+    provider = ReferenceLLM(review_change=review_sequence(unsupported_fail, retry))
+    idea, left, right = reference_inputs()
+    alignment = await align_decompositions(left, right)
+    with pytest.raises(ValueError) as caught:
+        await reconcile_reference_decompositions(
+            idea,
+            left,
+            right,
+            alignment,
+            runner=alpha(provider, tmp_path),
+            on_artifact=lambda name, _: names.append(name),
+        )
+    assert type(caught.value) is ValueError and str(caught.value) == reask().VERDICT_CHANGED
+    assert len(calls(provider, "review_mcu_structure")) == 2
+    assert [(r["attempt"], r["will_retry"], r["native_category"]) for r in rows(tmp_path)] == [
+        (1, True, reask().REVIEW_NOTES[SUPPORT][0]),
+        (2, False, reask().VERDICT_CATEGORY),
+    ]
+    assert "mcu_structural_review_v2.rejected-1.json" in names
+    assert names.count("mcu_structural_review_v2.json") == 1
+
+
+@pytest.mark.asyncio
+async def test_unsupported_review_still_unsupported_after_reask_is_terminal(tmp_path):
+    provider = ReferenceLLM(review_change=review_sequence(unsupported_fail, still_unsupported))
+    with pytest.raises(ValueError, match="requires input support"):
+        await reconcile(provider, alpha(provider, tmp_path))
+    assert len(calls(provider, "review_mcu_structure")) == 2
+    assert [r["will_retry"] for r in rows(tmp_path)] == [True, False]
