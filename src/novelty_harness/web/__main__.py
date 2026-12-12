@@ -23,6 +23,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         config = args.config.absolute()
         settings = read_private_settings(config)
+        if settings.live_smoke_run:
+            # A single-run smoke configuration must never back the browser service.
+            raise ValueError("live smoke configuration is not a service configuration")
     except (OSError, ValueError):
         print("Private server configuration is missing or invalid. Configure it before startup.")
         return 1

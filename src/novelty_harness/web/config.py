@@ -4,8 +4,12 @@ import stat
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, DotEnvSettingsSource, SettingsConfigDict
+
+ORDINARY_MAX_DEADLINE_SECONDS = 1800
+LIVE_SMOKE_MAX_DEADLINE_SECONDS = 5400
+LIVE_SMOKE_MAX_MODEL_CALLS = 33
 
 
 class AlphaSettings(BaseSettings):
@@ -23,8 +27,24 @@ class AlphaSettings(BaseSettings):
     max_provider_calls: int = Field(default=24, ge=1, le=24)
     max_documents: int = Field(default=12, ge=1, le=12)
     max_deep_rounds: int = Field(default=1, ge=0, le=1)
-    deadline_seconds: int = Field(default=1800, ge=60, le=1800)
+    # Web default and ordinary ceiling stay 1800 s. Only an explicitly marked,
+    # owner-approved single live smoke run may extend it (see live_smoke_run).
+    deadline_seconds: int = Field(default=1800, ge=60, le=LIVE_SMOKE_MAX_DEADLINE_SECONDS)
     execution_profile: Literal["legacy-v1", "private-alpha-reference-batch-v1"] = "legacy-v1"
+    live_smoke_run: bool = False
+
+    @model_validator(mode="after")
+    def bound_extended_deadline(self) -> "AlphaSettings":
+        if self.deadline_seconds > ORDINARY_MAX_DEADLINE_SECONDS and not (
+            self.live_smoke_run
+            and self.execution_profile == "private-alpha-reference-batch-v1"
+            and self.max_model_calls <= LIVE_SMOKE_MAX_MODEL_CALLS
+        ):
+            raise ValueError(
+                "deadlines above 1800 s require a marked reference-profile live smoke run "
+                "capped at 33 model calls"
+            )
+        return self
 
     @field_validator("api_key", "password")
     @classmethod
