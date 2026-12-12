@@ -101,3 +101,10 @@ Still open:
 
 - **LOW, budget counts every MCU.** This is deliberate: applicability is unknown when the BEFORE_RESEARCH plan is made, so counting all MCUs is the conservative bound.
 - **LOW, ID wording.** The batch prompt says query IDs need only be "unique within this batch", while the DeepSeek supplement says "globally unique". Both are satisfiable at once (globally unique implies unique within the batch), and the merge re-keys anyway. Aligning the wording needs a new prompt version, so it is deferred.
+
+## Owner decision on the per-run live-smoke cap (2026-12-12)
+
+Owner decision card at 2026-12-12T23:54:59Z: "Yes, raise it to 45". The card text: "The per-run limit goes from 33 to 45 calls in scripts/live_smoke.py and web/config.py, still inside the 56 calls and 5 dollars you approved."
+- `HARD_CALL_CAP` (scripts/live_smoke.py) and `LIVE_SMOKE_MAX_MODEL_CALLS` (web/config.py) are now 45. Tests show 45 is accepted and 46 refused.
+- Unchanged: the web default deadline (1800 s), the extended-deadline gate (it still needs a marked reference-profile live smoke run), the 90-minute live-run limit, the overall approved ledger and the spend stop.
+- The recorded reference test still asserts 33 or fewer reservations. Its fixture uses 26.

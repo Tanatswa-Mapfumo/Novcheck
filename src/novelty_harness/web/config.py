@@ -9,7 +9,7 @@ from pydantic_settings import BaseSettings, DotEnvSettingsSource, SettingsConfig
 
 ORDINARY_MAX_DEADLINE_SECONDS = 1800
 LIVE_SMOKE_MAX_DEADLINE_SECONDS = 5400
-LIVE_SMOKE_MAX_MODEL_CALLS = 33
+LIVE_SMOKE_MAX_MODEL_CALLS = 45  # owner-approved 2026-12-12T23:54Z (ADR-054)
 
 
 class AlphaSettings(BaseSettings):
@@ -42,7 +42,7 @@ class AlphaSettings(BaseSettings):
         ):
             raise ValueError(
                 "deadlines above 1800 s require a marked reference-profile live smoke run "
-                "capped at 33 model calls"
+                "capped at 45 model calls"
             )
         return self
 
