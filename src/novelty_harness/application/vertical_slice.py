@@ -979,6 +979,7 @@ async def run_vertical_slice(
                             options=phase8.options,
                             attempt_token=phase8.attempt_token,
                             bundle_version=phase8.bundle_version,
+                            fallback_version=phase8.fallback_version,
                         )
                         export_compiled_report(
                             record.assessment_id,

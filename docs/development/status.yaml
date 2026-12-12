@@ -1,7 +1,7 @@
 schema_version: 1
-updated_utc: "2026-12-05T01:09:57.824001+00:00"
+updated_utc: "2026-12-12T13:30:00+00:00"
 current_activity:
-  status: PRIVATE_ALPHA_T9_SINGLE_HEADER_NATIVE_PASS_REFERENCE04_TIMEOUT_DIAGNOSIS
+  status: PRIVATE_ALPHA_T9_FALLBACK_V2_ADR050_IMPLEMENTED_REFERENCE_E2E_PENDING
   record: docs/development/private-alpha-status.yaml
   branch: release/private-browser-alpha-20261114
   restored_checkpoint: 6e8dfc0a146d68cd91f6d1ca10c9f01ca999130e

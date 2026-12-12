@@ -393,7 +393,13 @@ def build_composition_context(
 
     if (compilation.scope, compilation.bundle_digest) != (bundle.scope, bundle.bundle_digest):
         raise ReportProposalError("composition compilation differs from the exact bundle")
-    check_report_coverage(sections, bundle)
+    from novelty_harness.reporting.execution import fallback_policy_version
+
+    try:
+        fallback_version = fallback_policy_version(compilation.configuration)
+    except ValueError as exc:
+        raise ReportProposalError("composition fallback policy is not approved") from exc
+    check_report_coverage(sections, bundle, fallback_version=fallback_version)
     drafts = tuple(s.draft for s in sections)
     extractions = tuple(section_extraction(s) for s in sections)
     return CompositionContext(

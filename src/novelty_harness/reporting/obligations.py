@@ -164,11 +164,15 @@ def derive_coverage_obligations(bundle: "ReportBundle") -> tuple[CoverageObligat
 
 if TYPE_CHECKING:
     from novelty_harness.reporting.bundle import ReportBundle
+    from novelty_harness.reporting.models import FallbackPolicyVersion
     from novelty_harness.reporting.verification import VerifiedSection
 
 
 def check_report_coverage(
-    sections: tuple["VerifiedSection", ...], bundle: "ReportBundle"
+    sections: tuple["VerifiedSection", ...],
+    bundle: "ReportBundle",
+    *,
+    fallback_version: "FallbackPolicyVersion",
 ) -> tuple[ObligationSatisfaction, ...]:
     """Join every mandatory visible home; membership never proves textual entailment."""
     from novelty_harness.reporting.claims import validate_claim_extraction
@@ -198,7 +202,7 @@ def check_report_coverage(
         if set(section.block_origins) != set(blocks):
             raise ReportProposalError("every public block requires an origin")
         if set(section.block_origins.values()) == {"DETERMINISTIC_FALLBACK"}:
-            validate_fallback_content(section, bundle)
+            validate_fallback_content(section, bundle, fallback_version=fallback_version)
         homes = section.obligation_satisfaction
         expected = {
             o.obligation_id

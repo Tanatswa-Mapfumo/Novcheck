@@ -26,6 +26,7 @@ from novelty_harness.reporting.models import (
     AuthorityKind,
     AuthorityRef,
     Digest,
+    FallbackPolicyVersion,
     QuestionId,
     ReportClaimCategory,
     ReportProposalError,
@@ -42,14 +43,27 @@ if TYPE_CHECKING:
     from novelty_harness.reporting.artifacts import ReportCompilationRecord
 
 FALLBACK_VERSION = "p8-fallback-v1"
+COMPACT_FALLBACK_VERSION = "p8-fallback-v2"
 
 
 class FallbackRecord(ReportScoped):
     contract_kind: Literal["phase8-fallback-record-v1"] = "phase8-fallback-record-v1"
     question_id: QuestionId
     bundle_digest: Digest
-    method_version: Literal["p8-fallback-v1"] = FALLBACK_VERSION
+    method_version: FallbackPolicyVersion = FALLBACK_VERSION
     section: VerifiedSection
+
+
+def compact_proposition(claim: ReportClaim) -> str:
+    """ADR-050 basis proposition: the exact whole claim, bound by identity and digest.
+
+    The claim's own normalized assertion and its block keep the full visible text;
+    each basis link names that exact claim instead of repeating its text.
+    """
+    return (
+        f"The complete deterministic fallback claim {claim.claim_id}, whose exact visible "
+        f"block text has canonical digest {claim.block_text_digest}."
+    )
 
 
 def attributed_text(label: str, text: str) -> str:
@@ -164,7 +178,15 @@ def render_fallback_section(
         raise ReportProposalError("fallback scope or upstream bundle differs")
     if question_id not in range(1, 10):
         raise ReportProposalError("fallback question differs")
-    return _render_fallback_for_run(bundle, compilation.compilation_id, question_id, obligation_ids)
+    from novelty_harness.reporting.execution import fallback_policy_version
+
+    try:
+        version = fallback_policy_version(compilation.configuration)
+    except ValueError as exc:
+        raise ReportProposalError("fallback policy is not approved") from exc
+    return _render_fallback_for_run(
+        bundle, compilation.compilation_id, question_id, obligation_ids, version=version
+    )
 
 
 def _render_fallback_for_run(
@@ -172,7 +194,14 @@ def _render_fallback_for_run(
     run_id: str,
     question_id: QuestionId,
     obligation_ids: tuple[str, ...] | None = None,
+    *,
+    version: FallbackPolicyVersion,
 ) -> VerifiedSection:
+    if version not in (FALLBACK_VERSION, COMPACT_FALLBACK_VERSION) or (
+        version == COMPACT_FALLBACK_VERSION and bundle.bundle_version != "p8-bundle-v3"
+    ):
+        raise ReportProposalError("fallback policy requires its exact bundle policy")
+    compact = version == COMPACT_FALLBACK_VERSION
     record_text = partial(_record_text, bundle_version=bundle.bundle_version)
     obligations = tuple(o for o in bundle.coverage_obligations if question_id in o.question_ids)
     if obligation_ids is not None and not set(obligation_ids) <= {
@@ -186,7 +215,39 @@ def _render_fallback_for_run(
     claim_homes: dict[str, list[str]] = {o.obligation_id: [] for o in obligations}
     catalog = tuple(d.authority_ref for d in bundle.dependency_manifest if d.authority_ref)
 
+    # ADR-050 coalesces exactly identical visible blocks of one question only when
+    # nothing about placement or basis is lost: the same authority references, or a
+    # self-contained mandatory-unit record (the remaining-obligation blocks below).
+    pending: dict[
+        tuple[str, ReportClaimCategory, ClaimUse, bool, tuple[AuthorityRef, ...] | None],
+        tuple[tuple[AuthorityRef, ...], tuple[str, ...]],
+    ] = {}
+    deferred_homes: set[str] = set()
+
     def add(
+        text: str,
+        refs: tuple[AuthorityRef, ...],
+        category: ReportClaimCategory,
+        *,
+        use: ClaimUse = ClaimUse.ASSERTION,
+        obligation_links: tuple[str, ...] = (),
+        heading: bool = False,
+        mandatory_unit: bool = False,
+    ) -> None:
+        if not compact:
+            emit(text, refs, category, use=use, obligation_links=obligation_links, heading=heading)
+            return
+        if not refs or not set(refs) <= set(catalog):
+            raise ReportProposalError("fallback basis lacks exact admitted authority")
+        key = (text, category, use, heading, None if mandatory_unit else refs)
+        deferred_homes.update(obligation_links)
+        prior_refs, prior_links = pending.get(key, ((), ()))
+        pending[key] = (
+            tuple(dict.fromkeys((*prior_refs, *refs))),
+            tuple(dict.fromkeys((*prior_links, *obligation_links))),
+        )
+
+    def emit(
         text: str,
         refs: tuple[AuthorityRef, ...],
         category: ReportClaimCategory,
@@ -237,6 +298,7 @@ def _render_fallback_for_run(
             citation_candidates=citations,
         )
         claim = claim.model_copy(update={"claim_id": report_claim_id(claim)})
+        proposition = compact_proposition(claim) if compact else text
         blocks.append(block)
         claims.append(claim)
         links.extend(
@@ -245,7 +307,7 @@ def _render_fallback_for_run(
                 compilation_id=run_id,
                 claim_id=claim.claim_id,
                 authority_ref=ref,
-                proposition=text,
+                proposition=proposition,
                 use=use,
             )
             for ref in refs
@@ -539,7 +601,7 @@ def _render_fallback_for_run(
     # full typed source projections. Never count an unseen ID as visible content.
     remaining: list[tuple[str, tuple[AuthorityRef, ...], str]] = []
     for obligation in obligations:
-        if homes[obligation.obligation_id]:
+        if homes[obligation.obligation_id] or obligation.obligation_id in deferred_homes:
             continue
         if obligation.requirement_kind == "COVERAGE_STATE":
             text = record_text("Actual coverage state", bundle.research_state)
@@ -592,7 +654,15 @@ def _render_fallback_for_run(
         return (ref.kind.value, ref.target.id if ref.target else "", text)
 
     for text, refs, oid in sorted(remaining, key=remaining_key):
-        add(text, refs, ReportClaimCategory.UNCERTAINTY_CLAIM, obligation_links=(oid,))
+        add(
+            text,
+            refs,
+            ReportClaimCategory.UNCERTAINTY_CLAIM,
+            obligation_links=(oid,),
+            mandatory_unit=True,
+        )
+    for (text, category, use, heading, _), (refs, oids) in pending.items():
+        emit(text, refs, category, use=use, obligation_links=oids, heading=heading)
     draft = SectionDraft(
         scope=bundle.scope,
         compilation_id=run_id,
@@ -601,7 +671,7 @@ def _render_fallback_for_run(
     )
     transformation = "p8fallback_" + canonical_hash(
         {
-            "version": FALLBACK_VERSION,
+            "version": version,
             "bundle": bundle.bundle_digest,
             "draft": draft.model_dump(mode="json"),
         }
@@ -642,11 +712,18 @@ def validate_fallback_section(
         raise ReportProposalError("fallback differs from exact pinned transformation")
 
 
-def validate_fallback_content(section: VerifiedSection, bundle: ReportBundle) -> None:
+def validate_fallback_content(
+    section: VerifiedSection,
+    bundle: ReportBundle,
+    *,
+    fallback_version: FallbackPolicyVersion,
+) -> None:
     """Known transformations can be checked without inventing compilation authority."""
     section = VerifiedSection.model_validate_json(section.model_dump_json(), strict=True)
     if section.scope != bundle.scope:
         raise ReportProposalError("fallback content belongs to another native scope")
-    expected = _render_fallback_for_run(bundle, section.compilation_id, section.draft.question_id)
+    expected = _render_fallback_for_run(
+        bundle, section.compilation_id, section.draft.question_id, version=fallback_version
+    )
     if section != expected:
         raise ReportProposalError("fallback label does not authorize arbitrary public content")

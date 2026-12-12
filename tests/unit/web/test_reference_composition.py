@@ -264,6 +264,7 @@ async def test_explicit_profile_composes_native_inputs_without_claiming_a_report
     elif boundary == "report":
         request = call["phase8"]
         assert request.bundle_version == ("p8-bundle-v3" if reference else "p8-bundle-v2")
+        assert request.fallback_version == ("p8-fallback-v2" if reference else "p8-fallback-v1")
         assert request.options.limits.max_calls == 0
         if reference:
             assert request.ports is not None

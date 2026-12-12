@@ -28,7 +28,11 @@ from novelty_harness.domain.ids import AssessmentId, SourceId
 from novelty_harness.domain.reporting import Phase7FrozenSummary as Phase7FrozenSummary
 from novelty_harness.domain.research import CoverageEntry
 from novelty_harness.ports.reporting import ReportPorts
-from novelty_harness.reporting.models import AnyBundlePolicyVersion, ReportOptions
+from novelty_harness.reporting.models import (
+    AnyBundlePolicyVersion,
+    FallbackPolicyVersion,
+    ReportOptions,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,6 +54,7 @@ class ReportCompilationRequest:
     ports: ReportPorts | None = None
     attempt_token: str | None = None
     bundle_version: AnyBundlePolicyVersion = "p8-bundle-v2"
+    fallback_version: FallbackPolicyVersion = "p8-fallback-v1"
 
     def __post_init__(self) -> None:
         if not isinstance(cast(object, self.options), ReportOptions):
@@ -59,6 +64,10 @@ class ReportCompilationRequest:
             raise ValueError("Phase 8 request requires ReportPorts")
         if self.bundle_version not in ("p8-bundle-v1", "p8-bundle-v2", "p8-bundle-v3"):
             raise ValueError("Phase 8 request has an unsupported bundle policy")
+        if self.fallback_version not in ("p8-fallback-v1", "p8-fallback-v2") or (
+            self.fallback_version == "p8-fallback-v2" and self.bundle_version != "p8-bundle-v3"
+        ):
+            raise ValueError("Phase 8 request has an unsupported fallback policy")
 
 
 class AssessmentSummary(ContractModel):

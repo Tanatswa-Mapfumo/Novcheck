@@ -759,6 +759,8 @@ async def _run_with_clients(
                     trace_sink=sink,
                 ),
                 bundle_version="p8-bundle-v3" if reference_profile else "p8-bundle-v2",
+                # ADR-050: only the explicit reference profile selects compact fallback.
+                fallback_version="p8-fallback-v2" if reference_profile else "p8-fallback-v1",
             ),
         )
         if any(item.outcome == "DEEPSEEK_CALL_BUDGET" for item in provider.observations):

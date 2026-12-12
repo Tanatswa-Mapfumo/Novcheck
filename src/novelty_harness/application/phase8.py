@@ -26,15 +26,16 @@ from novelty_harness.reporting.bundle import ReportBundle
 from novelty_harness.reporting.citations import build_citation_registry
 from novelty_harness.reporting.drafts import build_section_context
 from novelty_harness.reporting.execution import (
-    DETERMINISTIC_VERSIONS,
     ReportCompilationConfiguration,
     ReportExecutionRecord,
     approved_role_configuration,
     bundle_policy_version,
+    deterministic_registry,
 )
 from novelty_harness.reporting.ir import CompiledAssessmentReport, build_report_ir, report_id
 from novelty_harness.reporting.models import (
     AnyBundlePolicyVersion,
+    FallbackPolicyVersion,
     QuestionId,
     ReportOptions,
     ReportSemanticRole,
@@ -95,7 +96,11 @@ def _advance(
     )
 
 
-def _configuration(bundle: ReportBundle, ports: ReportPorts) -> ReportCompilationConfiguration:
+def _configuration(
+    bundle: ReportBundle,
+    ports: ReportPorts,
+    fallback_version: FallbackPolicyVersion = "p8-fallback-v1",
+) -> ReportCompilationConfiguration:
     selected = {
         ReportSemanticRole.PLANNER: ports.planner,
         ReportSemanticRole.WRITER: ports.writer,
@@ -111,10 +116,7 @@ def _configuration(bundle: ReportBundle, ports: ReportPorts) -> ReportCompilatio
             )
             for role, port in selected.items()
         ),
-        deterministic_versions=tuple(
-            bundle.bundle_version if version.startswith("p8-bundle-") else version
-            for version in DETERMINISTIC_VERSIONS
-        ),
+        deterministic_versions=deterministic_registry(bundle.bundle_version, fallback_version),
     )
 
 
@@ -194,6 +196,7 @@ async def compile_assessment_report(
     options: ReportOptions,
     attempt_token: str | None = None,
     bundle_version: AnyBundlePolicyVersion = "p8-bundle-v2",
+    fallback_version: FallbackPolicyVersion = "p8-fallback-v1",
 ) -> CompiledAssessmentReport:
     """A separate presentation attempt never reopens evidence or adjudication."""
     selected = ports or ReportPorts()
@@ -204,7 +207,7 @@ async def compile_assessment_report(
         assessment_id,
         adjudication_id=adjudication_id,
         options=options,
-        configuration=_configuration(bundle, selected),
+        configuration=_configuration(bundle, selected, fallback_version),
         attempt_token=attempt_token,
     )
     current = _state(repository.load_report_artifacts(compilation.compilation_id))

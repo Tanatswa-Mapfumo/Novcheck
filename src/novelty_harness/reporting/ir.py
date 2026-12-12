@@ -31,6 +31,7 @@ from novelty_harness.reporting.execution import (
     ReportMethodRegistration,
     ReportRoleConfiguration,
     bundle_policy_version,
+    fallback_policy_version,
     validate_method_registration,
 )
 from novelty_harness.reporting.fallback import FallbackRecord, validate_fallback_section
@@ -629,7 +630,11 @@ def build_report_ir(
         raise ReportProposalError("IR plan scope differs")
     if plan.origin == "COVERAGE_FALLBACK" and plan != build_coverage_plan(bundle, compilation):
         raise ReportProposalError("IR fallback plan does not recompute")
-    satisfaction = check_report_coverage(sections, bundle)
+    try:
+        fallback_version = fallback_policy_version(compilation.configuration)
+    except ValueError as exc:
+        raise ReportProposalError("IR fallback policy is not approved") from exc
+    satisfaction = check_report_coverage(sections, bundle, fallback_version=fallback_version)
     validate_citation_registry(citations, sections, bundle)
     accepted: list[ReportSection] = []
     for section in sections:

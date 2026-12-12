@@ -37,10 +37,16 @@ from novelty_harness.reporting.execution import (
     ReportExecutionRecord,
     ReportMethodRegistration,
     ReportRoleConfiguration,
+    fallback_policy_version,
 )
 from novelty_harness.reporting.fallback import FallbackRecord, render_fallback_section
 from novelty_harness.reporting.firewall import FirewallResult, check_report_claims
-from novelty_harness.reporting.models import ReportProposalError, ReportScoped, ReportSemanticRole
+from novelty_harness.reporting.models import (
+    FallbackPolicyVersion,
+    ReportProposalError,
+    ReportScoped,
+    ReportSemanticRole,
+)
 from novelty_harness.reporting.obligations import ObligationSatisfaction
 from novelty_harness.reporting.plan import ReportPlan
 from novelty_harness.reporting.prompts import approved_instruction
@@ -65,6 +71,13 @@ from novelty_harness.reporting.verification import (
     validate_verification_batch,
 )
 from novelty_harness.runtime.tracing.hashing import canonical_hash, canonical_json
+
+
+def _fallback_version(compilation: ReportCompilationRecord) -> FallbackPolicyVersion:
+    try:
+        return fallback_policy_version(compilation.configuration)
+    except ValueError as exc:
+        raise ReportAuthorityError("fallback policy is not approved") from exc
 
 
 def record_section_artifact(
@@ -410,6 +423,7 @@ async def assure_report_section(
         return completed
 
     def fallback() -> VerifiedSection:
+        version = _fallback_version(compilation)
         section = render_fallback_section(bundle, compilation, question_id=context.question_id)
         record_section_artifact(
             compilation,
@@ -421,8 +435,9 @@ async def assure_report_section(
                 question_id=context.question_id,
                 bundle_digest=bundle.bundle_digest,
                 section=section,
+                method_version=version,
             ),
-            "p8-fallback-v1",
+            version,
         )
         return section
 
@@ -684,6 +699,7 @@ async def assure_report_composition(
         raise ReportAuthorityError("composition scope or upstream bundle differs")
 
     def replace(questions: set[int]) -> tuple[VerifiedSection, ...]:
+        version = _fallback_version(compilation)
         result: list[VerifiedSection] = []
         for section in sections:
             if section.draft.question_id in questions:
@@ -700,14 +716,15 @@ async def assure_report_composition(
                         question_id=section.draft.question_id,
                         bundle_digest=bundle.bundle_digest,
                         section=section,
+                        method_version=version,
                     ),
-                    "p8-fallback-v1",
+                    version,
                 )
             if set(section.block_origins.values()) == {"DETERMINISTIC_FALLBACK"}:
                 validate_fallback_section(section, bundle, compilation)
             result.append(section)
         final = tuple(result)
-        check_report_coverage(final, bundle)
+        check_report_coverage(final, bundle, fallback_version=version)
         return final
 
     try:

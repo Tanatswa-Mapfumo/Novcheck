@@ -9,6 +9,7 @@ from novelty_harness.domain.base import UTCDateTime
 from novelty_harness.reporting.models import (
     AnyBundlePolicyVersion,
     Digest,
+    FallbackPolicyVersion,
     NonBlank,
     ReportContract,
     ReportScope,
@@ -180,7 +181,46 @@ def bundle_policy_version(configuration: ReportCompilationConfiguration) -> AnyB
     batch = (set(DETERMINISTIC_VERSIONS) - {"p8-bundle-v2"}) | {"p8-bundle-v3"}
     if selected == batch:
         return "p8-bundle-v3"
+    # ADR-050: the compact fallback exists only beside the explicit batch bundle.
+    if selected == _compact_batch_registry():
+        return "p8-bundle-v3"
     raise ValueError("report deterministic policies are unapproved or incomplete")
+
+
+def _compact_batch_registry() -> set[str]:
+    batch = (set(DETERMINISTIC_VERSIONS) - {"p8-bundle-v2"}) | {"p8-bundle-v3"}
+    return (batch - {"p8-fallback-v1"}) | {"p8-fallback-v2"}
+
+
+def fallback_policy_version(
+    configuration: ReportCompilationConfiguration,
+) -> FallbackPolicyVersion:
+    """Select the persisted fallback transformation; never infer it from content."""
+    bundle_policy_version(configuration)
+    if set(configuration.deterministic_versions) == _compact_batch_registry():
+        return "p8-fallback-v2"
+    return "p8-fallback-v1"
+
+
+def deterministic_registry(
+    bundle_version: AnyBundlePolicyVersion, fallback_version: FallbackPolicyVersion
+) -> tuple[str, ...]:
+    """The exact persisted registry for one bundle and fallback policy pair."""
+    selected = tuple(
+        bundle_version
+        if version.startswith("p8-bundle-")
+        else fallback_version
+        if version.startswith("p8-fallback-")
+        else version
+        for version in DETERMINISTIC_VERSIONS
+    )
+    configuration = ReportCompilationConfiguration(deterministic_versions=selected)
+    if (bundle_policy_version(configuration), fallback_policy_version(configuration)) != (
+        bundle_version,
+        fallback_version,
+    ):
+        raise ValueError("report fallback policy requires the explicit v3 batch bundle")
+    return selected
 
 
 def approved_role_configuration(

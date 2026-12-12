@@ -815,3 +815,16 @@ T9_reference_retry04_20261205:
   report_readback_export_complete: false
   evidence: .novelty-harness/alpha-evidence/20261115/workflow-correction-execution/T9/reference-alpha-timeout-terminal-20261205-04.json
   next: Bounded retained-artifact performance diagnosis; no unchanged full retry.
+
+T9_report_size_diagnosis_and_fallback_v2_20261212:
+  state: IMPLEMENTED_FOCUSED_GREEN_INDEPENDENT_REVIEW_CONFORMING_WITH_FINDINGS_ADDRESSED_WIDER_REGRESSION_PARTIAL
+  user_approval: "2026-12-12T03:54:26Z owner decision card 'Yes, build it with a review' (ADR-050, p8-fallback-v2 for the reference profile only, v1 byte-identical)"
+  diagnosis: Read-only measurement of native-report-profile-20261202-01 accepted v3 report; canonical document 1230625914 bytes; ClaimBasisLink.proposition 1.12GB (91%); fallback-v1 copies full block text per link and repeats identical mandatory-unit records per obligation; 8GB host pages on every reload pass.
+  decision: docs/architecture/decisions/ADR-050-compact-fallback-v2.md
+  red: 13 intended missing-feature failures, 14 controls pass (.novelty-harness/alpha-evidence/20261212/fallback-v2/red-02.log)
+  green_focused: tests/unit/reporting/test_fallback_v2.py 14 passed (owners-03)
+  statics: ruff check, ruff format --check, strict pyright 0 errors
+  independent_review: separate review agent, verdict CONFORMING_WITH_FINDINGS; two important findings (coalescing scope, test strength) and three minor addressed before commit
+  wider_regression_owners_04: 36 of 39 files passed with zero failures (all tests/unit/reporting, compilation request, reference composition, Phase 8 goldens); adversarial authority semantics, report store and Phase 8 compiler integration deferred until after the end-to-end run at owner request for speed
+  end_to_end_reference_run: PENDING
+  formal_acceptance: OPEN

@@ -207,7 +207,7 @@ async def compose(case, port, token, *, absent=False):
     c, sections, sink = composition_case(case, port, token)
     from novelty_harness.reporting.obligations import check_report_coverage
 
-    check_report_coverage(sections, case.bundle)
+    check_report_coverage(sections, case.bundle, fallback_version="p8-fallback-v1")
     from novelty_harness.reporting.verification import build_composition_context
     from novelty_harness.runtime.tracing.hashing import canonical_json
 
@@ -236,9 +236,10 @@ async def test_cross_section_stronger_whole_implication_uses_fallback_not_rewrit
     assert set(final[2].block_origins.values()) == {"DETERMINISTIC_FALLBACK"}
     validate_fallback_section(final[2], report_case.bundle, c)
     assert final[:2] == before[:2] and final[3:] == before[3:]
-    assert {s.obligation_id for s in check_report_coverage(final, report_case.bundle)} == {
-        o.obligation_id for o in report_case.bundle.coverage_obligations
-    }
+    assert {
+        s.obligation_id
+        for s in check_report_coverage(final, report_case.bundle, fallback_version="p8-fallback-v1")
+    } == {o.obligation_id for o in report_case.bundle.coverage_obligations}
 
 
 async def test_composition_unknown_scope_replaces_full_report(report_case):
@@ -290,7 +291,7 @@ def test_missing_local_limitation_even_when_q9_has_it_rejected(report_case):
     )
     replaced = tuple(changed if s == section else s for s in sections)
     with pytest.raises(ReportProposalError):
-        check_report_coverage(replaced, report_case.bundle)
+        check_report_coverage(replaced, report_case.bundle, fallback_version="p8-fallback-v1")
     assert any(o.obligation_id == victim.obligation_id for o in sections[8].obligation_satisfaction)
 
 

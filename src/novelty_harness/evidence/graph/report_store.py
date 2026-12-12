@@ -53,6 +53,7 @@ from novelty_harness.reporting.execution import (
     approved_role_configuration,
     bind_compilation_configuration,
     bundle_policy_version,
+    fallback_policy_version,
     validate_method_registration,
 )
 from novelty_harness.reporting.fallback import FallbackRecord, validate_fallback_section
@@ -513,9 +514,13 @@ def _validate_artifact_bindings(
         context = build_claim_verification_context(drafts[0], extractions[0], bundle, plans[0])
         validate_verification_batch(context, document, receipts[0])
     elif isinstance(document, FallbackRecord):
+        try:
+            fallback_version = fallback_policy_version(compilation.configuration)
+        except ValueError as exc:
+            raise ReportAuthorityError("fallback method differs") from exc
         if (artifact.method_version, document.method_version) != (
-            "p8-fallback-v1",
-            "p8-fallback-v1",
+            fallback_version,
+            fallback_version,
         ):
             raise ReportAuthorityError("fallback method differs")
         if (

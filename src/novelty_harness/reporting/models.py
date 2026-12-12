@@ -15,6 +15,7 @@ Digest = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{64}$")]
 QuestionId = Literal[1, 2, 3, 4, 5, 6, 7, 8, 9]
 BundlePolicyVersion = Literal["p8-bundle-v1", "p8-bundle-v2"]
 AnyBundlePolicyVersion = Literal["p8-bundle-v1", "p8-bundle-v2", "p8-bundle-v3"]
+FallbackPolicyVersion = Literal["p8-fallback-v1", "p8-fallback-v2"]
 
 
 class ReportContract(ContractModel):
