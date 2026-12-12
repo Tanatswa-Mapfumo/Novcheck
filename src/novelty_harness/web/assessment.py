@@ -71,7 +71,7 @@ from novelty_harness.ports.models import (
 from novelty_harness.ports.reporting import ReportPorts
 from novelty_harness.ports.retrieval_audit import BudgetExhausted
 from novelty_harness.providers.crossref_pagination import CrossrefRetrievalProvider
-from novelty_harness.providers.deepseek import DeepSeekProvider
+from novelty_harness.providers.deepseek import DeepSeekObservation, DeepSeekProvider
 from novelty_harness.providers.http import HTTPRuntime
 from novelty_harness.providers.openalex_semantic import OpenAlexRetrievalProvider
 from novelty_harness.providers.registry import ProviderRegistry
@@ -362,6 +362,24 @@ class WireBudget:
                 bound_journal.mirror_reservation(reservation)
 
 
+class LiveUsageJournal:
+    """Append each finished model call's usage (hash, model, tokens, outcome) at once.
+
+    Observer only: lets an operator watch real spend during a run. The end-of-run
+    model-observations.jsonl remains the authoritative full record.
+    """
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+    def __call__(self, observation: DeepSeekObservation) -> None:
+        fd = os.open(self.path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "a") as stream:
+            stream.write(json.dumps(asdict(observation)) + "\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+
+
 class ExecutionBudgetPlanRecorder:
     """Preserve each canonical plan once without replacing earlier evidence."""
 
@@ -603,6 +621,7 @@ async def _run_with_clients(
         model=settings.model,
         max_calls=settings.max_model_calls,
         max_output_tokens=settings.max_output_tokens,
+        on_observation=LiveUsageJournal(data_dir / "model-usage-live.jsonl"),
     )
     runners: list[SemanticRunner] = []
     audited_provider = _AuditedModelProvider(provider, data_dir / "model-results.jsonl")

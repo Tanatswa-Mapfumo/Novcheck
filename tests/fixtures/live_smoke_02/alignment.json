@@ -1,0 +1,110 @@
+{
+  "schema_version": "0.1",
+  "pairs": [
+    {
+      "schema_version": "0.1",
+      "left_mcu_id": "mcu_sensor_controls_relay",
+      "right_mcu_id": "mcu_001",
+      "relation": "EQUIVALENT",
+      "structural_reasons": [
+        "Compared exact support, feature concepts, directed links and scope"
+      ],
+      "relationship_differences": []
+    },
+    {
+      "schema_version": "0.1",
+      "left_mcu_id": "mcu_sensor_controls_relay",
+      "right_mcu_id": "mcu_003",
+      "relation": "OVERLAPPING",
+      "structural_reasons": [
+        "Compared exact support, feature concepts, directed links and scope"
+      ],
+      "relationship_differences": [
+        "Partially overlapping features or relationships"
+      ]
+    },
+    {
+      "schema_version": "0.1",
+      "left_mcu_id": "mcu_timer_controls_lamp",
+      "right_mcu_id": "mcu_002",
+      "relation": "EQUIVALENT",
+      "structural_reasons": [
+        "Compared exact support, feature concepts, directed links and scope"
+      ],
+      "relationship_differences": []
+    },
+    {
+      "schema_version": "0.1",
+      "left_mcu_id": "mcu_timer_controls_lamp",
+      "right_mcu_id": "mcu_003",
+      "relation": "OVERLAPPING",
+      "structural_reasons": [
+        "Compared exact support, feature concepts, directed links and scope"
+      ],
+      "relationship_differences": [
+        "Partially overlapping features or relationships"
+      ]
+    },
+    {
+      "schema_version": "0.1",
+      "left_mcu_id": "mcu_sensor_enables_timer",
+      "right_mcu_id": "mcu_001",
+      "relation": "OVERLAPPING",
+      "structural_reasons": [
+        "Compared exact support, feature concepts, directed links and scope"
+      ],
+      "relationship_differences": [
+        "Partially overlapping features or relationships"
+      ]
+    },
+    {
+      "schema_version": "0.1",
+      "left_mcu_id": "mcu_sensor_enables_timer",
+      "right_mcu_id": "mcu_002",
+      "relation": "OVERLAPPING",
+      "structural_reasons": [
+        "Compared exact support, feature concepts, directed links and scope"
+      ],
+      "relationship_differences": [
+        "Partially overlapping features or relationships"
+      ]
+    },
+    {
+      "schema_version": "0.1",
+      "left_mcu_id": "mcu_sensor_enables_timer",
+      "right_mcu_id": "mcu_003",
+      "relation": "EQUIVALENT",
+      "structural_reasons": [
+        "Compared exact support, feature concepts, directed links and scope"
+      ],
+      "relationship_differences": []
+    },
+    {
+      "schema_version": "0.1",
+      "left_mcu_id": "mcu_only_indoors",
+      "right_mcu_id": "mcu_004",
+      "relation": "RIGHT_SUBSUMES_LEFT",
+      "structural_reasons": [
+        "Compared exact support, feature concepts, directed links and scope"
+      ],
+      "relationship_differences": [
+        "Right graph contains more structure; merge/split disagreement"
+      ]
+    },
+    {
+      "schema_version": "0.1",
+      "left_mcu_id": "mcu_energy_comparison",
+      "right_mcu_id": "mcu_005",
+      "relation": "RIGHT_SUBSUMES_LEFT",
+      "structural_reasons": [
+        "Compared exact support, feature concepts, directed links and scope"
+      ],
+      "relationship_differences": [
+        "Right graph contains more structure; merge/split disagreement"
+      ]
+    }
+  ],
+  "unmatched_left": [],
+  "unmatched_right": [],
+  "prompt_version": "alignment-v1"
+}

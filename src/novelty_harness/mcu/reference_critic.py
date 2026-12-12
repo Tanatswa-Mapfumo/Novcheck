@@ -97,6 +97,9 @@ async def review_constructed_reconciliation(
             ContextBlock(label="alignment", text=alignment.model_dump_json()),
             ContextBlock(label="reference_plan", text=plan.model_dump_json()),
             ContextBlock(label="construction", text=construction.model_dump_json()),
+            # The validator binds the review to canonical_hash(construction); that
+            # digest is not inside the construction JSON, so show it verbatim.
+            ContextBlock(label="construction_digest", text=canonical_hash(construction)),
         ),
     )
 

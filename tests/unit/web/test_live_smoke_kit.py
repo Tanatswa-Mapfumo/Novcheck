@@ -146,6 +146,8 @@ def namespace(tmp_path, **changes):
         "price_input_per_mtok": None,
         "price_output_per_mtok": None,
         "max_spend": None,
+        "overall_cap": live_smoke.OVERALL_CALL_CAP,
+        "native_guard_dir": None,
         "dry_run": False,
         "i_approve_paid_run": True,
     }
@@ -294,3 +296,43 @@ def test_overlay_rejects_mismatched_quotes(tmp_path):
     )
     with pytest.raises(ValueError):
         read_private_settings(overlay)
+
+
+def test_running_spend_prefers_the_live_per_call_journal(tmp_path):
+    worst = live_smoke.worst_call_cost(160_000, 0.66, 1.98)
+    (tmp_path / "model-attempts.jsonl").write_text("{}\n" * 2)
+    (tmp_path / "model-usage-live.jsonl").write_text(
+        json.dumps({"input_tokens": 1_000_000, "output_tokens": 0}) + "\n"
+    )
+    spend = live_smoke.running_spend(tmp_path, price_in=0.66, price_out=1.98, worst_call=worst)
+    assert spend["observed_calls"] == 1 and spend["in_flight_calls"] == 1
+    assert spend["measured_cost"] == pytest.approx(0.66, abs=1e-3)
+
+
+def test_approval_must_name_the_overall_cap_in_force():
+    record = {
+        "status": "EXPLICITLY_APPROVED",
+        "input_sha256": live_smoke.REFERENCE_IDEA_SHA256,
+        "execution_profile": live_smoke.PROFILE,
+        "model": live_smoke.MODEL,
+        "authorized_submissions": 1,
+        "automatic_resubmission": False,
+        "maximum_output_tokens_per_call": live_smoke.MAX_OUTPUT_TOKENS,
+        "overall_cap": 216,
+        "prior_actual_calls": 141,
+        "maximum_new_calls": 33,
+        "deadline_seconds": 5400,
+    }
+    ok = live_smoke.validate_approval(
+        record, cap=33, deadline=5400, prior_calls=141, overall_cap=216
+    )
+    assert ok == []
+    assert live_smoke.validate_approval(record, cap=33, deadline=5400, prior_calls=141)
+    over = live_smoke.validate_approval(
+        {**record, "prior_actual_calls": 200},
+        cap=33,
+        deadline=5400,
+        prior_calls=200,
+        overall_cap=216,
+    )
+    assert any("exceeds overall cap" in p for p in over)

@@ -4,7 +4,7 @@ from novelty_harness.mcu.prompts import DECOMPOSITION_A_INSTRUCTION, DECOMPOSITI
 
 REFERENCE_A_VERSION = "decomposition-a-v2"
 REFERENCE_B_VERSION = "decomposition-b-v2"
-REFERENCE_PLAN_VERSION = "mcu-reference-plan-v1"
+REFERENCE_PLAN_VERSION = "mcu-reference-plan-v2"
 REFERENCE_REVIEW_VERSION = "mcu-structural-review-v2"
 
 _GRANULARITY = """
@@ -33,8 +33,20 @@ shared qualifiers stay with every affected split. Keep an unrepresentable source
 represented or explicitly unresolved rather than omit it. CONTEXT_ONLY requires no
 mechanism/edges, an existing actual typed CIR/output carrier for every material fact,
 and real output feature attachments for every feature. Raw input/reason/inventory is
-not a context carrier. Never append a CIR fact or invent a destination. Native checks
-will reject loss, unused/foreign references, collapsed combinations or unclear scope.
+not a context carrier. Never append a CIR fact or invent a destination.
+feature_attachments lists only features owned by CONTEXT_ONLY sources; with no
+CONTEXT_ONLY source it is empty. Represented sources carry their features through their
+group or feature_routes, never through feature_attachments. Likewise context_bindings
+lists only, and all of, the material facts of CONTEXT_ONLY sources; with no
+CONTEXT_ONLY source it is empty.
+Each group binds each material field at most once; when merged sources state the same
+field, bind one source's material for it. Every group needs a statement binding and a
+label_ref that is a LABEL reference owned by one of its own sources. Merge sources into
+one group only when each bound field's text contains every merged source's value for
+that field; otherwise keep separate groups. Members of a meaningful combination must
+map to at least two distinct groups.
+Native checks will reject loss, unused/foreign references, collapsed combinations or
+unclear scope.
 """
 REFERENCE_REVIEW_INSTRUCTION = """Independently criticize the actual constructed graph.
 Run REMOVAL, INDEPENDENCE, RELATIONSHIP_PRESERVATION, MERGE, PARAPHRASE_STABILITY,
