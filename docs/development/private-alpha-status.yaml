@@ -941,3 +941,8 @@ later_stage_prompt_fixes_20261212:
     - item: search strategist (filters must equal CIR constraint strings)
       reason: same recording constraint as family applicability
   needs_design: BLOCKED undefined for search critic; rebuttal role/argument_ids not visible; align_mcus unresolved pairs not visible (docs/development/later-stage-prompt-gaps-20261212.md on that branch)
+per_unit_research_planning_approval_20261212:
+  user_approval: "2026-12-12T23:31:35Z owner decision card 'Yes, once tested and reviewed' on 'Use per-unit research planning for the next live run?' (card: Research is planned one unit at a time, 5 calls instead of 1, then merged and checked by the same plan check. About 5 to 8 cents more per run. The next run starts when it passes.)"
+  state: APPROVED_PENDING_TESTS_AND_INDEPENDENT_REVIEW
+  design: docs/development/research-plan-batching-proposal-20261212.md option 1; ADR-054 on claude/research-plan-batching
+  conditions: merge only after unit tests, independent review and recorded e2e pass; per-run call cap stated before the run (max 45, never above approved calls left); all other run limits unchanged
