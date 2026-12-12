@@ -1,0 +1,296 @@
+"""Offline: live smoke pre-flight refusal and bounded deadline override. No network."""
+
+import argparse
+import json
+
+import pytest
+
+from novelty_harness.web.config import AlphaSettings, read_private_settings
+from scripts import live_smoke
+from tests.fixtures.reference_alpha_transport import small_reference_recording
+
+SECRETS = {"DEEPSEEK_API_KEY": "recorded-only-key", "password": "recorded-only-password"}
+
+
+def test_kit_uses_the_recorded_reference_idea():
+    assert live_smoke.REFERENCE_IDEA == small_reference_recording()[0]
+
+
+@pytest.mark.parametrize(("cap", "deadline"), [(0, 5400), (34, 5400), (33, 1799), (33, 5401)])
+def test_run_bounds_refuse_raised_cap_or_unbounded_deadline(cap, deadline):
+    with pytest.raises(ValueError):
+        live_smoke.validate_run_bounds(cap, deadline)
+
+
+def test_run_bounds_accept_approved_values():
+    live_smoke.validate_run_bounds(33, 5400)
+    live_smoke.validate_run_bounds(1, 1800)
+
+
+def test_web_default_deadline_is_unchanged_and_ordinary_configs_stay_capped():
+    assert AlphaSettings(**SECRETS, _env_file=None).deadline_seconds == 1800
+    with pytest.raises(ValueError):
+        AlphaSettings(**SECRETS, deadline_seconds=1801, _env_file=None)
+    with pytest.raises(ValueError):  # marker alone is not enough: legacy profile
+        AlphaSettings(**SECRETS, deadline_seconds=5400, live_smoke_run=True, _env_file=None)
+    with pytest.raises(ValueError):  # reference profile but cap above 33
+        AlphaSettings(
+            **SECRETS,
+            deadline_seconds=5400,
+            live_smoke_run=True,
+            execution_profile=live_smoke.PROFILE,
+            max_model_calls=34,
+            _env_file=None,
+        )
+    with pytest.raises(ValueError):  # never above 90 minutes
+        AlphaSettings(
+            **SECRETS,
+            deadline_seconds=5401,
+            live_smoke_run=True,
+            execution_profile=live_smoke.PROFILE,
+            max_model_calls=33,
+            _env_file=None,
+        )
+
+
+def private(path, text):
+    path.write_text(text)
+    path.chmod(0o600)
+    return path
+
+
+BASE_TEXT = (
+    "DEEPSEEK_API_KEY=recorded-only-key\nNOVCHECK_ALPHA_PASSWORD=recorded-only-password\n"
+    "NOVCHECK_ALPHA_MAX_MODEL_CALLS=40\nNOVCHECK_ALPHA_DEADLINE_SECONDS=1800\n"
+)
+
+
+def test_smoke_overlay_holds_no_secret_and_reads_key_from_base(tmp_path):
+    base = private(tmp_path / "alpha.env", BASE_TEXT)
+    overlay = tmp_path / "overlay.env"
+    live_smoke.write_smoke_overlay(base, overlay, live_smoke.overrides(33, 5400))
+    text = overlay.read_text()
+    assert "recorded-only" not in text and "API_KEY" not in text and "PASSWORD" not in text
+    assert overlay.stat().st_mode & 0o777 == 0o600
+    settings = read_private_settings(overlay)
+    assert settings.api_key.get_secret_value() == "recorded-only-key"
+    assert settings.execution_profile == live_smoke.PROFILE
+    assert (settings.max_model_calls, settings.deadline_seconds) == (33, 5400)
+    assert (settings.max_report_calls, settings.max_output_tokens) == (0, 32768)
+    assert settings.live_smoke_run and settings.model == "deepseek-v4-pro"
+    assert settings.data_dir == base.parent / "data"
+    assert read_private_settings(base).deadline_seconds == 1800  # original untouched
+    assert base.read_text() == BASE_TEXT
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        "DEEPSEEK_API_KEY=other\n",
+        "NOVCHECK_ALPHA_PASSWORD=another-password\n",
+        "NOVCHECK_ALPHA_DATA_DIR=/tmp/elsewhere\n",
+    ],
+)
+def test_overlay_may_not_carry_secrets_or_relocate_data(tmp_path, extra):
+    base = private(tmp_path / "alpha.env", BASE_TEXT)
+    overlay = private(
+        tmp_path / "overlay.env",
+        f"NOVCHECK_ALPHA_BASE_CONFIG={base}\nNOVCHECK_ALPHA_LIVE_SMOKE_RUN=true\n" + extra,
+    )
+    with pytest.raises(ValueError):
+        read_private_settings(overlay)
+
+
+def test_overlay_is_only_for_marked_smoke_runs_and_never_chains(tmp_path):
+    base = private(tmp_path / "alpha.env", BASE_TEXT)
+    unmarked = private(tmp_path / "unmarked.env", f"NOVCHECK_ALPHA_BASE_CONFIG={base}\n")
+    with pytest.raises(ValueError):
+        read_private_settings(unmarked)
+    first = private(
+        tmp_path / "first.env",
+        f"NOVCHECK_ALPHA_BASE_CONFIG={base}\nNOVCHECK_ALPHA_LIVE_SMOKE_RUN=true\n",
+    )
+    chained = private(
+        tmp_path / "chained.env",
+        f"NOVCHECK_ALPHA_BASE_CONFIG={first}\nNOVCHECK_ALPHA_LIVE_SMOKE_RUN=true\n",
+    )
+    with pytest.raises(ValueError):
+        read_private_settings(chained)
+    public_base = tmp_path / "public.env"
+    public_base.write_text(BASE_TEXT)
+    public_base.chmod(0o644)
+    via_public = private(
+        tmp_path / "via-public.env",
+        f"NOVCHECK_ALPHA_BASE_CONFIG={public_base}\nNOVCHECK_ALPHA_LIVE_SMOKE_RUN=true\n",
+    )
+    with pytest.raises(ValueError):
+        read_private_settings(via_public)
+
+
+def write_ledger(jobs, counts):
+    for index, count in enumerate(counts):
+        job = jobs / f"{index:032x}"
+        job.mkdir(parents=True)
+        (job / "model-attempts.jsonl").write_text("{}\n" * count)
+        (job / "status.json").write_text(json.dumps({"state": "failed"}))
+
+
+def namespace(tmp_path, **changes):
+    values = {
+        "config": tmp_path / "alpha.env",
+        "evidence_root": tmp_path / "evidence",
+        "cap": 33,
+        "deadline_seconds": 5400,
+        "approval_record": None,
+        "assumed_input_tokens_per_call": 140_000,
+        "price_input_per_mtok": None,
+        "price_output_per_mtok": None,
+        "max_spend": None,
+        "dry_run": False,
+        "i_approve_paid_run": True,
+    }
+    values.update(changes)
+    return argparse.Namespace(**values)
+
+
+def by_name(checks):
+    return {c.name: c for c in checks}
+
+
+def test_preflight_refuses_missing_config_and_exhausted_ledger(tmp_path):
+    write_ledger(tmp_path / "data" / "jobs", [100, 40])
+    args = namespace(tmp_path)
+    checks, facts = live_smoke.preflight(args)
+    names = by_name(checks)
+    assert not names["credential_file_present"].ok
+    assert facts["remaining_overall"] == 29 and not names["overall_ledger"].ok
+    assert live_smoke.refusal(args, checks).startswith("pre-flight failed")
+
+
+def test_preflight_presence_check_never_reads_and_rejects_shared_mode(tmp_path):
+    config = tmp_path / "alpha.env"
+    config.write_text("unreadable")
+    config.chmod(0o000)  # unreadable: presence must rely on metadata only
+    assert live_smoke.config_presence(config).ok
+    config.chmod(0o644)
+    assert not live_smoke.config_presence(config).ok
+
+
+def test_refusal_requires_explicit_flag_and_approval(tmp_path):
+    passing = [live_smoke.Check("x", True, "")]
+    assert "--i-approve-paid-run" in live_smoke.refusal(
+        namespace(tmp_path, i_approve_paid_run=False), passing
+    )
+    assert "--approval-record" in live_smoke.refusal(namespace(tmp_path), passing)
+
+
+def approval(**changes):
+    record = {
+        "status": "EXPLICITLY_APPROVED",
+        "input_sha256": live_smoke.REFERENCE_IDEA_SHA256,
+        "execution_profile": live_smoke.PROFILE,
+        "model": "deepseek-v4-pro",
+        "authorized_submissions": 1,
+        "automatic_resubmission": False,
+        "maximum_output_tokens_per_call": 32768,
+        "overall_cap": 169,
+        "prior_actual_calls": 136,
+        "maximum_new_calls": 33,
+        "deadline_seconds": 5400,
+    }
+    record.update(changes)
+    return record
+
+
+def test_approval_must_cover_this_exact_run():
+    check = live_smoke.validate_approval
+    assert check(approval(), cap=33, deadline=5400, prior_calls=136) == []
+    assert check(approval(maximum_new_calls=20), cap=33, deadline=5400, prior_calls=136)
+    assert check(approval(deadline_seconds=1800), cap=33, deadline=5400, prior_calls=136)
+    assert check(approval(), cap=33, deadline=5400, prior_calls=137)
+    assert check(approval(input_sha256="0" * 64), cap=33, deadline=5400, prior_calls=136)
+    assert check(approval(authorized_submissions=2), cap=33, deadline=5400, prior_calls=136)
+
+
+def test_consumed_approval_is_refused(tmp_path):
+    record = tmp_path / "approval.json"
+    record.write_text(json.dumps(approval()))
+    write_ledger(tmp_path / "data" / "jobs", [136])
+    used = tmp_path / "evidence" / "20261212" / "live-smoke-01"
+    used.mkdir(parents=True)
+    import hashlib
+
+    digest = hashlib.sha256(record.read_bytes()).hexdigest()
+    (used / "submission-reservation.json").write_text(json.dumps({"approval_sha256": digest}))
+    checks, _ = live_smoke.preflight(namespace(tmp_path, approval_record=record))
+    assert "already consumed" in by_name(checks)["approval_record"].detail
+    assert live_smoke.next_evidence_dir(tmp_path / "evidence", "20261212").name == "live-smoke-02"
+
+
+def test_spend_ceiling_is_token_derived():
+    assert live_smoke.token_bound(33, input_tokens_per_call=1000)["max_output_tokens"] == 1081344
+    assert live_smoke.spend_bound(
+        1, input_tokens_per_call=1_000_000, price_in=1.0, price_out=0.0
+    ) == pytest.approx(1.0)
+
+
+def test_peak_window_detection_covers_whole_run():
+    from datetime import UTC, datetime
+
+    saturday = datetime(2026, 12, 12, 21, 0, tzinfo=UTC)
+    assert not live_smoke.peak_conflict(saturday, 5400 + 600)
+    monday_late_sunday = datetime(2026, 12, 13, 23, 50, tzinfo=UTC)  # Sunday night
+    assert live_smoke.peak_conflict(monday_late_sunday, 5400)  # runs into Mon 01:00
+    assert live_smoke.peak_conflict(datetime(2026, 12, 14, 7, 0, tzinfo=UTC), 60)
+    assert not live_smoke.peak_conflict(datetime(2026, 12, 14, 4, 30, tzinfo=UTC), 3600)
+
+
+def test_running_spend_prices_unobserved_calls_worst_case_and_projects_next(tmp_path):
+    worst = live_smoke.worst_call_cost(160_000, 0.66, 1.98)
+    (tmp_path / "model-attempts.jsonl").write_text("{}\n" * 4)
+    (tmp_path / "model-observations.jsonl").write_text(
+        json.dumps({"input_tokens": 1_000_000, "output_tokens": 500_000})
+        + "\n"
+        + json.dumps({"input_tokens": None, "output_tokens": None})
+        + "\n"
+    )
+    spend = live_smoke.running_spend(tmp_path, price_in=0.66, price_out=1.98, worst_call=worst)
+    measured = 0.66 + 0.99
+    assert spend["in_flight_calls"] == 2
+    assert spend["measured_cost"] == pytest.approx(measured, abs=1e-3)
+    assert spend["committed_cost_bound"] == pytest.approx(measured + 3 * worst, abs=1e-3)
+    assert spend["projected_with_next_call"] == pytest.approx(measured + 4 * worst, abs=1e-3)
+
+
+def test_paid_run_refuses_without_running_spend_ceiling():
+    args = argparse.Namespace(i_approve_paid_run=True, approval_record=None)
+    checks = [live_smoke.Check("running_spend_ceiling", False, "missing")]
+    assert "running_spend_ceiling" in live_smoke.refusal(args, checks)
+
+
+def test_invalid_config_error_never_contains_secret_values(tmp_path):
+    base = private(tmp_path / "alpha.env", BASE_TEXT + "NOVCHECK_ALPHA_PORT=1\n")
+    with pytest.raises(ValueError) as caught:
+        read_private_settings(base)
+    assert "recorded-only" not in str(caught.value)
+    assert caught.value.__cause__ is None and caught.value.__suppress_context__
+
+
+def test_plain_config_cannot_be_a_live_smoke_run(tmp_path):
+    base = private(
+        tmp_path / "alpha.env",
+        BASE_TEXT.replace("NOVCHECK_ALPHA_MAX_MODEL_CALLS=40\n", "")
+        + "NOVCHECK_ALPHA_LIVE_SMOKE_RUN=true\n",
+    )
+    with pytest.raises(ValueError):
+        read_private_settings(base)
+
+
+def test_overlay_rejects_mismatched_quotes(tmp_path):
+    base = private(tmp_path / "alpha.env", BASE_TEXT)
+    overlay = private(
+        tmp_path / "overlay.env",
+        f"NOVCHECK_ALPHA_BASE_CONFIG={base}\nNOVCHECK_ALPHA_LIVE_SMOKE_RUN='true\"\n",
+    )
+    with pytest.raises(ValueError):
+        read_private_settings(overlay)

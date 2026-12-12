@@ -1,0 +1,625 @@
+"""One-command capped LIVE smoke run of the recorded reference idea.
+
+Reuses the production private-alpha submission path exactly as the browser
+service does: ``JobStore.submit`` -> ``create_launcher`` supervisor
+(``python -I -m novelty_harness.web.launch``) -> native-guarded
+``novelty_harness.web.worker`` -> ``run_live_assessment``. No parallel pipeline.
+
+``--dry-run`` performs pre-flight only: it never opens the credential file,
+never builds a launcher and makes no network call. A paid run additionally
+requires ``--i-approve-paid-run`` and a matching owner approval record.
+"""
+
+from __future__ import annotations
+
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+import shutil
+import stat
+import subprocess
+import sys
+import time
+from dataclasses import asdict, dataclass
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[1]
+
+# Same idea text as tests/fixtures/reference_alpha_transport.small_reference_recording.
+REFERENCE_IDEA = (
+    "Sensor controls relay. Timer controls lamp. Sensor enables Timer. Only indoors. "
+    "The relay controller uses less energy than a fixed timer."
+)
+REFERENCE_IDEA_SHA256 = "0057e35add18d20a8110b54e6575a20866f48685a70b84f3fced1a0352243e28"
+REFERENCE_AS_OF = "2026-11-29"
+
+PROFILE = "private-alpha-reference-batch-v1"
+MODEL = "deepseek-v4-pro"
+MAX_OUTPUT_TOKENS = 32768
+MAX_REPORT_CALLS = 0
+HARD_CALL_CAP = 33
+OVERALL_CALL_CAP = 169
+DEFAULT_DEADLINE_SECONDS = 5400
+MIN_DEADLINE_SECONDS = 1800
+MAX_DEADLINE_SECONDS = 5400
+MIN_FREE_BYTES = 3 * 1024**3
+POLL_SECONDS = 15
+WATCH_SECONDS = 1
+SUPERVISOR_GRACE_SECONDS = 600
+
+OVERRIDE_KEYS = (
+    "NOVCHECK_ALPHA_MODEL",
+    "NOVCHECK_ALPHA_MAX_MODEL_CALLS",
+    "NOVCHECK_ALPHA_MAX_OUTPUT_TOKENS",
+    "NOVCHECK_ALPHA_MAX_REPORT_CALLS",
+    "NOVCHECK_ALPHA_EXECUTION_PROFILE",
+    "NOVCHECK_ALPHA_DEADLINE_SECONDS",
+    "NOVCHECK_ALPHA_LIVE_SMOKE_RUN",
+)
+
+
+@dataclass(frozen=True)
+class Check:
+    name: str
+    ok: bool
+    detail: str
+
+
+def validate_run_bounds(cap: int, deadline: int) -> None:
+    """Cap may be lowered, never raised; the deadline override is bounded."""
+    if not 1 <= cap <= HARD_CALL_CAP:
+        raise ValueError(f"call cap must be within 1..{HARD_CALL_CAP}")
+    if not MIN_DEADLINE_SECONDS <= deadline <= MAX_DEADLINE_SECONDS:
+        raise ValueError(
+            f"deadline must be within {MIN_DEADLINE_SECONDS}..{MAX_DEADLINE_SECONDS} seconds"
+        )
+
+
+def overrides(cap: int, deadline: int) -> dict[str, str]:
+    validate_run_bounds(cap, deadline)
+    return {
+        "NOVCHECK_ALPHA_MODEL": MODEL,
+        "NOVCHECK_ALPHA_MAX_MODEL_CALLS": str(cap),
+        "NOVCHECK_ALPHA_MAX_OUTPUT_TOKENS": str(MAX_OUTPUT_TOKENS),
+        "NOVCHECK_ALPHA_MAX_REPORT_CALLS": str(MAX_REPORT_CALLS),
+        "NOVCHECK_ALPHA_EXECUTION_PROFILE": PROFILE,
+        "NOVCHECK_ALPHA_DEADLINE_SECONDS": str(deadline),
+        "NOVCHECK_ALPHA_LIVE_SMOKE_RUN": "true",
+    }
+
+
+def config_presence(path: Path) -> Check:
+    """Metadata only (lstat); the credential file content is never opened here."""
+    if not os.path.lexists(path):
+        return Check("credential_file_present", False, f"missing: {path}")
+    info = os.lstat(path)
+    if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077:
+        return Check("credential_file_present", False, "not a private (0600) regular file")
+    return Check("credential_file_present", True, f"{path} private regular file")
+
+
+def ledger_total(jobs_dir: Path) -> tuple[int, int]:
+    """Cumulative actual model wire reservations across every retained job."""
+    total = jobs = 0
+    for path in sorted(jobs_dir.glob("*/model-attempts.jsonl")):
+        jobs += 1
+        total += sum(1 for line in path.read_text().splitlines() if line.strip())
+    return total, jobs
+
+
+def active_jobs(jobs_dir: Path) -> list[str]:
+    active: list[str] = []
+    for path in jobs_dir.glob("*/status.json"):
+        try:
+            state = json.loads(path.read_text()).get("state")
+        except (OSError, ValueError):
+            active.append(path.parent.name + ":unreadable")
+            continue
+        if state in {"queued", "running"}:
+            active.append(path.parent.name)
+    return active
+
+
+def admission_free(jobs_dir: Path) -> Check:
+    if (jobs_dir / "execution.blocked").exists():
+        return Check("admission_free", False, "execution.blocked fence present")
+    lock = jobs_dir / "execution.lock"
+    if lock.exists():
+        descriptor = os.open(lock, os.O_RDONLY | os.O_NOFOLLOW)
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            fcntl.flock(descriptor, fcntl.LOCK_UN)
+        except BlockingIOError:
+            return Check("admission_free", False, "execution.lock held by another job")
+        finally:
+            os.close(descriptor)
+    active = active_jobs(jobs_dir)
+    if active:
+        return Check("admission_free", False, "queued/running jobs: " + ",".join(active))
+    return Check("admission_free", True, "no fence, lock free, no active job")
+
+
+def git_state(root: Path) -> tuple[str, bool]:
+    head = subprocess.run(
+        ["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True, check=True
+    ).stdout.strip()
+    dirty = subprocess.run(
+        ["git", "-C", str(root), "status", "--porcelain"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    return head, not dirty
+
+
+def supervisor_import_root() -> Path:
+    """Where the isolated (-I) supervisor/worker will import novelty_harness from."""
+    output = subprocess.run(
+        [sys.executable, "-I", "-c", "import novelty_harness;print(novelty_harness.__file__)"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    return Path(output).resolve().parents[2]
+
+
+def validate_approval(
+    record: dict[str, Any], *, cap: int, deadline: int, prior_calls: int
+) -> list[str]:
+    """Return every mismatch between the owner approval record and this run."""
+    expected: dict[str, Any] = {
+        "status": "EXPLICITLY_APPROVED",
+        "input_sha256": REFERENCE_IDEA_SHA256,
+        "execution_profile": PROFILE,
+        "model": MODEL,
+        "authorized_submissions": 1,
+        "automatic_resubmission": False,
+        "maximum_output_tokens_per_call": MAX_OUTPUT_TOKENS,
+        "overall_cap": OVERALL_CALL_CAP,
+        "prior_actual_calls": prior_calls,
+    }
+    problems = [
+        f"{key}: expected {value!r}, found {record.get(key)!r}"
+        for key, value in expected.items()
+        if record.get(key) != value
+    ]
+    approved_calls = record.get("maximum_new_calls")
+    if not isinstance(approved_calls, int) or approved_calls < cap:
+        problems.append(f"maximum_new_calls {approved_calls!r} does not cover cap {cap}")
+    approved_deadline = record.get("deadline_seconds")
+    if not isinstance(approved_deadline, int) or approved_deadline < deadline:
+        problems.append(f"deadline_seconds {approved_deadline!r} does not cover {deadline}")
+    if prior_calls + cap > OVERALL_CALL_CAP:
+        problems.append(f"{prior_calls}+{cap} exceeds overall cap {OVERALL_CALL_CAP}")
+    return problems
+
+
+def token_bound(cap: int, *, input_tokens_per_call: int) -> dict[str, int]:
+    return {
+        "max_output_tokens": cap * MAX_OUTPUT_TOKENS,
+        "assumed_max_input_tokens": cap * input_tokens_per_call,
+    }
+
+
+def spend_bound(
+    cap: int, *, input_tokens_per_call: int, price_in: float, price_out: float
+) -> float:
+    bound = token_bound(cap, input_tokens_per_call=input_tokens_per_call)
+    return (
+        bound["assumed_max_input_tokens"] * price_in + bound["max_output_tokens"] * price_out
+    ) / 1_000_000
+
+
+def peak_conflict(start: datetime, seconds: int) -> bool:
+    """True when any minute of the run window falls in DeepSeek peak pricing.
+
+    Peak: Monday-Friday 01:00-04:00 and 06:00-10:00 UTC; weekends are off-peak.
+    """
+    for minute in range(0, seconds // 60 + 2):
+        moment = start + timedelta(minutes=minute)
+        if moment.weekday() < 5 and (1 <= moment.hour < 4 or 6 <= moment.hour < 10):
+            return True
+    return False
+
+
+def worst_call_cost(input_tokens_per_call: int, price_in: float, price_out: float) -> float:
+    return (input_tokens_per_call * price_in + MAX_OUTPUT_TOKENS * price_out) / 1_000_000
+
+
+def running_spend(
+    job_dir: Path, *, price_in: float, price_out: float, worst_call: float
+) -> dict[str, Any]:
+    """Cost so far from logged usage; every unobserved reservation is priced worst-case.
+
+    Every input token is priced as a cache miss. ``projected`` adds one further
+    worst-case call, so the run stops before a call that could pass the ceiling.
+    """
+
+    def rows(name: str) -> list[dict[str, Any]]:
+        path = job_dir / name
+        if not path.exists():
+            return []
+        return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+
+    reserved = len(rows("model-attempts.jsonl"))
+    observed = rows("model-observations.jsonl")
+    measured = 0.0
+    unmeasured = 0
+    for row in observed:
+        tokens_in, tokens_out = row.get("input_tokens"), row.get("output_tokens")
+        if tokens_in is None or tokens_out is None:
+            unmeasured += 1
+        else:
+            measured += (int(tokens_in) * price_in + int(tokens_out) * price_out) / 1_000_000
+    in_flight = max(reserved - len(observed), 0)
+    committed = measured + (unmeasured + in_flight) * worst_call
+    return {
+        "reserved_calls": reserved,
+        "observed_calls": len(observed),
+        "in_flight_calls": in_flight,
+        "measured_cost": round(measured, 4),
+        "committed_cost_bound": round(committed, 4),
+        "projected_with_next_call": round(committed + worst_call, 4),
+    }
+
+
+def stop_job(job_dir: Path) -> None:
+    """Terminate only the supervisor and worker processes of this one job."""
+    subprocess.run(["pkill", "-TERM", "-f", str(job_dir.absolute())], check=False)
+
+
+def preflight(args: argparse.Namespace) -> tuple[list[Check], dict[str, Any]]:
+    checks: list[Check] = []
+    facts: dict[str, Any] = {}
+    try:
+        validate_run_bounds(args.cap, args.deadline_seconds)
+        checks.append(
+            Check("cap_and_deadline", True, f"cap={args.cap} deadline={args.deadline_seconds}s")
+        )
+    except ValueError as error:
+        checks.append(Check("cap_and_deadline", False, str(error)))
+    facts["effective_overlay"] = {
+        key: value
+        for key, value in overrides(
+            min(max(args.cap, 1), HARD_CALL_CAP),
+            min(max(args.deadline_seconds, MIN_DEADLINE_SECONDS), MAX_DEADLINE_SECONDS),
+        ).items()
+    }
+    checks.append(
+        Check(
+            "execution_profile",
+            facts["effective_overlay"]["NOVCHECK_ALPHA_EXECUTION_PROFILE"] == PROFILE,
+            f"forced by derived config overlay: {PROFILE} (web default legacy-v1 unchanged)",
+        )
+    )
+    checks.append(config_presence(args.config))
+    facts["DEEPSEEK_API_KEY_env_present_informational"] = (
+        os.environ.get("DEEPSEEK_API_KEY") is not None
+    )
+    idea_ok = hashlib.sha256(REFERENCE_IDEA.encode()).hexdigest() == REFERENCE_IDEA_SHA256
+    checks.append(Check("reference_idea", idea_ok, f"sha256={REFERENCE_IDEA_SHA256}"))
+    jobs_dir = args.config.parent / "data" / "jobs"
+    if jobs_dir.is_dir():
+        total, jobs = ledger_total(jobs_dir)
+        remaining = OVERALL_CALL_CAP - total
+        facts.update(ledger_calls=total, ledger_jobs=jobs, remaining_overall=remaining)
+        checks.append(
+            Check(
+                "overall_ledger",
+                remaining >= args.cap,
+                f"{total}/{OVERALL_CALL_CAP} used across {jobs} jobs; {remaining} remaining",
+            )
+        )
+        checks.append(admission_free(jobs_dir))
+    else:
+        checks.append(Check("overall_ledger", False, f"jobs ledger missing: {jobs_dir}"))
+    evidence_parent = args.evidence_root if args.evidence_root.exists() else ROOT
+    free = shutil.disk_usage(evidence_parent).free
+    checks.append(
+        Check("disk_free", free >= MIN_FREE_BYTES, f"{free / 1024**3:.1f} GiB free (>= 3 GiB)")
+    )
+    try:
+        head, clean = git_state(ROOT)
+        facts["head"] = head
+        checks.append(Check("clean_tree", clean, f"HEAD {head} at {ROOT}"))
+    except (OSError, subprocess.CalledProcessError) as error:
+        checks.append(Check("clean_tree", False, type(error).__name__))
+    try:
+        imported = supervisor_import_root()
+        checks.append(
+            Check(
+                "supervisor_imports_this_checkout",
+                imported == ROOT,
+                f"python -I imports novelty_harness from {imported}",
+            )
+        )
+    except (OSError, subprocess.CalledProcessError) as error:
+        checks.append(Check("supervisor_imports_this_checkout", False, type(error).__name__))
+    checks.append(Check("platform_darwin", sys.platform == "darwin", sys.platform))
+    bound = token_bound(args.cap, input_tokens_per_call=args.assumed_input_tokens_per_call)
+    facts["token_bound"] = bound
+    if args.price_input_per_mtok is not None and args.price_output_per_mtok is not None:
+        spend = spend_bound(
+            args.cap,
+            input_tokens_per_call=args.assumed_input_tokens_per_call,
+            price_in=args.price_input_per_mtok,
+            price_out=args.price_output_per_mtok,
+        )
+        facts["spend_bound"] = round(spend, 4)
+        # Whole-run worst case is informational; the running ceiling stops spend.
+    elif args.max_spend is not None:
+        checks.append(Check("spend_ceiling", False, "--max-spend needs both price arguments"))
+    priced = args.price_input_per_mtok is not None and args.price_output_per_mtok is not None
+    checks.append(
+        Check(
+            "running_spend_ceiling",
+            priced and args.max_spend is not None,
+            f"stop before any call that could pass {args.max_spend} USD"
+            if priced and args.max_spend is not None
+            else "--max-spend and both prices are required",
+        )
+    )
+    now = datetime.now(UTC)
+    checks.append(
+        Check(
+            "off_peak_window",
+            not peak_conflict(now, args.deadline_seconds + SUPERVISOR_GRACE_SECONDS),
+            f"run window from {now.isoformat(timespec='minutes')} must avoid peak pricing",
+        )
+    )
+    if args.approval_record is not None:
+        try:
+            record = json.loads(args.approval_record.read_text())
+            problems = validate_approval(
+                record,
+                cap=args.cap,
+                deadline=args.deadline_seconds,
+                prior_calls=int(facts.get("ledger_calls", -1)),
+            )
+            consumed = consumed_approvals(args.evidence_root)
+            digest = hashlib.sha256(args.approval_record.read_bytes()).hexdigest()
+            if digest in consumed:
+                problems.append("approval record already consumed by " + consumed[digest])
+            checks.append(Check("approval_record", not problems, "; ".join(problems) or digest))
+        except (OSError, ValueError) as error:
+            checks.append(Check("approval_record", False, type(error).__name__))
+    return checks, facts
+
+
+def consumed_approvals(evidence_root: Path) -> dict[str, str]:
+    consumed: dict[str, str] = {}
+    for path in evidence_root.glob("*/live-smoke-*/submission-reservation.json"):
+        try:
+            consumed[json.loads(path.read_text())["approval_sha256"]] = str(path.parent)
+        except (OSError, ValueError, KeyError):
+            consumed["unreadable:" + str(path)] = str(path.parent)
+    return consumed
+
+
+def next_evidence_dir(evidence_root: Path, day: str) -> Path:
+    parent = evidence_root / day
+    used = [int(p.name.rsplit("-", 1)[1]) for p in parent.glob("live-smoke-[0-9][0-9]")]
+    return parent / f"live-smoke-{max(used, default=0) + 1:02d}"
+
+
+def write_smoke_overlay(base: Path, destination: Path, values: dict[str, str]) -> None:
+    """Write only bounded non-secret settings plus a pointer to the owner file.
+
+    The owner credential file is never opened, read or copied here.
+    """
+    from novelty_harness.web.config import OVERLAY_BASE_KEY
+
+    lines = [f"{OVERLAY_BASE_KEY}={base.absolute()}"]
+    lines.extend(f"{key}={value}" for key, value in values.items())
+    descriptor = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+        stream.write("\n".join(lines) + "\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+def dump(path: Path, value: Any) -> None:
+    path.write_text(json.dumps(value, indent=2, default=str) + "\n")
+
+
+def summarize_job(job: Path) -> dict[str, Any]:
+    def rows(name: str) -> list[dict[str, Any]]:
+        path = job / name
+        if not path.exists():
+            return []
+        return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+
+    observations = rows("model-observations.jsonl")
+    status = json.loads((job / "status.json").read_text())
+    return {
+        "job_id": job.name,
+        "state": status.get("state"),
+        "stage": status.get("stage"),
+        "error_code": status.get("error_code"),
+        "model_wire_reservations": len(rows("model-attempts.jsonl")),
+        "research_reservations": len(rows("research-attempts.jsonl")),
+        "tasks": [row.get("task") for row in rows("model-results.jsonl")],
+        "observed_input_tokens": sum(o.get("input_tokens") or 0 for o in observations),
+        "observed_output_tokens": sum(o.get("output_tokens") or 0 for o in observations),
+        "unobserved_usage_calls": sum(1 for o in observations if o.get("input_tokens") is None),
+    }
+
+
+def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any]) -> int:
+    from novelty_harness.web.config import read_private_settings
+    from novelty_harness.web.jobs import AlphaSubmission, JobStore
+    from novelty_harness.web.launch import create_launcher
+    from novelty_harness.web.macos_guard import build_native_guard
+
+    started = datetime.now(UTC)
+    evidence = next_evidence_dir(args.evidence_root, started.strftime("%Y%m%d"))
+    evidence.mkdir(parents=True, mode=0o700)
+    dump(evidence / "preflight.json", {"checks": [asdict(c) for c in checks], "facts": facts})
+    approval_bytes = args.approval_record.read_bytes()
+    (evidence / "live-submission-approval.json").write_bytes(approval_bytes)
+    derived = args.config.parent / f"alpha-live-smoke-{evidence.parent.name}-{evidence.name}.env"
+    values = overrides(args.cap, args.deadline_seconds)
+    write_smoke_overlay(args.config, derived, values)
+    settings = read_private_settings(derived)
+    effective = {
+        "execution_profile": settings.execution_profile,
+        "model": settings.model,
+        "max_model_calls": settings.max_model_calls,
+        "max_output_tokens": settings.max_output_tokens,
+        "max_report_calls": settings.max_report_calls,
+        "deadline_seconds": settings.deadline_seconds,
+        "live_smoke_run": settings.live_smoke_run,
+        "data_dir": str(settings.data_dir),
+    }
+    print("effective settings: " + json.dumps(effective))
+    wanted = (PROFILE, MODEL, args.cap, MAX_OUTPUT_TOKENS, MAX_REPORT_CALLS, args.deadline_seconds)
+    if (
+        settings.execution_profile,
+        settings.model,
+        settings.max_model_calls,
+        settings.max_output_tokens,
+        settings.max_report_calls,
+        settings.deadline_seconds,
+    ) != wanted or not settings.live_smoke_run:
+        dump(evidence / "refused.json", {"reason": "effective settings mismatch", **effective})
+        print("REFUSED: effective settings do not match the approved run")
+        return 2
+    library = build_native_guard(settings.data_dir / "native-guard")
+    store = JobStore(
+        settings.data_dir / "jobs",
+        launcher=create_launcher(config=derived, library=library, cwd=ROOT),
+    )
+    submission = AlphaSubmission.model_validate(
+        {"idea": REFERENCE_IDEA, "as_of": REFERENCE_AS_OF, "consent": True}
+    )
+    reservation = {
+        "state": "SUBMITTING",
+        "approval_sha256": hashlib.sha256(approval_bytes).hexdigest(),
+        "source": facts.get("head"),
+        "prior_actual_model_attempts": facts.get("ledger_calls"),
+        "max_new_attempts": args.cap,
+        "overall_attempt_cap": OVERALL_CALL_CAP,
+        "deadline_seconds": args.deadline_seconds,
+        "derived_config": str(derived),
+        "effective_settings": effective,
+        "submitted_at": datetime.now(UTC).isoformat(),
+    }
+    dump(evidence / "submission-reservation.json", reservation)
+    job = store.submit(submission)  # exactly one submission; never retried
+    job_id = str(job["job_id"])
+    reservation.update(state="SUBMITTED", job_id=job_id)
+    dump(evidence / "submission-reservation.json", reservation)
+    print(f"submitted job {job_id}; evidence {evidence}")
+    job_dir = settings.data_dir / "jobs" / job_id
+    limit = time.monotonic() + args.deadline_seconds + SUPERVISOR_GRACE_SECONDS
+    state = "queued"
+    worst = worst_call_cost(
+        args.assumed_input_tokens_per_call, args.price_input_per_mtok, args.price_output_per_mtok
+    )
+    spend_stop: dict[str, Any] | None = None
+    last_print = 0.0
+    while time.monotonic() < limit:
+        state = str(store.get(job_id)["state"])
+        spend = running_spend(
+            job_dir,
+            price_in=args.price_input_per_mtok,
+            price_out=args.price_output_per_mtok,
+            worst_call=worst,
+        )
+        if spend_stop is None and spend["projected_with_next_call"] > args.max_spend:
+            spend_stop = {**spend, "ceiling": args.max_spend, "at": datetime.now(UTC).isoformat()}
+            dump(evidence / "spend-stop.json", spend_stop)
+            print("SPEND STOP: next call could pass the ceiling; stopping the job", flush=True)
+            stop_job(job_dir)
+        if time.monotonic() - last_print >= POLL_SECONDS:
+            last_print = time.monotonic()
+            print(
+                f"{datetime.now(UTC).isoformat()} state={state} "
+                f"model_calls={spend['reserved_calls']} cost_bound={spend['committed_cost_bound']}",
+                flush=True,
+            )
+        if (
+            state in {"succeeded", "failed", "interrupted"}
+            and (job_dir / "supervision.json").exists()
+        ):
+            break
+        time.sleep(WATCH_SECONDS)
+    shutil.copytree(job_dir, evidence / "job", symlinks=True)
+    summary = summarize_job(job_dir)
+    total, _jobs = ledger_total(settings.data_dir / "jobs")
+    summary.update(
+        kit_elapsed_seconds=(datetime.now(UTC) - started).total_seconds(),
+        ledger_calls_after=total,
+        remaining_overall_after=OVERALL_CALL_CAP - total,
+        kit_observation_timed_out=state not in {"succeeded", "failed", "interrupted"},
+        spend=running_spend(
+            job_dir,
+            price_in=args.price_input_per_mtok,
+            price_out=args.price_output_per_mtok,
+            worst_call=worst,
+        ),
+        spend_stop=spend_stop,
+        novelty_verdict_claimed=False,
+        formal_acceptance=False,
+    )
+    dump(evidence / "summary.json", summary)
+    print(json.dumps(summary, indent=2))
+    return 0 if summary["state"] == "succeeded" else 1
+
+
+def parse(argv: list[str] | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--config", type=Path, default=ROOT / ".novelty-harness/alpha-private/alpha.env"
+    )
+    parser.add_argument(
+        "--evidence-root", type=Path, default=ROOT / ".novelty-harness/alpha-evidence"
+    )
+    parser.add_argument("--cap", type=int, default=HARD_CALL_CAP)
+    parser.add_argument("--deadline-seconds", type=int, default=DEFAULT_DEADLINE_SECONDS)
+    parser.add_argument("--approval-record", type=Path)
+    parser.add_argument("--assumed-input-tokens-per-call", type=int, default=160_000)
+    parser.add_argument("--price-input-per-mtok", type=float)
+    parser.add_argument("--price-output-per-mtok", type=float)
+    parser.add_argument("--max-spend", type=float)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--dry-run", action="store_true")
+    mode.add_argument("--i-approve-paid-run", action="store_true")
+    return parser.parse_args(argv)
+
+
+def refusal(args: argparse.Namespace, checks: list[Check]) -> str | None:
+    """Return why a paid run must not start, or None when every gate passes."""
+    failed = [c.name for c in checks if not c.ok]
+    if failed:
+        return "pre-flight failed: " + ", ".join(failed)
+    if not args.i_approve_paid_run:
+        return "paid run requires --i-approve-paid-run"
+    if args.approval_record is None or not any(c.name == "approval_record" for c in checks):
+        return "paid run requires --approval-record"
+    return None
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse(argv)
+    args.config = args.config.absolute()
+    checks, facts = preflight(args)
+    for check in checks:
+        print(f"[{'PASS' if check.ok else 'FAIL'}] {check.name}: {check.detail}")
+    print("facts: " + json.dumps(facts, default=str))
+    if args.dry_run:
+        print("DRY RUN: pre-flight only; no credentials read, no job submitted, no network.")
+        return 0 if all(c.ok for c in checks) else 1
+    reason = refusal(args, checks)
+    if reason is not None:
+        print("REFUSED: " + reason)
+        return 2
+    return paid_run(args, checks, facts)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

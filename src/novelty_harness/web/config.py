@@ -4,8 +4,12 @@ import stat
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, DotEnvSettingsSource, SettingsConfigDict
+
+ORDINARY_MAX_DEADLINE_SECONDS = 1800
+LIVE_SMOKE_MAX_DEADLINE_SECONDS = 5400
+LIVE_SMOKE_MAX_MODEL_CALLS = 33
 
 
 class AlphaSettings(BaseSettings):
@@ -23,8 +27,24 @@ class AlphaSettings(BaseSettings):
     max_provider_calls: int = Field(default=24, ge=1, le=24)
     max_documents: int = Field(default=12, ge=1, le=12)
     max_deep_rounds: int = Field(default=1, ge=0, le=1)
-    deadline_seconds: int = Field(default=1800, ge=60, le=1800)
+    # Web default and ordinary ceiling stay 1800 s. Only an explicitly marked,
+    # owner-approved single live smoke run may extend it (see live_smoke_run).
+    deadline_seconds: int = Field(default=1800, ge=60, le=LIVE_SMOKE_MAX_DEADLINE_SECONDS)
     execution_profile: Literal["legacy-v1", "private-alpha-reference-batch-v1"] = "legacy-v1"
+    live_smoke_run: bool = False
+
+    @model_validator(mode="after")
+    def bound_extended_deadline(self) -> "AlphaSettings":
+        if self.deadline_seconds > ORDINARY_MAX_DEADLINE_SECONDS and not (
+            self.live_smoke_run
+            and self.execution_profile == "private-alpha-reference-batch-v1"
+            and self.max_model_calls <= LIVE_SMOKE_MAX_MODEL_CALLS
+        ):
+            raise ValueError(
+                "deadlines above 1800 s require a marked reference-profile live smoke run "
+                "capped at 33 model calls"
+            )
+        return self
 
     @field_validator("api_key", "password")
     @classmethod
@@ -49,11 +69,86 @@ class AlphaSettings(BaseSettings):
         return value
 
 
-def read_private_settings(path: Path) -> AlphaSettings:
-    """Load only an existing owner-private server file; never create credentials."""
+OVERLAY_BASE_KEY = "NOVCHECK_ALPHA_BASE_CONFIG"
+_PREFIX = "NOVCHECK_ALPHA_"
+# Only bounded, non-secret run settings may be overlaid on the owner file.
+_OVERLAY_FIELDS = frozenset(
+    {
+        "model",
+        "max_model_calls",
+        "max_output_tokens",
+        "max_report_calls",
+        "execution_profile",
+        "deadline_seconds",
+        "live_smoke_run",
+    }
+)
+
+
+def _require_private_file(path: Path) -> None:
     info = path.lstat()
     if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077:
         raise ValueError("server configuration must be a private regular file")
-    values = DotEnvSettingsSource(AlphaSettings, env_file=path)()
-    values["data_dir"] = path.parent / "data"
-    return AlphaSettings.model_validate(values)
+
+
+def _raw_keys(path: Path) -> dict[str, str]:
+    values: dict[str, str] = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        key, sep, value = stripped.removeprefix("export ").partition("=")
+        if not sep:
+            raise ValueError("server configuration lines must be KEY=VALUE")
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        values[key.strip().upper()] = value
+    return values
+
+
+def _validated(values: dict[str, object]) -> AlphaSettings:
+    try:
+        return AlphaSettings.model_validate(values)
+    except ValidationError as error:
+        # Never surface input values: a pydantic error repr can include secrets.
+        fields = ", ".join(
+            f"{'.'.join(str(p) for p in e['loc']) or 'settings'}:{e['type']}"
+            for e in error.errors()
+        )
+        raise ValueError(f"server configuration is invalid ({fields})") from None
+
+
+def read_private_settings(path: Path) -> AlphaSettings:
+    """Load only an existing owner-private server file; never create credentials.
+
+    A live smoke overlay names its private base file and carries only bounded,
+    non-secret run settings, so credentials stay in the one owner file.
+    """
+    _require_private_file(path)
+    raw = _raw_keys(path)
+    if OVERLAY_BASE_KEY not in raw:
+        values = DotEnvSettingsSource(AlphaSettings, env_file=path)()
+        values["data_dir"] = path.parent / "data"
+        settings = _validated(values)
+        if settings.live_smoke_run:
+            raise ValueError("live smoke runs require an overlay that keeps credentials in place")
+        return settings
+    base = Path(raw.pop(OVERLAY_BASE_KEY))
+    if not base.is_absolute():
+        raise ValueError("live smoke overlay must name an absolute base configuration")
+    _require_private_file(base)
+    if OVERLAY_BASE_KEY in _raw_keys(base):
+        raise ValueError("live smoke overlays never chain")
+    overrides: dict[str, str] = {}
+    for key, value in raw.items():
+        field = key.removeprefix(_PREFIX).lower()
+        if not key.startswith(_PREFIX) or field not in _OVERLAY_FIELDS:
+            raise ValueError("live smoke overlay may only set bounded non-secret run settings")
+        overrides[field] = value
+    if overrides.get("live_smoke_run", "").lower() != "true":
+        raise ValueError("configuration overlays are reserved for marked live smoke runs")
+    values = DotEnvSettingsSource(AlphaSettings, env_file=base)()
+    values.update(overrides)
+    values["data_dir"] = base.parent / "data"
+    return _validated(values)
