@@ -50,7 +50,7 @@ class ContextScopeJudgmentV1(ReferenceContract):
 
 
 class StructuralReviewV2(ReferenceContract):
-    prompt_version: Literal["mcu-structural-review-v2"] = "mcu-structural-review-v2"
+    prompt_version: Literal["mcu-structural-review-v3"] = "mcu-structural-review-v3"
     inventory_digest: NonBlankText
     plan_digest: NonBlankText
     construction_digest: NonBlankText
@@ -112,6 +112,8 @@ async def review_constructed_reconciliation(
             # The validator binds the review to canonical_hash(construction); that
             # digest is not inside the construction JSON, so show it verbatim.
             ContextBlock(label="construction_digest", text=canonical_hash(construction)),
+            # Exact text every structural judgment's source_support must quote from.
+            ContextBlock(label="original_input", text=idea.original_input),
         ),
     )
 

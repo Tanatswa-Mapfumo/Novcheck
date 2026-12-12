@@ -1,0 +1,411 @@
+{
+  "schema_version": "0.1",
+  "contract_kind": "mcu-reference-plan-v1",
+  "inventory_id": "mcuinv_d48f436aaedb5458e8b1cf453e8f7751a75b923c98633db36b898ca79aa89cd6",
+  "groups": [
+    {
+      "schema_version": "0.1",
+      "group_id": "g_sensor_controls_relay",
+      "label_ref": "mcuref_7b55b6af02bd3f49d899c8cdd8dd6df7da891e42fa3c87ec91089adb95fc231f",
+      "materials": [
+        {
+          "schema_version": "0.1",
+          "field": "statement",
+          "source": {
+            "schema_version": "0.1",
+            "kind": "SOURCE_FIELD",
+            "ref_id": "mcuref_29408ee7e77436c2c28e7ddc0951460a69511af23593b6edd7bce8f41f5e111e"
+          }
+        }
+      ]
+    },
+    {
+      "schema_version": "0.1",
+      "group_id": "g_timer_controls_lamp",
+      "label_ref": "mcuref_99175f7a7df8032876f32b929cf4117181e43832bca0ec217904b6bcd6a2ccf4",
+      "materials": [
+        {
+          "schema_version": "0.1",
+          "field": "statement",
+          "source": {
+            "schema_version": "0.1",
+            "kind": "SOURCE_FIELD",
+            "ref_id": "mcuref_92608aaca2dc2ccd9515d763a7e43f78cd95e2f61e1e55f1cd2920d668be657d"
+          }
+        }
+      ]
+    },
+    {
+      "schema_version": "0.1",
+      "group_id": "g_sensor_enables_timer",
+      "label_ref": "mcuref_c5c4052b2b5a9b6dc62b7a23d8453961636e3bd809b233818bd0337f18727ed2",
+      "materials": [
+        {
+          "schema_version": "0.1",
+          "field": "statement",
+          "source": {
+            "schema_version": "0.1",
+            "kind": "SOURCE_FIELD",
+            "ref_id": "mcuref_36b03b733aa8e670001b4be9e3a36b10090c0d0269c28a1b64651b8f16fca1bc"
+          }
+        }
+      ]
+    },
+    {
+      "schema_version": "0.1",
+      "group_id": "g_indoor_constraint",
+      "label_ref": "mcuref_e801d9e1a7ed726c6a988169112f15bd55cfc3ef00153133bd68181529911f24",
+      "materials": [
+        {
+          "schema_version": "0.1",
+          "field": "statement",
+          "source": {
+            "schema_version": "0.1",
+            "kind": "SOURCE_FIELD",
+            "ref_id": "mcuref_e3ae8109d0ee4c1e9663398def74db1499ce6f273b255577d92d97dd0ea95133"
+          }
+        }
+      ]
+    },
+    {
+      "schema_version": "0.1",
+      "group_id": "g_energy_advantage",
+      "label_ref": "mcuref_d96c89aad3930947e829346deb9f3dc834db378c0aaa516c66a972d8278f0401",
+      "materials": [
+        {
+          "schema_version": "0.1",
+          "field": "statement",
+          "source": {
+            "schema_version": "0.1",
+            "kind": "SOURCE_FIELD",
+            "ref_id": "mcuref_99505c1d22f1f529c159ad9fb12fb8c07fce60d69d04d353c88d3c1d98908770"
+          }
+        }
+      ]
+    }
+  ],
+  "resolutions": [
+    {
+      "schema_version": "0.1",
+      "source_ref_id": "mcuref_79537971204df34ad01ddc931c346caf9766b69ade2e8d30bf4e0552758d263f",
+      "output_group_ids": [
+        "g_sensor_controls_relay"
+      ],
+      "disposition": "REPRESENTED",
+      "reason": "Merged equivalent left and right sensor-relay decompositions.",
+      "feature_routes": [
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_71462c734058854b06e1f2061fdf724faec10912eb8d0defc690f19b45ad0309",
+          "group_ids": [
+            "g_sensor_controls_relay"
+          ]
+        },
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_0f963c07ddc296ceed7055ab4b02f4324952b86b49ba1333570d1590852a006d",
+          "group_ids": [
+            "g_sensor_controls_relay"
+          ]
+        }
+      ],
+      "edge_routes": [
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_139cc075fc5df8bd3550855ba195c1498f18fc9a14465c2ba192424c9e4fa265",
+          "group_ids": [
+            "g_sensor_controls_relay"
+          ]
+        }
+      ],
+      "material_routes": []
+    },
+    {
+      "schema_version": "0.1",
+      "source_ref_id": "mcuref_8e5babe20cc2c462e760942deb59a1927498f80a479da9b51332cd8ab5d02144",
+      "output_group_ids": [
+        "g_timer_controls_lamp"
+      ],
+      "disposition": "REPRESENTED",
+      "reason": "Merged equivalent left and right timer-lamp decompositions.",
+      "feature_routes": [
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_28ae4905a96efe5ead612b1221389b23322c7dbc2d4b9fa994296dcb87c28e63",
+          "group_ids": [
+            "g_timer_controls_lamp"
+          ]
+        },
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_0fe87173681c33a7eeec015e724f393e2fe874ce52c20cf73c82215f33beeb69",
+          "group_ids": [
+            "g_timer_controls_lamp"
+          ]
+        }
+      ],
+      "edge_routes": [
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_326f22c5c5b7df9c790ac62bc06881d3bbc4ed8bcfa083af4acabad48c393ab6",
+          "group_ids": [
+            "g_timer_controls_lamp"
+          ]
+        }
+      ],
+      "material_routes": []
+    },
+    {
+      "schema_version": "0.1",
+      "source_ref_id": "mcuref_3ea9b06cb3404a45e32d32d28d7d6870f7f150ddf464c45c7a891d1ec109f14b",
+      "output_group_ids": [
+        "g_sensor_enables_timer"
+      ],
+      "disposition": "REPRESENTED",
+      "reason": "Merged equivalent left and right sensor-enables-timer decompositions.",
+      "feature_routes": [
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_115e9e3baf20d025cf62e39c4f7b177521465121eb1483589c7a7f36f16ff68b",
+          "group_ids": [
+            "g_sensor_enables_timer"
+          ]
+        },
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_2e2318e86fabb0a19c6c73ff6f9a23e0a9d7e773cd6748eebe386cef7dce5a8b",
+          "group_ids": [
+            "g_sensor_enables_timer"
+          ]
+        }
+      ],
+      "edge_routes": [
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_9361392f8ae678ff5c3673528d4240368d8abd41c0da6a0530fe1208d5b5aa76",
+          "group_ids": [
+            "g_sensor_enables_timer"
+          ]
+        }
+      ],
+      "material_routes": []
+    },
+    {
+      "schema_version": "0.1",
+      "source_ref_id": "mcuref_bef018966b323951ccbe7075cb3692a23bcd90e066f0c1a475bbe7c67d55d69d",
+      "output_group_ids": [
+        "g_indoor_constraint"
+      ],
+      "disposition": "REPRESENTED",
+      "reason": "Merged left indoor constraint with right subsuming constraint; left has no features/edges.",
+      "feature_routes": [],
+      "edge_routes": [],
+      "material_routes": []
+    },
+    {
+      "schema_version": "0.1",
+      "source_ref_id": "mcuref_76989024ace625cc6de882c8c6e0d87728a1336a5756dacccd0aeaacf36d03f8",
+      "output_group_ids": [
+        "g_energy_advantage"
+      ],
+      "disposition": "REPRESENTED",
+      "reason": "Merged left and right energy advantage interpretations into one group.",
+      "feature_routes": [
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_454ac7c62a1b04659d0662bec0d40e0ba5ddb10a6d02dfd19593941a7792545f",
+          "group_ids": [
+            "g_energy_advantage"
+          ]
+        },
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_ba021761b4149d2be6d16c541a351a4742513be72f73ce77e3f67e0f2a6446ce",
+          "group_ids": [
+            "g_energy_advantage"
+          ]
+        }
+      ],
+      "edge_routes": [
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_e810980d7980b620a6b04c777dae183d0f86c9aec8154a09b62e190f03fb3ad4",
+          "group_ids": [
+            "g_energy_advantage"
+          ]
+        }
+      ],
+      "material_routes": []
+    },
+    {
+      "schema_version": "0.1",
+      "source_ref_id": "mcuref_b930b120428f9b2dd881d76d6e16c22674fa35702a62d021551bd6215fa3958f",
+      "output_group_ids": [
+        "g_sensor_controls_relay"
+      ],
+      "disposition": "REPRESENTED",
+      "reason": "Merged equivalent right sensor-relay decomposition with left.",
+      "feature_routes": [
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_4c03418c4735aeb15c7d226a9dfaa837ebed17880d7f18e38d028589d37a3dbe",
+          "group_ids": [
+            "g_sensor_controls_relay"
+          ]
+        },
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_04679df9d930de1d3aeb3e57087859612ec557e836dc0ff2de1cdbb90a4ca8f9",
+          "group_ids": [
+            "g_sensor_controls_relay"
+          ]
+        }
+      ],
+      "edge_routes": [
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_1c9b073f1113d905807c4bac0b547bb4f1860b183243726276df525e07b0d3d5",
+          "group_ids": [
+            "g_sensor_controls_relay"
+          ]
+        }
+      ],
+      "material_routes": []
+    },
+    {
+      "schema_version": "0.1",
+      "source_ref_id": "mcuref_eec0c045e8689afaba4a7abc61ce57bb9f2f1e98d0e7bfcb4b25604e055b73e2",
+      "output_group_ids": [
+        "g_timer_controls_lamp"
+      ],
+      "disposition": "REPRESENTED",
+      "reason": "Merged equivalent right timer-lamp decomposition with left.",
+      "feature_routes": [
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_2bd5f19c6b21706cbab15a24f4a4716917860e9a7882d670b4ab8bfb07852485",
+          "group_ids": [
+            "g_timer_controls_lamp"
+          ]
+        },
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_d468670a9e53c551bf74a7612b3c8d99ddb04cb835ef3f8003e50a5242d899f6",
+          "group_ids": [
+            "g_timer_controls_lamp"
+          ]
+        }
+      ],
+      "edge_routes": [
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_dbe121b4e59260a60903327203891c04344e470f86e7a9f0f7e9f78e016e12dd",
+          "group_ids": [
+            "g_timer_controls_lamp"
+          ]
+        }
+      ],
+      "material_routes": []
+    },
+    {
+      "schema_version": "0.1",
+      "source_ref_id": "mcuref_753822b70c91c837d239687fbceda0a7e3179009c04128c83adb6074b80712c1",
+      "output_group_ids": [
+        "g_sensor_enables_timer"
+      ],
+      "disposition": "REPRESENTED",
+      "reason": "Merged equivalent right sensor-enables-timer decomposition with left.",
+      "feature_routes": [
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_4af377d38ab0582dde232e137cd6aff932063005b81d535d0bdc24fe31db0a15",
+          "group_ids": [
+            "g_sensor_enables_timer"
+          ]
+        },
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_c9d80e431ed7f0d6fed8ef26e5f30d0c89d620a2b08d9def4283cbf4ca73b9ed",
+          "group_ids": [
+            "g_sensor_enables_timer"
+          ]
+        }
+      ],
+      "edge_routes": [
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_ec83b3fecbdf904ff958cfe44f9da08b8a07a0d2bda01276d23a9f6cca1073c2",
+          "group_ids": [
+            "g_sensor_enables_timer"
+          ]
+        }
+      ],
+      "material_routes": []
+    },
+    {
+      "schema_version": "0.1",
+      "source_ref_id": "mcuref_083b10bcd71a8184dfbe89afae32189ce73c8cd1cdd689918c260412bfc46ac9",
+      "output_group_ids": [
+        "g_indoor_constraint"
+      ],
+      "disposition": "REPRESENTED",
+      "reason": "Merged right indoor constraint; adds feature indoors.",
+      "feature_routes": [
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_8dbdb6f5e406801c1222aec5931050422801bf0c7621395a1fca3d63a1b8b60b",
+          "group_ids": [
+            "g_indoor_constraint"
+          ]
+        }
+      ],
+      "edge_routes": [],
+      "material_routes": []
+    },
+    {
+      "schema_version": "0.1",
+      "source_ref_id": "mcuref_37d84f8bf9cc2c57a37709ef76b24df85225bd98c817c658a683b110a7ea3e2a",
+      "output_group_ids": [
+        "g_energy_advantage"
+      ],
+      "disposition": "REPRESENTED",
+      "reason": "Merged right energy advantage interpretation with left.",
+      "feature_routes": [
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_b6fb8384df34bdaadb9a9c5fcf8977baf1fa4971b448bf8653476be874d12a1d",
+          "group_ids": [
+            "g_energy_advantage"
+          ]
+        },
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_6fae07f0d30bfcb7241f3ba7962102b3a343a5d9eefdceaf838d5a4d9301ce4f",
+          "group_ids": [
+            "g_energy_advantage"
+          ]
+        },
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_917252ccd0ecb8d5839beb44b589ba65169d4c783bd4084683d2b3ec92aadab1",
+          "group_ids": [
+            "g_energy_advantage"
+          ]
+        }
+      ],
+      "edge_routes": [
+        {
+          "schema_version": "0.1",
+          "source_ref_id": "mcuref_09f0f7817ade3b8f5b928b88801f889d046f39a7027dbcc7a7c6292233546b8b",
+          "group_ids": [
+            "g_energy_advantage"
+          ]
+        }
+      ],
+      "material_routes": []
+    }
+  ],
+  "context_bindings": [],
+  "feature_attachments": [],
+  "unresolved_disagreements": []
+}
