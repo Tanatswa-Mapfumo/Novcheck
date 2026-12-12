@@ -39,7 +39,7 @@ def merged_fixture_plan(inventory):
 
 def review_response(construction, *, failure=None):
     data = {
-        "prompt_version": "mcu-structural-review-v2",
+        "prompt_version": "mcu-structural-review-v3",
         "inventory_digest": construction.inventory_digest,
         "plan_digest": construction.plan_digest,
         "construction_digest": canonical_hash(construction),
@@ -263,7 +263,7 @@ async def test_scope_and_validation_limitations_remain_qualifiers():
     assert result.active_mcu_version.source_reconciliation_hash == canonical_hash(
         result.reconciliation
     )
-    assert result.reconciliation.prompt_version == "mcu-structural-review-v2"
+    assert result.reconciliation.prompt_version == "mcu-structural-review-v3"
     decompositions = [r for r in provider.requests if r[0] in {"decompose_a", "decompose_b"}]
     for _, _, blocks, _ in decompositions:
         assert {b.label for b in blocks} == {"system_instruction", "canonical_idea"}
