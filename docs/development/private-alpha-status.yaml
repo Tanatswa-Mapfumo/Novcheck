@@ -842,3 +842,19 @@ live_smoke_run_approval_20261212:
   terms: one live run, reference idea, reference batch profile with p8-fallback-v2, at most 33 DeepSeek calls including retries/repairs, about 1-3 USD, per-run time limit up to 90 minutes for this run only (web default 1800 s unchanged), stop at first failure, live OpenAlex/Crossref within existing search-request limit, only after pre-flight passes
   conditions: no run if pre-flight fails or the job-26 diagnosis shows a known identical blocker; exactly one submission, no retry without new approval; not concurrent with regression runs; key stays in its protected file and is never printed, logged or copied
   state: APPROVED_NOT_STARTED
+live_smoke_run_01_20261212:
+  state: FAILED_AT_REFERENCE_RECONCILIATION_CONSTRUCTION_STOPPED_AT_FIRST_FAILURE
+  job_id: 032d52f7de484e16b5cd411bb302b14a
+  head: cd2d458
+  started_utc: "2026-12-12T21:04:53Z"
+  elapsed_seconds: 200
+  model_calls: 5 (normalize_idea, assess_sufficiency, decompose_a, decompose_b, plan_mcu_reconciliation; all provider SUCCESS and schema VALIDATED)
+  tokens: {input: 28236, output: 30173}
+  estimated_cost_usd: 0.078 (off-peak, all input priced as cache miss)
+  ledger_after: 141/169 (28 remaining)
+  first_error: "construct_reconciliation ValueError: context feature requires an exact actual output feature attachment (reference_reconciliation.py:176)"
+  diagnosis: "Offline replay of saved inventory+plan reproduces it. The model listed all 18 features of represented candidates in feature_attachments; the plan had zero CONTEXT_ONLY sources, so the constructor requires feature_attachments to be empty. REFERENCE_PLAN_INSTRUCTION never states that feature_attachments is only for CONTEXT_ONLY-owned features."
+  pre_submission_false_start: "21:03Z kit refused before submission (native guard receipt pinned an older clang); no job, no call, approval not consumed"
+  evidence: .novelty-harness/alpha-evidence/20261212/live-smoke-02/
+  approval_consumed: true
+  further_runs_authorized: 0
