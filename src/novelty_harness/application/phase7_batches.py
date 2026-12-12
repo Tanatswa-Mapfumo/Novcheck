@@ -27,6 +27,7 @@ from novelty_harness.domain.mcu import MCUGraph
 from novelty_harness.ports.adjudication_batch import BatchDefensePort, BatchProsecutionPort
 from novelty_harness.ports.execution_budget import (
     BatchPartitionPolicyV1,
+    ExecutionBudgetPlanSink,
     ExecutionBudgetPort,
     ExecutionCallObligationV1,
     ExecutionWorkReceiptV1,
@@ -193,6 +194,7 @@ async def run_independent_batched_first_passes(
     repository: Phase7AdjudicationRepository,
     budget: ExecutionBudgetPort,
     partition: BatchPartitionPolicyV1,
+    sink: ExecutionBudgetPlanSink | None = None,
 ) -> tuple[Phase7ArtifactV3, ...]:
     run = repository.load_phase7_run(run_id)
     context = repository.load_phase7_context(
@@ -233,14 +235,16 @@ async def run_independent_batched_first_passes(
                 "research escalation",
             ),
         )
-        require_budget_feasible(
-            plan_execution_budget(
-                graph=phase7_budget_graph(authoritative),
-                snapshot=budget.snapshot(),
-                partition=partition,
-                pending=pending,
-            )
+        plan = plan_execution_budget(
+            graph=phase7_budget_graph(authoritative),
+            snapshot=budget.snapshot(),
+            partition=partition,
+            pending=pending,
         )
+        if sink is not None:
+            # An observer retains the plan; only the deterministic gate permits work.
+            sink.record(plan)
+        require_budget_feasible(plan)
         return work
 
     replan()

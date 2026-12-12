@@ -218,6 +218,7 @@ async def _run_phase7_attempt(
                     repository=repository,
                     budget=batch.budget,
                     partition=batch.partition,
+                    sink=ports.execution_budget,
                 )
             else:
                 for target in targets:

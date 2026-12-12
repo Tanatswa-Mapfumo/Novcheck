@@ -121,3 +121,29 @@ async def test_foreign_packet_cannot_supply_native_budget_completion_receipts(wo
                 mandatory_work=(),
             )
         assert plans.values == [] and transport.seen == []
+
+
+@pytest.mark.asyncio
+async def test_batched_first_passes_record_every_before_phase7_plan_they_gate(world, tmp_path):
+    repository, run, packet = world
+    plans = Plans()
+    async with recorded_batch_transport(world, tmp_path, limit=4) as transport:
+        prosecutor, defender = adapters(transport, repository)
+        await run_independent_batched_first_passes(
+            run.run_id,
+            packet,
+            prosecutor=prosecutor,
+            defender=defender,
+            repository=repository,
+            budget=transport.budget,
+            partition=partition_targets(tuple(packet.target_ids)),
+            sink=plans,
+        )
+    stages = [plan.pending.current_stage for plan in plans.values]
+    # One initial gate plus one per role dispatch decision, all observed before work.
+    assert stages and set(stages) == {"BEFORE_PHASE7"}
+    assert len(stages) >= 1 + len(transport.seen)
+    first = plans.values[0]
+    assert first.snapshot.reserved_count == 0
+    assert all(w.status != "COMPLETED" for w in first.pending.obligations)
+    assert all(p.pending.scope.case_id == packet.case_id for p in plans.values)
