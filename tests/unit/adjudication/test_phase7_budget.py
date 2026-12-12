@@ -147,3 +147,35 @@ async def test_batched_first_passes_record_every_before_phase7_plan_they_gate(wo
     assert first.snapshot.reserved_count == 0
     assert all(w.status != "COMPLETED" for w in first.pending.obligations)
     assert all(p.pending.scope.case_id == packet.case_id for p in plans.values)
+
+
+@pytest.mark.asyncio
+async def test_batched_first_pass_plan_is_recorded_before_dispatch_and_cannot_bypass_gate(
+    world, tmp_path
+):
+    repository, run, packet = world
+    async with recorded_batch_transport(world, tmp_path, limit=1) as transport:
+
+        class Observed(Plans):
+            def record(self, plan):
+                # The sink sees each plan before any dispatch it could permit.
+                assert len(transport.seen) == 0
+                super().record(plan)
+
+        plans = Observed()
+        prosecutor, defender = adapters(transport, repository)
+        with pytest.raises(AssessmentBudgetInfeasible):
+            await run_independent_batched_first_passes(
+                run.run_id,
+                packet,
+                prosecutor=prosecutor,
+                defender=defender,
+                repository=repository,
+                budget=transport.budget,
+                partition=partition_targets(tuple(packet.target_ids)),
+                sink=plans,
+            )
+        assert len(plans.values) == 1
+        assert plans.values[0].pending.current_stage == "BEFORE_PHASE7"
+        assert plans.values[0].first_pass_calls > plans.values[0].snapshot.remaining
+        assert transport.seen == []
