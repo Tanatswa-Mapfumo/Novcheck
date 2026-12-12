@@ -260,6 +260,10 @@ async def reconcile_reference_decompositions(
         judge="validator",
         on_proposal=emitter("mcu_structural_review_v2.json"),
         guard=preserve_structural_verdicts,
+        # Owner-approved option (a): only a missing-evidence re-ask must keep verdicts.
+        guard_categories=frozenset(
+            {REVIEW_NOTES["meaning-level structural judgment requires input support"][0]}
+        ),
     )
     common = derive_reconciliation_result(left, right, alignment, native)
     return ReconciliationResultV2.model_validate(

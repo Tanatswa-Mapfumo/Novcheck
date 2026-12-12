@@ -71,3 +71,16 @@ MEDIUM-1 that was terminal, which loses a whole run to a missing quote.
   negative finding into null. The guard now enforces that structurally rather than
   relying on the note's wording.
 - A re-ask that is still unsupported is terminal after 2 calls, as for every other note.
+
+## Independent review of option (a) (2026-12-12)
+
+Verdict: CONFORMING WITH FINDINGS, no blocking findings.
+- MEDIUM fixed: the verdict guard now applies only when the first rejection was the
+  missing-evidence category (REVIEW_STRUCTURAL_SUPPORT), which is what the owner approved.
+  Digest, inventory and reference re-asks may change a verdict, and the validator still
+  judges the result. A test covers this.
+- LOW findings are left open: note wording ("true or false must carry" implies null needs
+  none, which the guard neutralises); any non-blank literal substring counts as support;
+  test gaps for severity-only changes and dropped or duplicated tests.
+
+Owner approval: 2026-12-12T22:44:43Z decision card "Yes to both" (retry step approved).

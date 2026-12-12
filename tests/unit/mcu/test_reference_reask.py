@@ -336,7 +336,6 @@ def live_04():
     from novelty_harness.mcu.models import MCUDecomposition
     from novelty_harness.mcu.reference_critic import StructuralReviewV2
     from novelty_harness.mcu.reference_models import ReconciliationConstructionV1
-
     from novelty_harness.mcu.reference_prompts import REFERENCE_REVIEW_VERSION
 
     def load(model, name):
@@ -382,6 +381,7 @@ async def run_live_04(retry_change):
         notes=reask().REVIEW_NOTES,
         judge="validator",
         guard=reference_critic.preserve_structural_verdicts,
+        guard_categories=frozenset({"REVIEW_STRUCTURAL_SUPPORT"}),
     )
     return saved, retry, runner, result
 
@@ -467,3 +467,13 @@ async def test_unsupported_review_still_unsupported_after_reask_is_terminal(tmp_
         await reconcile(provider, alpha(provider, tmp_path))
     assert len(calls(provider, "review_mcu_structure")) == 2
     assert [r["will_retry"] for r in rows(tmp_path)] == [True, False]
+
+
+@pytest.mark.asyncio
+async def test_verdict_guard_applies_only_after_a_missing_evidence_rejection(tmp_path):
+    # Independent review MEDIUM: a digest re-ask may legitimately change a verdict.
+    provider = ReferenceLLM(review_change=review_sequence(bad_digest, supported_fail))
+    result = await reconcile(provider, alpha(provider, tmp_path))
+    assert result.review_digest
+    assert len(calls(provider, "review_mcu_structure")) == 2
+    assert [r["native_category"] for r in rows(tmp_path)] == [reask().REVIEW_NOTES[DIGEST][0]]

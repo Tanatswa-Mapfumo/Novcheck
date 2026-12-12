@@ -316,15 +316,18 @@ async def run_with_reask[T: BaseModel, R](
     judge: str,
     on_proposal: Callable[[T, bool], None] | None = None,
     guard: Callable[[T, T], None] | None = None,
+    guard_categories: frozenset[str] = frozenset(),
 ) -> tuple[T, R]:
     """Return the proposal and ``check``'s result; at most one fixed-note re-ask.
 
-    ``guard(first, retry)`` runs on the re-ask before ``check``; any exception it
-    raises is terminal and the re-asked proposal is not accepted.
+    ``guard(first, retry)`` runs on the re-ask before ``check`` only when the first
+    rejection's category is in ``guard_categories``; any exception it raises is
+    terminal and the re-asked proposal is not accepted.
     """
     feedback = ""
     rejected: tuple[ContextBlock, ...] = ()
     first: T | None = None
+    first_category = ""
     for attempt in range(1, MAX_ATTEMPTS + 1):
         start = len(runner.audits)
         proposal = await runner.run(spec, instruction + feedback, (*context, *rejected))
@@ -343,7 +346,7 @@ async def run_with_reask[T: BaseModel, R](
                     audit=audits[-1],
                 )
 
-        if guard is not None and first is not None:
+        if guard is not None and first is not None and first_category in guard_categories:
             try:
                 guard(first, proposal)
             except Exception as error:
@@ -368,6 +371,7 @@ async def run_with_reask[T: BaseModel, R](
             if final:
                 raise
             first = proposal
+            first_category = category
             rejected = (
                 ContextBlock(
                     label=REJECTED_LABEL, text=canonical_json(proposal.model_dump(mode="json"))
