@@ -886,3 +886,20 @@ live_smoke_run_02_20261212:
   diagnosis: "The model resolved all 56 inventory references instead of the 10 CANDIDATE references; restricted to candidates the saved plan constructs (v2 fixes held: no attachments, single bindings)."
   fix: "739236c mcu-reference-plan-v3 states the rule; plan context lists source_candidate_ref_ids; tests on the saved plan; recorded e2e 3 passed (1367 s)"
   evidence: .novelty-harness/alpha-evidence/20261212/live-smoke-03/
+live_smoke_run_03_20261212:
+  state: FAILED_AT_STRUCTURAL_REVIEW_VALIDATION_STOPPED_AT_FIRST_FAILURE
+  job_id: f2af9fe92a5c41e38aa9f63b4fa79de8
+  head: 5530f6e
+  approval_record: live-smoke-approval-03.json (21:10:14Z approval, run 2 of 3)
+  started_utc: "2026-12-12T22:35:44Z"
+  elapsed_seconds: 271
+  model_calls: 6 (normalize, sufficiency, decompose_a, decompose_b, plan v3, review; all SUCCESS/VALIDATED)
+  tokens: {input: 68344, output: 42768}
+  estimated_cost_usd: 0.130
+  cumulative_spend_since_20_39Z_usd: 0.288
+  ledger_after: 152/216
+  progress: plan v3 constructed (first time live); review digests accepted
+  first_error: "_validate_review -> validate_criticism ValueError: meaning-level structural judgment requires input support (critic.py:87)"
+  diagnosis: "All six structural tests had a non-null passed with empty source_support (REMOVAL false/MATERIAL: combination judged redundant; five true). The prompt asks for literal support for definite judgments; the model omitted it."
+  next: "Per coordinator 22:13Z relay, the last approved run is not spent on another prompt-only fix; waiting for the owner's answer on the retry step (ADR-053, branch claude/reference-plan-reask 142deee, unmerged)."
+  evidence: .novelty-harness/alpha-evidence/20261212/live-smoke-04/
