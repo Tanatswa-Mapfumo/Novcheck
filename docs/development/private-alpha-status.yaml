@@ -833,5 +833,5 @@ T9_report_size_diagnosis_and_fallback_v2_20261212:
     change: run_independent_batched_first_passes records each BEFORE_PHASE7 plan it gates to the existing ExecutionBudgetPlanSink before require_budget_feasible; observer only, gate unchanged
     red: TypeError unexpected keyword 'sink' (.novelty-harness/alpha-evidence/20261212/phase7-plan-recording/red.log)
     green: tests/unit/adjudication/test_phase7_budget.py 6 passed; ruff clean; strict pyright 0 errors
-  end_to_end_reference_run_e2e02: PENDING
+  end_to_end_reference_run_e2e02: "2026-12-12 15:41-15:56Z at 169e27f: tests/integration/test_reference_batch_alpha.py 3 passed in 933s; RECORDED_NATIVE_WORKFLOW_PASS_NOT_LIVE; workflow 753s; 25 recorded model reservations; no progress-log errors; outputs md 8906172 B, json 48059636 B, yaml 47246067 B. Recorded offline replay only: provider capacity UNQUALIFIED, paid readiness OPEN."
   formal_acceptance: OPEN
