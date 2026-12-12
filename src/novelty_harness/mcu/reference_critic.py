@@ -30,7 +30,7 @@ from novelty_harness.mcu.reference_prompts import (
     REFERENCE_REVIEW_VERSION,
 )
 from novelty_harness.mcu.reference_reconciliation import construct_reconciliation
-from novelty_harness.mcu.source_inventory import build_source_inventory
+from novelty_harness.mcu.source_inventory import MCUSourceInventoryV1, build_source_inventory
 from novelty_harness.ports.models import ContextBlock
 from novelty_harness.runtime.semantic.structured import (
     SemanticCallAudit,
@@ -74,6 +74,18 @@ class ReconciliationResultV2(ReconciliationResult):
     context_bindings: tuple[ResolvedContextBindingV1, ...]
     artifact_refs: tuple[ReferenceArtifactRefV1, ...]
     source_audits: tuple[SemanticCallAudit, ...]
+
+
+def reference_plan_context(
+    inventory: MCUSourceInventoryV1, *, alignment_json: str
+) -> tuple[ContextBlock, ...]:
+    """Plan context; lists the CANDIDATE references the plan must resolve exactly once."""
+    candidates = [r.ref_id for r in inventory.references if r.kind == "CANDIDATE"]
+    return (
+        ContextBlock(label="source_inventory", text=inventory.model_dump_json()),
+        ContextBlock(label="alignment", text=alignment_json),
+        ContextBlock(label="source_candidate_ref_ids", text=json.dumps(candidates)),
+    )
 
 
 async def review_constructed_reconciliation(
@@ -179,10 +191,7 @@ async def reconcile_reference_decompositions(
     plan = await runner.run(
         SemanticTaskSpec("plan_mcu_reconciliation", REFERENCE_PLAN_VERSION, ReconciliationPlanV1),
         REFERENCE_PLAN_INSTRUCTION,
-        (
-            ContextBlock(label="source_inventory", text=inventory.model_dump_json()),
-            ContextBlock(label="alignment", text=alignment.model_dump_json()),
-        ),
+        reference_plan_context(inventory, alignment_json=alignment.model_dump_json()),
     )
     emit("mcu_reconciliation_plan_v1.json", plan)
     construction = construct_reconciliation(idea, inventory, plan)

@@ -60,7 +60,7 @@ def test_live_plan_constructs_once_both_prompt_stated_rules_hold(keep):
 def test_plan_prompt_v2_states_both_constructor_rules():
     from novelty_harness.mcu import reference_prompts as prompts
 
-    assert prompts.REFERENCE_PLAN_VERSION == "mcu-reference-plan-v2"
+    assert prompts.REFERENCE_PLAN_VERSION >= "mcu-reference-plan-v2"
     text = " ".join(prompts.REFERENCE_PLAN_INSTRUCTION.split())
     assert (
         "feature_attachments lists only features owned by CONTEXT_ONLY sources; "
