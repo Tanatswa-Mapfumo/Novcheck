@@ -62,6 +62,7 @@ from novelty_harness.ports.execution_budget import (
     BatchDispatchJournalPort,
     ExecutionBudgetPlanV1,
     WireCallSnapshotV1,
+    WorkStage,
 )
 from novelty_harness.ports.models import (
     ContextBlock,
@@ -555,6 +556,24 @@ class AlphaAssessmentResult:
     outputs: dict[str, Path]
 
 
+def per_mcu_research_planning(execution_profile: str) -> bool:
+    """ADR-054: only the explicit reference profile plans and revises per MCU."""
+    return execution_profile == "private-alpha-reference-batch-v1"
+
+
+def phase3_known_tail(
+    mcu_count: int, *, per_mcu_planning: bool
+) -> tuple[tuple[WorkStage, str], ...]:
+    """Known Phase 3 work before research. Per-MCU planning counts one planner call per
+    MCU; applicability is not known yet, so every MCU is counted (an upper bound)."""
+    planners: tuple[tuple[WorkStage, str], ...] = (
+        tuple(("PLANNER", f"phase3:plan:{i}") for i in range(mcu_count))
+        if per_mcu_planning
+        else (("PLANNER", "phase3:plan"),)
+    )
+    return (("FAMILY", "phase3:family"), *planners, ("SEARCH_CRITIC", "phase3:critic"))
+
+
 async def run_live_assessment(
     request: AssessmentRequest,
     *,
@@ -607,6 +626,7 @@ async def _run_with_clients(
     model_budget: WireBudget | None = None,
 ) -> AlphaAssessmentResult:
     reference_profile = settings.execution_profile == "private-alpha-reference-batch-v1"
+    per_mcu_planning = per_mcu_research_planning(settings.execution_profile)
     if reference_profile and (
         model_budget is None
         or model_budget.category != "model"
@@ -679,15 +699,8 @@ async def _run_with_clients(
         pending = initial_pending_work(
             prepared.graph,
             partition,
-            known_tail=(
-                ("FAMILY", "phase3:family"),
-                # ADR-054: the reference profile plans once per MCU.
-                *(
-                    tuple(("PLANNER", f"phase3:plan:{i}") for i in range(len(prepared.graph.mcus)))
-                    if reference_profile
-                    else (("PLANNER", "phase3:plan"),)
-                ),
-                ("SEARCH_CRITIC", "phase3:critic"),
+            known_tail=phase3_known_tail(
+                len(prepared.graph.mcus), per_mcu_planning=per_mcu_planning
             ),
             mcu_version_digest=getattr(prepared, "mcu_version_digest", None),
         )
@@ -755,9 +768,9 @@ async def _run_with_clients(
             research=Phase3ResearchComponents(
                 EvidenceFamilyApplicabilityAssessor(runner()),
                 # ADR-054: only the explicit reference profile plans and revises per MCU.
-                SearchStrategist(runner(thinking=True), per_mcu_batches=reference_profile),
+                SearchStrategist(runner(thinking=True), per_mcu_batches=per_mcu_planning),
                 SearchPlanCritic(runner()),
-                SearchPlanReviser(runner(), per_mcu_batches=reference_profile),
+                SearchPlanReviser(runner(), per_mcu_batches=per_mcu_planning),
                 ScreeningExecutor(registry, policy),
             ),
             adaptive_research=Phase4ResearchComponents(

@@ -94,6 +94,7 @@ class Phase3ResearchComponents:
             critic=self.critic,
             reviser=self.reviser,
             max_revisions=self.max_revisions,
+            combinations=graph.combinations,
         )
         writer.write_json(assessment_id, "phase3/search_plan.json", plan)
         writer.write_jsonl(assessment_id, "phase3/search_plan_reviews.jsonl", reviews)

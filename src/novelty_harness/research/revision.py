@@ -5,17 +5,22 @@ from pydantic import JsonValue
 
 from novelty_harness.domain.base import ContractModel
 from novelty_harness.domain.idea import CanonicalIdeaRepresentation
-from novelty_harness.domain.mcu import MCU
+from novelty_harness.domain.mcu import MCU, MCUCombination
 from novelty_harness.ports.models import ContextBlock
 from novelty_harness.research.critique import SearchPlanCritic, bind_review
 from novelty_harness.research.models import (
+    FamilyApplicability,
     QueryOmission,
     ResearchPlan,
     SearchIntent,
     SearchPlanIssue,
     SearchPlanReview,
 )
-from novelty_harness.research.planning import rekey_query, validate_strategy
+from novelty_harness.research.planning import (
+    rekey_query,
+    require_single_mcu_output,
+    validate_strategy,
+)
 from novelty_harness.research.prompts import (
     REVISER,
     REVISER_SLICE,
@@ -48,16 +53,26 @@ def issue_scope(plan: ResearchPlan, issue: SearchPlanIssue) -> set[str]:
 
 
 def affected_mcus(plan: ResearchPlan, review: SearchPlanReview) -> tuple[str, ...]:
-    """Slices to revise: MCUs with non-INFO issues; all when any is plan-wide or none."""
+    """Slices to revise: plausible MCUs with non-INFO issues; all plausible MCUs when an
+    issue is plan-wide or none is scoped. An MCU whose branches are all NOT_APPLICABLE has
+    nothing to account for and is never revised."""
+    plausible = tuple(
+        m
+        for m in plan.mcu_ids
+        if any(
+            a.mcu_id == m and a.applicability != FamilyApplicability.NOT_APPLICABLE
+            for a in plan.family_assessments
+        )
+    )
     affected: set[str] = set()
     for issue in review.issues:
         if issue.severity == "INFO":
             continue
         scope = issue_scope(plan, issue)
         if not scope:
-            return plan.mcu_ids
+            return plausible
         affected |= scope
-    return tuple(m for m in plan.mcu_ids if m in affected) or plan.mcu_ids
+    return tuple(m for m in plausible if m in affected) or plausible
 
 
 class SearchPlanReviser:
@@ -73,11 +88,14 @@ class SearchPlanReviser:
         plan: ResearchPlan,
         review: SearchPlanReview,
         mcus: Sequence[MCU] | None = None,
+        combinations: Sequence[MCUCombination] | None = None,
     ) -> ResearchPlan:
         if review.plan_hash != plan.content_hash() or review.status != "REVISE":
             raise ValueError("revision requires this plan's REVISE review")
         if self.per_mcu_batches:
-            return await self._revise_slices(idea=idea, plan=plan, review=review, mcus=mcus)
+            return await self._revise_slices(
+                idea=idea, plan=plan, review=review, mcus=mcus, combinations=combinations
+            )
         proposal = await self.runner.run(
             SemanticTaskSpec("revise_search", REVISER_VERSION, RevisionProposal),
             REVISER,
@@ -117,14 +135,28 @@ class SearchPlanReviser:
         plan: ResearchPlan,
         review: SearchPlanReview,
         mcus: Sequence[MCU] | None,
+        combinations: Sequence[MCUCombination] | None,
     ) -> ResearchPlan:
         by_id = {m.mcu_id: m for m in mcus} if mcus is not None else {}
         replaced: dict[str, tuple[tuple[SearchIntent, ...], tuple[QueryOmission, ...]]] = {}
         for mcu_id in affected_mcus(plan, review):
             index = plan.mcu_ids.index(mcu_id)
+            # Only the combinations this MCU belongs to; without the graph, only those
+            # the slice already references (a slice can never gain a foreign one).
+            allowed: list[str] = (
+                [c.combination_id for c in combinations if mcu_id in c.member_ids]
+                if combinations is not None
+                else sorted(
+                    {
+                        q.combination_id
+                        for q in plan.intents
+                        if q.mcu_id == mcu_id and q.combination_id is not None
+                    }
+                )
+            )
             piece: dict[str, JsonValue] = {
                 "mcu_id": mcu_id,
-                "combination_ids": list(plan.combination_ids),
+                "combination_ids": list(allowed),
                 "family_assessments": [
                     a.model_dump(mode="json") for a in plan.family_assessments if a.mcu_id == mcu_id
                 ],
@@ -168,8 +200,7 @@ class SearchPlanReviser:
                     ),
                 ],
             )
-            if any(item.mcu_id != mcu_id for item in (*proposal.intents, *proposal.omissions)):
-                raise ValueError("a slice revision may change only its supplied MCU")
+            require_single_mcu_output(proposal.intents, proposal.omissions, mcu_id, allowed)
             replaced[mcu_id] = (
                 tuple(rekey_query(q, index, keep_prefixed=True) for q in proposal.intents),
                 proposal.omissions,
@@ -205,6 +236,7 @@ async def review_and_revise(
     critic: SearchPlanCritic,
     reviser: SearchPlanReviser,
     max_revisions: int = 2,
+    combinations: Sequence[MCUCombination] | None = None,
 ) -> tuple[ResearchPlan, tuple[SearchPlanReview, ...]]:
     if max_revisions < 0:
         raise ValueError("revision limit must be nonnegative")
@@ -221,5 +253,7 @@ async def review_and_revise(
                 {**review.model_dump(), "status": "BLOCKED"}
             )
             return plan, tuple(reviews)
-        plan = await reviser.revise(idea=idea, plan=plan, review=review, mcus=mcus)
+        plan = await reviser.revise(
+            idea=idea, plan=plan, review=review, mcus=mcus, combinations=combinations
+        )
     raise AssertionError("bounded review loop must return")

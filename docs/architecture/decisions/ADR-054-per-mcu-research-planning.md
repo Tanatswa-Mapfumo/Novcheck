@@ -23,20 +23,20 @@ Live smoke run 04 stopped in `plan_research` at the 32,768-token output cap. One
 - A batch output is rejected (no repair) if any intent or omission names another MCU, or if it uses a combination outside the batch.
 - **Merge** is deterministic, in MCU order and then the model's order. Every query ID of batch `i` is rewritten to `qry_m{i}_<model suffix>`. This is a bijection inside a batch, and the prefixes keep batches apart, so IDs are globally unique. No intent references another query ID, and critic issues are produced after the merge, so there are no cross-references to fix. The unchanged `validate_strategy` and the `ResearchPlan` validators then run on the merged plan.
 - **Critic.** Unchanged. It reviews the whole plan.
-- **Revision.** `affected_mcus` chooses which slices to revise:
+- **Revision.** `affected_mcus` chooses which slices to revise, among plausible MCUs only (an MCU whose rows are all NOT_APPLICABLE is never revised):
   - MCUs named by a non-INFO issue's `mcu_id` or its `query_ids`;
-  - all MCUs if any non-INFO issue has neither, or if no MCU is selected.
+  - all plausible MCUs if any non-INFO issue has neither, or if no MCU is selected.
 
   For each affected MCU, one counted `revise_search` call gets:
   - `idea`;
   - `planning_scope`;
-  - `plan`, which is that MCU's slice (applicability rows, intents, omissions, the plan's combination IDs);
+  - `plan`, which is that MCU's slice: applicability rows, intents, omissions, and only the combination IDs that MCU belongs to. `review_and_revise` passes `graph.combinations`. Without them, the slice may use only the combination IDs it already references.
   - `review`, which holds the issues scoped to that MCU plus the plan-wide issues;
   - `mcus`, holding that MCU.
 
-  The prompt is `search-reviser-mcu-slice-v1` (`REVISER_SLICE`) with schema `SliceRevisionProposal`. The returned slice replaces only that MCU's intents and omissions. IDs that already carry `qry_m{i}_` are kept, and new IDs get the prefix. The merged plan is then validated again (`ResearchPlan` + `validate_strategy`).
+  The prompt is `search-reviser-mcu-slice-v1` (`REVISER_SLICE`) with schema `SliceRevisionProposal`. A slice output that names another MCU or a combination outside that list is rejected through the same `require_single_mcu_output` check as planning batches. The returned slice replaces only that MCU's intents and omissions. IDs that already carry `qry_m{i}_` are kept, and new IDs get the prefix. The merged plan is then validated again (`ResearchPlan` + `validate_strategy`).
 - **DeepSeek supplement.** Batches keep the task names `plan_research` and `revise_search`, so the "Planner accounting contract: for EACH supplied plausible (mcu_id, evidence_family) branch …" supplement is still appended. In a batch the supplied branches are exactly one MCU's, so the wording holds as written. A contract test checks this on the wire.
-- **Budget tail.** In the reference profile, the BEFORE_RESEARCH execution-budget plan counts one `PLANNER` obligation per MCU (`phase3:plan:{i}`) instead of one. This keeps `require_budget_feasible` honest.
+- **Budget tail.** In the reference profile, the BEFORE_RESEARCH execution-budget plan counts one `PLANNER` obligation per MCU (`phase3:plan:{i}`) instead of one. This keeps `require_budget_feasible` honest. The gate and the tail are `web/assessment.py` `per_mcu_research_planning` and `phase3_known_tail`. Applicability is not known when this plan is made, so every MCU is counted. That is an upper bound: an MCU whose rows are all NOT_APPLICABLE later gets no call.
 
 ## Per-call size
 
@@ -80,3 +80,24 @@ With one critic round and one revision of every MCU (critic REVISE → 5 slice r
 - Combination context is per member. A combination's COMBINATION queries may appear once per member MCU, which is the same as before because they are anchored to member branches.
 - In slice revision, a model that invents an ID such as `qry_m0_x` next to `qry_x` in batch 0 produces a duplicate. `ResearchPlan` then rejects it (fail closed, no repair).
 - Research cost rises by about 4 planner calls per 5-MCU run, plus slice revisions.
+
+## Independent review
+
+Verdict on 3122a9d: CONFORMING WITH FINDINGS, no blocking findings. The coordinator ran `tests/integration/test_reference_batch_alpha.py` on the branch, and it passed 3/3.
+
+Fixed in the follow-up commit (TDD, unit tests in `tests/unit/research/test_per_mcu_planning.py`):
+
+- **MEDIUM, combination membership in slice revision.** A slice now receives only its MCU's combinations, and output naming any other combination is rejected (`require_single_mcu_output`).
+- **MEDIUM, missing tests.** Added tests for:
+  - a batch smuggling in a foreign combination;
+  - a slice naming a foreign combination;
+  - no planning call and no revision for an MCU whose rows are all NOT_APPLICABLE;
+  - a duplicate ID inside a slice (`qry_x` next to `qry_m1_x`) failing closed;
+  - the legacy reviser making exactly one whole-plan call when the flag is off;
+  - the profile gate and the per-MCU `known_tail`.
+- **LOW, `affected_mcus`.** It now skips MCUs whose rows are all NOT_APPLICABLE.
+
+Still open:
+
+- **LOW, budget counts every MCU.** This is deliberate: applicability is unknown when the BEFORE_RESEARCH plan is made, so counting all MCUs is the conservative bound.
+- **LOW, ID wording.** The batch prompt says query IDs need only be "unique within this batch", while the DeepSeek supplement says "globally unique". Both are satisfiable at once (globally unique implies unique within the batch), and the merge re-keys anyway. Aligning the wording needs a new prompt version, so it is deferred.

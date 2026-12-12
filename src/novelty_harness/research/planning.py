@@ -95,10 +95,10 @@ def rekey_query(intent: SearchIntent, index: int, *, keep_prefixed: bool = False
 def require_single_mcu_output(
     intents: Sequence[SearchIntent],
     omissions: Sequence[QueryOmission],
-    mcu: MCU,
+    mcu_id: str,
     combination_ids: Sequence[str] | None = None,
 ) -> None:
-    if any(item.mcu_id != mcu.mcu_id for item in (*intents, *omissions)):
+    if any(item.mcu_id != mcu_id for item in (*intents, *omissions)):
         raise ValueError("an MCU batch may plan only for its supplied MCU")
     if combination_ids is not None and any(
         q.combination_id is not None and q.combination_id not in combination_ids for q in intents
@@ -226,7 +226,7 @@ class SearchStrategist:
             require_single_mcu_output(
                 proposal.intents,
                 proposal.omissions,
-                batch.mcu,
+                batch.mcu.mcu_id,
                 [c.combination_id for c in batch.combinations],
             )
             intents.extend(rekey_query(q, batch.index) for q in proposal.intents)
