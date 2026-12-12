@@ -914,3 +914,19 @@ fixes_before_run_04_20261212:
   tests: "tests/unit/mcu + semantic recovery + reference composition 191 passed; pyright 0; ruff clean; recorded e2e tests/integration/test_reference_batch_alpha.py 3 passed (1747 s)"
   saved_run_03_review: "with literal excerpts the saved review validates; no truncation (finish_reason stop), thinking disabled, schema does not require source_support"
   not_yet_merged: later-stage prompt gap fixes (verifier, Phase 7 IDs, Phase 3) still in progress on claude/later-stage-prompts
+live_smoke_run_04_20261212:
+  state: FAILED_AT_RESEARCH_PLANNING_OUTPUT_TRUNCATED
+  job_id: ece71945d942417ea0c1711e5e083aaa
+  head: d27e1d1
+  approval_record: live-smoke-approval-04.json (22:44:43Z approval)
+  started_utc: "2026-12-12T23:18:55Z"
+  elapsed_seconds: 376
+  model_calls: 8 (normalize, sufficiency, decompose_a, decompose_b, plan v3, review v3, assess_families, plan_research); no re-ask needed
+  tokens: {input: 77715, output: 70985}
+  estimated_cost_usd: 0.192
+  cumulative_spend_since_20_39Z_usd: 0.480
+  ledger_after: 160/216
+  progress: first live run through reference reconciliation (plan + structural review accepted first try) and family applicability (5 MCUs x 9 families, all APPLICABLE)
+  first_error: "plan_research DEEPSEEK_INVALID_RESPONSE: finish_reason length at 32768 output tokens (82608 chars); one call must account for 45 branches x 11 query families = 495 entries"
+  next: "design change needed (docs/development/research-plan-batching-proposal-20261212.md); no further run until a fix is tested offline"
+  evidence: .novelty-harness/alpha-evidence/20261212/live-smoke-05/
