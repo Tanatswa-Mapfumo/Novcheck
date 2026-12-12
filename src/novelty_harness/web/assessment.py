@@ -4,6 +4,7 @@ import asyncio
 import fcntl
 import hashlib
 import json
+import logging
 import os
 import stat
 import traceback
@@ -783,15 +784,24 @@ async def _run_with_clients(
             outputs = {"md": md_path, "json": json_path, "yaml": yaml_path}
             if reference_profile:
                 # ADR-051: the reader report and appendix are added beside, never
-                # instead of, the complete exports.
-                summary_path, evidence_path = export_reader_report(
-                    result.record.assessment_id,
-                    report_id=result.report.report_id,
-                    repository=repository,
-                    artifact_writer=writer,
-                    idea_text=request.input_text,
-                )
-                outputs |= {"summary.md": summary_path, "evidence.md": evidence_path}
+                # instead of, the complete exports. They are derived views, so a
+                # failure here is reported and leaves the accepted job intact.
+                try:
+                    summary_path, evidence_path = export_reader_report(
+                        result.record.assessment_id,
+                        report_id=result.report.report_id,
+                        repository=repository,
+                        artifact_writer=writer,
+                        idea_text=request.input_text,
+                    )
+                except Exception:
+                    logging.getLogger(__name__).exception(
+                        "Reader report export failed; complete exports are unaffected",
+                        extra={"report_id": result.report.report_id},
+                    )
+                    progress("Short report unavailable; the full report is ready")
+                else:
+                    outputs |= {"summary.md": summary_path, "evidence.md": evidence_path}
         finally:
             repository.close()
         return AlphaAssessmentResult(
