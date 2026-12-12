@@ -1,1 +1,42 @@
-{"schema_version": "0.1", "idea_id": "idea_6874cb978ece41daace5bfe23591566e", "original_input": "Sensor controls relay. Timer controls lamp. Sensor enables Timer. Only indoors. The relay controller uses less energy than a fixed timer.", "original_input_ref": "request.json#/input_text", "title": null, "problem": {"schema_version": "0.1", "statement": "Problem unspecified in supplied input.", "target_users_or_context": null, "significance_claims": []}, "context": {"schema_version": "0.1", "temporal_cutoff": "2026-11-29", "domains": [], "application_setting": null}, "mcu_ids": [], "combination_ids": [], "claimed_advantages": [{"schema_version": "0.1", "dimension": "user_claim", "statement": "The relay controller uses less energy than a fixed timer.", "maturity": "CLAIMED"}], "user_supplied_evidence": [], "constraints": ["Only indoors."], "unknowns": ["Problem unspecified in supplied input."], "provenance": {"schema_version": "0.1", "kind": "implemented", "component": "FaithfulIdeaNormalizer", "detail": "Extractive grounding; prompt normalization-v1; model-assisted."}}
+{
+  "schema_version": "0.1",
+  "idea_id": "idea_6874cb978ece41daace5bfe23591566e",
+  "original_input": "Sensor controls relay. Timer controls lamp. Sensor enables Timer. Only indoors. The relay controller uses less energy than a fixed timer.",
+  "original_input_ref": "request.json#/input_text",
+  "title": null,
+  "problem": {
+    "schema_version": "0.1",
+    "statement": "Problem unspecified in supplied input.",
+    "target_users_or_context": null,
+    "significance_claims": []
+  },
+  "context": {
+    "schema_version": "0.1",
+    "temporal_cutoff": "2026-11-29",
+    "domains": [],
+    "application_setting": null
+  },
+  "mcu_ids": [],
+  "combination_ids": [],
+  "claimed_advantages": [
+    {
+      "schema_version": "0.1",
+      "dimension": "user_claim",
+      "statement": "The relay controller uses less energy than a fixed timer.",
+      "maturity": "CLAIMED"
+    }
+  ],
+  "user_supplied_evidence": [],
+  "constraints": [
+    "Only indoors."
+  ],
+  "unknowns": [
+    "Problem unspecified in supplied input."
+  ],
+  "provenance": {
+    "schema_version": "0.1",
+    "kind": "implemented",
+    "component": "FaithfulIdeaNormalizer",
+    "detail": "Extractive grounding; prompt normalization-v1; model-assisted."
+  }
+}

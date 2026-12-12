@@ -29,6 +29,12 @@ from novelty_harness.mcu.reference_prompts import (
     REFERENCE_REVIEW_INSTRUCTION,
     REFERENCE_REVIEW_VERSION,
 )
+from novelty_harness.mcu.reference_reask import (
+    PLAN_NOTES,
+    REVIEW_NOTES,
+    VERDICT_CHANGED,
+    run_with_reask,
+)
 from novelty_harness.mcu.reference_reconciliation import construct_reconciliation
 from novelty_harness.mcu.source_inventory import MCUSourceInventoryV1, build_source_inventory
 from novelty_harness.ports.models import ContextBlock
@@ -88,6 +94,37 @@ def reference_plan_context(
     )
 
 
+def reference_review_context(
+    idea: CanonicalIdeaRepresentation,
+    left: MCUDecomposition,
+    right: MCUDecomposition,
+    alignment: DecompositionAlignment,
+    plan: ReconciliationPlanV1,
+    construction: ReconciliationConstructionV1,
+) -> tuple[ContextBlock, ...]:
+    return (
+        ContextBlock(label="canonical_idea", text=idea.model_dump_json()),
+        ContextBlock(label="decomposition_a", text=left.model_dump_json()),
+        ContextBlock(label="decomposition_b", text=right.model_dump_json()),
+        ContextBlock(label="alignment", text=alignment.model_dump_json()),
+        ContextBlock(label="reference_plan", text=plan.model_dump_json()),
+        ContextBlock(label="construction", text=construction.model_dump_json()),
+        # The validator binds the review to canonical_hash(construction); that
+        # digest is not inside the construction JSON, so show it verbatim.
+        ContextBlock(label="construction_digest", text=canonical_hash(construction)),
+        # Exact text every structural judgment's source_support must quote from.
+        ContextBlock(label="original_input", text=idea.original_input),
+    )
+
+
+_REVIEW_SPEC = SemanticTaskSpec(
+    "review_mcu_structure", REFERENCE_REVIEW_VERSION, StructuralReviewV2
+)
+_PLAN_SPEC = SemanticTaskSpec(
+    "plan_mcu_reconciliation", REFERENCE_PLAN_VERSION, ReconciliationPlanV1
+)
+
+
 async def review_constructed_reconciliation(
     idea: CanonicalIdeaRepresentation,
     left: MCUDecomposition,
@@ -100,22 +137,24 @@ async def review_constructed_reconciliation(
 ) -> StructuralReviewV2:
     """Return a schema-valid proposal; native scope/conservation validation follows."""
     return await runner.run(
-        SemanticTaskSpec("review_mcu_structure", REFERENCE_REVIEW_VERSION, StructuralReviewV2),
+        _REVIEW_SPEC,
         REFERENCE_REVIEW_INSTRUCTION,
-        (
-            ContextBlock(label="canonical_idea", text=idea.model_dump_json()),
-            ContextBlock(label="decomposition_a", text=left.model_dump_json()),
-            ContextBlock(label="decomposition_b", text=right.model_dump_json()),
-            ContextBlock(label="alignment", text=alignment.model_dump_json()),
-            ContextBlock(label="reference_plan", text=plan.model_dump_json()),
-            ContextBlock(label="construction", text=construction.model_dump_json()),
-            # The validator binds the review to canonical_hash(construction); that
-            # digest is not inside the construction JSON, so show it verbatim.
-            ContextBlock(label="construction_digest", text=canonical_hash(construction)),
-            # Exact text every structural judgment's source_support must quote from.
-            ContextBlock(label="original_input", text=idea.original_input),
-        ),
+        reference_review_context(idea, left, right, alignment, plan, construction),
     )
+
+
+def preserve_structural_verdicts(first: StructuralReviewV2, retry: StructuralReviewV2) -> None:
+    """ADR-053 option (a): a review re-ask may add support, never change a verdict.
+
+    Every structural test of the rejected first proposal, including ``passed=None``,
+    must reappear in the re-ask with identical ``passed`` and ``severity``.
+    """
+    again: dict[str, list[tuple[bool | None, str]]] = {}
+    for test in retry.structural_tests:
+        again.setdefault(test.test_name, []).append((test.passed, test.severity))
+    for test in first.structural_tests:
+        if again.get(test.test_name) != [(test.passed, test.severity)]:
+            raise ValueError(VERDICT_CHANGED)
 
 
 def _validate_review(
@@ -190,19 +229,38 @@ async def reconcile_reference_decompositions(
     start = len(runner.audits)
     inventory = build_source_inventory(idea, left, right)
     emit("mcu_source_inventory_v1.json", inventory)
-    plan = await runner.run(
-        SemanticTaskSpec("plan_mcu_reconciliation", REFERENCE_PLAN_VERSION, ReconciliationPlanV1),
+
+    def emitter(name: str) -> Callable[[ContractModel, bool], None]:
+        # A re-asked first proposal keeps its own artifact; the last one keeps the
+        # canonical name, exactly as before when no re-ask happens.
+        def sink(value: ContractModel, final: bool) -> None:
+            emit(name if final else name.replace(".json", ".rejected-1.json"), value)
+
+        return sink
+
+    # ADR-053: the constructor and validator stay the only judges; one re-ask each.
+    plan, construction = await run_with_reask(
+        runner,
+        _PLAN_SPEC,
         REFERENCE_PLAN_INSTRUCTION,
         reference_plan_context(inventory, alignment_json=alignment.model_dump_json()),
+        check=lambda proposal: construct_reconciliation(idea, inventory, proposal),
+        notes=PLAN_NOTES,
+        judge="constructor",
+        on_proposal=emitter("mcu_reconciliation_plan_v1.json"),
     )
-    emit("mcu_reconciliation_plan_v1.json", plan)
-    construction = construct_reconciliation(idea, inventory, plan)
     emit("mcu_reconciliation_construction_v1.json", construction)
-    review = await review_constructed_reconciliation(
-        idea, left, right, alignment, plan, construction, runner=runner
+    review, native = await run_with_reask(
+        runner,
+        _REVIEW_SPEC,
+        REFERENCE_REVIEW_INSTRUCTION,
+        reference_review_context(idea, left, right, alignment, plan, construction),
+        check=lambda proposal: _validate_review(idea, left, right, construction, proposal),
+        notes=REVIEW_NOTES,
+        judge="validator",
+        on_proposal=emitter("mcu_structural_review_v2.json"),
+        guard=preserve_structural_verdicts,
     )
-    emit("mcu_structural_review_v2.json", review)
-    native = _validate_review(idea, left, right, construction, review)
     common = derive_reconciliation_result(left, right, alignment, native)
     return ReconciliationResultV2.model_validate(
         {
