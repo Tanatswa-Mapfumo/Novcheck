@@ -23,7 +23,7 @@ import subprocess
 import sys
 import time
 from dataclasses import asdict, dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -48,6 +48,7 @@ MIN_DEADLINE_SECONDS = 1800
 MAX_DEADLINE_SECONDS = 5400
 MIN_FREE_BYTES = 3 * 1024**3
 POLL_SECONDS = 15
+WATCH_SECONDS = 1
 SUPERVISOR_GRACE_SECONDS = 600
 
 OVERRIDE_KEYS = (
@@ -213,6 +214,64 @@ def spend_bound(
     ) / 1_000_000
 
 
+def peak_conflict(start: datetime, seconds: int) -> bool:
+    """True when any minute of the run window falls in DeepSeek peak pricing.
+
+    Peak: Monday-Friday 01:00-04:00 and 06:00-10:00 UTC; weekends are off-peak.
+    """
+    for minute in range(0, seconds // 60 + 2):
+        moment = start + timedelta(minutes=minute)
+        if moment.weekday() < 5 and (1 <= moment.hour < 4 or 6 <= moment.hour < 10):
+            return True
+    return False
+
+
+def worst_call_cost(input_tokens_per_call: int, price_in: float, price_out: float) -> float:
+    return (input_tokens_per_call * price_in + MAX_OUTPUT_TOKENS * price_out) / 1_000_000
+
+
+def running_spend(
+    job_dir: Path, *, price_in: float, price_out: float, worst_call: float
+) -> dict[str, Any]:
+    """Cost so far from logged usage; every unobserved reservation is priced worst-case.
+
+    Every input token is priced as a cache miss. ``projected`` adds one further
+    worst-case call, so the run stops before a call that could pass the ceiling.
+    """
+
+    def rows(name: str) -> list[dict[str, Any]]:
+        path = job_dir / name
+        if not path.exists():
+            return []
+        return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+
+    reserved = len(rows("model-attempts.jsonl"))
+    observed = rows("model-observations.jsonl")
+    measured = 0.0
+    unmeasured = 0
+    for row in observed:
+        tokens_in, tokens_out = row.get("input_tokens"), row.get("output_tokens")
+        if tokens_in is None or tokens_out is None:
+            unmeasured += 1
+        else:
+            measured += (int(tokens_in) * price_in + int(tokens_out) * price_out) / 1_000_000
+    in_flight = max(reserved - len(observed), 0)
+    committed = measured + (unmeasured + in_flight) * worst_call
+    return {
+        "reserved_calls": reserved,
+        "observed_calls": len(observed),
+        "in_flight_calls": in_flight,
+        "measured_cost": round(measured, 4),
+        "committed_cost_bound": round(committed, 4),
+        "projected_with_next_call": round(committed + worst_call, 4),
+    }
+
+
+def stop_job(job_dir: Path) -> None:
+    """Terminate only the supervisor and worker processes of this one job."""
+    subprocess.run(["pkill", "-TERM", "-f", str(job_dir.absolute())], check=False)
+
+
 def preflight(args: argparse.Namespace) -> tuple[list[Check], dict[str, Any]]:
     checks: list[Check] = []
     facts: dict[str, Any] = {}
@@ -291,16 +350,27 @@ def preflight(args: argparse.Namespace) -> tuple[list[Check], dict[str, Any]]:
             price_out=args.price_output_per_mtok,
         )
         facts["spend_bound"] = round(spend, 4)
-        if args.max_spend is not None:
-            checks.append(
-                Check(
-                    "spend_ceiling",
-                    spend <= args.max_spend,
-                    f"bound {spend:.2f} vs ceiling {args.max_spend:.2f}",
-                )
-            )
+        # Whole-run worst case is informational; the running ceiling stops spend.
     elif args.max_spend is not None:
         checks.append(Check("spend_ceiling", False, "--max-spend needs both price arguments"))
+    priced = args.price_input_per_mtok is not None and args.price_output_per_mtok is not None
+    checks.append(
+        Check(
+            "running_spend_ceiling",
+            priced and args.max_spend is not None,
+            f"stop before any call that could pass {args.max_spend} USD"
+            if priced and args.max_spend is not None
+            else "--max-spend and both prices are required",
+        )
+    )
+    now = datetime.now(UTC)
+    checks.append(
+        Check(
+            "off_peak_window",
+            not peak_conflict(now, args.deadline_seconds + SUPERVISOR_GRACE_SECONDS),
+            f"run window from {now.isoformat(timespec='minutes')} must avoid peak pricing",
+        )
+    )
     if args.approval_record is not None:
         try:
             record = json.loads(args.approval_record.read_text())
@@ -336,17 +406,18 @@ def next_evidence_dir(evidence_root: Path, day: str) -> Path:
     return parent / f"live-smoke-{max(used, default=0) + 1:02d}"
 
 
-def write_derived_config(base: Path, destination: Path, values: dict[str, str]) -> None:
-    """Copy the private config without displaying it; replace only override keys."""
-    kept: list[str] = []
-    for line in base.read_text().splitlines():
-        key = line.removeprefix("export ").split("=", 1)[0].strip().upper()
-        if key not in values:
-            kept.append(line)
-    kept.extend(f"{key}={value}" for key, value in values.items())
+def write_smoke_overlay(base: Path, destination: Path, values: dict[str, str]) -> None:
+    """Write only bounded non-secret settings plus a pointer to the owner file.
+
+    The owner credential file is never opened, read or copied here.
+    """
+    from novelty_harness.web.config import OVERLAY_BASE_KEY
+
+    lines = [f"{OVERLAY_BASE_KEY}={base.absolute()}"]
+    lines.extend(f"{key}={value}" for key, value in values.items())
     descriptor = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-        stream.write("\n".join(kept) + "\n")
+        stream.write("\n".join(lines) + "\n")
         stream.flush()
         os.fsync(stream.fileno())
 
@@ -392,7 +463,7 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
     (evidence / "live-submission-approval.json").write_bytes(approval_bytes)
     derived = args.config.parent / f"alpha-live-smoke-{evidence.parent.name}-{evidence.name}.env"
     values = overrides(args.cap, args.deadline_seconds)
-    write_derived_config(args.config, derived, values)
+    write_smoke_overlay(args.config, derived, values)
     settings = read_private_settings(derived)
     effective = {
         "execution_profile": settings.execution_profile,
@@ -446,17 +517,37 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
     job_dir = settings.data_dir / "jobs" / job_id
     limit = time.monotonic() + args.deadline_seconds + SUPERVISOR_GRACE_SECONDS
     state = "queued"
+    worst = worst_call_cost(
+        args.assumed_input_tokens_per_call, args.price_input_per_mtok, args.price_output_per_mtok
+    )
+    spend_stop: dict[str, Any] | None = None
+    last_print = 0.0
     while time.monotonic() < limit:
         state = str(store.get(job_id)["state"])
-        attempts = job_dir / "model-attempts.jsonl"
-        calls = len(attempts.read_text().splitlines()) if attempts.exists() else 0
-        print(f"{datetime.now(UTC).isoformat()} state={state} model_calls={calls}", flush=True)
+        spend = running_spend(
+            job_dir,
+            price_in=args.price_input_per_mtok,
+            price_out=args.price_output_per_mtok,
+            worst_call=worst,
+        )
+        if spend_stop is None and spend["projected_with_next_call"] > args.max_spend:
+            spend_stop = {**spend, "ceiling": args.max_spend, "at": datetime.now(UTC).isoformat()}
+            dump(evidence / "spend-stop.json", spend_stop)
+            print("SPEND STOP: next call could pass the ceiling; stopping the job", flush=True)
+            stop_job(job_dir)
+        if time.monotonic() - last_print >= POLL_SECONDS:
+            last_print = time.monotonic()
+            print(
+                f"{datetime.now(UTC).isoformat()} state={state} "
+                f"model_calls={spend['reserved_calls']} cost_bound={spend['committed_cost_bound']}",
+                flush=True,
+            )
         if (
             state in {"succeeded", "failed", "interrupted"}
             and (job_dir / "supervision.json").exists()
         ):
             break
-        time.sleep(POLL_SECONDS)
+        time.sleep(WATCH_SECONDS)
     shutil.copytree(job_dir, evidence / "job", symlinks=True)
     summary = summarize_job(job_dir)
     total, _jobs = ledger_total(settings.data_dir / "jobs")
@@ -465,6 +556,13 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
         ledger_calls_after=total,
         remaining_overall_after=OVERALL_CALL_CAP - total,
         kit_observation_timed_out=state not in {"succeeded", "failed", "interrupted"},
+        spend=running_spend(
+            job_dir,
+            price_in=args.price_input_per_mtok,
+            price_out=args.price_output_per_mtok,
+            worst_call=worst,
+        ),
+        spend_stop=spend_stop,
         novelty_verdict_claimed=False,
         formal_acceptance=False,
     )

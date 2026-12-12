@@ -53,21 +53,78 @@ def test_web_default_deadline_is_unchanged_and_ordinary_configs_stay_capped():
         )
 
 
-def test_derived_config_overlays_only_bounded_values(tmp_path):
-    base = tmp_path / "alpha.env"
-    base.write_text(
-        "DEEPSEEK_API_KEY=recorded-only-key\nNOVCHECK_ALPHA_PASSWORD=recorded-only-password\n"
-        "NOVCHECK_ALPHA_MAX_MODEL_CALLS=40\nNOVCHECK_ALPHA_DEADLINE_SECONDS=1800\n"
-    )
-    base.chmod(0o600)
-    derived = tmp_path / "derived.env"
-    live_smoke.write_derived_config(base, derived, live_smoke.overrides(33, 5400))
-    settings = read_private_settings(derived)
+def private(path, text):
+    path.write_text(text)
+    path.chmod(0o600)
+    return path
+
+
+BASE_TEXT = (
+    "DEEPSEEK_API_KEY=recorded-only-key\nNOVCHECK_ALPHA_PASSWORD=recorded-only-password\n"
+    "NOVCHECK_ALPHA_MAX_MODEL_CALLS=40\nNOVCHECK_ALPHA_DEADLINE_SECONDS=1800\n"
+)
+
+
+def test_smoke_overlay_holds_no_secret_and_reads_key_from_base(tmp_path):
+    base = private(tmp_path / "alpha.env", BASE_TEXT)
+    overlay = tmp_path / "overlay.env"
+    live_smoke.write_smoke_overlay(base, overlay, live_smoke.overrides(33, 5400))
+    text = overlay.read_text()
+    assert "recorded-only" not in text and "API_KEY" not in text and "PASSWORD" not in text
+    assert overlay.stat().st_mode & 0o777 == 0o600
+    settings = read_private_settings(overlay)
+    assert settings.api_key.get_secret_value() == "recorded-only-key"
     assert settings.execution_profile == live_smoke.PROFILE
     assert (settings.max_model_calls, settings.deadline_seconds) == (33, 5400)
     assert (settings.max_report_calls, settings.max_output_tokens) == (0, 32768)
     assert settings.live_smoke_run and settings.model == "deepseek-v4-pro"
+    assert settings.data_dir == base.parent / "data"
     assert read_private_settings(base).deadline_seconds == 1800  # original untouched
+    assert base.read_text() == BASE_TEXT
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        "DEEPSEEK_API_KEY=other\n",
+        "NOVCHECK_ALPHA_PASSWORD=another-password\n",
+        "NOVCHECK_ALPHA_DATA_DIR=/tmp/elsewhere\n",
+    ],
+)
+def test_overlay_may_not_carry_secrets_or_relocate_data(tmp_path, extra):
+    base = private(tmp_path / "alpha.env", BASE_TEXT)
+    overlay = private(
+        tmp_path / "overlay.env",
+        f"NOVCHECK_ALPHA_BASE_CONFIG={base}\nNOVCHECK_ALPHA_LIVE_SMOKE_RUN=true\n" + extra,
+    )
+    with pytest.raises(ValueError):
+        read_private_settings(overlay)
+
+
+def test_overlay_is_only_for_marked_smoke_runs_and_never_chains(tmp_path):
+    base = private(tmp_path / "alpha.env", BASE_TEXT)
+    unmarked = private(tmp_path / "unmarked.env", f"NOVCHECK_ALPHA_BASE_CONFIG={base}\n")
+    with pytest.raises(ValueError):
+        read_private_settings(unmarked)
+    first = private(
+        tmp_path / "first.env",
+        f"NOVCHECK_ALPHA_BASE_CONFIG={base}\nNOVCHECK_ALPHA_LIVE_SMOKE_RUN=true\n",
+    )
+    chained = private(
+        tmp_path / "chained.env",
+        f"NOVCHECK_ALPHA_BASE_CONFIG={first}\nNOVCHECK_ALPHA_LIVE_SMOKE_RUN=true\n",
+    )
+    with pytest.raises(ValueError):
+        read_private_settings(chained)
+    public_base = tmp_path / "public.env"
+    public_base.write_text(BASE_TEXT)
+    public_base.chmod(0o644)
+    via_public = private(
+        tmp_path / "via-public.env",
+        f"NOVCHECK_ALPHA_BASE_CONFIG={public_base}\nNOVCHECK_ALPHA_LIVE_SMOKE_RUN=true\n",
+    )
+    with pytest.raises(ValueError):
+        read_private_settings(via_public)
 
 
 def write_ledger(jobs, counts):
@@ -175,3 +232,65 @@ def test_spend_ceiling_is_token_derived():
     assert live_smoke.spend_bound(
         1, input_tokens_per_call=1_000_000, price_in=1.0, price_out=0.0
     ) == pytest.approx(1.0)
+
+
+def test_peak_window_detection_covers_whole_run():
+    from datetime import UTC, datetime
+
+    saturday = datetime(2026, 12, 12, 21, 0, tzinfo=UTC)
+    assert not live_smoke.peak_conflict(saturday, 5400 + 600)
+    monday_late_sunday = datetime(2026, 12, 13, 23, 50, tzinfo=UTC)  # Sunday night
+    assert live_smoke.peak_conflict(monday_late_sunday, 5400)  # runs into Mon 01:00
+    assert live_smoke.peak_conflict(datetime(2026, 12, 14, 7, 0, tzinfo=UTC), 60)
+    assert not live_smoke.peak_conflict(datetime(2026, 12, 14, 4, 30, tzinfo=UTC), 3600)
+
+
+def test_running_spend_prices_unobserved_calls_worst_case_and_projects_next(tmp_path):
+    worst = live_smoke.worst_call_cost(160_000, 0.66, 1.98)
+    (tmp_path / "model-attempts.jsonl").write_text("{}\n" * 4)
+    (tmp_path / "model-observations.jsonl").write_text(
+        json.dumps({"input_tokens": 1_000_000, "output_tokens": 500_000})
+        + "\n"
+        + json.dumps({"input_tokens": None, "output_tokens": None})
+        + "\n"
+    )
+    spend = live_smoke.running_spend(tmp_path, price_in=0.66, price_out=1.98, worst_call=worst)
+    measured = 0.66 + 0.99
+    assert spend["in_flight_calls"] == 2
+    assert spend["measured_cost"] == pytest.approx(measured, abs=1e-3)
+    assert spend["committed_cost_bound"] == pytest.approx(measured + 3 * worst, abs=1e-3)
+    assert spend["projected_with_next_call"] == pytest.approx(measured + 4 * worst, abs=1e-3)
+
+
+def test_paid_run_refuses_without_running_spend_ceiling():
+    args = argparse.Namespace(i_approve_paid_run=True, approval_record=None)
+    checks = [live_smoke.Check("running_spend_ceiling", False, "missing")]
+    assert "running_spend_ceiling" in live_smoke.refusal(args, checks)
+
+
+def test_invalid_config_error_never_contains_secret_values(tmp_path):
+    base = private(tmp_path / "alpha.env", BASE_TEXT + "NOVCHECK_ALPHA_PORT=1\n")
+    with pytest.raises(ValueError) as caught:
+        read_private_settings(base)
+    assert "recorded-only" not in str(caught.value)
+    assert caught.value.__cause__ is None and caught.value.__suppress_context__
+
+
+def test_plain_config_cannot_be_a_live_smoke_run(tmp_path):
+    base = private(
+        tmp_path / "alpha.env",
+        BASE_TEXT.replace("NOVCHECK_ALPHA_MAX_MODEL_CALLS=40\n", "")
+        + "NOVCHECK_ALPHA_LIVE_SMOKE_RUN=true\n",
+    )
+    with pytest.raises(ValueError):
+        read_private_settings(base)
+
+
+def test_overlay_rejects_mismatched_quotes(tmp_path):
+    base = private(tmp_path / "alpha.env", BASE_TEXT)
+    overlay = private(
+        tmp_path / "overlay.env",
+        f"NOVCHECK_ALPHA_BASE_CONFIG={base}\nNOVCHECK_ALPHA_LIVE_SMOKE_RUN='true\"\n",
+    )
+    with pytest.raises(ValueError):
+        read_private_settings(overlay)

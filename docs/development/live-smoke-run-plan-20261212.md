@@ -1,6 +1,6 @@
 # Live smoke run plan: reference idea, capped (2026-12-12)
 
-Kit: `scripts/live_smoke.py`. Test: `tests/unit/web/test_live_smoke_kit.py`. Deadline change: ADR-051 (DRAFT).
+Kit: `scripts/live_smoke.py`. Test: `tests/unit/web/test_live_smoke_kit.py`. Deadline change: ADR-052 (DRAFT).
 
 ## What it proves and what it does not
 
@@ -57,17 +57,9 @@ Every check below must pass, or the paid run is refused with exit code 2:
 
 `read_private_settings` reads only the dotenv file. Environment variables are ignored, and the launcher strips `NOVCHECK_ALPHA_*`. So the profile, cap and deadline can only come from a config file.
 
-The kit never edits `alpha.env`. It writes a derived 0600 file, `alpha-private/alpha-live-smoke-<date>-live-smoke-NN.env`. That file holds the original lines, minus any override keys, plus the overlay:
+The kit never edits, reads or copies `alpha.env`. It writes a 0600 overlay file, `alpha-private/alpha-live-smoke-<date>-live-smoke-NN.env`, holding only `NOVCHECK_ALPHA_BASE_CONFIG=<absolute path to alpha.env>` and the bounded non-secret settings below. `read_private_settings` loads the key and password from the base file and applies only allowed overlay fields; overlays cannot set secrets or `data_dir`, cannot chain, and must be marked `live_smoke_run=true`. A plain config marked as a smoke run is refused, and validation errors never include input values.
 
-- model `deepseek-v4-pro`
-- 33 calls
-- 32768 output tokens
-- 0 report calls
-- reference profile
-- 5400 s deadline
-- `NOVCHECK_ALPHA_LIVE_SMOKE_RUN=true`
-
-The kit reloads that file and refuses unless the effective settings match. The derived file keeps a copy of the credentials, as the earlier `alpha-before-*.env` copies did, and is not deleted automatically. The web service refuses any file marked as a smoke run.
+The kit reloads the overlay and refuses unless the effective settings match. The web service refuses any file marked as a smoke run.
 
 ### Call cap
 
@@ -228,3 +220,10 @@ A paid run needs a new record that the owner approves. It should be modelled on 
 - `recorded_at`
 
 After the run, update `private-alpha-status.yaml` with the actual call count and the outcome.
+
+
+## Spend ceiling and pricing window (added 2026-12-12)
+
+- Prices (owner-supplied, DeepSeek pricing retrieved 2026-12-11 23:00 UTC, deepseek-v4-pro, USD per 1M tokens, off-peak): input cache miss 0.66, output 1.98. Every input token is priced as a cache miss.
+- Running stop: every second the kit prices logged usage (`model-observations.jsonl`), prices every reserved-but-unobserved call at worst case (160k input + 32,768 output = about 0.17 USD), and adds one more worst-case call. If that projection passes `--max-spend` (3.00), it records `spend-stop.json` and terminates only this job's processes. A race in which two calls reserve between two 1 s checks is the only way to exceed the ceiling, by at most one worst-case call.
+- Pre-flight refuses to start if any minute of the run window (deadline plus 600 s grace) falls in peak pricing: Monday-Friday 01:00-04:00 and 06:00-10:00 UTC.

@@ -1,4 +1,4 @@
-# ADR-051: Bounded deadline override for one live smoke run
+# ADR-052: Bounded deadline override for one live smoke run
 
 - Status: DRAFT. Needs owner acceptance and an independent review before anyone relies on it beyond the single approved run.
 - Date: 12 December 2026
@@ -28,3 +28,8 @@ The owner approved one live run of the recorded reference idea. The run has at m
 - One extra Boolean server setting. It is not persisted in any scientific artifact.
 - If this ADR is rejected, revert `config.py` and `__main__.py`. Running with the 1800 s deadline would then most likely time out before Phase 8.
 - If this ADR is accepted, the 90-minute ceiling still needs a fresh owner approval for each run, recorded in the approval record that `scripts/live_smoke.py` checks.
+
+
+## Review (2026-12-12)
+
+Independent review: CONFORMING WITH FINDINGS, no blockers. Addressed before use: validation errors no longer echo input values (secret prefixes), plain configs cannot be smoke runs, quote stripping requires a matching pair. Overlay design keeps credentials only in the owner file. Owner approval for one run: 2026-12-12T20:39:59Z decision card. Formal acceptance of this ADR beyond the single smoke run remains open.
