@@ -794,9 +794,12 @@ async def _run_with_clients(
                         artifact_writer=writer,
                         idea_text=request.input_text,
                     )
-                except Exception:
-                    logging.getLogger(__name__).exception(
-                        "Reader report export failed; complete exports are unaffected",
+                except Exception as error:
+                    # Only the exception type is logged: its message or traceback
+                    # could quote the submitted idea text.
+                    logging.getLogger(__name__).error(
+                        "Reader report export failed (%s); complete exports are unaffected",
+                        type(error).__name__,
                         extra={"report_id": result.report.report_id},
                     )
                     progress("Short report unavailable; the full report is ready")
