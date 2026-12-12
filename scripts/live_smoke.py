@@ -488,7 +488,10 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
         dump(evidence / "refused.json", {"reason": "effective settings mismatch", **effective})
         print("REFUSED: effective settings do not match the approved run")
         return 2
-    library = build_native_guard(settings.data_dir / "native-guard")
+    # The guard's build receipt pins the compiler; a toolchain update needs a fresh
+    # build of the same reviewed source in its own directory (older builds are kept).
+    guard_dir = args.native_guard_dir or settings.data_dir / "native-guard"
+    library = build_native_guard(guard_dir)
     store = JobStore(
         settings.data_dir / "jobs",
         launcher=create_launcher(config=derived, library=library, cwd=ROOT),
@@ -586,6 +589,7 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--price-input-per-mtok", type=float)
     parser.add_argument("--price-output-per-mtok", type=float)
     parser.add_argument("--max-spend", type=float)
+    parser.add_argument("--native-guard-dir", type=Path)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--dry-run", action="store_true")
     mode.add_argument("--i-approve-paid-run", action="store_true")
