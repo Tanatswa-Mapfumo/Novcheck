@@ -11,6 +11,7 @@ from novelty_harness.application.execution_budget import (
     plan_execution_budget,
 )
 from novelty_harness.ports.execution_budget import WireCallSnapshotV1
+from novelty_harness.runtime.semantic.reask import NativeRejectionJournal
 from novelty_harness.web import assessment
 from novelty_harness.web.config import AlphaSettings
 from tests.fixtures.reference_batch import reference_inputs
@@ -262,7 +263,15 @@ async def test_explicit_profile_composes_native_inputs_without_claiming_a_report
         assert call["phase7"].batch_roles_factory.reask is step
     if reference:
         assert step.path == tmp_path / "step-recoveries.jsonl"
+    # ADR-058 known property 7: the critic, the applicability assessor and Phase 6
+    # (map_evidence, verify_support) take ADR-056's guarded plain schema path only
+    # because their runners are not native rejection journals. Giving them one would
+    # route schema rejections into an unguarded native loop.
+    for port in (call["research"].critic, call["research"].assessor, call["phase6"]):
+        assert not isinstance(port.runner, NativeRejectionJournal)
     if boundary == "understanding":
+        # Positive control: the understanding runner is the native journal.
+        assert isinstance(understanding[0].runner, NativeRejectionJournal)
         assert understanding[0].runner.step_guards == reference
         assert understanding[0].reconciliation_profile == (
             "mcu-reference-plan-v1" if reference else "legacy-v1"
