@@ -114,11 +114,11 @@ class Phase3ResearchComponents:
             recoveries = (*self.strategist.recoveries, *self.reviser.recoveries)
             if recoveries:
                 writer.write_jsonl(assessment_id, "phase3/plan_recoveries.jsonl", recoveries)
-            # ADR-058: every checked model MATERIAL issue (critic v3 only), also when
-            # the run stops here.
-            checks = tuple(getattr(self.critic, "claim_checks", ()))
-            if checks:
-                writer.write_jsonl(assessment_id, "phase3/critic_claim_checks.jsonl", checks)
+            # ADR-058: every model issue set aside because its whole scope is
+            # unsearchable (critic v3 only), also when the run stops here.
+            set_asides = tuple(getattr(self.critic, "set_asides", ()))
+            if set_asides:
+                writer.write_jsonl(assessment_id, "phase3/critic_set_asides.jsonl", set_asides)
         if searchable is not None:
             if plan.searchable_families != searchable:
                 raise ValueError("Phase 3 plan scope differs from the provider registry")

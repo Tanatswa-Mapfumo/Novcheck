@@ -38,7 +38,7 @@ from tests.fixtures.step_reask import QueuedLLM, instruction
 from tests.unit.reporting.test_ir import build_ir, compiled_shape
 from tests.unit.reporting.test_ir import ir_case as _ir_case
 from tests.unit.reporting.test_ir import report_case as _report_case
-from tests.unit.research.test_critic_claim_check import issue, response
+from tests.unit.research.test_critic_set_aside import issue, response
 from tests.unit.research.test_per_mcu_planning import (
     PerMCUPlanner,
     applicability,
@@ -239,7 +239,7 @@ async def test_guard_skips_unsearchable_branches_and_v1_still_demands_them():
     assert sum(i.explanation == "Search this plausible evidence branch" for i in legacy) == 16
 
 
-async def test_critic_sees_only_searchable_rows_and_rejects_unsearchable_claims():
+async def test_critic_sees_only_searchable_rows_and_sets_aside_unsearchable_issues():
     plan, _ = await build_v2()
     fixture = make_fixture()
     provider = QueuedLLM(
@@ -248,17 +248,17 @@ async def test_critic_sees_only_searchable_rows_and_rejects_unsearchable_claims(
             "criticize_search": [
                 response(
                     issues=[
-                        issue("p", claim={"kind": "EVIDENCE_FAMILY"}, evidence_family="PATENT"),
-                        issue("u", claim={"kind": "UNIT"}, mcu_id="mcu_control"),
-                        # Mixed scope: 8 unsearchable branches set aside, and the one
-                        # searchable branch has no COMBINATION query, so the claim stands.
+                        issue("p", evidence_family="PATENT"),
                         issue(
-                            "m",
-                            category="QUERY_FAMILY_GAP",
-                            claim={"kind": "QUERY_FAMILY", "query_family": "COMBINATION"},
-                            mcu_id="mcu_status",
+                            "b",
+                            category="CONCEPT_COVERAGE",
+                            mcu_id="mcu_control",
+                            evidence_family="STANDARDS",
                         ),
-                        issue("s", category="CONCEPT_COVERAGE", mcu_id="mcu_status"),
+                        # Unit scope (no family): 8 unsearchable branches and 1
+                        # searchable one; it stands.
+                        issue("u", mcu_id="mcu_status"),
+                        issue("s", mcu_id="mcu_status", evidence_family="SCHOLARLY"),
                     ]
                 )
             ]
@@ -278,16 +278,20 @@ async def test_critic_sees_only_searchable_rows_and_rejects_unsearchable_claims(
     shown = json.loads(sent["plan"])
     assert {r["evidence_family"] for r in shown["family_assessments"]} == {"SCHOLARLY"}
     assert "unsearchable_branches" not in shown and shown["searchable_families"] == ["SCHOLARLY"]
-    rows = {r.issue_id: r for r in critic.claim_checks}
-    assert rows["p"].outcome == "REJECTED" and "no search provider" in rows["p"].reason
-    assert len(rows["p"].unsearchable_branches) == 2 and not rows["p"].checked_branches
-    assert rows["u"].outcome == "REJECTED" and rows["u"].checked_branches == (
-        "mcu_control/SCHOLARLY",
-    )
-    assert rows["s"].outcome == "NOT_CHECKABLE"
-    assert rows["m"].outcome == "STANDS"
-    assert rows["m"].unmet_branches == ("mcu_status/SCHOLARLY",)
-    assert len(rows["m"].unsearchable_branches) == 8
+    recorded = {
+        i.issue_id: i.severity for i in review.issues if not i.issue_id.startswith("guard_")
+    }
+    assert recorded == {
+        "unsearchable_p": "WARNING",
+        "unsearchable_b": "WARNING",
+        "u": "MATERIAL",
+        "s": "MATERIAL",
+    }
+    rows = {r.issue_id: r.unsearchable_branches for r in critic.set_asides}
+    assert rows == {
+        "p": ("mcu_control/PATENT", "mcu_status/PATENT"),
+        "b": ("mcu_control/STANDARDS",),
+    }
     assert review.status == "REVISE"
 
 
@@ -423,7 +427,10 @@ async def test_prepare_writes_the_search_scope_policy(tmp_path):
 
     fixture = make_fixture()
     runner = SemanticRunner(SearchablePlanner(version=STRATEGIST_BATCH_V2_VERSION))
-    critic = QueuedLLM({"criticize_search": response(status="PASS")})
+    # A MATERIAL issue on an unsearchable family is set aside, so the plan passes.
+    critic = QueuedLLM(
+        {"criticize_search": response(status="PASS", issues=[issue(evidence_family="PATENT")])}
+    )
     research = Phase3ResearchComponents(
         Assessor(),
         SearchStrategist(runner, per_mcu_batches=True),
@@ -446,3 +453,8 @@ async def test_prepare_writes_the_search_scope_policy(tmp_path):
     assert scope["plan_hash"] == prepared.plan.content_hash()
     assert scope["searchable_families"] == ["SCHOLARLY"]
     assert len(scope["unsearchable_branches"]) == 16
+    [path] = tmp_path.rglob("critic_set_asides.jsonl")
+    [row] = [json.loads(line) for line in path.read_text().splitlines()]
+    assert row["policy"] == "unsearchable-scope-set-aside-v1"
+    assert row["recorded_issue_id"] == "unsearchable_i1" and len(row["unsearchable_branches"]) == 2
+    assert row["review_id"] == prepared.plan.review_id

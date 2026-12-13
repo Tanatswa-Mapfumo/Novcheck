@@ -9,14 +9,6 @@ from novelty_harness.domain.enums import EvidenceFamily
 from novelty_harness.domain.idea import CanonicalIdeaRepresentation
 from novelty_harness.domain.mcu import MCU
 from novelty_harness.ports.models import ContextBlock
-from novelty_harness.research.claim_check import (
-    RESERVED_ID,
-    RESERVED_PREFIXES,
-    ClaimCheck,
-    CriticIssueV3,
-    check_claims,
-    scope_complete,
-)
 from novelty_harness.research.models import (
     EvidenceFamilyAssessment,
     FamilyApplicability,
@@ -32,6 +24,12 @@ from novelty_harness.research.query_validation import (
     distinct_query_texts,
     terms_add_perspective,
     validate_mcu_context,
+)
+from novelty_harness.research.scope_set_aside import (
+    RESERVED_ID,
+    RESERVED_PREFIXES,
+    ScopeSetAside,
+    set_aside,
 )
 from novelty_harness.runtime.semantic.reask import (
     FactsUnreadable,
@@ -76,8 +74,8 @@ MCUs."""
 )
 
 
-# ADR-058 part 1 (reference profile only): two design rules and the structured absence
-# claim that the application checks against the plan (research/claim_check.py).
+# ADR-058 (reference profile only): two design rules, and model issues whose whole
+# scope is unsearchable are set aside (research/scope_set_aside.py).
 CRITIC_V3_VERSION = "search-critic-v3"
 _V3_RULES = """
 Design rules. DIRECT_CANONICAL queries keep the user's own wording by design; other query
@@ -87,18 +85,7 @@ readings of a relationship), that is an input limitation, not a plan defect: if 
 stated reading is searched, do not raise a MATERIAL issue about the ambiguity. Evidence
 families absent from the applicability block have no search provider in this run; they
 are recorded as coverage limitations outside the plan and are not plan defects.
-Absence claims. When a MATERIAL issue claims that something is absent from the plan, also
-give absence_claim, scoped by the issue's own mcu_id and evidence_family. On a
-FAMILY_OMISSION issue (an evidence family or branch with no queries): EVIDENCE_FAMILY (set
-evidence_family; mcu_id optional), BRANCH (set mcu_id and evidence_family) or UNIT (set
-mcu_id only). On a QUERY_FAMILY_GAP issue: QUERY_FAMILY (set mcu_id and query_family;
-evidence_family optional). On a RELATIONSHIP_GAP issue that says a reading of the MCU's
-relationship is searched in no query: READING (set mcu_id only, and reading_terms, each the
-exact phrase of at least two words that a query must contain to search one missing
-reading). Give no absence_claim for any other claim. The application checks every absence
-claim against the plan; a claim the plan disproves is recorded as a rejected claim, and a
-claim that does not fit these rules is not checked. Issue IDs must not start with guard_,
-carried_ or rejected_claim_."""
+Issue IDs must not start with guard_, carried_ or unsearchable_."""
 CRITIC_V3 = CRITIC + _V3_RULES
 
 _SCOPED_SUFFIX = CRITIC_SCOPED.removeprefix(CRITIC)
@@ -122,17 +109,18 @@ class ScopedCriticProposal(ContractModel):
     checked_categories: tuple[Category, ...]
 
 
+# ADR-058: v3 answers the v2 proposal schema; only the prompt version differs.
 class CriticProposalV3(ContractModel):
     prompt_version: Literal["search-critic-v3"]
     status: Literal["PASS", "REVISE", "BLOCKED"]
-    issues: tuple[CriticIssueV3, ...]
+    issues: tuple[SearchPlanIssue, ...]
     checked_categories: tuple[Category, ...]
 
 
 class ScopedCriticProposalV3(ContractModel):
     prompt_version: Literal["search-critic-changed-mcus-v3"]
     status: Literal["PASS", "REVISE", "BLOCKED"]
-    issues: tuple[CriticIssueV3, ...]
+    issues: tuple[SearchPlanIssue, ...]
     checked_categories: tuple[Category, ...]
 
 
@@ -279,7 +267,7 @@ CRITIC_NOTES: Mapping[str, tuple[str, str]] = {
     # ADR-058 (v3 only).
     RESERVED_ID: (
         "CRITIC_RESERVED_ID",
-        "No issue_id may start with guard_, carried_ or rejected_claim_; rename only the "
+        "No issue_id may start with guard_, carried_ or unsearchable_; rename only the "
         "issue_id." + _KEEP,
     ),
 }
@@ -288,48 +276,13 @@ CRITIC_TERMINAL = frozenset({"material issues prohibit PASS"})
 _STATUS_RANK = {"PASS": 0, "REVISE": 1, "BLOCKED": 2}
 
 
-# (category, severity, mcu_id, evidence_family, absence claim); the claim is read only
-# for v3 (ADR-058) and is None for v2.
-Finding = tuple[str, str, str | None, str | None, str | None]
+# (category, severity, mcu_id, evidence_family). ADR-058: these pinned facts and the
+# plan are the only inputs of the unsearchable-scope set-aside, so v3 uses this guard.
+Finding = tuple[str, str, str | None, str | None]
 CriticFacts = tuple[str | None, list[Finding] | None]
 
 
-def _claim_fact(row: Mapping[str, Any], claims: bool) -> str | None:
-    """ADR-058: the absence claim as a canonical key, so the guard pins it. A claim that
-    does not fit its kind, category or scope is never checked (the issue stands) and
-    reads as no claim, so a retry may drop it but never complete or change it."""
-    if not claims or row.get("absence_claim") is None:
-        return None
-    claim = row["absence_claim"]
-    if not isinstance(claim, dict):
-        raise FactsUnreadable()
-    record = cast(dict[str, Any], claim)
-    terms = record.get("reading_terms", [])
-    if not isinstance(terms, list) or not all(isinstance(t, str) for t in cast(list[Any], terms)):
-        raise FactsUnreadable()
-    kind = json_text(record, "kind")
-    query_family = json_text(record, "query_family", optional=True)
-    if not scope_complete(
-        kind or "",
-        json_text(row, "category") or "",
-        json_text(row, "mcu_id", optional=True),
-        json_text(row, "evidence_family", optional=True),
-        query_family,
-        cast(list[str], terms),
-    ):
-        return None
-    key: list[JsonValue] = [
-        kind,
-        query_family,
-        cast(
-            list[JsonValue],
-            sorted(" ".join(t.casefold().split()) for t in cast(list[str], terms)),
-        ),
-    ]
-    return canonical_json(key)
-
-
-def _critic_facts(data: Any, claims: bool = False) -> CriticFacts | None:
+def _critic_facts(data: Any) -> CriticFacts | None:
     """Status and non-INFO issue keys, each kept whenever it can be read (second
     review): a readable status is guarded even if the issues are missing or not a
     list, and readable issues are guarded even if the status is missing."""
@@ -348,7 +301,6 @@ def _critic_facts(data: Any, claims: bool = False) -> CriticFacts | None:
                 json_text(row, "severity") or "",
                 json_text(row, "mcu_id", optional=True),
                 json_text(row, "evidence_family", optional=True),
-                _claim_fact(row, claims),
             )
             for row in rows
         ]
@@ -386,11 +338,6 @@ def _keep_critic(first: CriticFacts, retry: CriticFacts) -> None:
 
 
 _keep_findings: StepGuard[CriticFacts] = StepGuard(_critic_facts, _keep_critic)
-# ADR-058: v3 also pins each non-INFO issue's absence claim, the only input of the
-# claim check besides the pinned category, severity and scope and the plan.
-_keep_findings_v3: StepGuard[CriticFacts] = StepGuard(
-    lambda data: _critic_facts(data, claims=True), _keep_critic
-)
 
 
 def _unwrapped[T](build: Callable[[], T]) -> T:
@@ -410,11 +357,11 @@ class SearchPlanCritic:
     ) -> None:
         # ADR-056: ``reask`` is set only by the reference profile; None is unchanged.
         # ADR-058: ``search-critic-v3`` (reference profile only) adds the design rules
-        # and the absence-claim check; the v2 default is unchanged.
+        # and the unsearchable-scope set-aside; the v2 default is unchanged.
         self.runner = runner
         self.reask = reask
         self.critic_version = critic_version
-        self.claim_checks: list[ClaimCheck] = []
+        self.set_asides: list[ScopeSetAside] = []
         self._rounds = 0
 
     @property
@@ -426,12 +373,12 @@ class SearchPlanCritic:
         plan: ResearchPlan,
         issues: Sequence[SearchPlanIssue],
         version: str,
-        log: list[ClaimCheck],
+        log: list[ScopeSetAside],
     ) -> tuple[SearchPlanIssue, ...]:
-        """ADR-058: v3 checks the model's MATERIAL absence claims; v2 is unchanged."""
+        """ADR-058: v3 sets aside model issues whose whole scope is unsearchable."""
         if not self.v3:
             return tuple(issues)
-        recorded, rows = check_claims(plan, issues, review_round=self._rounds, version=version)
+        recorded, rows = set_aside(plan, issues, review_round=self._rounds, version=version)
         log[:] = rows
         return recorded
 
@@ -456,7 +403,7 @@ class SearchPlanCritic:
             notes=CRITIC_NOTES,
             judge="search-plan review check",
             scope="plan",
-            guard=_keep_findings_v3 if self.v3 else _keep_findings,
+            guard=_keep_findings,
         )
         self._rounds += 1
         return review
@@ -471,16 +418,16 @@ class SearchPlanCritic:
     ) -> SearchPlanReview:
         validate_mcu_context(plan, mcus)
         version = CRITIC_V3_VERSION if self.v3 else CRITIC_VERSION
-        accepted: list[ClaimCheck] = []
+        accepted: list[ScopeSetAside] = []
 
         def finish(proposal: CriticProposal | CriticProposalV3) -> SearchPlanReview:
             _check_proposal(plan, proposal.checked_categories, proposal.issues, v3=self.v3)
-            rows: list[ClaimCheck] = []
+            rows: list[ScopeSetAside] = []
             issues = (
                 *self._model_issues(plan, proposal.issues, version, rows),
                 *deterministic_issues(plan, idea, mcus, applicability),
             )
-            review = _review(plan, proposal.status, issues, version, rows if self.v3 else None)
+            review = _review(plan, proposal.status, issues, version)
             accepted[:] = [r.model_copy(update={"review_id": review.review_id}) for r in rows]
             return review
 
@@ -504,7 +451,7 @@ class SearchPlanCritic:
             ],
             finish,
         )
-        self.claim_checks.extend(accepted)
+        self.set_asides.extend(accepted)
         return review
 
     async def review_changed(
@@ -555,11 +502,11 @@ class SearchPlanCritic:
         ]
 
         version = CRITIC_SCOPED_V3_VERSION if self.v3 else CRITIC_SCOPED_VERSION
-        accepted: list[ClaimCheck] = []
+        accepted: list[ScopeSetAside] = []
 
         def finish(proposal: ScopedCriticProposal | ScopedCriticProposalV3) -> SearchPlanReview:
             _check_proposal(plan, proposal.checked_categories, proposal.issues, v3=self.v3)
-            rows: list[ClaimCheck] = []
+            rows: list[ScopeSetAside] = []
             model_issues = self._model_issues(plan, proposal.issues, version, rows)
             prior_guards = deterministic_issues(prior_plan, idea, mcus, applicability)
             owner = {q.query_id: q.mcu_id for q in prior_plan.intents}
@@ -579,7 +526,7 @@ class SearchPlanCritic:
                 *carried,
                 *deterministic_issues(plan, idea, mcus, applicability),
             )
-            review = _review(plan, proposal.status, issues, version, rows if self.v3 else None)
+            review = _review(plan, proposal.status, issues, version)
             accepted[:] = [r.model_copy(update={"review_id": review.review_id}) for r in rows]
             return review
 
@@ -620,7 +567,7 @@ class SearchPlanCritic:
             ],
             finish,
         )
-        self.claim_checks.extend(accepted)
+        self.set_asides.extend(accepted)
         return review
 
 
@@ -671,7 +618,6 @@ def _review(
     status: Literal["PASS", "REVISE", "BLOCKED"],
     issues: tuple[SearchPlanIssue, ...],
     version: str,
-    claims: Sequence[ClaimCheck] | None = None,
 ) -> SearchPlanReview:
     # Status rule: MATERIAL issues (model, carried or guard) decide PASS versus REVISE;
     # WARNING and INFO issues stay recorded. A model BLOCKED is kept.
@@ -680,17 +626,11 @@ def _review(
         status = "REVISE"
     elif status == "REVISE" and not material:
         status = "PASS"
-    basis: list[JsonValue] = [
-        plan.content_hash(),
-        [i.model_dump(mode="json") for i in issues],
-        status,
-    ]
-    if claims is not None:
-        # ADR-058 (v3 only): the claim-check rows, with each stated absence claim, are
-        # bound into the review ID (and so into the reviewed plan); v2 is unchanged.
-        basis.append([c.model_dump(mode="json") for c in claims])
     return SearchPlanReview(
-        review_id="review_" + canonical_hash(basis),
+        review_id="review_"
+        + canonical_hash(
+            [plan.content_hash(), [i.model_dump(mode="json") for i in issues], status]
+        ),
         plan_hash=plan.content_hash(),
         status=status,
         issues=issues,
