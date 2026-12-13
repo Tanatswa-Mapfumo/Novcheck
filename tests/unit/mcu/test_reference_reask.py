@@ -469,11 +469,41 @@ async def test_unsupported_review_still_unsupported_after_reask_is_terminal(tmp_
     assert [r["will_retry"] for r in rows(tmp_path)] == [True, False]
 
 
+def digest_and_fail(data):
+    bad_digest(data)
+    supported_fail(data)
+
+
 @pytest.mark.asyncio
-async def test_verdict_guard_applies_only_after_a_missing_evidence_rejection(tmp_path):
-    # Independent review MEDIUM: a digest re-ask may legitimately change a verdict.
-    provider = ReferenceLLM(review_change=review_sequence(bad_digest, supported_fail))
-    result = await reconcile(provider, alpha(provider, tmp_path))
-    assert result.review_digest
+@pytest.mark.parametrize(
+    ("first", "retry"),
+    [
+        (bad_digest, supported_fail),  # PASS -> FAIL after a digest re-ask
+        (digest_and_fail, None),  # FAIL -> PASS after a digest re-ask
+    ],
+)
+async def test_verdict_guard_applies_to_every_reask_category(tmp_path, first, retry):
+    # ADR-056 amendment (review F2): replaces option (a)'s narrower scope; the owner's
+    # approvals make no category exception.
+    provider = ReferenceLLM(review_change=review_sequence(first, retry))
+    with pytest.raises(ValueError, match=reask().VERDICT_CHANGED):
+        await reconcile(provider, alpha(provider, tmp_path))
     assert len(calls(provider, "review_mcu_structure")) == 2
-    assert [r["native_category"] for r in rows(tmp_path)] == [reask().REVIEW_NOTES[DIGEST][0]]
+    assert [r["native_category"] for r in rows(tmp_path)] == [
+        reask().REVIEW_NOTES[DIGEST][0],
+        reask().VERDICT_CATEGORY,
+    ]
+
+
+@pytest.mark.asyncio
+async def test_native_fail_then_digest_reask_pass_is_refused_with_unchanged_requests(tmp_path):
+    # Chain: the native loop accepts a FAIL, the validator rejects it with
+    # REVIEW_DIGEST_BINDING, and the re-ask's PASS is refused. Requests are unchanged.
+    refused = ReferenceLLM(review_change=review_sequence(digest_and_fail, None))
+    with pytest.raises(ValueError, match=reask().VERDICT_CHANGED):
+        await reconcile(refused, alpha(refused, tmp_path / "refused"))
+    kept = ReferenceLLM(review_change=review_sequence(digest_and_fail, supported_fail))
+    await reconcile(kept, alpha(kept, tmp_path / "kept"))
+    old, new = calls(kept, "review_mcu_structure"), calls(refused, "review_mcu_structure")
+    assert [r[2] for r in new] == [r[2] for r in old]
+    assert reask().REVIEW_NOTES[DIGEST][1] in instruction(new[1])
