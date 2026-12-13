@@ -173,6 +173,19 @@ def structural_verdicts_kept(
     return all(again.get(name) == [(passed, severity)] for name, passed, severity in first)
 
 
+def merge_structural_verdicts(
+    pinned: dict[str, tuple[bool | None, str]], facts: Sequence[StructuralVerdict]
+) -> bool:
+    """Add an answer's verdicts to ``pinned``; ``False`` if any test was judged
+    differently before (``pinned`` is then left unchanged). An empty list adds nothing."""
+    for name, passed, severity in facts:
+        if pinned.get(name, (passed, severity)) != (passed, severity):
+            return False
+    for name, passed, severity in facts:
+        pinned[name] = (passed, severity)
+    return True
+
+
 def structural_verdict_facts(data: Any) -> list[StructuralVerdict] | None:
     """ADR-056 amendment: the structural verdicts of an answer, read from plain JSON.
 

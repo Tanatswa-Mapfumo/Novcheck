@@ -90,13 +90,77 @@ async def test_a_retry_that_keeps_the_verdicts_is_accepted(tmp_path):
     assert [r["native_category"] for r in rows(tmp_path)] == ["NATIVE_SCHEMA_REJECTED"]
 
 
-async def test_a_later_schema_rejection_keeps_the_first_facts(tmp_path):
+async def test_a_rejected_answer_that_flips_a_pinned_verdict_stops_the_step(tmp_path):
+    # Review F1: a later schema-rejected answer is checked too, and the step stops there.
     provider = SequentialProvider(
-        [schema_broken(saved()), schema_broken(flipped(saved())), flipped(saved())]
+        [schema_broken(saved()), schema_broken(flipped(saved())), saved()]
     )
     with pytest.raises(StepVerdictChanged):
         await review(provider, tmp_path)
+    assert len(provider.requests) == 2
+    assert [(r["native_category"], r["will_retry"]) for r in rows(tmp_path)] == [
+        ("NATIVE_SCHEMA_REJECTED", True),
+        ("NATIVE_SCHEMA_REJECTED", False),
+        (STEP_VERDICT_CATEGORY, False),
+    ]
+
+
+def only(data: dict, keep: slice) -> dict:
+    data = deepcopy(data)
+    data["structural_tests"] = data["structural_tests"][keep]
+    return data
+
+
+@pytest.mark.parametrize(
+    "first",
+    [
+        schema_broken(only(saved(), slice(0, 0))),  # [] pins nothing
+        schema_broken(only(saved(), slice(1, 2))),  # only INDEPENDENCE
+        {k: v for k, v in schema_broken(saved()).items() if k != "structural_tests"},
+    ],
+)
+async def test_verdicts_of_every_readable_rejected_answer_are_merged(tmp_path, first):
+    # Review F1: [] / a partial set / no list, then all six (FAIL on REMOVAL), then PASS.
+    provider = SequentialProvider([first, schema_broken(saved()), flipped(saved())])
+    with pytest.raises(StepVerdictChanged):
+        await review(provider, tmp_path)
     assert len(provider.requests) == 3
+    assert rows(tmp_path)[-1]["native_category"] == STEP_VERDICT_CATEGORY
+
+
+async def test_merged_partial_answers_that_agree_are_accepted(tmp_path):
+    provider = SequentialProvider(
+        [
+            schema_broken(only(saved(), slice(0, 1))),
+            schema_broken(only(saved(), slice(1, 6))),
+            saved(),
+        ]
+    )
+    result = await review(provider, tmp_path)
+    assert result.structural_tests[0].passed is False
+
+
+async def test_a_partial_answer_contradicting_an_earlier_one_stops_the_step(tmp_path):
+    provider = SequentialProvider(
+        [
+            schema_broken(only(saved(), slice(0, 2))),
+            schema_broken(only(flipped(saved()), slice(0, 1))),
+            saved(),
+        ]
+    )
+    with pytest.raises(StepVerdictChanged):
+        await review(provider, tmp_path)
+    assert len(provider.requests) == 2
+
+
+async def test_an_unreadable_later_rejected_answer_is_terminal(tmp_path):
+    later = schema_broken(saved())
+    later["structural_tests"][0]["passed"] = "false"
+    provider = SequentialProvider([schema_broken(saved()), later, saved()])
+    with pytest.raises(SemanticOutputValidationError):
+        await review(provider, tmp_path)
+    assert len(provider.requests) == 2
+    assert [r["will_retry"] for r in rows(tmp_path)] == [True, False]
 
 
 @pytest.mark.parametrize(

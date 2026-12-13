@@ -30,7 +30,7 @@ from novelty_harness.mcu.prompts import (
     DECOMPOSITION_B_VERSION,
 )
 from novelty_harness.mcu.reference_critic import (
-    StructuralVerdict,
+    merge_structural_verdicts,
     structural_verdict_facts,
     structural_verdicts_kept,
 )
@@ -558,10 +558,11 @@ class AlphaSemanticRunner(SemanticRunner):
         first: SufficiencyReasoning | None = None
         # ADR-056 review M1: an alignment-reference rejection gets exactly one retry.
         align_first: AlignmentProposal | None = None
-        # ADR-056 amendment (reference profile only): the structural verdicts of the
-        # first schema-rejected review answer that has any; every later answer keeps them.
+        # ADR-056 amendment (reference profile only): the structural verdicts of every
+        # readable schema-rejected review answer, merged per test name. A rejected answer
+        # that contradicts them stops the step; the accepted answer must keep them all.
         guard_review = self.step_guards and spec.task_name == "review_mcu_structure"
-        review_first: list[StructuralVerdict] | None = None
+        review_pinned: dict[str, tuple[bool | None, str]] = {}
         last_attempt = 3
         for attempt in range(1, 4):
             offset = len(self.audits)
@@ -582,12 +583,13 @@ class AlphaSemanticRunner(SemanticRunner):
                     and not _alignment_kept(align_first, result)
                 ):
                     self._verdict_changed(spec.task_name, attempt, last_attempt)
-                if review_first is not None:
+                if review_pinned:
                     try:
                         after = structural_verdict_facts(result.model_dump(mode="json"))
                     except FactsUnreadable:
                         after = None
-                    if after is None or not structural_verdicts_kept(review_first, after):
+                    pinned = [(name, *verdict) for name, verdict in review_pinned.items()]
+                    if after is None or not structural_verdicts_kept(pinned, after):
                         self._verdict_changed(spec.task_name, attempt, last_attempt)
                 _check_native_grounding(
                     spec.task_name,
@@ -627,16 +629,16 @@ class AlphaSemanticRunner(SemanticRunner):
                     if isinstance(error, _AlignmentRejection)
                     else _GROUNDING_NOTES
                 )
-                unreadable = False
-                if (
-                    guard_review
-                    and review_first is None
-                    and isinstance(error, SemanticOutputValidationError)
-                ):
+                unreadable = conflict = False
+                if guard_review and isinstance(error, SemanticOutputValidationError):
                     try:
-                        review_first = structural_verdict_facts(self.capture.result.data)
+                        facts = structural_verdict_facts(self.capture.result.data)
                     except FactsUnreadable:  # a verdict may exist but cannot be read
                         unreadable = True
+                    else:
+                        conflict = facts is not None and not merge_structural_verdicts(
+                            review_pinned, facts
+                        )
                 category, note = notes.get(
                     str(error),
                     (
@@ -652,7 +654,7 @@ class AlphaSemanticRunner(SemanticRunner):
                     "task": spec.task_name,
                     "attempt": attempt,
                     "max_attempts": last_attempt,
-                    "will_retry": attempt < last_attempt and not unreadable,
+                    "will_retry": attempt < last_attempt and not (unreadable or conflict),
                     "error_type": type(error).__name__,
                     "native_category": category,
                     "schema_issues": issues,
@@ -661,6 +663,8 @@ class AlphaSemanticRunner(SemanticRunner):
                     "response_hash": audit.response_hash,
                 }
                 self._append_recovery_row(row)
+                if conflict:  # a rejected answer changed an earlier verdict: stop here
+                    self._verdict_changed(spec.task_name, attempt, last_attempt)
                 if attempt >= last_attempt or unreadable:
                     raise
                 if isinstance(error, _AlignmentRejection):
