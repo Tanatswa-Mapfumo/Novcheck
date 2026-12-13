@@ -20,6 +20,13 @@ from novelty_harness.providers.registry import ProviderRegistry
 from novelty_harness.research.adaptive.controller import AdaptiveController
 from novelty_harness.research.adaptive.escalation import multilingual_hook
 from novelty_harness.research.adaptive.models import BranchState, ResearchAction
+from novelty_harness.research.adaptive.scheduling import (
+    InitialScheduling,
+    InitialScreeningSchedule,
+    fair_page_size,
+    round_robin_actions,
+    schedule_limitation,
+)
 from novelty_harness.research.adaptive.stopping import (
     ConvergenceSignals,
     StopAssessment,
@@ -139,6 +146,7 @@ async def run_adaptive_research(
     max_expansion_depth: int = 1,
     rrf_k: int = 60,
     multilingual_material: bool = False,
+    initial_scheduling: InitialScheduling | None = None,
 ) -> ResearchResult:
     plan = ResearchPlan.model_validate(reviewed_plan.model_dump()).model_copy(deep=True)
     if (
@@ -212,6 +220,15 @@ async def run_adaptive_research(
     def documents_remaining() -> int | None:
         limit = budget_limits.max_retrieved_documents
         return None if limit is None else max(0, limit - usage.retrieved_documents)
+
+    pending_initial: int | None = None
+
+    def fair_document_limit() -> int | None:
+        # Opt-in fair share; outside initial screening it is the plain remainder.
+        remaining = documents_remaining()
+        if pending_initial is None:
+            return remaining
+        return fair_page_size(remaining, pending_initial)
 
     def seconds_remaining() -> float | None:
         elapsed()
@@ -519,7 +536,9 @@ async def run_adaptive_research(
                     offsets[p.name] = len(p.retrieval_request_events())
                     p.set_request_guard(guard)
                     installed.append(p)
-                    p.set_document_limit(documents_remaining)
+                    p.set_document_limit(
+                        documents_remaining if initial_scheduling is None else fair_document_limit
+                    )
                     p.set_time_limit(seconds_remaining)
         for branch in plan.family_assessments:
             key = (branch.mcu_id, branch.evidence_family)
@@ -584,8 +603,27 @@ async def run_adaptive_research(
                             rationale="Native semantic falsification path",
                         )
                     )
-        for action in initial:
-            await execute(action, screening=True)
+        if initial_scheduling is None:
+            for action in initial:
+                await execute(action, screening=True)
+        else:
+            initial = list(round_robin_actions(plan, initial))
+            emit(
+                "RESEARCH_SCHEDULING",
+                InitialScreeningSchedule(
+                    scheduling=initial_scheduling,
+                    unit_order=tuple(
+                        dict.fromkeys(
+                            m for m in plan.mcu_ids if any(a.mcu_id == m for a in initial)
+                        )
+                    ),
+                    initial_actions=len(initial),
+                ),
+            )
+            for position, action in enumerate(initial):
+                pending_initial = len(initial) - position
+                await execute(action, screening=True)
+            pending_initial = None
         terminal: dict[tuple[str, EvidenceFamily], StopAssessment] = {}
         while True:
             eligible = [
@@ -685,6 +723,7 @@ async def run_adaptive_research(
                 "Retrieved candidates are routing proxies, not verified relevant evidence",
                 "Multilingual hooks unavailable unless explicit translated intents "
                 "are supplied in the reviewed plan",
+                *(() if initial_scheduling is None else (schedule_limitation(initial_scheduling),)),
             ),
         )
         if artifact_writer is not None:

@@ -262,6 +262,12 @@ async def test_explicit_profile_composes_native_inputs_without_claiming_a_report
         assert call["phase7"].batch_roles_factory.reask is step
     if reference:
         assert step.path == tmp_path / "step-recoveries.jsonl"
+    # ADR-058: unit-round-robin-v1 initial screening on the reference profile only.
+    assert call["adaptive_research"].initial_scheduling == (
+        "unit-round-robin-v1" if reference else None
+    )
+    assert call["adaptive_research"].budget_limits.max_retrieved_documents == 12
+    assert call["adaptive_research"].budget_limits.max_provider_calls == 24
     if boundary == "understanding":
         assert understanding[0].runner.step_guards == reference
         assert understanding[0].reconciliation_profile == (

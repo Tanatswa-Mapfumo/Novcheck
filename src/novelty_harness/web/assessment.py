@@ -85,6 +85,7 @@ from novelty_harness.providers.http import HTTPRuntime
 from novelty_harness.providers.openalex_semantic import OpenAlexRetrievalProvider
 from novelty_harness.providers.registry import ProviderRegistry
 from novelty_harness.reporting.models import ReportGenerationLimits, ReportOptions
+from novelty_harness.research.adaptive.scheduling import UNIT_ROUND_ROBIN_V1
 from novelty_harness.research.adaptive.stopping import StoppingPolicy
 from novelty_harness.research.applicability import EvidenceFamilyApplicabilityAssessor
 from novelty_harness.research.coverage import CoveragePolicy
@@ -804,6 +805,9 @@ async def _run_with_clients(
                 StoppingPolicy(
                     min_providers=2, min_mechanisms=2, convergence_rounds=2, max_new_candidates=0
                 ),
+                # ADR-058: only the explicit reference profile interleaves units and
+                # caps each initial request at a fair share of the document budget.
+                initial_scheduling=UNIT_ROUND_ROBIN_V1 if reference_profile else None,
             ),
             evidence=Phase5EvidenceComponents(),
             phase6=Phase6EvidenceComponents(
