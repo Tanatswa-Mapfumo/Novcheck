@@ -169,3 +169,25 @@ def test_reader_report_stays_within_two_pages_for_the_fixture(report_shape):
     summary = reader.render_reader_report(report_shape, idea_text="A recorded idea.").summary
     assert len(summary.encode()) < 50_000
     assert len(summary.split()) < 1_200
+
+
+def test_reader_states_a_per_run_source_limit_and_default_bytes_are_unchanged(report_shape):
+    """ADR-059: stated only when a per-run limit was applied; default bytes unchanged."""
+    default = reader.render_reader_report(report_shape, idea_text="A recorded idea.")
+    unset = reader.render_reader_report(
+        report_shape, idea_text="A recorded idea.", sources_per_unit=None
+    )
+    assert unset == default
+    assert "per unit" not in default.summary
+    one = reader.render_reader_report(
+        report_shape, idea_text="A recorded idea.", sources_per_unit=1
+    )
+    assert "- One source per unit was compared (a per-run limit; the default is 3). [U]" in (
+        one.summary
+    )
+    assert one.evidence == default.evidence
+    reader.validate_reader_renditions(
+        report_shape, one, idea_text="A recorded idea.", sources_per_unit=1
+    )
+    with pytest.raises(ReportProposalError):
+        reader.validate_reader_renditions(report_shape, one, idea_text="A recorded idea.")

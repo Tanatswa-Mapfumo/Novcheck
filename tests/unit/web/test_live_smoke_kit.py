@@ -158,6 +158,7 @@ def namespace(tmp_path, **changes):
         "max_spend": None,
         "overall_cap": live_smoke.OVERALL_CALL_CAP,
         "native_guard_dir": None,
+        "phase6_max_sources_per_mcu": None,
         "dry_run": False,
         "i_approve_paid_run": True,
     }
@@ -346,3 +347,119 @@ def test_approval_must_name_the_overall_cap_in_force():
         overall_cap=216,
     )
     assert any("exceeds overall cap" in p for p in over)
+
+
+# --- Per-run Phase 6 source limit (tightening only; ADR-059) ---------------------
+
+SMOKE = {
+    **SECRETS,
+    "live_smoke_run": True,
+    "execution_profile": live_smoke.PROFILE,
+    "max_model_calls": 45,
+}
+
+
+def test_phase6_source_limit_is_absent_by_default_and_overrides_are_unchanged():
+    assert AlphaSettings(**SECRETS, _env_file=None).phase6_max_sources_per_mcu is None
+    assert live_smoke.overrides(33, 5400) == {
+        "NOVCHECK_ALPHA_MODEL": "deepseek-v4-pro",
+        "NOVCHECK_ALPHA_MAX_MODEL_CALLS": "33",
+        "NOVCHECK_ALPHA_MAX_OUTPUT_TOKENS": "32768",
+        "NOVCHECK_ALPHA_MAX_REPORT_CALLS": "0",
+        "NOVCHECK_ALPHA_EXECUTION_PROFILE": live_smoke.PROFILE,
+        "NOVCHECK_ALPHA_DEADLINE_SECONDS": "5400",
+        "NOVCHECK_ALPHA_LIVE_SMOKE_RUN": "true",
+    }
+    assert live_smoke.parse(["--dry-run"]).phase6_max_sources_per_mcu is None
+
+
+@pytest.mark.parametrize("value", [1, 2, 3])
+def test_phase6_source_limit_may_only_tighten_on_a_marked_reference_run(value):
+    settings = AlphaSettings(**SMOKE, phase6_max_sources_per_mcu=value, _env_file=None)
+    assert settings.phase6_max_sources_per_mcu == value
+
+
+@pytest.mark.parametrize("value", [0, 4, -1, 12])
+def test_phase6_source_limit_outside_one_to_three_is_rejected(value):
+    with pytest.raises(ValueError):
+        AlphaSettings(**SMOKE, phase6_max_sources_per_mcu=value, _env_file=None)
+    with pytest.raises(ValueError):
+        live_smoke.validate_phase6_sources(value)
+    with pytest.raises(ValueError):
+        live_smoke.overrides(33, 5400, phase6_max_sources_per_mcu=value)
+
+
+def test_phase6_source_limit_is_refused_on_legacy_or_unmarked_configs():
+    with pytest.raises(ValueError):  # legacy profile is never affected
+        AlphaSettings(
+            **{**SMOKE, "execution_profile": "legacy-v1"},
+            phase6_max_sources_per_mcu=1,
+            _env_file=None,
+        )
+    with pytest.raises(ValueError):  # not a marked single live smoke run
+        AlphaSettings(
+            **{**SMOKE, "live_smoke_run": False}, phase6_max_sources_per_mcu=1, _env_file=None
+        )
+
+
+def test_kit_carries_the_phase6_source_limit_through_the_overlay(tmp_path):
+    base = private(tmp_path / "alpha.env", BASE_TEXT)
+    overlay = tmp_path / "overlay.env"
+    values = live_smoke.overrides(33, 5400, phase6_max_sources_per_mcu=1)
+    assert values["NOVCHECK_ALPHA_PHASE6_MAX_SOURCES_PER_MCU"] == "1"
+    live_smoke.write_smoke_overlay(base, overlay, values)
+    settings = read_private_settings(overlay)
+    assert settings.phase6_max_sources_per_mcu == 1
+    assert settings.execution_profile == live_smoke.PROFILE
+    assert (
+        live_smoke.parse(
+            ["--dry-run", "--phase6-max-sources-per-mcu", "1"]
+        ).phase6_max_sources_per_mcu
+        == 1
+    )
+
+
+def test_overlay_without_the_limit_reads_back_as_default(tmp_path):
+    base = private(tmp_path / "alpha.env", BASE_TEXT)
+    overlay = tmp_path / "overlay.env"
+    live_smoke.write_smoke_overlay(base, overlay, live_smoke.overrides(33, 5400))
+    assert "PHASE6" not in overlay.read_text()
+    assert read_private_settings(overlay).phase6_max_sources_per_mcu is None
+
+
+def test_approval_record_must_name_exactly_the_requested_source_limit():
+    check = live_smoke.validate_approval
+    one = approval(phase6_max_sources_per_mcu=1)
+    assert check(one, cap=33, deadline=5400, prior_calls=136, phase6_max_sources_per_mcu=1) == []
+    # A record approving one source cannot run with the default, and vice versa.
+    assert check(one, cap=33, deadline=5400, prior_calls=136)
+    assert check(approval(), cap=33, deadline=5400, prior_calls=136, phase6_max_sources_per_mcu=1)
+    assert check(
+        approval(phase6_max_sources_per_mcu=2),
+        cap=33,
+        deadline=5400,
+        prior_calls=136,
+        phase6_max_sources_per_mcu=1,
+    )
+    assert check(approval(), cap=33, deadline=5400, prior_calls=136) == []
+
+
+def test_preflight_reports_the_phase6_source_limit_and_rejects_raising_it(tmp_path):
+    checks, facts = live_smoke.preflight(namespace(tmp_path, phase6_max_sources_per_mcu=1))
+    assert by_name(checks)["phase6_source_limit"].ok
+    assert facts["effective_overlay"]["NOVCHECK_ALPHA_PHASE6_MAX_SOURCES_PER_MCU"] == "1"
+    checks, facts = live_smoke.preflight(namespace(tmp_path, phase6_max_sources_per_mcu=4))
+    assert not by_name(checks)["phase6_source_limit"].ok
+    assert "NOVCHECK_ALPHA_PHASE6_MAX_SOURCES_PER_MCU" not in facts["effective_overlay"]
+    checks, facts = live_smoke.preflight(namespace(tmp_path))
+    assert "phase6_source_limit" not in by_name(checks)
+    assert "NOVCHECK_ALPHA_PHASE6_MAX_SOURCES_PER_MCU" not in facts["effective_overlay"]
+
+
+def test_job_summary_records_the_per_run_source_limit_only_when_set(tmp_path):
+    job = tmp_path / "job"
+    job.mkdir()
+    (job / "status.json").write_text(json.dumps({"state": "succeeded"}))
+    assert "phase6_max_sources_per_mcu" not in live_smoke.summarize_job(job)
+    (job / "run-settings.json").write_text(json.dumps({"phase6_max_sources_per_mcu": 1}))
+    assert live_smoke.summarize_job(job)["phase6_max_sources_per_mcu"] == 1

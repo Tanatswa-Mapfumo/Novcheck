@@ -104,7 +104,7 @@ from novelty_harness.runtime.semantic.structured import SemanticRunner
 from novelty_harness.runtime.tracing.hashing import canonical_hash, canonical_json
 from novelty_harness.runtime.tracing.models import TraceEvent
 from novelty_harness.runtime.wire_records import parse_wire_rows
-from novelty_harness.web.config import AlphaSettings
+from novelty_harness.web.config import PHASE6_DEFAULT_MAX_SOURCES_PER_MCU, AlphaSettings
 from novelty_harness.web.semantic import AlphaSemanticRunner
 
 
@@ -658,6 +658,20 @@ async def _run_with_clients(
     # ADR-056: one guarded fixed-note re-ask per model step, reference profile only;
     # every noted rejection is appended to step-recoveries.jsonl at once.
     step_reask = StepReask(data_dir / "step-recoveries.jsonl") if reference_profile else None
+    # ADR-059: a per-run Phase 6 source limit (reference profile, live smoke only,
+    # tightening only) is recorded in the job before any model work. Absent: default.
+    per_run_sources = settings.phase6_max_sources_per_mcu if reference_profile else None
+    if per_run_sources is not None:
+        (data_dir / "run-settings.json").write_text(
+            json.dumps(
+                {
+                    "phase6_max_sources_per_mcu": per_run_sources,
+                    "phase6_default_max_sources_per_mcu": PHASE6_DEFAULT_MAX_SOURCES_PER_MCU,
+                    "source": "live-smoke per-run setting (ADR-059, tightening only)",
+                }
+            )
+            + "\n"
+        )
     provider = DeepSeekProvider(
         model_client,
         api_key=settings.api_key.get_secret_value(),
@@ -820,6 +834,7 @@ async def _run_with_clients(
             phase6=Phase6EvidenceComponents(
                 runner(),
                 reask=step_reask,
+                max_sources_per_mcu=per_run_sources or PHASE6_DEFAULT_MAX_SOURCES_PER_MCU,
                 # ADR-056: the v2 verifier prompt states PARTIALLY_SUPPORTED's fields.
                 verifier_prompt_version=VERIFIER_REFERENCE_PROMPT_VERSION
                 if reference_profile
@@ -873,6 +888,7 @@ async def _run_with_clients(
                         repository=repository,
                         artifact_writer=writer,
                         idea_text=request.input_text,
+                        sources_per_unit=per_run_sources,
                     )
                 except Exception as error:
                     # Only the exception type is logged: its message or traceback

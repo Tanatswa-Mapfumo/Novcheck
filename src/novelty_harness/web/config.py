@@ -10,6 +10,8 @@ from pydantic_settings import BaseSettings, DotEnvSettingsSource, SettingsConfig
 ORDINARY_MAX_DEADLINE_SECONDS = 1800
 LIVE_SMOKE_MAX_DEADLINE_SECONDS = 5400
 LIVE_SMOKE_MAX_MODEL_CALLS = 45  # owner-approved 2026-12-12T23:54Z (ADR-054)
+# ADR-059: the Phase 6 per-unit source default; a per-run setting may only lower it.
+PHASE6_DEFAULT_MAX_SOURCES_PER_MCU = 3
 
 
 class AlphaSettings(BaseSettings):
@@ -32,6 +34,21 @@ class AlphaSettings(BaseSettings):
     deadline_seconds: int = Field(default=1800, ge=60, le=LIVE_SMOKE_MAX_DEADLINE_SECONDS)
     execution_profile: Literal["legacy-v1", "private-alpha-reference-batch-v1"] = "legacy-v1"
     live_smoke_run: bool = False
+    # ADR-059: absent means the unchanged default (3). Only a marked reference-profile
+    # live smoke run may set it, and only to tighten (1..3), never to raise it.
+    phase6_max_sources_per_mcu: int | None = Field(
+        default=None, ge=1, le=PHASE6_DEFAULT_MAX_SOURCES_PER_MCU
+    )
+
+    @model_validator(mode="after")
+    def bound_phase6_source_limit(self) -> "AlphaSettings":
+        if self.phase6_max_sources_per_mcu is not None and not (
+            self.live_smoke_run and self.execution_profile == "private-alpha-reference-batch-v1"
+        ):
+            raise ValueError(
+                "a per-run Phase 6 source limit requires a marked reference-profile live smoke run"
+            )
+        return self
 
     @model_validator(mode="after")
     def bound_extended_deadline(self) -> "AlphaSettings":
@@ -81,6 +98,7 @@ _OVERLAY_FIELDS = frozenset(
         "execution_profile",
         "deadline_seconds",
         "live_smoke_run",
+        "phase6_max_sources_per_mcu",
     }
 )
 

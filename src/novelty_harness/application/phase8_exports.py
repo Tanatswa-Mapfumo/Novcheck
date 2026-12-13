@@ -61,6 +61,7 @@ def export_reader_report(
     repository: ReportRepository,
     artifact_writer: RunArtifactWriter,
     idea_text: str | None = None,
+    sources_per_unit: int | None = None,
 ) -> tuple[Path, Path]:
     """ADR-051: write the reader report and evidence appendix beside the full exports.
 
@@ -68,8 +69,12 @@ def export_reader_report(
     against a deterministic re-render; they never replace or alter report.md/json/yaml.
     """
     report = repository.load_compiled_report(assessment_id, report_id=report_id)
-    renditions = render_reader_report(report, idea_text=idea_text)
-    validate_reader_renditions(report, renditions, idea_text=idea_text)
+    renditions = render_reader_report(
+        report, idea_text=idea_text, sources_per_unit=sources_per_unit
+    )
+    validate_reader_renditions(
+        report, renditions, idea_text=idea_text, sources_per_unit=sources_per_unit
+    )
     directory = f"reports/{report.report_id}"
     summary = artifact_writer.write_text(
         assessment_id, f"{directory}/summary.md", renditions.summary
