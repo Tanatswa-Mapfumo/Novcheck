@@ -1,0 +1,234 @@
+{
+  "schema_version": "0.1",
+  "strategy": "INDEPENDENCE_FOCUSED",
+  "prompt_version": "decomposition-a-v2",
+  "candidates": [
+    {
+      "schema_version": "0.1",
+      "mcu": {
+        "schema_version": "0.1",
+        "mcu_id": "mcu_sensor_controls_relay",
+        "label": "Sensor controls relay",
+        "statement": "Sensor controls relay.",
+        "types": [],
+        "importance": null,
+        "purpose": null,
+        "object_or_target": null,
+        "mechanism": null,
+        "intended_effect": null,
+        "context": null,
+        "features": [
+          {
+            "schema_version": "0.1",
+            "feature_id": "f1",
+            "concept": "Sensor"
+          },
+          {
+            "schema_version": "0.1",
+            "feature_id": "f2",
+            "concept": "relay"
+          }
+        ],
+        "relationships": [
+          {
+            "schema_version": "0.1",
+            "subject": "f1",
+            "relation": "controls",
+            "object": "f2"
+          }
+        ],
+        "provenance": {
+          "schema_version": "0.1",
+          "kind": "implemented",
+          "component": "decompose_a",
+          "detail": "Grounded model-assisted decomposition; prompt decomposition-a-v2."
+        }
+      },
+      "source_support": [
+        "Sensor controls relay."
+      ],
+      "rationale": "Independent control relationship between sensor and relay.",
+      "unresolved_questions": []
+    },
+    {
+      "schema_version": "0.1",
+      "mcu": {
+        "schema_version": "0.1",
+        "mcu_id": "mcu_timer_controls_lamp",
+        "label": "Timer controls lamp",
+        "statement": "Timer controls lamp.",
+        "types": [],
+        "importance": null,
+        "purpose": null,
+        "object_or_target": null,
+        "mechanism": null,
+        "intended_effect": null,
+        "context": null,
+        "features": [
+          {
+            "schema_version": "0.1",
+            "feature_id": "f1",
+            "concept": "Timer"
+          },
+          {
+            "schema_version": "0.1",
+            "feature_id": "f2",
+            "concept": "lamp"
+          }
+        ],
+        "relationships": [
+          {
+            "schema_version": "0.1",
+            "subject": "f1",
+            "relation": "controls",
+            "object": "f2"
+          }
+        ],
+        "provenance": {
+          "schema_version": "0.1",
+          "kind": "implemented",
+          "component": "decompose_a",
+          "detail": "Grounded model-assisted decomposition; prompt decomposition-a-v2."
+        }
+      },
+      "source_support": [
+        "Timer controls lamp."
+      ],
+      "rationale": "Independent control relationship between timer and lamp.",
+      "unresolved_questions": []
+    },
+    {
+      "schema_version": "0.1",
+      "mcu": {
+        "schema_version": "0.1",
+        "mcu_id": "mcu_sensor_enables_timer",
+        "label": "Sensor enables timer",
+        "statement": "Sensor enables Timer.",
+        "types": [],
+        "importance": null,
+        "purpose": null,
+        "object_or_target": null,
+        "mechanism": null,
+        "intended_effect": null,
+        "context": null,
+        "features": [
+          {
+            "schema_version": "0.1",
+            "feature_id": "f1",
+            "concept": "Sensor"
+          },
+          {
+            "schema_version": "0.1",
+            "feature_id": "f2",
+            "concept": "Timer"
+          }
+        ],
+        "relationships": [
+          {
+            "schema_version": "0.1",
+            "subject": "f1",
+            "relation": "enables",
+            "object": "f2"
+          }
+        ],
+        "provenance": {
+          "schema_version": "0.1",
+          "kind": "implemented",
+          "component": "decompose_a",
+          "detail": "Grounded model-assisted decomposition; prompt decomposition-a-v2."
+        }
+      },
+      "source_support": [
+        "Sensor enables Timer."
+      ],
+      "rationale": "Independent enablement relationship between sensor and timer.",
+      "unresolved_questions": []
+    },
+    {
+      "schema_version": "0.1",
+      "mcu": {
+        "schema_version": "0.1",
+        "mcu_id": "mcu_only_indoors",
+        "label": "Only indoors",
+        "statement": "Only indoors.",
+        "types": [],
+        "importance": null,
+        "purpose": null,
+        "object_or_target": null,
+        "mechanism": null,
+        "intended_effect": null,
+        "context": null,
+        "features": [
+          {
+            "schema_version": "0.1",
+            "feature_id": "f1",
+            "concept": "indoors"
+          }
+        ],
+        "relationships": [],
+        "provenance": {
+          "schema_version": "0.1",
+          "kind": "implemented",
+          "component": "decompose_a",
+          "detail": "Grounded model-assisted decomposition; prompt decomposition-a-v2."
+        }
+      },
+      "source_support": [
+        "Only indoors."
+      ],
+      "rationale": "Constraint limiting operation to indoors.",
+      "unresolved_questions": []
+    },
+    {
+      "schema_version": "0.1",
+      "mcu": {
+        "schema_version": "0.1",
+        "mcu_id": "mcu_relay_controller_less_energy",
+        "label": "Relay controller less energy than fixed timer",
+        "statement": "The relay controller uses less energy than a fixed timer.",
+        "types": [],
+        "importance": null,
+        "purpose": null,
+        "object_or_target": null,
+        "mechanism": null,
+        "intended_effect": null,
+        "context": null,
+        "features": [
+          {
+            "schema_version": "0.1",
+            "feature_id": "f1",
+            "concept": "relay controller"
+          },
+          {
+            "schema_version": "0.1",
+            "feature_id": "f2",
+            "concept": "fixed timer"
+          }
+        ],
+        "relationships": [
+          {
+            "schema_version": "0.1",
+            "subject": "f1",
+            "relation": "uses less energy than",
+            "object": "f2"
+          }
+        ],
+        "provenance": {
+          "schema_version": "0.1",
+          "kind": "implemented",
+          "component": "decompose_a",
+          "detail": "Grounded model-assisted decomposition; prompt decomposition-a-v2."
+        }
+      },
+      "source_support": [
+        "The relay controller uses less energy than a fixed timer."
+      ],
+      "rationale": "Comparative energy claim between relay controller and fixed timer.",
+      "unresolved_questions": []
+    }
+  ],
+  "global_unknowns": [
+    "Problem unspecified in supplied input."
+  ],
+  "combinations": []
+}

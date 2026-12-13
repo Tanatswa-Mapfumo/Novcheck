@@ -266,7 +266,7 @@ async def test_different_words_equivalent_relationships_need_explicit_checked_ma
     c["mcu"]["features"][1]["concept"] = "switch"
     a, b = pair(right=c)
     proposed = {
-        "prompt_version": "alignment-v1",
+        "prompt_version": "alignment-v2",
         "mappings": [
             {
                 "left_mcu_id": "mcu_control",

@@ -1,3 +1,4 @@
+import json
 from typing import Literal
 
 from pydantic import ConfigDict
@@ -10,7 +11,15 @@ from novelty_harness.mcu.models import MCUCandidate, MCUDecomposition
 from novelty_harness.ports.models import ContextBlock
 from novelty_harness.runtime.semantic.structured import SemanticRunner, SemanticTaskSpec
 
-ALIGNMENT_VERSION = "alignment-v1"
+ALIGNMENT_VERSION = "alignment-v2"
+ALIGNMENT_INSTRUCTION = (
+    "Map equivalent feature concepts for unresolved MCU pairs. "
+    "Return mappings only for pairs listed in unresolved_pairs, "
+    "at most one mapping per listed pair; never return a mapping for a pair "
+    "that is not listed. Omit a listed pair when its concepts are not equivalent. "
+    "Never infer equivalence from text similarity or topology alone; "
+    "preserve directed predicates and material scope. prompt_version: " + ALIGNMENT_VERSION
+)
 
 
 class MCUAlignmentPair(ContractModel):
@@ -169,13 +178,14 @@ async def align_decompositions(
 
     # Shared citations are not competing meanings when both units have clear counterparts.
     pairs = [p for p in pairs if not unrelated_cross_pair(p)]
-    if runner is not None and any(p.relation == "UNRESOLVED" for p in pairs):
+    unresolved = [(p.left_mcu_id, p.right_mcu_id) for p in pairs if p.relation == "UNRESOLVED"]
+    if runner is not None and unresolved:
+        listed = [{"left_mcu_id": a, "right_mcu_id": b} for a, b in unresolved]
         proposal = await runner.run(
             SemanticTaskSpec("align_mcus", ALIGNMENT_VERSION, AlignmentProposal),
-            "Map equivalent feature concepts for unresolved MCU pairs only. "
-            "Never infer equivalence from text similarity or topology alone; "
-            "preserve directed predicates and material scope. prompt_version: " + ALIGNMENT_VERSION,
+            ALIGNMENT_INSTRUCTION,
             [
+                ContextBlock(label="unresolved_pairs", text=json.dumps(listed)),
                 ContextBlock(label="left", text=left.model_dump_json()),
                 ContextBlock(label="right", text=right.model_dump_json()),
             ],
@@ -183,9 +193,7 @@ async def align_decompositions(
         if proposal.prompt_version != ALIGNMENT_VERSION:
             raise ValueError("alignment version mismatch")
         mappings = {(m.left_mcu_id, m.right_mcu_id): m for m in proposal.mappings}
-        if len(mappings) != len(proposal.mappings) or not set(mappings) <= {
-            (p.left_mcu_id, p.right_mcu_id) for p in pairs if p.relation == "UNRESOLVED"
-        }:
+        if len(mappings) != len(proposal.mappings) or not set(mappings) <= set(unresolved):
             raise ValueError("invalid semantic alignment references")
         for index, pair in enumerate(pairs):
             mapping = mappings.get((pair.left_mcu_id, pair.right_mcu_id))
