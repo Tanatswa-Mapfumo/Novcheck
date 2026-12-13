@@ -4,7 +4,7 @@ import asyncio
 from collections.abc import Sequence
 from typing import cast
 
-from pydantic import JsonValue
+from pydantic import JsonValue, ValidationError
 
 from novelty_harness.adjudication.batch_models import (
     BatchDefenseResponseV1,
@@ -25,6 +25,12 @@ from novelty_harness.adjudication.repository import (
     Phase7AdjudicationRepository,
     Phase7AuthorityError,
 )
+from novelty_harness.application.phase7_reask_guard import (
+    PHASE7_NATIVE_CATEGORY,
+    PHASE7_SCHEMA_CATEGORY,
+    guard_batch,
+    logged_message,
+)
 from novelty_harness.ports.adjudication_batch import (
     CompletedDefenseBatchV1,
     CompletedProsecutionBatchV1,
@@ -33,12 +39,19 @@ from novelty_harness.ports.execution_budget import Role
 from novelty_harness.ports.llm import LLMProvider
 from novelty_harness.ports.models import ContextBlock, LLMCallConfig, StructuredResult
 from novelty_harness.runtime.dispatch_identity import ModelDispatchIntentV1, bind_dispatch_intent
+from novelty_harness.runtime.semantic.reask import (
+    STEP_VERDICT_CATEGORY,
+    STEP_VERDICT_CHANGED,
+    StepReask,
+    StepRecovery,
+    StepVerdictChanged,
+)
 from novelty_harness.runtime.semantic.structured import (
     SemanticOutputValidationError,
     SemanticRunner,
     SemanticTaskSpec,
 )
-from novelty_harness.runtime.tracing.hashing import canonical_hash
+from novelty_harness.runtime.tracing.hashing import canonical_hash, canonical_json
 
 
 class RoleBatchModelOutputError(ValueError):
@@ -75,9 +88,65 @@ class _ObservedProvider:
 class _BatchModelAdapter:
     role: Role
 
-    def __init__(self, runner: SemanticRunner, *, repository: Phase7AdjudicationRepository) -> None:
+    def __init__(
+        self,
+        runner: SemanticRunner,
+        *,
+        repository: Phase7AdjudicationRepository,
+        reask: StepReask | None = None,
+    ) -> None:
         self._runner = runner
         self._repository = repository
+        # ADR-056 (reference profile): guard attempt 2 against attempt 1 and journal.
+        # The attempt-2 request is unchanged (its digest is bound in the batch store).
+        self.reask = reask
+
+    def _first_response(
+        self,
+        attempt: RoleBatchAttemptV1,
+        response_model: type[BatchProsecutionResponseV1] | type[BatchDefenseResponseV1],
+    ) -> BatchProsecutionResponseV1 | BatchDefenseResponseV1 | None:
+        """Attempt 1's rejected reply, when it was schema-valid (it had a verdict)."""
+        if self.reask is None or attempt.attempt_number != 2:
+            return None
+        closure = self._repository.load_role_batch_closure(attempt.run_id)
+        first = next(
+            (
+                a
+                for a in closure.attempts
+                if a.configuration_id == attempt.configuration_id and a.attempt_number == 1
+            ),
+            None,
+        )
+        outcome = next(
+            (
+                o
+                for o in closure.outcomes
+                if first is not None
+                and o.invocation_id == first.invocation_id
+                and o.status == "REJECTED"
+            ),
+            None,
+        )
+        if outcome is None or outcome.response is None:
+            return None
+        try:
+            return response_model.model_validate_json(canonical_json(outcome.response), strict=True)
+        except ValidationError:
+            return None
+
+    def _record(self, task: str, attempt: int, category: str, message: str) -> None:
+        if self.reask is not None:
+            self.reask.record(
+                StepRecovery(
+                    task=task,
+                    scope=self.role,
+                    attempt=attempt,
+                    category=category,
+                    message=message,
+                    will_retry=attempt == 1 and category != STEP_VERDICT_CATEGORY,
+                )
+            )
 
     @property
     def execution_configuration(self) -> dict[str, JsonValue]:
@@ -116,6 +185,7 @@ class _BatchModelAdapter:
         task, version, instruction, response_model = batch_method(self.role)
         if attempt.attempt_number == 2:
             instruction += RECOVERY_INSTRUCTION
+        first = self._first_response(attempt, response_model)
         failure: RoleBatchAttemptOutcomeV1 | None = None
         try:
             with bind_dispatch_intent(intent, journal=journal):
@@ -128,10 +198,23 @@ class _BatchModelAdapter:
                         projection_version=packet_projection(configuration.configuration),
                     ),
                 )
+            if first is not None:
+                # ADR-056: before this guard attempt 2 could change a verdict.
+                guard_batch(first, response, target_ids)
             validated = validate_role_batch_response(self.role, packet, target_ids, response)
         except (SemanticOutputValidationError, ValueError) as error:
             if observed.result is None or not local.audits:
                 raise
+            if isinstance(error, StepVerdictChanged):
+                self._record(
+                    task, attempt.attempt_number, STEP_VERDICT_CATEGORY, STEP_VERDICT_CHANGED
+                )
+            elif isinstance(error, SemanticOutputValidationError):
+                self._record(task, attempt.attempt_number, PHASE7_SCHEMA_CATEGORY, str(error))
+            else:
+                self._record(
+                    task, attempt.attempt_number, PHASE7_NATIVE_CATEGORY, logged_message(error)
+                )
             audit = local.audits[-1]
             rejected = audit.call.status.value == "SUCCESS" and audit.validation_state in {
                 "INVALID",

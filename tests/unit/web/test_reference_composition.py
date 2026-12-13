@@ -253,6 +253,10 @@ async def test_explicit_profile_composes_native_inputs_without_claiming_a_report
     assert (step is not None) == reference
     assert call["research"].critic.reask is step
     assert call["phase6"].reask is step
+    for port in ("prosecutor_rebuttal", "defender_rebuttal", "judge"):
+        assert getattr(call["phase7"], port).reask is step
+    if reference:
+        assert call["phase7"].batch_roles_factory.reask is step
     if reference:
         assert step.path == tmp_path / "step-recoveries.jsonl"
     if boundary == "understanding":

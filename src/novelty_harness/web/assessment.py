@@ -455,13 +455,14 @@ class ExecutionBudgetPlanRecorder:
 class _ReferenceBatchRolesFactory:
     runner: Callable[[], SemanticRunner]
     budget: WireBudget
+    reask: StepReask | None = None
 
     def bind(
         self, *, repository: Phase7AdjudicationRepository, packet: AdjudicationCasePacket
     ) -> Phase7BatchRoles:
         return Phase7BatchRoles(
-            BatchProsecutionModelAdapter(self.runner(), repository=repository),
-            BatchDefenseModelAdapter(self.runner(), repository=repository),
+            BatchProsecutionModelAdapter(self.runner(), repository=repository, reask=self.reask),
+            BatchDefenseModelAdapter(self.runner(), repository=repository, reask=self.reask),
             partition_targets(tuple(packet.target_ids)),
             self.budget,
         )
@@ -748,12 +749,14 @@ async def _run_with_clients(
         phase7 = Phase7Ports(
             prosecutor=ProsecutionModelAdapter(runner()),
             defender=DefenseModelAdapter(runner()),
-            prosecutor_rebuttal=RebuttalModelAdapter(runner()),
-            defender_rebuttal=RebuttalModelAdapter(runner()),
-            judge=EvidenceJudgeModelAdapter(runner()),
+            prosecutor_rebuttal=RebuttalModelAdapter(runner(), reask=step_reask),
+            defender_rebuttal=RebuttalModelAdapter(runner(), reask=step_reask),
+            judge=EvidenceJudgeModelAdapter(runner(), reask=step_reask),
             target_roles=targets,
             trace_sink=sink,
-            batch_roles_factory=_ReferenceBatchRolesFactory(lambda: runner(batch=True), wire_budget)
+            batch_roles_factory=_ReferenceBatchRolesFactory(
+                lambda: runner(batch=True), wire_budget, step_reask
+            )
             if reference_profile
             else None,
             execution_budget=plan_recorder,
