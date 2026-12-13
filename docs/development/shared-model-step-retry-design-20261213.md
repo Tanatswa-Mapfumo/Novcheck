@@ -1,6 +1,6 @@
 # Design note: one shared retry for every model step that lacks one (2026-12-13)
 
-- Status: PROPOSAL. Not built. It needs an ADR, an independent review and owner acceptance.
+- Status: BUILT as ADR-056 (owner card 2026-12-13T04:35Z) on branch `claude/shared-step-retry`; needs an independent review. Deviations from this note are listed in ADR-056 (no per-run re-ask pool; Phase 7 requests unchanged, only guarded).
 - Inputs: `docs/development/reference-path-model-steps-audit-20261213.md` (the audit), ADR-053, ADR-055.
 
 ## Mechanism
@@ -68,6 +68,15 @@ How the 363 is reached from 224:
 | `map_evidence` | +45 |
 | `verify_support` | +90 |
 | `align_mcus`, Phase 7 | +0 (shared or existing budgets) |
+
+### Suspected error in ADR-054's Phase 6 worst case
+
+ADR-054 gives Phase 6 as "5 × 3 × (1 + 3) = 60". Read from the code it is likely wrong twice:
+
+- `verify_with_context_retry` makes at most 2 verifier calls with `max_expansions=2`, because the precheck already consumes expansion round 1 (`verifier.py:150-219`); so the verify factor is 2, not 3.
+- `max_versions_per_source=3` (`phase6_pipeline.py:413`) multiplies the candidates: 5 targets × 3 sources × 3 versions = 45 candidates.
+
+Corrected Phase 6 code maximum: 45 map + 90 verify = **135** calls before ADR-056 and **270** with one re-ask per call. With the metadata-only resolver (probably one version per source, unverified): 15 + 30 = 45 before, 90 after. Neither figure was tested.
 
 **The worst case is far above 45, both today and with the retry.** Two revision rounds already exceed 45 with no retry at all. The 45-call WireBudget stays the hard stop: a run that needs more ends with `BudgetExhausted` and claims no assessment.
 
