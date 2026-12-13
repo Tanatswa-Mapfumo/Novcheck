@@ -439,6 +439,12 @@ def _keep_critic(first: CriticFacts, retry: CriticFacts) -> None:
         raise StepVerdictChanged()
     if (status is None or findings is None) and after_status == "PASS":
         raise StepVerdictChanged()
+    # v2 has no set-aside, so every MATERIAL issue counts here (cites all True).
+    if (status is None or findings is None) and _derives_pass(
+        after_status, after, [True] * len(after), 0
+    ):
+        # ADR-060 review F1: nor may it reach PASS through the status rule.
+        raise StepVerdictChanged()
     # Status rule (option B): _review turns a REVISE without MATERIAL issues into PASS,
     # so a retry PASS on such a first answer does not move toward PASS.
     if status == "REVISE" and findings is not None and all(f[1] != "MATERIAL" for f in findings):
@@ -452,6 +458,23 @@ def _keep_critic(first: CriticFacts, retry: CriticFacts) -> None:
         if key not in remaining:
             raise StepVerdictChanged()
         remaining.remove(key)
+
+
+def _derives_pass(
+    status: str, findings: Sequence[Finding], cites: Sequence[bool] | None, unlisted: int
+) -> bool:
+    """ADR-060 review F1: whether an answer may derive a PASS review in ``_review``.
+
+    True unless it is BLOCKED, counts an unlisted MATERIAL problem, or lists a MATERIAL
+    issue the ADR-058 set-aside can never touch (one that cites a query or names no
+    evidence family). Without citations, only a MATERIAL issue naming no family counts.
+    """
+    if status == "BLOCKED" or unlisted > 0:
+        return False
+    return not any(
+        f[1] == "MATERIAL" and (f[3] is None or (cites is not None and cites[i]))
+        for i, f in enumerate(findings)
+    )
 
 
 _keep_findings: StepGuard[CriticFacts] = StepGuard(_critic_facts, _keep_critic)
@@ -495,7 +518,13 @@ def _keep_cited(first: CitedFacts, retry: CitedFacts) -> None:
     (status, findings), cites = first
     (after_status, after), after_cites = retry
     _keep_critic((status, findings), (after_status, after))
-    assert after is not None
+    assert after is not None and after_status is not None
+    if (status is None or findings is None or cites is None) and _derives_pass(
+        after_status, after, after_cites, 0
+    ):
+        # ADR-060 review F1: an unread first verdict may not reach PASS after the
+        # status rule or the set-aside either.
+        raise StepVerdictChanged()
     if findings is None:
         return
     if cites is None:
@@ -565,7 +594,11 @@ def _keep_v4(first: V4Facts, retry: V4Facts) -> None:
     if after_status is None or after is None or after_cites is None or retry.unlisted is None:
         raise StepVerdictChanged()
     unknown = status is None or findings is None or cites is None or first.unlisted is None
-    if unknown and after_status == "PASS":
+    if unknown and (
+        after_status == "PASS" or _derives_pass(after_status, after, after_cites, retry.unlisted[0])
+    ):
+        # Review F1: judged by the outcome _review and the set-aside could derive, not
+        # by the model's raw status.
         raise StepVerdictChanged()
     before_unlisted = first.unlisted or (0, 0)
     if (
