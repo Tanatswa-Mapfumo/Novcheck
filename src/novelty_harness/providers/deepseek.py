@@ -292,6 +292,14 @@ class DeepSeekProvider:
                 "or omitting substantive problems, qualifiers or references. Preserve "
                 "independent critical review; do not reason about novelty."
             )
+            if "unlisted_material_count" in trusted:
+                # ADR-060: only a task that states an issue cap (search-critic-v4).
+                trusted += (
+                    "\nWhere the task states an issue cap, the cap, the severity order "
+                    "and the unlisted counts govern how problems are retained: a problem "
+                    "counted in an unlisted count is retained, not suppressed, and still "
+                    "decides the status."
+                )
         if "verbatim" in trusted.casefold():
             trusted += (
                 "\nFor any extraction this task requires to be verbatim, copy the material "

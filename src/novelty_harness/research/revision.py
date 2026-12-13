@@ -125,11 +125,13 @@ def scoped_recritique(
     """ADR-055 part B: the MCUs to re-critique alone, or None for a full critique.
 
     Scoped only when some, but not every, plausible MCU changed and the prior review
-    had no plan-wide non-INFO issue (that issue needs the whole plan re-judged).
+    had no plan-wide non-INFO issue (that issue needs the whole plan re-judged). ADR-060:
+    an unlisted MATERIAL or WARNING problem has no scope, so it counts as plan-wide.
     """
     changed = changed_mcus(before, after)
     if (
-        not changed
+        review.has_unlisted
+        or not changed
         or before.mcu_ids != after.mcu_ids
         or before.family_assessments != after.family_assessments
         or set(plausible_mcus(after)) <= set(changed)
@@ -142,8 +144,11 @@ def scoped_recritique(
 def affected_mcus(plan: ResearchPlan, review: SearchPlanReview) -> tuple[str, ...]:
     """Slices to revise: plausible MCUs with non-INFO issues; all plausible MCUs when an
     issue is plan-wide or none is scoped. An MCU whose branches are all NOT_APPLICABLE has
-    nothing to account for and is never revised."""
+    nothing to account for and is never revised. ADR-060: unlisted problems are
+    plan-wide."""
     plausible = plausible_mcus(plan)
+    if review.has_unlisted:
+        return plausible
     affected: set[str] = set()
     for issue in review.issues:
         if issue.severity == "INFO":
@@ -340,6 +345,19 @@ class SearchPlanReviser:
                                     "review_id": review.review_id,
                                     "status": review.status,
                                     "issues": issues,
+                                    # ADR-060: v4 reviews only; earlier bytes unchanged.
+                                    **(
+                                        {
+                                            "unlisted_material_count": (
+                                                review.unlisted_material_count
+                                            ),
+                                            "unlisted_warning_count": (
+                                                review.unlisted_warning_count
+                                            ),
+                                        }
+                                        if review.unlisted_material_count is not None
+                                        else {}
+                                    ),
                                 }
                             ),
                         ),
