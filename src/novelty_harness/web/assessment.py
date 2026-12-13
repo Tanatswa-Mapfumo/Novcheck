@@ -793,7 +793,12 @@ async def _run_with_clients(
                 EvidenceFamilyApplicabilityAssessor(runner(), reask=step_reask),
                 # ADR-054: only the explicit reference profile plans and revises per MCU.
                 SearchStrategist(runner(thinking=True), per_mcu_batches=per_mcu_planning),
-                SearchPlanCritic(runner(), reask=step_reask),
+                # ADR-058: only the reference profile uses critic v3 and its claim check.
+                SearchPlanCritic(
+                    runner(),
+                    reask=step_reask,
+                    critic_version="search-critic-v3" if reference_profile else "search-critic-v2",
+                ),
                 SearchPlanReviser(runner(), per_mcu_batches=per_mcu_planning),
                 ScreeningExecutor(registry, policy),
             ),

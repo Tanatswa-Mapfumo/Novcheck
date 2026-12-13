@@ -335,7 +335,13 @@ class ReferenceHTTPRecording:
         elif task == "plan_research":
             response = research_plan(blocks)
         elif task == "criticize_search":
-            response = critic_response()
+            # ADR-058: the reference profile uses critic v3 (always PASS here).
+            response = {
+                **critic_response(),
+                "prompt_version": "search-critic-changed-mcus-v3"
+                if "critique_scope" in blocks
+                else "search-critic-v3",
+            }
         elif task in {"map_evidence", "verify_support"}:
             # The synthetic earlier abstract contains the literal control,
             # combination, qualifier and comparative statements from the input.

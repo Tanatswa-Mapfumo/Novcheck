@@ -103,6 +103,11 @@ class Phase3ResearchComponents:
             recoveries = (*self.strategist.recoveries, *self.reviser.recoveries)
             if recoveries:
                 writer.write_jsonl(assessment_id, "phase3/plan_recoveries.jsonl", recoveries)
+            # ADR-058: every checked model MATERIAL issue (critic v3 only), also when
+            # the run stops here.
+            checks = tuple(getattr(self.critic, "claim_checks", ()))
+            if checks:
+                writer.write_jsonl(assessment_id, "phase3/critic_claim_checks.jsonl", checks)
         writer.write_json(assessment_id, "phase3/search_plan.json", plan)
         writer.write_jsonl(assessment_id, "phase3/search_plan_reviews.jsonl", reviews)
         writer.write_json(assessment_id, "phase3/search_plan_review.json", reviews[-1])
