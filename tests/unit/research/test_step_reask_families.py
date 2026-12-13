@@ -158,3 +158,28 @@ async def test_unreadable_applicability_is_terminal_without_a_retry():
     bad["assessments"][0]["applicability"] = "MAYBE"
     with pytest.raises(ValueError, match="invalid structured semantic output"):
         await assess(bad)
+
+
+# --- second review: unmatched IDs and conflicting duplicates are unreadable ---
+
+
+@pytest.mark.parametrize("change", [lambda m: m + " ", str.upper])
+async def test_unmatched_mcu_id_in_a_rejected_answer_is_terminal(change):
+    bad = applicability_response()
+    bad["assessments"][0]["mcu_id"] = change(bad["assessments"][0]["mcu_id"])
+    bad["assessments"][1]["exclusion_reason"] = "stray reason"
+    retry = applicability_response()
+    retry["assessments"][0]["applicability"] = "APPLICABLE"
+    with pytest.raises(ValueError) as caught:
+        _, provider, _ = await assess(bad, retry)
+    assert not isinstance(caught.value, reask.StepVerdictChanged)
+
+
+async def test_conflicting_duplicate_rows_are_terminal():
+    bad = applicability_response()
+    row = dict(bad["assessments"][0])
+    row["applicability"] = "APPLICABLE" if row["applicability"] != "APPLICABLE" else "UNRESOLVED"
+    row.pop("exclusion_reason", None)
+    bad["assessments"].append(row)
+    with pytest.raises(ValueError, match="assess all families exactly once"):
+        await assess(bad)

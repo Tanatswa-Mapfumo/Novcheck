@@ -156,3 +156,27 @@ async def test_unreadable_severity_after_a_schema_rejection_is_terminal():
     first = response(issues=[issue(severity="HIGH")])
     with pytest.raises(ValueError, match="invalid structured semantic output"):
         _, provider, _ = await critique(first, response(status="PASS", issues=[]))
+
+
+# --- second review BLOCKING: a readable status is always guarded ---
+
+
+@pytest.mark.parametrize("missing", [{}, {"issues": None}])
+async def test_blocked_status_without_issues_cannot_become_pass(missing):
+    first = {k: v for k, v in response(status="BLOCKED").items() if k != "issues"} | missing
+    with pytest.raises(reask.StepVerdictChanged):
+        await critique(first, response(status="PASS", issues=[]))
+
+
+async def test_unreadable_issues_with_readable_status_forbid_pass():
+    first = response(status="REVISE") | {"issues": "not a list"}
+    with pytest.raises(reask.StepVerdictChanged):
+        await critique(first, response(status="PASS", issues=[]))
+    review, provider, _ = await critique(first, response(status="REVISE", issues=[issue()]))
+    assert len(provider.requests) == 2 and review.status == "REVISE"
+
+
+async def test_missing_status_with_readable_material_issue_forbids_pass():
+    first = {k: v for k, v in response(issues=[issue()]).items() if k != "status"}
+    with pytest.raises(reask.StepVerdictChanged):
+        await critique(first, response(status="PASS", issues=[]))

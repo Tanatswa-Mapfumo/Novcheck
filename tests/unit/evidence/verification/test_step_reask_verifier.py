@@ -258,3 +258,14 @@ async def test_unreadable_judgment_after_a_validator_rejection_is_terminal():
     assert [(r.message, r.will_retry) for r in log.records] == [
         ("Each commitment must be judged at most once", False)
     ]
+
+
+@pytest.mark.parametrize("cid", ["mech ", "MECH"])
+async def test_unmatched_commitment_id_is_terminal(cid):
+    first = judged((cid, "SUPPORTED"), ("outcome", "NOT_SUPPORTED"))
+    provider = QueuedLLM({"verify_support": GOOD}, {"verify_support": [first]})
+    with pytest.raises(VerificationValidationError):
+        await IndependentSupportVerifier(SemanticRunner(provider), reask=reask.StepReask()).verify(
+            bundle(), clock=lambda: NOW
+        )
+    assert len(provider.requests) == 1

@@ -48,15 +48,20 @@ class ApplicabilityProposal(ContractModel):
     assessments: tuple[FamilyProposal, ...]
 
 
-Verdicts = dict[tuple[str, str], set[str]]
+Verdicts = dict[tuple[str, str], str]
 
 
 def _keep_applicability(mcus: Sequence[MCU]) -> StepGuard[Verdicts]:
     """ADR-056 guard: a re-ask may only add missing rows, never change a verdict.
 
     Facts are read from plain JSON, so a first answer rejected by a validator
-    (for example a stray exclusion_reason) is guarded the same way."""
+    (for example a stray exclusion_reason) is guarded the same way. An MCU ID that
+    is not exactly a supplied one, an unknown family or applicability, or one
+    (MCU, family) assessed two different ways cannot be attributed: the step stops
+    (second review; IDs are never normalized)."""
     known = {m.mcu_id for m in mcus}
+    families = {item.value for item in EvidenceFamily}
+    values = {item.value for item in FamilyApplicability}
 
     def facts(data: Any) -> Verdicts | None:
         rows = json_rows(data, "assessments")
@@ -65,15 +70,16 @@ def _keep_applicability(mcus: Sequence[MCU]) -> StepGuard[Verdicts]:
         verdicts: Verdicts = {}
         for row in rows:
             key = (json_text(row, "mcu_id") or "", json_text(row, "evidence_family") or "")
-            verdict = json_text(row, "applicability")
-            if verdict not in {item.value for item in FamilyApplicability}:
+            verdict = json_text(row, "applicability") or ""
+            if key[0] not in known or key[1] not in families or verdict not in values:
                 raise FactsUnreadable()
-            verdicts.setdefault(key, set()).add(verdict)
+            if verdicts.setdefault(key, verdict) != verdict:
+                raise FactsUnreadable()
         return verdicts
 
     def keep(first: Verdicts, retry: Verdicts) -> None:
-        for key, verdicts in first.items():
-            if key[0] in known and (key not in retry or not retry[key] <= verdicts):
+        for key, verdict in first.items():
+            if retry.get(key) != verdict:
                 raise StepVerdictChanged()
 
     return StepGuard(facts, keep)

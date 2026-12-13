@@ -217,38 +217,53 @@ CRITIC_TERMINAL = frozenset({"material issues prohibit PASS"})
 _STATUS_RANK = {"PASS": 0, "REVISE": 1, "BLOCKED": 2}
 
 
-CriticFacts = tuple[str, list[tuple[str, str, str | None, str | None]]]
+Finding = tuple[str, str, str | None, str | None]
+CriticFacts = tuple[str | None, list[Finding] | None]
 
 
 def _critic_facts(data: Any) -> CriticFacts | None:
-    rows = json_rows(data, "issues")
-    if rows is None:
+    """Status and non-INFO issue keys, each kept whenever it can be read (second
+    review): a readable status is guarded even if the issues are missing or not a
+    list, and readable issues are guarded even if the status is missing."""
+    if not isinstance(data, dict):
         return None
-    status = json_text(cast(dict[str, Any], data), "status")
-    if status not in _STATUS_RANK:
+    record = cast(dict[str, Any], data)
+    status = json_text(record, "status", optional=True)
+    if status is not None and status not in _STATUS_RANK:
         raise FactsUnreadable()
-    findings = [
-        (
-            json_text(row, "category") or "",
-            json_text(row, "severity") or "",
-            json_text(row, "mcu_id", optional=True),
-            json_text(row, "evidence_family", optional=True),
-        )
-        for row in rows
-    ]
-    if any(item[1] not in ("INFO", "WARNING", "MATERIAL") for item in findings):
-        raise FactsUnreadable()
+    rows = json_rows(record, "issues")
+    findings: list[Finding] | None = None
+    if rows is not None:
+        findings = [
+            (
+                json_text(row, "category") or "",
+                json_text(row, "severity") or "",
+                json_text(row, "mcu_id", optional=True),
+                json_text(row, "evidence_family", optional=True),
+            )
+            for row in rows
+        ]
+        if any(item[1] not in ("INFO", "WARNING", "MATERIAL") for item in findings):
+            raise FactsUnreadable()
+    if status is None and findings is None:
+        return None
     return status, findings
 
 
 def _keep_critic(first: CriticFacts, retry: CriticFacts) -> None:
     """ADR-056 guard: status never moves toward PASS; no non-INFO issue is dropped or
-    changes category, severity or scope (only IDs/query_ids may change). Facts are
-    read from plain JSON, so schema-rejected answers are guarded too."""
-    if _STATUS_RANK[retry[0]] < _STATUS_RANK[first[0]]:
+    changes category, severity or scope (only IDs/query_ids may change). If the first
+    answer's status or issues could not be read, the retry may not be PASS."""
+    status, findings = first
+    after_status, after = retry
+    if after_status is None or after is None:
         raise StepVerdictChanged()
-    remaining = list(retry[1])
-    for key in first[1]:
+    if (status is None or findings is None) and after_status == "PASS":
+        raise StepVerdictChanged()
+    if status is not None and _STATUS_RANK[after_status] < _STATUS_RANK[status]:
+        raise StepVerdictChanged()
+    remaining = list(after)
+    for key in findings or ():
         if key[1] == "INFO":
             continue
         if key not in remaining:

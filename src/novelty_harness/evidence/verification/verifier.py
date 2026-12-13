@@ -98,19 +98,24 @@ _STATES = frozenset(
 )
 
 
-def _verifier_states(data: Any) -> dict[str, str] | None:
-    rows = json_rows(data, "judgments")
-    if rows is None:
-        return None
-    states: dict[str, str] = {}
-    for row in rows:
-        commitment = json_text(row, "commitment_id") or ""
-        state = json_text(row, "state") or ""
-        if state not in _STATES:
-            raise FactsUnreadable()
-        if states.setdefault(commitment, state) != state:  # two verdicts: unclear
-            raise FactsUnreadable()
-    return states
+def _verifier_states(known: frozenset[str]) -> Callable[[Any], dict[str, str] | None]:
+    def facts(data: Any) -> dict[str, str] | None:
+        rows = json_rows(data, "judgments")
+        if rows is None:
+            return None
+        states: dict[str, str] = {}
+        for row in rows:
+            commitment = json_text(row, "commitment_id") or ""
+            state = json_text(row, "state") or ""
+            # An ID that is not exactly a supplied commitment is not normalized: its
+            # verdict cannot be attributed, so the step stops (second review).
+            if state not in _STATES or commitment not in known:
+                raise FactsUnreadable()
+            if states.setdefault(commitment, state) != state:  # two verdicts: unclear
+                raise FactsUnreadable()
+        return states
+
+    return facts
 
 
 def _keep_verifier_states(first: dict[str, str], retry: dict[str, str]) -> None:
@@ -123,7 +128,8 @@ def _keep_verifier_states(first: dict[str, str], retry: dict[str, str]) -> None:
             raise StepVerdictChanged()
 
 
-_keep_states: StepGuard[dict[str, str]] = StepGuard(_verifier_states, _keep_verifier_states)
+def _keep_states(known: frozenset[str]) -> StepGuard[dict[str, str]]:
+    return StepGuard(_verifier_states(known), _keep_verifier_states)
 
 
 class IndependentSupportVerifier:
@@ -182,7 +188,7 @@ class IndependentSupportVerifier:
             notes=VERIFY_NOTES,
             judge="support verification gate",
             scope=bundle.claim.claim_id,
-            guard=_keep_states,
+            guard=_keep_states(frozenset(c.commitment_id for c in blinded.commitments)),
             error_types=(ValueError, VerificationValidationError),
         )
         return verification
