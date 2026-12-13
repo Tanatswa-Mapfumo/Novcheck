@@ -52,11 +52,8 @@ def issue_scope(plan: ResearchPlan, issue: SearchPlanIssue) -> set[str]:
     return scope
 
 
-def affected_mcus(plan: ResearchPlan, review: SearchPlanReview) -> tuple[str, ...]:
-    """Slices to revise: plausible MCUs with non-INFO issues; all plausible MCUs when an
-    issue is plan-wide or none is scoped. An MCU whose branches are all NOT_APPLICABLE has
-    nothing to account for and is never revised."""
-    plausible = tuple(
+def plausible_mcus(plan: ResearchPlan) -> tuple[str, ...]:
+    return tuple(
         m
         for m in plan.mcu_ids
         if any(
@@ -64,6 +61,45 @@ def affected_mcus(plan: ResearchPlan, review: SearchPlanReview) -> tuple[str, ..
             for a in plan.family_assessments
         )
     )
+
+
+def changed_mcus(before: ResearchPlan, after: ResearchPlan) -> tuple[str, ...]:
+    """MCUs whose slice (intents and omissions, in order) differs between two plans."""
+
+    def piece(plan: ResearchPlan, mcu_id: str) -> tuple[object, ...]:
+        return (
+            tuple(q for q in plan.intents if q.mcu_id == mcu_id),
+            tuple(o for o in plan.omissions if o.mcu_id == mcu_id),
+        )
+
+    return tuple(m for m in after.mcu_ids if piece(before, m) != piece(after, m))
+
+
+def scoped_recritique(
+    before: ResearchPlan, review: SearchPlanReview, after: ResearchPlan
+) -> tuple[str, ...] | None:
+    """ADR-055 part B: the MCUs to re-critique alone, or None for a full critique.
+
+    Scoped only when some, but not every, plausible MCU changed and the prior review
+    had no plan-wide non-INFO issue (that issue needs the whole plan re-judged).
+    """
+    changed = changed_mcus(before, after)
+    if (
+        not changed
+        or before.mcu_ids != after.mcu_ids
+        or before.family_assessments != after.family_assessments
+        or set(plausible_mcus(after)) <= set(changed)
+        or any(i.severity != "INFO" and not issue_scope(before, i) for i in review.issues)
+    ):
+        return None
+    return changed
+
+
+def affected_mcus(plan: ResearchPlan, review: SearchPlanReview) -> tuple[str, ...]:
+    """Slices to revise: plausible MCUs with non-INFO issues; all plausible MCUs when an
+    issue is plan-wide or none is scoped. An MCU whose branches are all NOT_APPLICABLE has
+    nothing to account for and is never revised."""
+    plausible = plausible_mcus(plan)
     affected: set[str] = set()
     for issue in review.issues:
         if issue.severity == "INFO":
@@ -265,10 +301,29 @@ async def review_and_revise(
     if max_revisions < 0:
         raise ValueError("revision limit must be nonnegative")
     reviews: list[SearchPlanReview] = []
+    prior: tuple[ResearchPlan, SearchPlanReview] | None = None
     for attempt in range(max_revisions + 1):
-        review = await critic.review(
-            idea=idea, mcus=mcus, applicability=plan.family_assessments, plan=plan
+        # ADR-055 part B (per-MCU path only): round 0 is always a full critique; later
+        # rounds re-critique only the changed MCUs when that is safe.
+        scope = (
+            scoped_recritique(prior[0], prior[1], plan)
+            if prior is not None and reviser.per_mcu_batches
+            else None
         )
+        if prior is not None and scope is not None:
+            review = await critic.review_changed(
+                idea=idea,
+                mcus=mcus,
+                applicability=plan.family_assessments,
+                plan=plan,
+                changed=scope,
+                prior_plan=prior[0],
+                prior_review=prior[1],
+            )
+        else:
+            review = await critic.review(
+                idea=idea, mcus=mcus, applicability=plan.family_assessments, plan=plan
+            )
         reviews.append(review)
         if review.status == "PASS":
             return bind_review(plan, review), tuple(reviews)
@@ -277,6 +332,7 @@ async def review_and_revise(
                 {**review.model_dump(), "status": "BLOCKED"}
             )
             return plan, tuple(reviews)
+        prior = (plan, review)
         plan = await reviser.revise(
             idea=idea, plan=plan, review=review, mcus=mcus, combinations=combinations
         )

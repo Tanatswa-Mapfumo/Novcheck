@@ -71,3 +71,88 @@ The notes state each rule as the code enforces it. They never suggest weakening 
 - One lexical slip per unit call no longer ends the run. A unit that repeats it is terminal after 2 calls.
 - Rejections are found before the merge. A rejected batch therefore stops planning at that MCU, while before this change all batches ran and the merged plan failed.
 - If this ADR is rejected, revert the commit. The flow returns to ADR-054's single attempt per unit.
+
+## Part B: re-critique only the MCUs a revision changed (per-MCU path only)
+
+Run 5 spent $0.67 of $0.96 on revision and re-critique. One reason is that every `criticize_search` call re-reads the whole plan.
+
+### Decision
+
+- Round 0 of `review_and_revise` is always the full, unchanged critic call (`search-critic-v1`) on the whole plan.
+- Before each later round, `revision.scoped_recritique(prior_plan, prior_review, plan)` computes `changed`: the MCUs whose slice (intents and omissions, in order) differs from the plan the prior review judged. The rest of that round is either a full critique or a scoped one.
+  - **Full critique** (unchanged path) when any of these holds:
+    - `changed` is empty;
+    - every plausible MCU changed;
+    - the MCU set or applicability differs;
+    - the prior review has any non-INFO issue that is plan-wide, meaning it names no MCU and no query ID. Such an issue needs the whole plan judged again.
+  - **Scoped critique** otherwise: `SearchPlanCritic.review_changed`. It is one `criticize_search` call with the new prompt `search-critic-changed-mcus-v1` (`CRITIC_SCOPED` = v1 + a scope paragraph, schema `ScopedCriticProposal`). Its context:
+    - `idea`;
+    - `critique_scope` = `{changed_mcu_ids, mcu_count}`;
+    - `mcus` and `applicability` for the changed MCUs;
+    - `plan`: the changed MCUs' complete slices;
+    - `plan_context`: every other MCU's current queries as `{query_id, mcu_id, evidence_family, query_family, text}`.
+- The scoped review's issues are made from three sources:
+  1. the scoped critic's issues, validated as before: complete checklist, and every MCU and query reference must exist in the **whole** plan;
+  2. **carried** issues: every issue of the prior review, of any severity, whose MCUs (from `mcu_id` and `query_ids`) are all unchanged. These keep their severity and are renamed `carried_<id>`. Prior deterministic-guard issues are excluded here because the guards are recomputed;
+  3. `deterministic_issues` on the **whole** current plan.
+
+  The status rule is unchanged: a model PASS with any MATERIAL issue (carried ones included) becomes REVISE. BLOCKED stays BLOCKED. The review binds the whole plan's hash.
+- The task name stays `criticize_search`, so the DeepSeek critic supplement still applies. Its phrase "across the whole supplied plan" then covers the changed slices plus `plan_context`.
+- Gate: only when `reviser.per_mcu_batches`. The legacy loop always makes full critic calls (test).
+- Unchanged: the number of rounds (`max_revisions=2`), what counts as MATERIAL, `affected_mcus`, and the full critic prompt.
+
+### Why no unit escapes critique
+
+- **Every MCU is critiqued at least once in full-plan context.** Round 0 is always a full critique of the plan as planned, and any round may fall back to a full critique.
+- **Any MCU whose slice changed is critiqued again.** A round's review is either full, which covers every MCU, or scoped with `critique_scope` equal to exactly the changed set. `changed_mcus` compares every MCU's slice, so no change goes uncompared, whichever unit the reviser was asked to revise.
+- **An unchanged MCU** is identical to content that a review already judged. That review's issues about it are carried forward with their original severity, so a MATERIAL issue still blocks PASS and still selects that slice for revision. The deterministic guards are recomputed for it in every round.
+- **Trade-off (stated, not hidden).** An unchanged MCU is not shown to the critic again in full, so a new problem the critic missed earlier in an unchanged slice is not looked for. Before this change, a fresh full call might have found it by chance. This is not a relaxation of any rule: no issue is dropped and no severity changes. But it does mean fewer chances for the critic to notice something.
+
+### How cross-MCU issues stay detectable
+
+1. The scoped critic sees every other MCU's queries (`plan_context`). It is told to report problems that involve a changed MCU together with another MCU, citing query IDs from both. Its issues may reference any MCU or query in the whole plan, and `affected_mcus` then selects every MCU they touch for revision (test).
+2. A prior issue that touches both a changed MCU and an unchanged one is not carried. It is judged again with the changed slice in full and the others in `plan_context`.
+3. A prior plan-wide non-INFO issue forces a full critique.
+4. The deterministic guards always run on the whole plan.
+
+### Measured input size (run-04 shape, test fixture texts)
+
+Shape: 5 MCUs × 9 evidence families, 9 query families queried + 2 omitted per branch, so 405 intents and 90 omissions. The numbers are character counts of the actual context blocks. Tokens are estimated at about 4 characters per token, which is an estimate and was not measured on the wire.
+
+| Critic call in a later round | Input chars | ≈ tokens | vs full |
+|---|---|---|---|
+| Full (today, every round) | 209,918 | 52.5k | 1.00 |
+| Scoped, 1 of 5 MCUs changed | 96,744 | 24.2k | 0.46 |
+| Scoped, 2 of 5 changed | 125,193 | 31.3k | 0.60 |
+| Scoped, 3 of 5 changed | 153,642 | 38.4k | 0.73 |
+| Scoped, 4 of 5 changed | 182,091 | 45.5k | 0.87 |
+| All 5 changed | full call | 52.5k | 1.00 |
+
+There is no saving when a round revises and changes every MCU. That is what run 5 did when every slice was revised. The saving appears when the critic's issues are scoped to some MCUs. `plan_context` is the price of cross-MCU detection: 52.8k characters when 4 MCUs are unchanged.
+
+### Proposal (not built): smaller revise_search calls
+
+One slice call in the same shape is about 42.2k input characters (≈10.5k tokens):
+
+| Block | Chars |
+|---|---|
+| slice | 38,838 (intents 33,489, omissions 3,136, applicability 2,122) |
+| idea | 988 |
+| review (3 issues) | 830 |
+| instruction | 768 |
+| mcus | 672 |
+
+Its output repeats the whole slice: ≈36.7k characters, about 9.2k tokens.
+
+The call already carries only its own slice, its issues and the plan-wide issues. Dropping more of the input would remove intents the model must reproduce, so there is little left to cut on the input side. The real saving is on output, with a **patch** schema: return only the replaced or added intents, the IDs to drop, and the changed omissions. The application would merge the patch into the slice, and the per-unit check would run unchanged on the merged slice. For a typical 3-issue correction this would cut output from about 9k to under 1k tokens and the input by nothing.
+
+It is not built here, because it needs a new prompt version, a new schema, merge rules (ID collisions, deletion of a branch's last query) and its own review. It is not "small and clearly safe".
+
+### Call budget (Part B)
+
+| Stage | Expected calls / worst | Input per later critic call |
+|---|---|---|
+| criticize_search | 1 / 3 (unchanged) | full, or 0.46 to 0.87 × full when 1 to 4 of 5 MCUs changed |
+| plan_research, revise_search | as in Part A | unchanged |
+
+Call counts do not change. Only the input of the second and third critic calls shrinks.
