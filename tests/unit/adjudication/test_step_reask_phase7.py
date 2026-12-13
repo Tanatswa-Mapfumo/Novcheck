@@ -46,7 +46,7 @@ def judge_setup(packet):
         proposed_gate_c="DIRECT_ESTABLISHED",
         reason="Exact supported comparison remains material",
     )
-    bad = dumped(finding) | {"phase6_basis_ids": ["cls_absent"]}
+    bad = dumped(finding) | {"phase6_basis_ids": [*argument.comparison_ids, "cls_absent"]}
     return (argument, second), finding, bad
 
 
@@ -163,7 +163,84 @@ def test_guard_batch_requires_every_first_finding_per_target(packet):
     with pytest.raises(reask.StepVerdictChanged):
         guard.guard_batch(first, empty, (case.target_id,))
     guard.guard_batch(first, first, (case.target_id,))
-    guard.guard_batch(empty, first, (case.target_id,))  # adding a finding is allowed
+    with pytest.raises(reask.StepVerdictChanged):  # review LOW: no new finding on retry
+        guard.guard_batch(empty, first, (case.target_id,))
+
+
+def test_role_and_rebuttal_guards_forbid_added_findings(packet):
+    case = valid_case(packet)
+    extra = case.challenges[0].model_copy(
+        update={"argument_id": "p7arg_extra", "effect": "NO_MATERIAL_CHALLENGE"}
+    )
+    with pytest.raises(reask.StepVerdictChanged):
+        guard.guard_role_case(
+            case, case.model_copy(update={"challenges": (*case.challenges, extra)})
+        )
+    rebuttal = RebuttalCase(
+        **scope(packet, case.target_id),
+        rebuttal_id="p7rebuttal_step",
+        role="PROSECUTOR",
+        dispute_ids=("p7dispute_step",),
+        argument_ids=(case.challenges[0].argument_id,),
+        comparison_ids=case.challenges[0].comparison_ids,
+    )
+    guard.guard_rebuttal(rebuttal, rebuttal)
+    with pytest.raises(reask.StepVerdictChanged):
+        guard.guard_rebuttal(
+            rebuttal, rebuttal.model_copy(update={"argument_ids": ("p7arg_valid", "p7arg_new")})
+        )
+
+
+# --- review M2: the judge guard covers the Phase 6 basis and counterfactual content ---
+
+
+def test_judge_guard_compares_the_phase6_basis(packet):
+    _, finding, _ = judge_setup(packet)
+    with pytest.raises(reask.StepVerdictChanged):
+        guard.guard_judge(finding, finding.model_copy(update={"phase6_basis_ids": ("cls_other",)}))
+    with pytest.raises(reask.StepVerdictChanged):
+        guard.guard_judge(
+            finding,
+            finding.model_copy(update={"phase6_basis_ids": (*finding.phase6_basis_ids, "x")}),
+        )
+    # Only a basis ID the packet does not hold may be dropped.
+    noisy = finding.model_copy(update={"phase6_basis_ids": (*finding.phase6_basis_ids, "bad")})
+    guard.guard_judge(noisy, finding, known=frozenset(finding.phase6_basis_ids))
+    with pytest.raises(reask.StepVerdictChanged):
+        guard.guard_judge(noisy, finding)
+
+
+def test_judge_guard_compares_counterfactual_content(packet):
+    from novelty_harness.adjudication.counterfactual import CounterfactualLocalization
+
+    _, finding, _ = judge_setup(packet)
+    counterfactual = CounterfactualLocalization(
+        **scope(packet, finding.target_id),
+        localization_id="p7cf_step",
+        nearest_comparison_id=finding.phase6_basis_ids[0],
+        removed_element="the feedback loop",
+        substantial_equivalence_after_removal=True,
+        reason="Without the loop the reference matches",
+    )
+    first = finding.model_copy(update={"counterfactual": counterfactual})
+    reworded = counterfactual.model_copy(update={"reason": "Reworded reason"})
+    guard.guard_judge(first, first.model_copy(update={"counterfactual": reworded}))
+    for change in (
+        {"substantial_equivalence_after_removal": False},
+        {"nearest_comparison_id": None},
+        {"removed_element": "another element"},
+        {"remaining_differences": ("a new difference",)},
+    ):
+        changed = counterfactual.model_copy(update=change)
+        with pytest.raises(reask.StepVerdictChanged):
+            guard.guard_judge(first, first.model_copy(update={"counterfactual": changed}))
+
+
+async def test_judge_retry_that_swaps_the_phase6_basis_is_terminal(packet):
+    _, finding, _ = judge_setup(packet)
+    first = dumped(finding) | {"phase6_basis_ids": ["cls_absent"]}
+    with pytest.raises(Phase7ModelOutputError, match="changed a verdict"):
+        await judge(packet, first)
 
 
 def test_journaled_phase7_messages_are_exactly_the_validator_constants():

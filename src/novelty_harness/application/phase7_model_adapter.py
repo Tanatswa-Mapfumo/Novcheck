@@ -36,6 +36,7 @@ from novelty_harness.application.phase7_reask_guard import (
     guard_judge,
     guard_rebuttal,
     guard_role_case,
+    judge_basis_ids,
     logged_message,
 )
 from novelty_harness.domain.base import ContractModel
@@ -373,5 +374,7 @@ class EvidenceJudgeModelAdapter(Phase7ModelAdapter):
             lambda finding: validate_judge_finding(
                 clarify_unproved_gate_d(finding, packet), packet, arguments
             ),
-            guard_judge,
+            lambda first, retry: guard_judge(
+                first, retry, known=judge_basis_ids(packet, first.target_id)
+            ),
         )

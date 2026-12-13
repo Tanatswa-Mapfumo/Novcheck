@@ -3,7 +3,7 @@
 Before ADR-056 the Phase 7 retries (batch roles, rebuttal, judge) accepted a second
 answer whose verdict or findings differed from the rejected first answer. The guard
 compares the re-ask with the first answer whenever the first was schema-valid (so it
-had a verdict to keep); any difference is terminal.
+had a verdict to keep); any difference is terminal, including an added finding.
 
 The retry requests themselves are unchanged: their instruction bytes are bound by
 persisted hashes (``adjudication/execution.py`` approved-recovery hashes and the
@@ -19,6 +19,7 @@ from novelty_harness.adjudication.batch_models import (
     BatchProsecutionResponseV1,
 )
 from novelty_harness.adjudication.judge import JudgeFinding
+from novelty_harness.adjudication.packet import AdjudicationCasePacket
 from novelty_harness.adjudication.roles import DefenseCase, ProsecutionCase, RebuttalCase
 from novelty_harness.runtime.semantic.reask import StepVerdictChanged
 
@@ -119,8 +120,9 @@ def logged_message(error: BaseException) -> str:
     return text if text in PHASE7_MESSAGES else UNCLASSIFIED_MESSAGE
 
 
-def _contains(first: Iterable[Hashable], retry: Iterable[Hashable]) -> None:
-    if Counter(first) - Counter(retry):
+def _same(first: Iterable[Hashable], retry: Iterable[Hashable]) -> None:
+    """ADR-056 review: no finding may be dropped, changed or added on a retry."""
+    if Counter(first) != Counter(retry):
         raise StepVerdictChanged()
 
 
@@ -152,10 +154,11 @@ def guard_role_case(
     first: ProsecutionCase | DefenseCase, retry: ProsecutionCase | DefenseCase
 ) -> None:
     """No argument, concession, input need or research gap of the first answer may be
-    dropped or change its kind (effect/disposition), target or comparison."""
+    dropped or change its kind (effect/disposition), target or comparison, and no new
+    one may be added: a retry repairs form, it never adds findings."""
     if type(first) is not type(retry):
         raise StepVerdictChanged()
-    _contains(_role_findings(first), _role_findings(retry))
+    _same(_role_findings(first), _role_findings(retry))
 
 
 def guard_rebuttal(first: RebuttalCase, retry: RebuttalCase) -> None:
@@ -166,24 +169,63 @@ def guard_rebuttal(first: RebuttalCase, retry: RebuttalCase) -> None:
         (first.argument_ids, retry.argument_ids),
         (first.comparison_ids, retry.comparison_ids),
     ):
-        if not set(before) <= set(after):
+        if set(before) != set(after):
             raise StepVerdictChanged()
-    _contains(_needs(first), _needs(retry))
+    _same(_needs(first), _needs(retry))
 
 
-def guard_judge(first: JudgeFinding, retry: JudgeFinding) -> None:
-    """The accepted/rejected/uncertain partition, proposed Gate C and Gate D and the
-    presence of a counterfactual must be identical."""
+def judge_basis_ids(packet: AdjudicationCasePacket, target_id: str) -> frozenset[str]:
+    """The Phase 6 IDs a judge finding for ``target_id`` may cite (read-only mirror of
+    ``validate_judge_finding``'s basis set, used only to tell which cited IDs exist)."""
+    comparisons = [
+        item for item in packet.comparisons if item.comparison.classification.mcu_id == target_id
+    ]
+    comparison_ids = {str(item.comparison.classification.classification_id) for item in comparisons}
+    return frozenset(
+        comparison_ids
+        | {str(p.passage.passage_id) for item in comparisons for p in item.cited_passages}
+        | {
+            r.edge.edge_id
+            for r in packet.authorized_relations
+            if str(r.classification_id) in comparison_ids
+        }
+    )
+
+
+def _counterfactual(finding: JudgeFinding) -> Hashable:
+    item = finding.counterfactual
+    if item is None:
+        return None
+    return (
+        item.nearest_comparison_id,
+        item.removed_element,
+        tuple(item.remaining_differences),
+        item.substantial_equivalence_after_removal,
+    )
+
+
+def guard_judge(
+    first: JudgeFinding, retry: JudgeFinding, *, known: frozenset[str] | None = None
+) -> None:
+    """The accepted/rejected/uncertain partition, proposed Gate C and Gate D, the
+    Phase 6 basis and the counterfactual's content (comparison, removed element,
+    remaining differences, equivalence after removal) must be identical. With
+    ``known`` (the packet's citable IDs) the retry may only drop basis IDs the
+    packet does not hold; it may never add one."""
+    basis = set(first.phase6_basis_ids)
+    if known is not None:
+        basis &= known
     if (
         set(first.accepted_challenge_ids) != set(retry.accepted_challenge_ids)
         or set(first.rejected_challenge_ids) != set(retry.rejected_challenge_ids)
         or set(first.uncertain_challenge_ids) != set(retry.uncertain_challenge_ids)
         or first.proposed_gate_c != retry.proposed_gate_c
         or first.proposed_gate_d != retry.proposed_gate_d
-        or (first.counterfactual is None) != (retry.counterfactual is None)
+        or basis != set(retry.phase6_basis_ids)
+        or _counterfactual(first) != _counterfactual(retry)
     ):
         raise StepVerdictChanged()
-    _contains(_needs(first), _needs(retry))
+    _same(_needs(first), _needs(retry))
 
 
 def guard_batch(
@@ -191,11 +233,14 @@ def guard_batch(
     retry: BatchProsecutionResponseV1 | BatchDefenseResponseV1,
     target_ids: tuple[str, ...],
 ) -> None:
-    """Per selected target, every finding of the first answer survives in the retry."""
+    """Per selected target, the retry has exactly the first answer's findings."""
     if type(first) is not type(retry):
         raise StepVerdictChanged()
     after: list[Hashable] = [
-        x for item in retry.items for x in _role_findings(item, with_target=False)
+        x
+        for item in retry.items
+        if item.target_id in target_ids
+        for x in _role_findings(item, with_target=False)
     ]
     before: list[Hashable] = [
         x
@@ -203,4 +248,4 @@ def guard_batch(
         if item.target_id in target_ids
         for x in _role_findings(item, with_target=False)
     ]
-    _contains(before, after)
+    _same(before, after)
