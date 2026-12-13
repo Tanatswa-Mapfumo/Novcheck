@@ -1,8 +1,8 @@
 """Independent scoped structural review; construction is never model-rewritten."""
 
 import json
-from collections.abc import Callable
-from typing import Literal
+from collections.abc import Callable, Sequence
+from typing import Any, Literal, get_args
 
 from pydantic import JsonValue
 
@@ -38,6 +38,7 @@ from novelty_harness.mcu.reference_reask import (
 from novelty_harness.mcu.reference_reconciliation import construct_reconciliation
 from novelty_harness.mcu.source_inventory import MCUSourceInventoryV1, build_source_inventory
 from novelty_harness.ports.models import ContextBlock
+from novelty_harness.runtime.semantic.reask import FactsUnreadable, json_rows, json_text
 from novelty_harness.runtime.semantic.structured import (
     SemanticCallAudit,
     SemanticRunner,
@@ -149,12 +150,55 @@ def preserve_structural_verdicts(first: StructuralReviewV2, retry: StructuralRev
     Every structural test of the rejected first proposal, including ``passed=None``,
     must reappear in the re-ask with identical ``passed`` and ``severity``.
     """
+    if not structural_verdicts_kept(
+        [(t.test_name, t.passed, t.severity) for t in first.structural_tests],
+        [(t.test_name, t.passed, t.severity) for t in retry.structural_tests],
+    ):
+        raise ValueError(VERDICT_CHANGED)
+
+
+# (test_name, passed, severity): what ``preserve_structural_verdicts`` compares.
+StructuralVerdict = tuple[str, bool | None, str]
+_TEST_NAMES = frozenset(get_args(StructuralTestResult.model_fields["test_name"].annotation))
+_SEVERITIES = frozenset(get_args(StructuralTestResult.model_fields["severity"].annotation))
+
+
+def structural_verdicts_kept(
+    first: Sequence[StructuralVerdict], retry: Sequence[StructuralVerdict]
+) -> bool:
+    """Every first structural test reappears exactly once with the same verdict."""
     again: dict[str, list[tuple[bool | None, str]]] = {}
-    for test in retry.structural_tests:
-        again.setdefault(test.test_name, []).append((test.passed, test.severity))
-    for test in first.structural_tests:
-        if again.get(test.test_name) != [(test.passed, test.severity)]:
-            raise ValueError(VERDICT_CHANGED)
+    for name, passed, severity in retry:
+        again.setdefault(name, []).append((passed, severity))
+    return all(again.get(name) == [(passed, severity)] for name, passed, severity in first)
+
+
+def structural_verdict_facts(data: Any) -> list[StructuralVerdict] | None:
+    """ADR-056 amendment: the structural verdicts of an answer, read from plain JSON.
+
+    ``None`` only for a wrong top-level shape (not an object, or ``structural_tests``
+    missing or not a list). ``FactsUnreadable`` when a verdict cannot be read: a row
+    that is not an object, an unknown test name or severity, ``passed`` missing or not
+    a boolean/null, or one test judged two different ways. Names are never normalized.
+    """
+    rows = json_rows(data, "structural_tests")
+    if rows is None:
+        return None
+    facts: list[StructuralVerdict] = []
+    seen: dict[str, StructuralVerdict] = {}
+    for row in rows:
+        name = json_text(row, "test_name") or ""
+        severity = json_text(row, "severity") or ""
+        passed: Any = row.get("passed", "<missing>")
+        if name not in _TEST_NAMES or severity not in _SEVERITIES:
+            raise FactsUnreadable()
+        if passed is not None and not isinstance(passed, bool):
+            raise FactsUnreadable()
+        fact: StructuralVerdict = (name, passed, severity)
+        if seen.setdefault(name, fact) != fact:
+            raise FactsUnreadable()
+        facts.append(fact)
+    return facts
 
 
 def _validate_review(

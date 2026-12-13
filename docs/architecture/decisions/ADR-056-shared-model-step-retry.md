@@ -90,6 +90,31 @@ Both worst cases are far above 45, and two revision rounds already exceed 45 wit
 
 `align_mcus` runs inside `AlphaSemanticRunner`, whose loop did not see the alignment check (`alignment.py` raised after the runner returned; run 6). On the reference profile (`step_guards=True`) the unchanged check (`check_alignment_references(proposal, candidate_pairs(left, right))`, shared with `align_decompositions`) runs inside the loop. An `ALIGNMENT_REFERENCES` rejection gets **exactly one** retry: the next attempt is the last, whatever it fails on (review M1; the runner's 3-attempt schema/grounding behaviour is otherwise unchanged). The retry is guarded: it may drop mappings (a foreign pair must go, and a dropped pair stays `UNRESOLVED`), but may not map a pair the first answer left out or change the feature pairs it gave for a pair. A violation writes a `STEP_VERDICT_CHANGED` row to `recovery-attempts.jsonl` and is terminal. Rebased onto alignment-v2: v2's instruction and `unresolved_pairs` block are kept.
 
+## Amendment: `review_mcu_structure` in the native schema loop (13 Dec 2026)
+
+Owner approvals: 22:44 on 12 Dec ("a retry on the structure review may not change a PASS or FAIL verdict") and 04:35 on 13 Dec (card terms above).
+
+**Gap.** `review_mcu_structure` (ADR-053, `mcu/reference_critic.py`) runs on the understanding runner, `AlphaSemanticRunner`. Its 3-attempt native loop re-asked a schema-rejected review and accepted any later valid answer. ADR-053's `preserve_structural_verdicts` applies only after the runner returns, and only for its approved category, so it never saw the schema-rejected answer.
+
+**Decision.** This applies on the reference profile only (`step_guards=True`) and to task `review_mcu_structure` only. `_run_serial` reads the structural verdicts from the plain JSON of the schema-rejected answer (`self.capture.result.data`) with `structural_verdict_facts`. That reader compares exactly what `preserve_structural_verdicts` compares: per structural test, `(test_name, passed, severity)`, keyed by `test_name`. Both now share `structural_verdicts_kept`, and `preserve_structural_verdicts` behaves as before.
+- Every later accepted answer (read with `model_dump(mode="json")`, the same reader) must contain each first test exactly once with the same `passed` and `severity`. Otherwise a `STEP_VERDICT_CHANGED` row is written and `StepVerdictChanged` is raised. A later schema rejection keeps the original facts.
+- **Unreadable facts are terminal after attempt 1.** This covers a row that is not an object, an unknown test name or severity, `passed` missing or not a boolean/null, or one test judged two different ways. The row is journaled with `will_retry: false`, the schema error is raised, and nothing is re-asked. Names are never normalized.
+- **Wrong top-level shape** (not an object, or `structural_tests` missing or not a list): there is no verdict to keep, so the loop continues as ADR-056 allows. It is **stricter than a single read**: facts are taken from the first schema-rejected answer that has any. A wrong-shape attempt 1 followed by a readable rejected attempt 2 therefore guards attempt 3. A 3-attempt loop needs this; ADR-056's plain path has only 2 calls.
+- Only schema rejections are read. `_check_native_grounding` has no branch for this task, so a schema rejection is the only native rejection it can get.
+- Request bytes are unchanged: the instruction, feedback, context and journal rows are identical to legacy whenever the guard does not fire (tested). With `step_guards=False`, or for any other task, behaviour is byte-identical. Sufficiency and alignment are unchanged.
+
+**Chain with ADR-053's re-ask (no carried facts needed).** After the native loop accepts A2 (which keeps the first facts F1), ADR-053's check may re-ask. Its retry is a fresh `runner.run`, so it runs a fresh native loop that guards its own schema rejections.
+- In the guarded category (`REVIEW_STRUCTURAL_SUPPORT`), `preserve_structural_verdicts(A2, A3)` holds and so does keep(F1, A2). Both are "same name, exactly one equal entry", so every F1 test reappears unchanged in A3. The relation is transitive.
+- In ADR-053's unguarded categories, the approved scope (option (a)) already lets A3 differ from A2, which carries F1's verdicts. Guarding against F1 there would add a restriction ADR-053 did not approve.
+
+So the native first facts are not carried across the step. Test: `tests/unit/web/test_structure_review_native_guard.py`.
+
+**Warning for future work.** Chaining a native-loop guard with a step retry is **not** sound for every guard:
+- `verify_support`: the guard lets a retry drop a commitment, so attempt 2 can drop it and attempt 3 can re-add it with another state.
+- `criticize_search`: an unreadable first answer forbids PASS, but a later REVISE with no MATERIAL issue counts as PASS for the next comparison, so the following answer may pass.
+
+Any design that runs those steps on a native loop must keep the native first facts for the whole step and check each later answer against both those facts and the accepted answer's facts. On the reference profile those steps run on plain `SemanticRunner`s today, where ADR-056's plain schema path already guards them.
+
 ## Consequences
 
 - One named slip per step call no longer ends the run; a repeat, an unknown message, a changed or added verdict, or an answer whose verdicts cannot be read does.
