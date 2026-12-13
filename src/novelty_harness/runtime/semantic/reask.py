@@ -66,13 +66,14 @@ class StepGuard[F]:
     (nothing to read) and raises ``FactsUnreadable`` when the shape is right but a
     guarded fact is unclear. ``keep(first, retry)`` raises ``StepVerdictChanged``.
 
-    ADR-060: ``prefix`` (optional) reads the same facts from what ``read_json_prefix``
-    could read of a cut-off answer; ``keep`` then guards the retry against them.
+    ADR-060: ``prefix`` (optional) reads the same facts from what
+    ``read_json_prefix_cut`` could read of a cut-off answer and the key that was cut;
+    ``keep`` then guards the retry against them.
     """
 
     facts: Callable[[Any], F | None]
     keep: Callable[[F, F], None]
-    prefix: Callable[[Any], F | None] | None = None
+    prefix: Callable[[Any, str | None], F | None] | None = None
 
 
 # ADR-060: one retry of a cut-off or unparsable answer (opt-in per step).
@@ -116,13 +117,21 @@ def _unique_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
 
 
 def read_json_prefix(text: str) -> dict[str, Any] | None:
+    """ADR-060: the members of a cut-off JSON object that are completely present
+    (see ``read_json_prefix_cut``)."""
+    return read_json_prefix_cut(text)[0]
+
+
+def read_json_prefix_cut(text: str) -> tuple[dict[str, Any] | None, str | None]:
     """ADR-060: the members of a cut-off JSON object that are completely present.
 
     Conservative: only complete top-level values are read, in order, and reading stops
     at the first value that is not complete; a value is complete only once the ``,`` or
     ``}`` after it is present. An array cut off part way keeps its complete elements
-    (so a reader must treat that list as possibly partial). Returns
-    ``None`` when the text does not start a JSON object or repeats a top-level key.
+    (so a reader must treat that list as possibly partial). Also returns the key whose
+    value was being read when reading stopped (review F2: such a member, e.g. a cut
+    ``issues`` list, is never complete), or ``None``. Returns ``(None, None)`` when the
+    text does not start a JSON object or repeats a top-level key.
     """
     decoder = json.JSONDecoder(object_pairs_hook=_unique_pairs)
     length = len(text)
@@ -134,7 +143,7 @@ def read_json_prefix(text: str) -> dict[str, Any] | None:
 
     index = skip(0)
     if index >= length or text[index] != "{":
-        return None
+        return None, None
     result: dict[str, Any] = {}
     index += 1
     while True:
@@ -142,19 +151,19 @@ def read_json_prefix(text: str) -> dict[str, Any] | None:
         if index < length and text[index] == "," and result:
             index = skip(index + 1)
         if index >= length or text[index] != '"':
-            return result
+            return result, None
         try:
             key, index = decoder.raw_decode(text, index)
         except ValueError:
-            return result
+            return result, None
         if not isinstance(key, str):
-            return None
+            return None, None
+        if key in result:
+            return None, None
         index = skip(index)
         if index >= length or text[index] != ":":
-            return result
+            return result, key
         index = skip(index + 1)
-        if key in result:
-            return None
         value: Any = None
         end: int | None = None
         try:
@@ -167,7 +176,7 @@ def read_json_prefix(text: str) -> dict[str, Any] | None:
         if end is None or after >= length or text[after] not in ",}":
             if index < length and text[index] == "[":
                 result[key] = _complete_elements(decoder, text, index + 1)
-            return result
+            return result, key
         result[key] = value
         index = after
 
@@ -532,11 +541,11 @@ def _prefix_facts(step_guard: StepGuard[Any] | None, text: str) -> Any:
     """ADR-060: the guarded facts of a cut-off answer's readable prefix, if any."""
     if step_guard is None or step_guard.prefix is None:
         return None
-    data = read_json_prefix(text)
+    data, cut = read_json_prefix_cut(text)
     if data is None:
         return None
     try:
-        return step_guard.prefix(data)
+        return step_guard.prefix(data, cut)
     except FactsUnreadable:
         return None
 

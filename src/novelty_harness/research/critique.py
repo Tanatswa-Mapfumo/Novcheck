@@ -555,8 +555,9 @@ _keep_findings_v3: StepGuard[CitedFacts] = StepGuard(_cited_facts, _keep_cited)
 class V4Facts:
     """ADR-060: the v3 facts plus the unlisted counts (``None`` when unreadable).
 
-    ``complete`` is False for facts read from the prefix of a cut-off answer: its
-    issues are only those completely present, so a REVISE never counts as PASS."""
+    ``complete`` is False for facts read from the prefix of a cut-off answer whose
+    issue list was not read whole: its issues are only those completely present, so a
+    REVISE never counts as PASS and the prefix never shows PASS."""
 
     cited: CitedFacts
     unlisted: tuple[int, int] | None
@@ -636,16 +637,20 @@ def _keep_v4(first: V4Facts, retry: V4Facts) -> None:
         raise StepVerdictChanged()
 
 
-_keep_findings_v4: StepGuard[V4Facts] = StepGuard(
-    _v4_facts, _keep_v4, prefix=lambda data: _v4_facts(data, complete=False)
-)
+def _v4_prefix_facts(data: Any, cut: str | None) -> V4Facts | None:
+    """Facts of a cut-off v4 answer. Review F2: complete only if the whole issues list
+    was read (present and not the member that was cut)."""
+    return _v4_facts(data, complete=isinstance(data, dict) and "issues" in data and cut != "issues")
+
+
+_keep_findings_v4: StepGuard[V4Facts] = StepGuard(_v4_facts, _keep_v4, prefix=_v4_prefix_facts)
 
 
 def _prefix_shows_pass(facts: Any) -> bool:
     """ADR-060: a cut-off v4 answer's prefix shows PASS only if its status is PASS, no
     complete listed issue is MATERIAL and both counts were read with none MATERIAL."""
-    if not isinstance(facts, V4Facts):
-        return False
+    if not isinstance(facts, V4Facts) or not facts.complete:
+        return False  # review F2: a cut issue list never shows PASS
     (status, findings), _ = facts.cited
     return (
         status == "PASS"

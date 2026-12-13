@@ -63,7 +63,7 @@ def verdict_guard() -> reask.StepGuard[str]:
         if first != retry:
             raise reask.StepVerdictChanged()
 
-    return reask.StepGuard(facts, keep, prefix=facts)
+    return reask.StepGuard(facts, keep, prefix=lambda data, cut: facts(data))
 
 
 async def step(*queued, truncation=None, guard=None, log=None):
@@ -161,3 +161,18 @@ async def test_a_prefix_showing_the_favourable_verdict_allows_it():
     cut = Cut('{"prompt_version":"unit-v1","verdict":"GOOD","extra":[')
     (_, checked), _, _ = await step(cut, GOOD, truncation=allowing, guard=verdict_guard())
     assert checked == "GOOD"
+
+
+@pytest.mark.parametrize(
+    ("text", "cut"),
+    [
+        ('{"status":"PASS","issues":[{"a":1},{"b', "issues"),
+        ('{"status":"PASS","issues":', "issues"),
+        ('{"status":"PASS","issues"', "issues"),
+        ('{"status":"PA', "status"),
+        ('{"status":"PASS","iss', None),
+        ('{"status":"PASS",', None),
+    ],
+)
+def test_prefix_reader_names_the_cut_member(text, cut):
+    assert reask.read_json_prefix_cut(text)[1] == cut

@@ -2,9 +2,8 @@
 
 import pytest
 
-from novelty_harness.research.critique import _keep_cited, _cited_facts, _keep_v4, _v4_facts
+from novelty_harness.research.critique import _cited_facts, _keep_cited, _keep_v4, _v4_facts
 from novelty_harness.runtime.semantic import reask
-from novelty_harness.runtime.semantic.structured import SemanticOutputValidationError
 from tests.fixtures.step_reask import Cut
 from tests.unit.research.test_critic_truncation_retry import critique as cut_critique
 from tests.unit.research.test_critic_v4_bounds import critique, issue, response, warnings
