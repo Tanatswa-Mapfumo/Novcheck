@@ -18,7 +18,7 @@ from novelty_harness.evidence.graph.assessment_ledger import (
     phase6_target_record_id,
 )
 from novelty_harness.evidence.graph.assessment_view import Phase6AssessmentAuthorityError
-from novelty_harness.evidence.graph.migrations import ensure_schema
+from novelty_harness.evidence.graph.migrations import SCHEMA_VERSION, ensure_schema
 from novelty_harness.evidence.graph.models import GraphEdgeKind
 from novelty_harness.evidence.graph.phase6_mapping import (
     phase6_graph_provenance,
@@ -455,7 +455,7 @@ async def test_v5_migration_does_not_recreate_graph_membership(tmp_path) -> None
                 {"node_id": direct.proposition_node.node_id},
             )
             connection.execute(text("UPDATE schema_version SET version = 5"))
-        assert ensure_schema(repository.engine) == 10
+        assert ensure_schema(repository.engine) == SCHEMA_VERSION == 11
         with pytest.raises(Phase6AssessmentAuthorityError):
             repository.load_phase6_assessment("asm_research", snapshot_id=result.snapshot_id)
     finally:

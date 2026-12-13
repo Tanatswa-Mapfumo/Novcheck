@@ -53,6 +53,7 @@ markers = [
     "contract: provider transport contract tests",
     "integration: local contract integration tests",
     "network: explicitly opt-in live provider contract smoke tests",
+    "slow: measured over 3 s on a Linux cloud run; listed in tests/slow_tests.txt",
 ]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
