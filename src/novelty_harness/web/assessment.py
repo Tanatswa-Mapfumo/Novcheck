@@ -683,6 +683,8 @@ async def _run_with_clients(
                 metadata={"deepseek_thinking": "enabled", "deepseek_reasoning_effort": "low"},
             ),
             recovery_dir=data_dir,
+            # ADR-056: the sufficiency re-proposal guard, reference profile only.
+            step_guards=reference_profile,
         )
         runners.append(understanding_runner)
         prepared = await PreparedUnderstanding.prepare(

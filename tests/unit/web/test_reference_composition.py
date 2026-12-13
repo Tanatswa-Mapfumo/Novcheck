@@ -260,6 +260,7 @@ async def test_explicit_profile_composes_native_inputs_without_claiming_a_report
     if reference:
         assert step.path == tmp_path / "step-recoveries.jsonl"
     if boundary == "understanding":
+        assert understanding[0].runner.step_guards == reference
         assert understanding[0].reconciliation_profile == (
             "mcu-reference-plan-v1" if reference else "legacy-v1"
         )
