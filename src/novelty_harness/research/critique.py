@@ -466,8 +466,13 @@ def _review(
     issues: tuple[SearchPlanIssue, ...],
     version: str,
 ) -> SearchPlanReview:
-    if status == "PASS" and any(i.severity == "MATERIAL" for i in issues):
+    # Status rule: MATERIAL issues (model, carried or guard) decide PASS versus REVISE;
+    # WARNING and INFO issues stay recorded. A model BLOCKED is kept.
+    material = any(i.severity == "MATERIAL" for i in issues)
+    if status == "PASS" and material:
         status = "REVISE"
+    elif status == "REVISE" and not material:
+        status = "PASS"
     return SearchPlanReview(
         review_id="review_"
         + canonical_hash(

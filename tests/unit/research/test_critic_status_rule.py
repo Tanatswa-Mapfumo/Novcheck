@@ -1,5 +1,7 @@
 """Critic status rule: when the search-plan critic returns PASS, REVISE or BLOCKED."""
 
+import pytest
+
 from novelty_harness.research.critique import (
     CRITIC,
     CRITIC_SCOPED,
@@ -7,8 +9,11 @@ from novelty_harness.research.critique import (
     CRITIC_VERSION,
     CriticProposal,
     ScopedCriticProposal,
+    bind_review,
 )
 from novelty_harness.research.models import SearchPlanIssueCategory
+from tests.unit.research.test_per_mcu_planning import SliceReviser, build_batched
+from tests.unit.research.test_scoped_recritique import QueuedCritic, finding, loop
 from tests.unit.research.test_search_critique import critic_response, critique
 from tests.unit.research.test_strategist import build
 
@@ -70,9 +75,45 @@ async def test_warning_and_info_issues_are_kept_in_a_pass_review():
     ]
 
 
-async def test_model_status_is_kept_when_no_material_issue_forces_revise():
-    # Option A changes only the prompt: the code still keeps the model's own status.
+@pytest.mark.parametrize("issues", [[], [issue("WARNING")], [issue("INFO")]])
+async def test_model_revise_without_material_issue_becomes_pass(issues):
     plan, _ = await build()
-    data = {**critic_response(), "status": "REVISE", "issues": [issue("WARNING")]}
+    data = {**critic_response(), "status": "REVISE", "issues": issues}
+    review, _ = await critique(plan, data)
+    assert review.status == "PASS"
+    assert [i.severity for i in review.issues] == [i["severity"] for i in issues]
+    assert bind_review(plan, review).reviewed
+
+
+async def test_model_revise_with_material_issue_stays_revise():
+    plan, _ = await build()
+    data = {**critic_response(), "status": "REVISE", "issues": [issue("MATERIAL")]}
     review, _ = await critique(plan, data)
     assert review.status == "REVISE"
+
+
+@pytest.mark.parametrize("issues", [[], [issue("WARNING")], [issue("MATERIAL")]])
+async def test_model_blocked_stays_blocked(issues):
+    plan, _ = await build()
+    data = {**critic_response(), "status": "BLOCKED", "issues": issues}
+    review, _ = await critique(plan, data)
+    assert review.status == "BLOCKED"
+
+
+async def test_model_pass_with_material_issue_still_becomes_revise():
+    plan, _ = await build()
+    data = {**critic_response(), "issues": [issue("MATERIAL")]}
+    review, _ = await critique(plan, data)
+    assert review.status == "REVISE"
+
+
+async def test_scoped_warning_only_revise_passes_and_ends_the_loop():
+    plan, _ = await build_batched()
+    critic = QueuedCritic(
+        ("REVISE", [finding("i1", mcu_id="mcu_status")]),
+        ("REVISE", [finding("i2", severity="WARNING", mcu_id="mcu_status")]),
+    )
+    final, reviews = await loop(plan, critic, SliceReviser())
+    assert [r.status for r in reviews] == ["REVISE", "PASS"]
+    assert reviews[-1].critic_prompt_version == CRITIC_SCOPED_VERSION
+    assert final.reviewed and final.review == reviews[-1]

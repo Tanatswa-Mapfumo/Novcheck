@@ -82,6 +82,16 @@ async def test_exhausted_revision_is_blocked_not_implicitly_passed():
     plan, _ = await build()
     data = critic_response()
     data["status"] = "REVISE"
+    # Only an unresolved MATERIAL issue keeps REVISE; without one the review passes.
+    data["issues"] = [
+        {
+            "issue_id": "i1",
+            "category": "TERMINOLOGY_GAP",
+            "severity": "MATERIAL",
+            "explanation": "Synonyms are missing",
+            "required_correction": "Add synonyms",
+        }
+    ]
     critic = SearchPlanCritic(SemanticRunner(RecordedLLM({"criticize_search": data})))
     revised = planning_response()
     revised["prompt_version"] = "search-reviser-v2"
