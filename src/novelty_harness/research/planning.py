@@ -1,4 +1,5 @@
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import date
 from typing import Literal
 
@@ -14,7 +15,12 @@ from novelty_harness.research.models import (
     ResearchPlan,
     SearchIntent,
 )
-from novelty_harness.research.prompts import STRATEGIST, STRATEGIST_VERSION
+from novelty_harness.research.prompts import (
+    STRATEGIST,
+    STRATEGIST_BATCH,
+    STRATEGIST_BATCH_VERSION,
+    STRATEGIST_VERSION,
+)
 from novelty_harness.research.query_taxonomy import QueryFamily
 from novelty_harness.research.query_validation import (
     distinct_query_texts,
@@ -29,6 +35,75 @@ class PlanProposal(ContractModel):
     prompt_version: Literal["search-strategist-v1"]
     intents: tuple[SearchIntent, ...]
     omissions: tuple[QueryOmission, ...]
+
+
+class BatchPlanProposal(ContractModel):
+    prompt_version: Literal["search-strategist-mcu-batch-v1"]
+    intents: tuple[SearchIntent, ...]
+    omissions: tuple[QueryOmission, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class PlanningBatch:
+    """One MCU's share of the research plan (ADR-054)."""
+
+    index: int
+    mcu: MCU
+    combinations: tuple[MCUCombination, ...]
+    applicability: tuple[EvidenceFamilyAssessment, ...]
+
+    @property
+    def plausible(self) -> bool:
+        return any(
+            a.applicability != FamilyApplicability.NOT_APPLICABLE for a in self.applicability
+        )
+
+
+def planning_batches(
+    mcus: Sequence[MCU],
+    combinations: Sequence[MCUCombination],
+    applicability: Sequence[EvidenceFamilyAssessment],
+) -> tuple[PlanningBatch, ...]:
+    return tuple(
+        PlanningBatch(
+            index=index,
+            mcu=mcu,
+            combinations=tuple(c for c in combinations if mcu.mcu_id in c.member_ids),
+            applicability=tuple(a for a in applicability if a.mcu_id == mcu.mcu_id),
+        )
+        for index, mcu in enumerate(mcus)
+    )
+
+
+def batch_query_prefix(index: int) -> str:
+    return f"qry_m{index}_"
+
+
+def rekey_query(intent: SearchIntent, index: int, *, keep_prefixed: bool = False) -> SearchIntent:
+    """Make a batch-local query ID globally unique by prefixing its MCU index.
+
+    Every ID of batch i starts with qry_m{i}_, so batches never collide. A fresh plan
+    always prefixes (a bijection inside the batch); a revised slice keeps IDs that
+    already carry its prefix so unchanged intents keep their identity.
+    """
+    prefix = batch_query_prefix(index)
+    if keep_prefixed and intent.query_id.startswith(prefix):
+        return intent
+    return intent.model_copy(update={"query_id": prefix + intent.query_id.removeprefix("qry_")})
+
+
+def require_single_mcu_output(
+    intents: Sequence[SearchIntent],
+    omissions: Sequence[QueryOmission],
+    mcu_id: str,
+    combination_ids: Sequence[str] | None = None,
+) -> None:
+    if any(item.mcu_id != mcu_id for item in (*intents, *omissions)):
+        raise ValueError("an MCU batch may plan only for its supplied MCU")
+    if combination_ids is not None and any(
+        q.combination_id is not None and q.combination_id not in combination_ids for q in intents
+    ):
+        raise ValueError("an MCU batch may reference only its supplied combinations")
 
 
 def validate_strategy(
@@ -81,8 +156,10 @@ def validate_strategy(
 
 
 class SearchStrategist:
-    def __init__(self, runner: SemanticRunner) -> None:
+    def __init__(self, runner: SemanticRunner, *, per_mcu_batches: bool = False) -> None:
+        # ADR-054: per_mcu_batches is opt-in; the default single call is unchanged.
         self.runner = runner
+        self.per_mcu_batches = per_mcu_batches
 
     async def build_plan(
         self,
@@ -94,21 +171,67 @@ class SearchStrategist:
         combinations: Sequence[MCUCombination],
         applicability: Sequence[EvidenceFamilyAssessment],
     ) -> ResearchPlan:
-        context = planning_context(idea, mcus, combinations, applicability)
-        proposal = await self.runner.run(
-            SemanticTaskSpec("plan_research", STRATEGIST_VERSION, PlanProposal), STRATEGIST, context
-        )
+        if self.per_mcu_batches:
+            intents, omissions = await self._plan_batches(idea, mcus, combinations, applicability)
+        else:
+            context = planning_context(idea, mcus, combinations, applicability)
+            proposal = await self.runner.run(
+                SemanticTaskSpec("plan_research", STRATEGIST_VERSION, PlanProposal),
+                STRATEGIST,
+                context,
+            )
+            intents, omissions = proposal.intents, proposal.omissions
         plan = ResearchPlan(
             assessment_id=assessment_id,
             as_of=as_of,
             mcu_ids=tuple(m.mcu_id for m in mcus),
             combination_ids=tuple(c.combination_id for c in combinations),
             family_assessments=tuple(applicability),
-            intents=proposal.intents,
-            omissions=proposal.omissions,
+            intents=intents,
+            omissions=omissions,
         )
         validate_strategy(plan, idea, mcus=mcus)
         return plan
+
+    async def _plan_batches(
+        self,
+        idea: CanonicalIdeaRepresentation,
+        mcus: Sequence[MCU],
+        combinations: Sequence[MCUCombination],
+        applicability: Sequence[EvidenceFamilyAssessment],
+    ) -> tuple[tuple[SearchIntent, ...], tuple[QueryOmission, ...]]:
+        intents: list[SearchIntent] = []
+        omissions: list[QueryOmission] = []
+        for batch in planning_batches(mcus, combinations, applicability):
+            if not batch.plausible:
+                continue  # every branch is excluded: nothing to account for
+            context = [
+                *planning_context(idea, [batch.mcu], batch.combinations, batch.applicability),
+                ContextBlock(
+                    label="planning_scope",
+                    text=canonical_json(
+                        {
+                            "mcu_index": batch.index,
+                            "mcu_id": batch.mcu.mcu_id,
+                            "mcu_count": len(mcus),
+                        }
+                    ),
+                ),
+            ]
+            proposal = await self.runner.run(
+                SemanticTaskSpec("plan_research", STRATEGIST_BATCH_VERSION, BatchPlanProposal),
+                STRATEGIST_BATCH,
+                context,
+            )
+            require_single_mcu_output(
+                proposal.intents,
+                proposal.omissions,
+                batch.mcu.mcu_id,
+                [c.combination_id for c in batch.combinations],
+            )
+            intents.extend(rekey_query(q, batch.index) for q in proposal.intents)
+            omissions.extend(proposal.omissions)
+        return tuple(intents), tuple(omissions)
 
 
 def planning_context(
