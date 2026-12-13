@@ -164,3 +164,46 @@ def test_every_verifier_message_is_constant_and_classified_exactly_once():
     for message, (category, note) in module.VERIFY_NOTES.items():
         assert message not in note and category.startswith("VERIFY_")
     json.dumps(module.VERIFY_NOTES)
+
+
+# --- support-verifier-v2: reference profile only ---
+
+
+async def test_reference_prompt_v2_states_the_partial_rules_and_is_recorded():
+    from novelty_harness.evidence.verification.prompts import (
+        VERIFIER_REFERENCE_INSTRUCTION,
+        VERIFIER_REFERENCE_PROMPT_VERSION,
+    )
+
+    answer = GOOD | {"prompt_version": VERIFIER_REFERENCE_PROMPT_VERSION}
+    provider = QueuedLLM({"verify_support": answer})
+    result = await IndependentSupportVerifier(
+        SemanticRunner(provider),
+        reask=reask.StepReask(),
+        prompt_version=VERIFIER_REFERENCE_PROMPT_VERSION,
+    ).verify(bundle(), clock=lambda: NOW)
+    text = instruction(provider.requests[0])
+    assert text == VERIFIER_REFERENCE_INSTRUCTION and text.startswith(VERIFIER_INSTRUCTION)
+    assert "supported_subset" in text and "unsupported_remainder" in text
+    assert provider.requests[0][3].metadata["prompt_version"] == VERIFIER_REFERENCE_PROMPT_VERSION
+    assert result.verifier_prompt_version == VERIFIER_REFERENCE_PROMPT_VERSION
+
+
+async def test_v1_answer_under_the_v2_prompt_is_a_schema_rejection():
+    from novelty_harness.evidence.verification.prompts import VERIFIER_REFERENCE_PROMPT_VERSION
+
+    provider = QueuedLLM({"verify_support": GOOD})
+    log = reask.StepReask()
+    with pytest.raises(Exception, match="invalid structured semantic output"):
+        await IndependentSupportVerifier(
+            SemanticRunner(provider), reask=log, prompt_version=VERIFIER_REFERENCE_PROMPT_VERSION
+        ).verify(bundle(), clock=lambda: NOW)
+    assert [r.category for r in log.records] == [reask.SCHEMA_CATEGORY] * 2
+
+
+async def test_legacy_verifier_records_v1_and_schema_is_unchanged():
+    result, provider, _ = await verify(reask_on=False)
+    assert result.verifier_prompt_version == VERIFIER_PROMPT_VERSION
+    from novelty_harness.evidence.verification.prompts import VerifierProposal
+
+    assert provider.requests[0][1] == VerifierProposal.model_json_schema()

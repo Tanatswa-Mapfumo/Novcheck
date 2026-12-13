@@ -55,6 +55,10 @@ from novelty_harness.domain.enums import TraceStatus
 from novelty_harness.domain.idea import CanonicalIdeaRepresentation, SufficiencyAssessment
 from novelty_harness.domain.mcu import MCU, MCUGraph
 from novelty_harness.evidence.graph.sqlalchemy_repository import SqlAlchemyEvidenceGraphRepository
+from novelty_harness.evidence.verification.prompts import (
+    VERIFIER_PROMPT_VERSION,
+    VERIFIER_REFERENCE_PROMPT_VERSION,
+)
 from novelty_harness.intake.pipeline import UnderstandingComponents
 from novelty_harness.mcu.overrides import MCUVersion
 from novelty_harness.ports.adjudication import Phase7BatchRoles, Phase7Ports, Phase7TargetRoles
@@ -791,7 +795,14 @@ async def _run_with_clients(
                 ),
             ),
             evidence=Phase5EvidenceComponents(),
-            phase6=Phase6EvidenceComponents(runner(), reask=step_reask),
+            phase6=Phase6EvidenceComponents(
+                runner(),
+                reask=step_reask,
+                # ADR-056: the v2 verifier prompt states PARTIALLY_SUPPORTED's fields.
+                verifier_prompt_version=VERIFIER_REFERENCE_PROMPT_VERSION
+                if reference_profile
+                else VERIFIER_PROMPT_VERSION,
+            ),
             phase7=phase7,
             phase8=ReportCompilationRequest(
                 ReportOptions(

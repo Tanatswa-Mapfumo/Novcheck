@@ -16,6 +16,7 @@ from novelty_harness.evidence.phase6_pipeline import (
     verify_evidence_against_mcus,
 )
 from novelty_harness.evidence.pipeline import EvidenceNormalizationResult
+from novelty_harness.evidence.verification.prompts import VERIFIER_PROMPT_VERSION
 from novelty_harness.runtime.artifacts.writer import RunArtifactWriter
 from novelty_harness.runtime.semantic.reask import StepReask
 from novelty_harness.runtime.semantic.structured import SemanticRunner
@@ -38,10 +39,12 @@ class Phase6EvidenceComponents:
             SqlAlchemyEvidenceGraphRepository
         ),
         reask: StepReask | None = None,
+        verifier_prompt_version: str = VERIFIER_PROMPT_VERSION,
     ) -> None:
         self.runner = runner
-        # ADR-056: set only by the reference profile.
+        # ADR-056: both set only by the reference profile.
         self.reask = reask
+        self.verifier_prompt_version = verifier_prompt_version
         self.max_sources_per_mcu = max_sources_per_mcu
         self.max_expansions = max_expansions
         self.window_chars = window_chars
@@ -78,6 +81,7 @@ class Phase6EvidenceComponents:
                 window_chars=self.window_chars,
                 clock=clock,
                 reask=self.reask,
+                verifier_prompt_version=self.verifier_prompt_version,
             )
         finally:
             repository.close()

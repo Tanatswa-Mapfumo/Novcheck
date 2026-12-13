@@ -36,7 +36,10 @@ from novelty_harness.evidence.verification.models import (
 from novelty_harness.evidence.verification.prompts import (
     VERIFIER_INSTRUCTION,
     VERIFIER_PROMPT_VERSION,
+    VERIFIER_REFERENCE_INSTRUCTION,
+    VERIFIER_REFERENCE_PROMPT_VERSION,
     VerifierProposal,
+    VerifierProposalV2,
 )
 from novelty_harness.ports.models import ContextBlock
 from novelty_harness.runtime.semantic.reask import StepReask, StepVerdictChanged, run_step_reask
@@ -94,10 +97,20 @@ def _keep_states(first: VerifierProposal, retry: VerifierProposal) -> None:
 class IndependentSupportVerifier:
     """LLM-assisted, deterministically gated entailment judgment."""
 
-    def __init__(self, runner: SemanticRunner, *, reask: StepReask | None = None) -> None:
-        # ADR-056: ``reask`` is set only by the reference profile; None is unchanged.
+    def __init__(
+        self,
+        runner: SemanticRunner,
+        *,
+        reask: StepReask | None = None,
+        prompt_version: str = VERIFIER_PROMPT_VERSION,
+    ) -> None:
+        # ADR-056: ``reask`` and the v2 prompt are set only by the reference profile;
+        # the defaults keep every request byte-identical.
+        if prompt_version not in (VERIFIER_PROMPT_VERSION, VERIFIER_REFERENCE_PROMPT_VERSION):
+            raise ValueError("unsupported verifier prompt version")
         self.runner = runner
         self.reask = reask
+        self.prompt_version = prompt_version
 
     async def verify(
         self,
@@ -107,7 +120,13 @@ class IndependentSupportVerifier:
     ) -> SupportVerification:
         check_passage_integrity(bundle)
         blinded = build_blinded_input(bundle)
-        spec = SemanticTaskSpec(VERIFIER_TASK, VERIFIER_PROMPT_VERSION, VerifierProposal)
+        reference = self.prompt_version == VERIFIER_REFERENCE_PROMPT_VERSION
+        spec: SemanticTaskSpec[VerifierProposal] = SemanticTaskSpec(
+            VERIFIER_TASK,
+            self.prompt_version,
+            VerifierProposalV2 if reference else VerifierProposal,
+        )
+        instruction = VERIFIER_REFERENCE_INSTRUCTION if reference else VERIFIER_INSTRUCTION
         context = [
             ContextBlock(
                 label="verification_input",
@@ -115,7 +134,7 @@ class IndependentSupportVerifier:
             )
         ]
         if self.reask is None:
-            proposal = await self.runner.run(spec, VERIFIER_INSTRUCTION, context)
+            proposal = await self.runner.run(spec, instruction, context)
             return aggregate_verification(
                 bundle=bundle, blinded=blinded, proposal=proposal, clock=clock
             )
@@ -123,7 +142,7 @@ class IndependentSupportVerifier:
             self.reask,
             self.runner,
             spec,
-            VERIFIER_INSTRUCTION,
+            instruction,
             context,
             check=lambda proposal: aggregate_verification(
                 bundle=bundle, blinded=blinded, proposal=proposal, clock=clock

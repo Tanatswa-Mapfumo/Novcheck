@@ -42,7 +42,6 @@ from novelty_harness.evidence.verification.models import (
     derive_support_state,
 )
 from novelty_harness.evidence.verification.prompts import (
-    VERIFIER_PROMPT_VERSION,
     VERIFIER_RUBRIC_VERSION,
     VerifierProposal,
 )
@@ -218,7 +217,7 @@ def aggregate_verification(
             "commitments": [record.model_dump(mode="json") for record in records],
             "context_needed": list(context_needed),
             "relied_on_passage_ids": list(relied_on),
-            "prompt_version": VERIFIER_PROMPT_VERSION,
+            "prompt_version": proposal.prompt_version,
             "rubric_version": VERIFIER_RUBRIC_VERSION,
         }
     )
@@ -238,7 +237,7 @@ def aggregate_verification(
         context_needed=context_needed,
         relied_on_passage_ids=relied_on,
         context_expansions=0,
-        verifier_prompt_version=VERIFIER_PROMPT_VERSION,
+        verifier_prompt_version=proposal.prompt_version,
         verifier_rubric_version=VERIFIER_RUBRIC_VERSION,
         observed_at=clock(),
         provenance=ArtifactProvenance(

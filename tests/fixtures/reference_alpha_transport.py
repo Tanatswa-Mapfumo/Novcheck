@@ -343,6 +343,9 @@ class ReferenceHTTPRecording:
             response = (
                 map_evidence_response if task == "map_evidence" else verify_support_response
             )(context)
+            if task == "verify_support":
+                # ADR-056: the reference profile uses the support-verifier-v2 prompt.
+                response = {**response, "prompt_version": "support-verifier-v2"}
         elif task in {"phase7_batch_prosecution", "phase7_batch_defense"}:
             response = batch_reply(task, blocks)
         elif task == "phase7_rebuttal":

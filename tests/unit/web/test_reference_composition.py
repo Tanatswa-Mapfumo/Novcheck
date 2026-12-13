@@ -253,6 +253,9 @@ async def test_explicit_profile_composes_native_inputs_without_claiming_a_report
     assert (step is not None) == reference
     assert call["research"].critic.reask is step
     assert call["phase6"].reask is step
+    assert call["phase6"].verifier_prompt_version == (
+        "support-verifier-v2" if reference else "support-verifier-v1"
+    )
     for port in ("prosecutor_rebuttal", "defender_rebuttal", "judge"):
         assert getattr(call["phase7"], port).reask is step
     if reference:
