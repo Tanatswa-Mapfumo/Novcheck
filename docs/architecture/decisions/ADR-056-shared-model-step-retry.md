@@ -28,6 +28,7 @@
 | `verify_support` | new retry; 3 runtime-built messages made constant (detail on `.detail`); `VERIFY_NOTES` | every judged commitment keeps its state; only missing commitments may be added |
 | `verify_support` prompt | `support-verifier-v2` (reference only): states each-commitment-once, PARTIALLY_SUPPORTED and its two fields, the citation rule | — |
 | `map_evidence` | new retry; 2 runtime-built messages made constant; `MAP_NOTES` | same dimension set and per-dimension matching/missing/conflicting counts (an empty first answer may add dimensions) |
+| `map_evidence` prompt | `evidence-mapper-v2` (reference only, second-half audit 2026-12-13): states at least one dimension, each dimension at most once, each listed dimension non-empty, passage IDs only from the passages block, a relationship on RELATIONSHIPS/CONTROL_FLOW statements; clarifies v1's unchanged "omit it rather than guessing" sentence (it is kept, not removed) by asking for a missing-only answer when the passages barely address the proposition | — |
 | `assess_sufficiency` | existing `AlphaSemanticRunner` loop gains a guard (`step_guards=True`) | proposed state, all signal booleans, `critical_unknowns` set |
 | Phase 7 batch roles, rebuttal, judge | existing retry now guarded and journaled | see below |
 | `align_mcus` | exactly one retry for `ALIGNMENT_REFERENCES` inside `AlphaSemanticRunner` (see below) | no mapping for a pair the first answer left out; the feature pairs of every kept pair unchanged |
@@ -70,6 +71,8 @@ Unchanged and not fatal: a mapping still rejected after its re-ask (or whose re-
 
 - Phase 6 records carry `verifier_prompt_version = support-verifier-v2`.
 - Verification identities include that version, so verification IDs differ from v1 runs.
+- Phase 6 mapping records carry `prompt_version = evidence-mapper-v2`, and the mapping identity hash includes it, so mapping IDs differ from v1 runs.
+- Under v2 a candidate whose passages barely address the proposition yields a missing-only mapping instead of possibly ending as `FAILED_MAPPING`; such candidates now go on to `verify_support`, which can add verification calls and changes ledger outcomes (fewer `FAILED_MAPPING`, more assessed-but-unsupported rows).
 No legacy golden file or reviewed recording references the reference verifier: `tests/golden/phase8/*` are legacy (v1) and `tests/fixtures/alpha_harness_reference_recording.json` contains no `verify_support` call. The offline reference transport fixture (`tests/fixtures/reference_alpha_transport.py`) now answers `support-verifier-v2`; `tests/integration/test_reference_batch_alpha.py` was not run here.
 
 ## Call counts (run-5 shape: 5 MCUs incl. 1 combination, 9 families, about 5 Phase 7 targets)
