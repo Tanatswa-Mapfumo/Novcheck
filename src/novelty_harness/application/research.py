@@ -79,23 +79,30 @@ class Phase3ResearchComponents:
             "phase3/family_applicability.json",
             [a.model_dump(mode="json") for a in applicability],
         )
-        plan = await self.strategist.build_plan(
-            assessment_id=assessment_id,
-            as_of=idea.context.temporal_cutoff,
-            idea=idea,
-            mcus=graph.mcus,
-            combinations=graph.combinations,
-            applicability=applicability,
-        )
-        plan, reviews = await review_and_revise(
-            plan=plan,
-            idea=idea,
-            mcus=graph.mcus,
-            critic=self.critic,
-            reviser=self.reviser,
-            max_revisions=self.max_revisions,
-            combinations=graph.combinations,
-        )
+        try:
+            plan = await self.strategist.build_plan(
+                assessment_id=assessment_id,
+                as_of=idea.context.temporal_cutoff,
+                idea=idea,
+                mcus=graph.mcus,
+                combinations=graph.combinations,
+                applicability=applicability,
+            )
+            plan, reviews = await review_and_revise(
+                plan=plan,
+                idea=idea,
+                mcus=graph.mcus,
+                critic=self.critic,
+                reviser=self.reviser,
+                max_revisions=self.max_revisions,
+                combinations=graph.combinations,
+            )
+        finally:
+            # ADR-055: noted per-MCU rejections, also when the run stops here. Only
+            # the per-MCU path records any, so the legacy artifacts are unchanged.
+            recoveries = (*self.strategist.recoveries, *self.reviser.recoveries)
+            if recoveries:
+                writer.write_jsonl(assessment_id, "phase3/plan_recoveries.jsonl", recoveries)
         writer.write_json(assessment_id, "phase3/search_plan.json", plan)
         writer.write_jsonl(assessment_id, "phase3/search_plan_reviews.jsonl", reviews)
         writer.write_json(assessment_id, "phase3/search_plan_review.json", reviews[-1])

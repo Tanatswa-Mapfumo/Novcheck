@@ -1,0 +1,182 @@
+"""ADR-055: one bounded re-ask per per-MCU plan_research / revise_search call.
+
+The unchanged ``validate_strategy`` and the ``ResearchPlan`` / batch scope checks stay
+the only judge. Each unit (one MCU's batch or revised slice) is checked on its own, so
+a rejection is attributed to that MCU and only that unit's call is re-asked, once, with
+a fixed application-authored note selected by the EXACT native ``ValueError`` message.
+Unknown, dynamic or subclassed errors, provider failures and budget denials are
+terminal. The mechanism is ADR-053's ``run_with_reask`` with this policy's identifiers.
+Only the per-MCU path (ADR-054) uses it; the legacy single call never re-asks.
+"""
+
+from collections.abc import Callable, Mapping, Sequence
+from typing import Literal
+
+from pydantic import BaseModel, ValidationError
+
+from novelty_harness.domain.base import ContractModel
+from novelty_harness.mcu.reference_reask import run_with_reask
+from novelty_harness.ports.models import ContextBlock
+from novelty_harness.runtime.semantic.structured import SemanticRunner, SemanticTaskSpec
+
+POLICY = "alpha-research-plan-reask-v1"
+REJECTED_LABEL = "research_rejected_proposal"
+JUDGE = "research plan check (validate_strategy)"
+
+_COMBINATION = (
+    "COMBINATION queries may use only combination IDs supplied in this call (the "
+    "combinations block, or the slice's combination_ids); with no supplied combination, "
+    "account for COMBINATION by an omission with a rationale."
+)
+
+_NO_EVASION = (
+    " Do not satisfy this rule by replacing the query with an omission or by weakening "
+    "the research; keep the query and fix it."
+)
+
+PLAN_CHECK_NOTES: Mapping[str, tuple[str, str]] = {
+    "every plausible branch needs diverse queries and explicit omissions": (
+        "RESEARCH_BRANCH_ACCOUNTING",
+        "For every supplied applicability row that is not NOT_APPLICABLE, account for each "
+        "of the eleven query families exactly once: by one or more intents or by one "
+        "omission, never both. Each such branch needs intents in at least two different "
+        "query families with at least two distinct texts (ignoring case and whitespace).",
+    ),
+    "duplicate query-family omission": (
+        "RESEARCH_DUPLICATE_OMISSION",
+        "Give at most one omission per mcu_id, evidence_family and query_family.",
+    ),
+    "relationship search must include the relation, not only nouns": (
+        "RESEARCH_RELATIONSHIP_TERMS",
+        "Each RELATIONSHIP query lists nonempty relationship_terms, and every term appears "
+        "in the query text as a complete phrase. At least one term adds a word that is not "
+        "a word of the supplied MCU's feature concepts (of the query's own concepts when "
+        "the MCU declares no relationships). The query text also contains, as complete "
+        "phrases, the subject feature concept and the object feature concept of at least "
+        "one relationship the supplied MCU declares." + _NO_EVASION,
+    ),
+    "historical queries require changed terminology": (
+        "RESEARCH_HISTORICAL_TERMS",
+        "Each HISTORICAL_TERMINOLOGY query lists nonempty historical_terms, and every term "
+        "appears in the query text. At least one term contains a word that occurs in no "
+        "DIRECT_CANONICAL query text of the same mcu_id and evidence_family (in none of "
+        "the query's own concepts when that branch has no DIRECT_CANONICAL query)." + _NO_EVASION,
+    ),
+    "combination queries require a separate combination reference": (
+        "RESEARCH_COMBINATION_REFERENCE",
+        "Every COMBINATION query sets combination_id. " + _COMBINATION,
+    ),
+    "filters need explicit CIR constraints; cutoff belongs to compilation": (
+        "RESEARCH_FILTERS",
+        "Leave filters empty unless each filter value is exactly one of the idea's "
+        "constraints strings, character for character; never add date or language filters.",
+    ),
+    "an MCU batch may plan only for its supplied MCU": (
+        "RESEARCH_FOREIGN_MCU",
+        "Every intent and omission uses the mcu_id given in planning_scope.",
+    ),
+    "an MCU batch may reference only its supplied combinations": (
+        "RESEARCH_FOREIGN_COMBINATION",
+        _COMBINATION,
+    ),
+    "duplicate query IDs": (
+        "RESEARCH_DUPLICATE_QUERY_ID",
+        "Every query_id is unique in this call and stays unique after the orchestrator "
+        "rewrites each ID lacking the qry_m<mcu_index>_ prefix to that prefix plus the ID "
+        "without a leading qry_; keep existing prefixed IDs only for unchanged intents.",
+    ),
+    "duplicate normalized intent": (
+        "RESEARCH_DUPLICATE_INTENT",
+        "No two intents with the same evidence_family and query_family may have the same "
+        "text after ignoring case and repeated whitespace.",
+    ),
+    "intent targets unknown or excluded branch": (
+        "RESEARCH_EXCLUDED_BRANCH",
+        "Intents may target only supplied applicability rows (mcu_id and evidence_family) "
+        "whose applicability is not NOT_APPLICABLE.",
+    ),
+    "unknown combination reference": ("RESEARCH_UNKNOWN_COMBINATION", _COMBINATION),
+    "unknown omission branch": (
+        "RESEARCH_UNKNOWN_OMISSION_BRANCH",
+        "Omissions may name only supplied applicability rows (mcu_id and evidence_family).",
+    ),
+}
+
+# Application-owned inputs or bindings the model's intents and omissions cannot change:
+# re-asking cannot fix them, so they are terminal.
+PLAN_CHECK_TERMINAL = frozenset(
+    {
+        "MCU validation context must match the plan exactly",
+        "duplicate MCU IDs",
+        "duplicate applicability branch",
+        "unknown applicability MCU",
+        "actual PASS review artifact required",
+        "review does not bind this plan",
+        "orphan review reference",
+    }
+)
+
+
+class PlanRecovery(ContractModel):
+    """One noted rejection of a unit call (in-process count; journaled when supported)."""
+
+    policy: Literal["alpha-research-plan-reask-v1"] = "alpha-research-plan-reask-v1"
+    task: str
+    mcu_id: str
+    attempt: int
+    category: str
+    will_retry: bool
+
+
+def native_value_error(error: ValidationError) -> Exception:
+    """The exact ValueError a model validator raised, when it is the only error.
+
+    ``ResearchPlan`` validators surface as a pydantic ``ValidationError``; its single
+    ``value_error`` carries the original exception. Anything else stays as it is (and is
+    therefore terminal).
+    """
+    errors = error.errors()
+    if len(errors) == 1 and errors[0]["type"] == "value_error":
+        inner = errors[0].get("ctx", {}).get("error")
+        if type(inner) is ValueError:
+            return inner
+    return error
+
+
+async def reask_unit[T: BaseModel, R](
+    runner: SemanticRunner,
+    spec: SemanticTaskSpec[T],
+    instruction: str,
+    context: Sequence[ContextBlock],
+    *,
+    check: Callable[[T], R],
+    mcu_id: str,
+    recoveries: list[PlanRecovery],
+) -> tuple[T, R]:
+    task = spec.task_name
+    if task not in ("plan_research", "revise_search"):
+        raise ValueError("research re-ask applies only to planning and revision calls")
+
+    def record(category: str, attempt: int, will_retry: bool) -> None:
+        recoveries.append(
+            PlanRecovery(
+                task=task,
+                mcu_id=mcu_id,
+                attempt=attempt,
+                category=category,
+                will_retry=will_retry,
+            )
+        )
+
+    return await run_with_reask(
+        runner,
+        spec,
+        instruction,
+        context,
+        check=check,
+        notes=PLAN_CHECK_NOTES,
+        judge=JUDGE,
+        policy=POLICY,
+        rejected_label=REJECTED_LABEL,
+        on_rejection=record,
+    )
