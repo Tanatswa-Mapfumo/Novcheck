@@ -969,3 +969,12 @@ live_smoke_run_05_20261213:
   progress: first live run through per-unit research planning (all 5 batches within the output cap) and two critique/revision rounds
   stop_reason: "a full run needs at least 37 calls (41+ with revisions; this run used 15 research-review calls); 31 approved calls left, so no further run can complete under the current approval"
   evidence: .novelty-harness/alpha-evidence/20261213/live-smoke-01/
+live_smoke_runs_approval_20261213:
+  user_approval: "2026-12-13T04:01:20Z owner decision card 'Yes, 150 more calls, 10 dollars total' on 'Approve more calls so live runs can continue?' (card: Runs continue up to 150 more calls and 10 US dollars in total (1.44 spent), with up to 60 calls a run. I add a retry for the search-plan check and re-check only revised units.)"
+  amends: live_smoke_runs_approval_20261212_c
+  calls: 150 new model calls from this approval; replaces the 31 left; ledger ceiling 185 + 150 = 335
+  spend: 10.00 USD real spend in total including 1.443 already spent (about 8.557 left); no new run once calls or spend are used up
+  per_run_cap: 60 approved, but the code limit stays 45 for now (coordinator 04:01Z); run under 45; raise only after reporting that 45 is too low
+  design_approved: "ADR-055 research plan-check retry and scoped re-critique; merged at ee7ac24 (independent review CONFORMING WITH FINDINGS, MEDIUM anti-evasion fixed in bd8d9ba)"
+  unchanged: reference idea, forced reference batch profile, off-peak only, 90 minutes per run, stop at first failure surviving its retry, fix tested offline before each re-run, never re-run unchanged code, same check failing twice in a row stops the series, stop after an accepted exported report, one single-use approval record per run
+  pre_run_6_checks: core test tier and recorded e2e on the merged tree, then replay check against run 5
