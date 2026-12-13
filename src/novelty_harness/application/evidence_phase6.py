@@ -17,6 +17,7 @@ from novelty_harness.evidence.phase6_pipeline import (
 )
 from novelty_harness.evidence.pipeline import EvidenceNormalizationResult
 from novelty_harness.runtime.artifacts.writer import RunArtifactWriter
+from novelty_harness.runtime.semantic.reask import StepReask
 from novelty_harness.runtime.semantic.structured import SemanticRunner
 from novelty_harness.runtime.tracing.sinks import TraceSink
 
@@ -36,8 +37,11 @@ class Phase6EvidenceComponents:
         repository_factory: Callable[[Path], EvidenceGraphRepository] = (
             SqlAlchemyEvidenceGraphRepository
         ),
+        reask: StepReask | None = None,
     ) -> None:
         self.runner = runner
+        # ADR-056: set only by the reference profile.
+        self.reask = reask
         self.max_sources_per_mcu = max_sources_per_mcu
         self.max_expansions = max_expansions
         self.window_chars = window_chars
@@ -73,6 +77,7 @@ class Phase6EvidenceComponents:
                 max_expansions=self.max_expansions,
                 window_chars=self.window_chars,
                 clock=clock,
+                reask=self.reask,
             )
         finally:
             repository.close()

@@ -8,7 +8,7 @@ source-quality tier, a retrieval rank, a provider score, a user novelty claim
 or report wording.
 """
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -39,17 +39,65 @@ from novelty_harness.evidence.verification.prompts import (
     VerifierProposal,
 )
 from novelty_harness.ports.models import ContextBlock
+from novelty_harness.runtime.semantic.reask import StepReask, StepVerdictChanged, run_step_reask
 from novelty_harness.runtime.semantic.structured import SemanticRunner, SemanticTaskSpec
 from novelty_harness.runtime.tracing.hashing import canonical_hash, canonical_json
 
 VERIFIER_TASK = "verify_support"
 
+# ADR-056: exact native message -> fixed (category, note); the gates are unchanged.
+_KEEP = " Keep the state of every commitment you already judged exactly as it was."
+VERIFY_NOTES: Mapping[str, tuple[str, str]] = {
+    "Verifier must judge every material commitment exactly once": (
+        "VERIFY_COMMITMENT_COVERAGE",
+        "Return exactly one judgment for every commitment_id in verification_input "
+        "commitments and no other commitment_id." + _KEEP,
+    ),
+    "Each commitment must be judged at most once": (
+        "VERIFY_DUPLICATE_JUDGMENT",
+        "Judge each commitment_id exactly once." + _KEEP,
+    ),
+    "Verifier cited passages that were not supplied": (
+        "VERIFY_PASSAGE_REFERENCE",
+        "Cite only passage_id values present in verification_input passages." + _KEEP,
+    ),
+    "Evidential judgment must cite at least one supplied passage": (
+        "VERIFY_PASSAGE_REQUIRED",
+        "Every SUPPORTED, PARTIALLY_SUPPORTED or CONTRADICTED judgment cites at least one "
+        "supplied passage_id that shows it." + _KEEP,
+    ),
+    "PARTIALLY_SUPPORTED requires the supported subset and the unsupported remainder": (
+        "VERIFY_PARTIAL_FIELDS",
+        "A PARTIALLY_SUPPORTED judgment sets both supported_subset (what the passages "
+        "entail) and unsupported_remainder (what they do not)." + _KEEP,
+    ),
+    "Scoped support fields belong only to PARTIALLY_SUPPORTED judgments": (
+        "VERIFY_PARTIAL_FIELDS_SCOPE",
+        "Leave supported_subset and unsupported_remainder null on every judgment that is "
+        "not PARTIALLY_SUPPORTED." + _KEEP,
+    ),
+}
+# Application binding, not a model slip.
+VERIFY_TERMINAL = frozenset({"Blinded input does not match the support claim"})
+
+
+def _keep_states(first: VerifierProposal, retry: VerifierProposal) -> None:
+    """ADR-056 guard: every commitment judged first keeps its state (a downgrade
+    would weaken prior-art support, the direction that favours novelty). Only
+    missing commitments may be added; passages and partial fields may change."""
+    after = {j.commitment_id: j.state for j in retry.judgments}
+    for judgment in first.judgments:
+        if judgment.commitment_id in after and after[judgment.commitment_id] != judgment.state:
+            raise StepVerdictChanged()
+
 
 class IndependentSupportVerifier:
     """LLM-assisted, deterministically gated entailment judgment."""
 
-    def __init__(self, runner: SemanticRunner) -> None:
+    def __init__(self, runner: SemanticRunner, *, reask: StepReask | None = None) -> None:
+        # ADR-056: ``reask`` is set only by the reference profile; None is unchanged.
         self.runner = runner
+        self.reask = reask
 
     async def verify(
         self,
@@ -59,19 +107,34 @@ class IndependentSupportVerifier:
     ) -> SupportVerification:
         check_passage_integrity(bundle)
         blinded = build_blinded_input(bundle)
-        proposal = await self.runner.run(
-            SemanticTaskSpec(VERIFIER_TASK, VERIFIER_PROMPT_VERSION, VerifierProposal),
+        spec = SemanticTaskSpec(VERIFIER_TASK, VERIFIER_PROMPT_VERSION, VerifierProposal)
+        context = [
+            ContextBlock(
+                label="verification_input",
+                text=canonical_json(blinded.model_dump(mode="json")),
+            )
+        ]
+        if self.reask is None:
+            proposal = await self.runner.run(spec, VERIFIER_INSTRUCTION, context)
+            return aggregate_verification(
+                bundle=bundle, blinded=blinded, proposal=proposal, clock=clock
+            )
+        _, verification = await run_step_reask(
+            self.reask,
+            self.runner,
+            spec,
             VERIFIER_INSTRUCTION,
-            [
-                ContextBlock(
-                    label="verification_input",
-                    text=canonical_json(blinded.model_dump(mode="json")),
-                )
-            ],
+            context,
+            check=lambda proposal: aggregate_verification(
+                bundle=bundle, blinded=blinded, proposal=proposal, clock=clock
+            ),
+            notes=VERIFY_NOTES,
+            judge="support verification gate",
+            scope=bundle.claim.claim_id,
+            guard=_keep_states,
+            error_types=(ValueError, VerificationValidationError),
         )
-        return aggregate_verification(
-            bundle=bundle, blinded=blinded, proposal=proposal, clock=clock
-        )
+        return verification
 
 
 @dataclass(frozen=True, slots=True)

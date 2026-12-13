@@ -786,7 +786,7 @@ async def _run_with_clients(
                 ),
             ),
             evidence=Phase5EvidenceComponents(),
-            phase6=Phase6EvidenceComponents(runner()),
+            phase6=Phase6EvidenceComponents(runner(), reask=step_reask),
             phase7=phase7,
             phase8=ReportCompilationRequest(
                 ReportOptions(

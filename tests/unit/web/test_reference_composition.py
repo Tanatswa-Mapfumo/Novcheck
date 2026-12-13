@@ -252,6 +252,7 @@ async def test_explicit_profile_composes_native_inputs_without_claiming_a_report
     step = call["research"].assessor.reask
     assert (step is not None) == reference
     assert call["research"].critic.reask is step
+    assert call["phase6"].reask is step
     if reference:
         assert step.path == tmp_path / "step-recoveries.jsonl"
     if boundary == "understanding":

@@ -261,7 +261,8 @@ async def test_invented_or_foreign_passage_ids_are_rejected() -> None:
             passages=(good_passage,),
         )
     except MappingValidationError as error:
-        assert "pass_invented" in str(error)
+        # ADR-056: constant message; the identifiers stay on ``detail``.
+        assert error.detail is not None and "pass_invented" in error.detail
     else:
         raise AssertionError("invented passage id must be rejected")
 
