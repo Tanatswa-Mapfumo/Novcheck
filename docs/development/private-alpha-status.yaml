@@ -983,3 +983,11 @@ shared_model_step_retry_approval_20261213:
   design: "docs/development/shared-model-step-retry-design-20261213.md and reference-path-model-steps-audit-20261213.md (branch claude/model-step-audit, 49fecb6)"
   conditions: built on a branch, tests first; deterministic checks unchanged; one retry per step; each retry reserved against the per-run call cap and logged with the triggering error; guards so a retry cannot drop or flip a verdict, a finding or required evidence (incl. existing Phase 7 retries); independent review, core tier, recorded e2e, replay check against runs 5 and 6 before merge; merged before the run after run 7
   run_6: "job b8496b59, 5 calls, 0.045 USD; failed at align_mcus ('invalid semantic alignment references': model also mapped an already-EQUIVALENT pair; prompt never listed the unresolved pairs); ledger 190/335; cumulative spend 1.488 USD; fix alignment-v2 in progress"
+live_smoke_run_07_20261213:
+  job: c484fb989e6048f19028120f3a17160c
+  code: 1813c9b (alignment-v2 merged); approval_record live-smoke-approval-07.json (cap 45)
+  calls: 22; cost_usd: 0.776; ledger_after: 212/335; cumulative_spend_usd: 2.264
+  progress: passed intake, decomposition, reconciliation plan and structural review, family assessment, per-MCU planning (5), critique and two revision rounds (no align_mcus call needed this time)
+  stop_reason: "Phase 3 search-plan review blocked: round 0 critique REVISE with 2 MATERIAL issues; after revision 1 the critic returned REVISE with only WARNING issues; after revision 2 again REVISE with only WARNING issues; max_revisions=2 reached so the review is persisted as BLOCKED (revision.py:330)"
+  cause: "the critic prompts (search-critic-v1, search-critic-changed-mcus-v1) never state when to return PASS, REVISE or BLOCKED; code only forces PASS->REVISE when a MATERIAL issue exists (critique.py:330); the model returned REVISE for warning-only plans"
+  next: owner decision on how a warning-only review should be decided; no re-run of unchanged code
