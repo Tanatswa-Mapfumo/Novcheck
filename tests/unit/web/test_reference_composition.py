@@ -416,3 +416,89 @@ async def test_reader_export_failure_leaves_the_accepted_job_with_complete_expor
     logged = record.getMessage() + repr(vars(record))
     for forbidden in (secret_marker, "recorded-only-key", "recorded-owner-password"):
         assert forbidden not in logged
+
+
+async def _phase6_composition(tmp_path, monkeypatch, settings):
+    from tests.fixtures.phase1 import make_fixture
+    from tests.unit.mcu.test_reference_understanding import ReferenceLLM
+
+    class RecordedProvider(ReferenceLLM):
+        observations = ()
+        diagnostics = ()
+
+    monkeypatch.setattr(assessment, "DeepSeekProvider", lambda *a, **k: RecordedProvider())
+    observed = []
+
+    class CompositionObserved(Exception):
+        pass
+
+    async def capture(**kwargs):
+        observed.append(kwargs)
+        raise CompositionObserved
+
+    monkeypatch.setattr(assessment, "run_vertical_slice", capture)
+    budget = assessment.WireBudget(
+        tmp_path / "model-attempts.jsonl", limit=settings.max_model_calls, category="model"
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _: pytest.fail("unexpected HTTP dispatch")),
+        event_hooks={"request": [budget.before_request]},
+    ) as client:
+        with pytest.raises(CompositionObserved):
+            await assessment._run_with_clients(
+                make_fixture().request,
+                settings=settings,
+                data_dir=tmp_path,
+                progress=lambda _: None,
+                model_client=client,
+                research_client=client,
+                model_budget=budget,
+            )
+    (call,) = observed
+    return call
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("profile", ["legacy-v1", "private-alpha-reference-batch-v1"])
+async def test_phase6_source_limit_default_is_three_and_writes_no_run_settings(
+    tmp_path, monkeypatch, profile
+):
+    settings = AlphaSettings.model_validate(
+        {
+            "DEEPSEEK_API_KEY": "recorded-only",
+            "password": "recorded-owner-password",
+            "execution_profile": profile,
+            "max_model_calls": 33,
+            "max_report_calls": 0,
+        }
+    )
+    call = await _phase6_composition(tmp_path, monkeypatch, settings)
+    assert call["phase6"].max_sources_per_mcu == 3
+    assert not (tmp_path / "run-settings.json").exists()
+
+
+@pytest.mark.asyncio
+async def test_per_run_phase6_source_limit_reaches_the_pipeline_and_the_job_record(
+    tmp_path, monkeypatch
+):
+    settings = AlphaSettings.model_validate(
+        {
+            "DEEPSEEK_API_KEY": "recorded-only",
+            "password": "recorded-owner-password",
+            "execution_profile": "private-alpha-reference-batch-v1",
+            "live_smoke_run": True,
+            "max_model_calls": 33,
+            "max_report_calls": 0,
+            "phase6_max_sources_per_mcu": 1,
+        }
+    )
+    call = await _phase6_composition(tmp_path, monkeypatch, settings)
+    assert call["phase6"].max_sources_per_mcu == 1
+    assert json.loads((tmp_path / "run-settings.json").read_text()) == {
+        "phase6_max_sources_per_mcu": 1,
+        "phase6_default_max_sources_per_mcu": 3,
+        "source": "live-smoke per-run setting (ADR-059, tightening only)",
+    }
+    # Every other safety limit is unchanged.
+    assert call["adaptive_research"].budget_limits.max_retrieved_documents == 12
+    assert call["adaptive_research"].budget_limits.max_provider_calls == 24
