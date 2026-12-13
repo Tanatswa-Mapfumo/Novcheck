@@ -19,9 +19,11 @@ from novelty_harness.adjudication.batch_models import (
     WireReservationV2,
 )
 from novelty_harness.adjudication.batch_prompts import (
+    ALLOWED_RULES,
     batch_method,
     packet_projection,
     recovery_note,
+    rejected_rule,
     role_batch_request,
     validate_role_batch_response,
 )
@@ -171,12 +173,12 @@ def _attempt(
         raise Phase7AuthorityError("Batch attempt is missing")
     value = RoleBatchAttemptV1.model_validate_json(row.document_json, strict=True)
     configuration = _config(session, run, packet, row.configuration_id)
-    rejected = (
-        _first_outcome(session, run, packet, configuration.configuration_id)
-        if value.attempt_number == 2
-        and recovery_note(configuration.configuration) == "named-rule-v1"
-        else None
+    named = (
+        value.attempt_number == 2 and recovery_note(configuration.configuration) == "named-rule-v1"
     )
+    # The persisted rule is checked against the allowed set, never re-derived.
+    if (value.recovery_rule not in ALLOWED_RULES) if named else (value.recovery_rule is not None):
+        raise Phase7AuthorityError("Batch attempt recovery rule is not an allowed constant")
     if (
         value.invocation_id != invocation_id
         or value.configuration_id != configuration.configuration_id
@@ -185,25 +187,12 @@ def _attempt(
         or row.attempt_number != value.attempt_number
         or any(getattr(row, k) != v for k, v in scope_columns(value).items())
         or value.semantic_request_hash
-        != canonical_hash(role_batch_request(configuration, packet, value.attempt_number, rejected))
+        != canonical_hash(
+            role_batch_request(configuration, packet, value.attempt_number, value.recovery_rule)
+        )
     ):
         raise Phase7AuthorityError("Batch attempt scope/request identity differs")
     return value, configuration
-
-
-def _first_outcome(
-    session: Session, run: Phase7RunRecord, packet: AdjudicationCasePacket, configuration_id: str
-) -> RoleBatchAttemptOutcomeV1:
-    """Attempt 1's stored outcome: named-rule-v1 re-derives attempt 2's note from it."""
-    first = session.scalar(
-        select(RoleBatchAttemptRow).where(
-            RoleBatchAttemptRow.configuration_id == configuration_id,
-            RoleBatchAttemptRow.attempt_number == 1,
-        )
-    )
-    if first is None:
-        raise Phase7AuthorityError("Batch named recovery lacks its first attempt")
-    return _load_outcome(session, run, packet, first.invocation_id)
 
 
 def _reservation(
@@ -400,7 +389,7 @@ def begin_role_batch_attempt(
         )
         if len(prior) >= 2:
             raise Phase7AuthorityError("Batch attempt recovery is exhausted")
-        rejected: RoleBatchAttemptOutcomeV1 | None = None
+        rule: str | None = None
         if prior:
             previous, _ = _attempt(session, run, packet, prior[0].invocation_id)
             row = session.scalar(
@@ -414,7 +403,9 @@ def begin_role_batch_attempt(
             _validate_outcome(session, run, packet, outcome)
             if outcome.status != "REJECTED" or outcome.outcome_id != _outcome_id(outcome):
                 raise Phase7AuthorityError("Batch retry requires complete observed rejection")
-            rejected = outcome
+            if recovery_note(configuration.configuration) == "named-rule-v1":
+                # Re-derived once, here; the attempt record persists it.
+                rule = rejected_rule(configuration, packet, outcome)
         value = RoleBatchAttemptV1(
             assessment_id=run.assessment_id,
             assessment_context_id=run.assessment_context_id,
@@ -426,8 +417,9 @@ def begin_role_batch_attempt(
             attempt_number=len(prior) + 1,
             created_at=utc_now(),
             semantic_request_hash=canonical_hash(
-                role_batch_request(configuration, packet, len(prior) + 1, rejected)
+                role_batch_request(configuration, packet, len(prior) + 1, rule)
             ),
+            recovery_rule=rule,
         )
         session.add(
             RoleBatchAttemptRow(

@@ -72,6 +72,8 @@ def packet_projection(configuration: dict[str, JsonValue]) -> BatchPacketProject
 BatchRecoveryNote = Literal["generic-v1", "named-rule-v1"]
 SCHEMA_RULE = "the response did not match the output schema"
 UNNAMED_RULE = "an unnamed validation check"
+# Every rule a named-rule-v1 attempt 2 may carry: exact constants or the two phrases.
+ALLOWED_RULES = PHASE7_MESSAGES | {SCHEMA_RULE, UNNAMED_RULE}
 
 
 def recovery_note(configuration: dict[str, JsonValue]) -> BatchRecoveryNote:
@@ -113,9 +115,10 @@ def batch_instruction(
     configuration: RoleBatchConfigurationV1,
     packet: AdjudicationCasePacket,
     attempt_number: int,
-    rejected: RoleBatchAttemptOutcomeV1 | None = None,
+    rule: str | None = None,
 ) -> str:
-    """The exact attempt instruction; ``rejected`` is read only under named-rule-v1."""
+    """The exact attempt instruction; ``rule`` (the persisted rule) is read only under
+    named-rule-v1. It is never re-derived here, so validator edits cannot move it."""
     _, _, instruction, _ = batch_method(configuration.role)
     if attempt_number not in {1, 2}:
         raise ValueError("batch method permits at most one observed-rejection recovery")
@@ -124,12 +127,14 @@ def batch_instruction(
     instruction += RECOVERY_INSTRUCTION
     if recovery_note(configuration.configuration) == "generic-v1":
         return instruction
-    if rejected is None:
+    if rule is None:
         raise ValueError("batch named recovery requires the observed rejection")
+    if rule not in ALLOWED_RULES:
+        raise ValueError("batch named recovery rule is not an allowed constant")
     return (
         instruction
         + "\nRejected rule: "
-        + rejected_rule(configuration, packet, rejected)
+        + rule
         + ". A retry may not add, remove or change any finding."
     )
 
@@ -166,10 +171,10 @@ def role_batch_request(
     configuration: RoleBatchConfigurationV1,
     packet: AdjudicationCasePacket,
     attempt_number: int,
-    rejected: RoleBatchAttemptOutcomeV1 | None = None,
+    rule: str | None = None,
 ) -> dict[str, JsonValue]:
     task, version, _, response_model = batch_method(configuration.role)
-    instruction = batch_instruction(configuration, packet, attempt_number, rejected)
+    instruction = batch_instruction(configuration, packet, attempt_number, rule)
     config = LLMCallConfig.model_validate(configuration.configuration["config"])
     actual_config = config.model_copy(
         update={"metadata": {**config.metadata, "task_name": task, "prompt_version": version}}

@@ -169,7 +169,6 @@ class _BatchModelAdapter:
             (c for c in closure.configurations if c.configuration_id == attempt.configuration_id),
             None,
         )
-        rejected = _first_outcome(closure, attempt) if attempt.attempt_number == 2 else None
         if (
             configuration is None
             or configuration.role != self.role
@@ -178,7 +177,9 @@ class _BatchModelAdapter:
             or configuration.packet_digest != packet.digest
             or attempt not in closure.attempts
             or canonical_hash(
-                role_batch_request(configuration, packet, attempt.attempt_number, rejected)
+                role_batch_request(
+                    configuration, packet, attempt.attempt_number, attempt.recovery_rule
+                )
             )
             != attempt.semantic_request_hash
         ):
@@ -189,8 +190,10 @@ class _BatchModelAdapter:
         observed = _ObservedProvider(self._runner.provider)
         local = SemanticRunner(observed, self._runner.config)
         task, version, _, response_model = batch_method(self.role)
-        # Legacy: the generic recovery; named-rule-v1 names attempt 1's rule (bound above).
-        instruction = batch_instruction(configuration, packet, attempt.attempt_number, rejected)
+        # Legacy: the generic recovery; named-rule-v1 names the persisted rule (bound above).
+        instruction = batch_instruction(
+            configuration, packet, attempt.attempt_number, attempt.recovery_rule
+        )
         guard = batch_guard(
             target_ids,
             prosecution=self.role == "PROSECUTION",

@@ -84,6 +84,7 @@ PHASE7_MESSAGES = frozenset(
         "unsupported batch packet projection",
         "unsupported batch recovery note",
         "batch named recovery requires the observed rejection",
+        "batch named recovery rule is not an allowed constant",
         "batch method permits at most one observed-rejection recovery",
         "batch configuration requires an explicit provider",
         "Batch must cover each exact selected target once",
