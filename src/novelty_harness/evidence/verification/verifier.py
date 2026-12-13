@@ -8,9 +8,10 @@ source-quality tier, a retrieval rank, a provider score, a user novelty claim
 or report wording.
 """
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 
 from novelty_harness.domain.base import utc_now
 from novelty_harness.domain.enums import SupportVerificationState
@@ -36,20 +37,118 @@ from novelty_harness.evidence.verification.models import (
 from novelty_harness.evidence.verification.prompts import (
     VERIFIER_INSTRUCTION,
     VERIFIER_PROMPT_VERSION,
+    VERIFIER_REFERENCE_INSTRUCTION,
+    VERIFIER_REFERENCE_PROMPT_VERSION,
     VerifierProposal,
+    VerifierProposalV2,
 )
 from novelty_harness.ports.models import ContextBlock
+from novelty_harness.runtime.semantic.reask import (
+    FactsUnreadable,
+    StepGuard,
+    StepReask,
+    StepVerdictChanged,
+    json_rows,
+    json_text,
+    run_step_reask,
+)
 from novelty_harness.runtime.semantic.structured import SemanticRunner, SemanticTaskSpec
 from novelty_harness.runtime.tracing.hashing import canonical_hash, canonical_json
 
 VERIFIER_TASK = "verify_support"
 
+# ADR-056: exact native message -> fixed (category, note); the gates are unchanged.
+_KEEP = " Keep the state of every commitment you already judged exactly as it was."
+VERIFY_NOTES: Mapping[str, tuple[str, str]] = {
+    "Verifier must judge every material commitment exactly once": (
+        "VERIFY_COMMITMENT_COVERAGE",
+        "Return exactly one judgment for every commitment_id in verification_input "
+        "commitments and no other commitment_id." + _KEEP,
+    ),
+    "Each commitment must be judged at most once": (
+        "VERIFY_DUPLICATE_JUDGMENT",
+        "Judge each commitment_id exactly once." + _KEEP,
+    ),
+    "Verifier cited passages that were not supplied": (
+        "VERIFY_PASSAGE_REFERENCE",
+        "Cite only passage_id values present in verification_input passages." + _KEEP,
+    ),
+    "Evidential judgment must cite at least one supplied passage": (
+        "VERIFY_PASSAGE_REQUIRED",
+        "Every SUPPORTED, PARTIALLY_SUPPORTED or CONTRADICTED judgment cites at least one "
+        "supplied passage_id that shows it." + _KEEP,
+    ),
+    "PARTIALLY_SUPPORTED requires the supported subset and the unsupported remainder": (
+        "VERIFY_PARTIAL_FIELDS",
+        "A PARTIALLY_SUPPORTED judgment sets both supported_subset (what the passages "
+        "entail) and unsupported_remainder (what they do not)." + _KEEP,
+    ),
+    "Scoped support fields belong only to PARTIALLY_SUPPORTED judgments": (
+        "VERIFY_PARTIAL_FIELDS_SCOPE",
+        "Leave supported_subset and unsupported_remainder null on every judgment that is "
+        "not PARTIALLY_SUPPORTED." + _KEEP,
+    ),
+}
+# Application binding, not a model slip.
+VERIFY_TERMINAL = frozenset({"Blinded input does not match the support claim"})
+
+
+_STATES = frozenset(
+    {"SUPPORTED", "PARTIALLY_SUPPORTED", "NOT_SUPPORTED", "CONTRADICTED", "INSUFFICIENT"}
+)
+
+
+def _verifier_states(known: frozenset[str]) -> Callable[[Any], dict[str, str] | None]:
+    def facts(data: Any) -> dict[str, str] | None:
+        rows = json_rows(data, "judgments")
+        if rows is None:
+            return None
+        states: dict[str, str] = {}
+        for row in rows:
+            commitment = json_text(row, "commitment_id") or ""
+            state = json_text(row, "state") or ""
+            # An ID that is not exactly a supplied commitment is not normalized: its
+            # verdict cannot be attributed, so the step stops (second review).
+            if state not in _STATES or commitment not in known:
+                raise FactsUnreadable()
+            if states.setdefault(commitment, state) != state:  # two verdicts: unclear
+                raise FactsUnreadable()
+        return states
+
+    return facts
+
+
+def _keep_verifier_states(first: dict[str, str], retry: dict[str, str]) -> None:
+    """ADR-056 guard: every commitment judged first keeps its state (a downgrade
+    would weaken prior-art support, the direction that favours novelty). Only
+    missing commitments may be added; passages and partial fields may change.
+    Facts are read from plain JSON, so validator-rejected answers are guarded too."""
+    for commitment, state in first.items():
+        if commitment in retry and retry[commitment] != state:
+            raise StepVerdictChanged()
+
+
+def _keep_states(known: frozenset[str]) -> StepGuard[dict[str, str]]:
+    return StepGuard(_verifier_states(known), _keep_verifier_states)
+
 
 class IndependentSupportVerifier:
     """LLM-assisted, deterministically gated entailment judgment."""
 
-    def __init__(self, runner: SemanticRunner) -> None:
+    def __init__(
+        self,
+        runner: SemanticRunner,
+        *,
+        reask: StepReask | None = None,
+        prompt_version: str = VERIFIER_PROMPT_VERSION,
+    ) -> None:
+        # ADR-056: ``reask`` and the v2 prompt are set only by the reference profile;
+        # the defaults keep every request byte-identical.
+        if prompt_version not in (VERIFIER_PROMPT_VERSION, VERIFIER_REFERENCE_PROMPT_VERSION):
+            raise ValueError("unsupported verifier prompt version")
         self.runner = runner
+        self.reask = reask
+        self.prompt_version = prompt_version
 
     async def verify(
         self,
@@ -59,19 +158,40 @@ class IndependentSupportVerifier:
     ) -> SupportVerification:
         check_passage_integrity(bundle)
         blinded = build_blinded_input(bundle)
-        proposal = await self.runner.run(
-            SemanticTaskSpec(VERIFIER_TASK, VERIFIER_PROMPT_VERSION, VerifierProposal),
-            VERIFIER_INSTRUCTION,
-            [
-                ContextBlock(
-                    label="verification_input",
-                    text=canonical_json(blinded.model_dump(mode="json")),
-                )
-            ],
+        reference = self.prompt_version == VERIFIER_REFERENCE_PROMPT_VERSION
+        spec: SemanticTaskSpec[VerifierProposal] = SemanticTaskSpec(
+            VERIFIER_TASK,
+            self.prompt_version,
+            VerifierProposalV2 if reference else VerifierProposal,
         )
-        return aggregate_verification(
-            bundle=bundle, blinded=blinded, proposal=proposal, clock=clock
+        instruction = VERIFIER_REFERENCE_INSTRUCTION if reference else VERIFIER_INSTRUCTION
+        context = [
+            ContextBlock(
+                label="verification_input",
+                text=canonical_json(blinded.model_dump(mode="json")),
+            )
+        ]
+        if self.reask is None:
+            proposal = await self.runner.run(spec, instruction, context)
+            return aggregate_verification(
+                bundle=bundle, blinded=blinded, proposal=proposal, clock=clock
+            )
+        _, verification = await run_step_reask(
+            self.reask,
+            self.runner,
+            spec,
+            instruction,
+            context,
+            check=lambda proposal: aggregate_verification(
+                bundle=bundle, blinded=blinded, proposal=proposal, clock=clock
+            ),
+            notes=VERIFY_NOTES,
+            judge="support verification gate",
+            scope=bundle.claim.claim_id,
+            guard=_keep_states(frozenset(c.commitment_id for c in blinded.commitments)),
+            error_types=(ValueError, VerificationValidationError),
         )
+        return verification
 
 
 @dataclass(frozen=True, slots=True)

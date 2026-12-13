@@ -55,6 +55,10 @@ from novelty_harness.domain.enums import TraceStatus
 from novelty_harness.domain.idea import CanonicalIdeaRepresentation, SufficiencyAssessment
 from novelty_harness.domain.mcu import MCU, MCUGraph
 from novelty_harness.evidence.graph.sqlalchemy_repository import SqlAlchemyEvidenceGraphRepository
+from novelty_harness.evidence.verification.prompts import (
+    VERIFIER_PROMPT_VERSION,
+    VERIFIER_REFERENCE_PROMPT_VERSION,
+)
 from novelty_harness.intake.pipeline import UnderstandingComponents
 from novelty_harness.mcu.overrides import MCUVersion
 from novelty_harness.ports.adjudication import Phase7BatchRoles, Phase7Ports, Phase7TargetRoles
@@ -94,6 +98,7 @@ from novelty_harness.runtime.dispatch_identity import (
     current_dispatch_intent,
     current_dispatch_journal,
 )
+from novelty_harness.runtime.semantic.reask import StepReask
 from novelty_harness.runtime.semantic.structured import SemanticRunner
 from novelty_harness.runtime.tracing.hashing import canonical_hash, canonical_json
 from novelty_harness.runtime.tracing.models import TraceEvent
@@ -454,13 +459,14 @@ class ExecutionBudgetPlanRecorder:
 class _ReferenceBatchRolesFactory:
     runner: Callable[[], SemanticRunner]
     budget: WireBudget
+    reask: StepReask | None = None
 
     def bind(
         self, *, repository: Phase7AdjudicationRepository, packet: AdjudicationCasePacket
     ) -> Phase7BatchRoles:
         return Phase7BatchRoles(
-            BatchProsecutionModelAdapter(self.runner(), repository=repository),
-            BatchDefenseModelAdapter(self.runner(), repository=repository),
+            BatchProsecutionModelAdapter(self.runner(), repository=repository, reask=self.reask),
+            BatchDefenseModelAdapter(self.runner(), repository=repository, reask=self.reask),
             partition_targets(tuple(packet.target_ids)),
             self.budget,
         )
@@ -522,6 +528,15 @@ class MetadataOnlyResolver:
 
     async def resolve_passage(self, source_ref: SourceRef, locator: str) -> Passage:
         raise ValueError("No full-text resolver is configured for this private alpha")
+
+
+class _BatchOnlyRolePort:
+    """ADR-056 review M3: on the reference profile first-pass roles run only through
+    the guarded batch adapters (``batch_roles_factory`` is always bound), so the
+    single-role ports are never called; this fails closed if one ever is."""
+
+    async def propose(self, *args: object, **kwargs: object) -> Never:
+        raise RuntimeError("reference profile roles run only through the batch path")
 
 
 class _UnusedLegacyPorts:
@@ -639,6 +654,9 @@ async def _run_with_clients(
         data_dir / "model-attempts.jsonl", limit=settings.max_model_calls, category="model"
     )
     plan_recorder = ExecutionBudgetPlanRecorder(data_dir) if reference_profile else None
+    # ADR-056: one guarded fixed-note re-ask per model step, reference profile only;
+    # every noted rejection is appended to step-recoveries.jsonl at once.
+    step_reask = StepReask(data_dir / "step-recoveries.jsonl") if reference_profile else None
     provider = DeepSeekProvider(
         model_client,
         api_key=settings.api_key.get_secret_value(),
@@ -678,6 +696,8 @@ async def _run_with_clients(
                 metadata={"deepseek_thinking": "enabled", "deepseek_reasoning_effort": "low"},
             ),
             recovery_dir=data_dir,
+            # ADR-056: the sufficiency re-proposal guard, reference profile only.
+            step_guards=reference_profile,
         )
         runners.append(understanding_runner)
         prepared = await PreparedUnderstanding.prepare(
@@ -742,14 +762,18 @@ async def _run_with_clients(
         )
         sink = _ProgressSink(progress)
         phase7 = Phase7Ports(
-            prosecutor=ProsecutionModelAdapter(runner()),
-            defender=DefenseModelAdapter(runner()),
-            prosecutor_rebuttal=RebuttalModelAdapter(runner()),
-            defender_rebuttal=RebuttalModelAdapter(runner()),
-            judge=EvidenceJudgeModelAdapter(runner()),
+            prosecutor=_BatchOnlyRolePort()
+            if reference_profile
+            else ProsecutionModelAdapter(runner()),
+            defender=_BatchOnlyRolePort() if reference_profile else DefenseModelAdapter(runner()),
+            prosecutor_rebuttal=RebuttalModelAdapter(runner(), reask=step_reask),
+            defender_rebuttal=RebuttalModelAdapter(runner(), reask=step_reask),
+            judge=EvidenceJudgeModelAdapter(runner(), reask=step_reask),
             target_roles=targets,
             trace_sink=sink,
-            batch_roles_factory=_ReferenceBatchRolesFactory(lambda: runner(batch=True), wire_budget)
+            batch_roles_factory=_ReferenceBatchRolesFactory(
+                lambda: runner(batch=True), wire_budget, step_reask
+            )
             if reference_profile
             else None,
             execution_budget=plan_recorder,
@@ -766,10 +790,10 @@ async def _run_with_clients(
             trace_sink=sink,
             artifact_writer=writer,
             research=Phase3ResearchComponents(
-                EvidenceFamilyApplicabilityAssessor(runner()),
+                EvidenceFamilyApplicabilityAssessor(runner(), reask=step_reask),
                 # ADR-054: only the explicit reference profile plans and revises per MCU.
                 SearchStrategist(runner(thinking=True), per_mcu_batches=per_mcu_planning),
-                SearchPlanCritic(runner()),
+                SearchPlanCritic(runner(), reask=step_reask),
                 SearchPlanReviser(runner(), per_mcu_batches=per_mcu_planning),
                 ScreeningExecutor(registry, policy),
             ),
@@ -782,7 +806,14 @@ async def _run_with_clients(
                 ),
             ),
             evidence=Phase5EvidenceComponents(),
-            phase6=Phase6EvidenceComponents(runner()),
+            phase6=Phase6EvidenceComponents(
+                runner(),
+                reask=step_reask,
+                # ADR-056: the v2 verifier prompt states PARTIALLY_SUPPORTED's fields.
+                verifier_prompt_version=VERIFIER_REFERENCE_PROMPT_VERSION
+                if reference_profile
+                else VERIFIER_PROMPT_VERSION,
+            ),
             phase7=phase7,
             phase8=ReportCompilationRequest(
                 ReportOptions(

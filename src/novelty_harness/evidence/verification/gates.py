@@ -42,7 +42,6 @@ from novelty_harness.evidence.verification.models import (
     derive_support_state,
 )
 from novelty_harness.evidence.verification.prompts import (
-    VERIFIER_PROMPT_VERSION,
     VERIFIER_RUBRIC_VERSION,
     VerifierProposal,
 )
@@ -52,7 +51,15 @@ VERIFICATION_COMPONENT_PROVENANCE = "independent_support_verifier"
 
 
 class VerificationValidationError(ValueError):
-    """The untrusted verifier proposal violated deterministic rules."""
+    """The untrusted verifier proposal violated deterministic rules.
+
+    The message is a constant (ADR-056 selects fixed notes by it); runtime detail
+    such as identifiers is kept on ``detail`` and never reaches a prompt.
+    """
+
+    def __init__(self, message: str, *, detail: str | None = None) -> None:
+        super().__init__(message)
+        self.detail = detail
 
 
 class PassageIntegrityError(ValueError):
@@ -110,20 +117,20 @@ def validate_judgments(blinded: BlindedVerificationInput, proposal: VerifierProp
         missing = sorted(expected - judged)
         unknown = sorted(judged - expected)
         raise VerificationValidationError(
-            f"Verifier must judge every material commitment exactly once; "
-            f"missing={missing} unknown={unknown}"
+            "Verifier must judge every material commitment exactly once",
+            detail=f"missing={missing} unknown={unknown}",
         )
     known_passages = {passage.passage_id for passage in blinded.passages}
     for judgment in proposal.judgments:
         invented = sorted(set(judgment.passage_ids) - known_passages)
         if invented:
             raise VerificationValidationError(
-                f"Verifier cited passages that were not supplied: {invented}"
+                "Verifier cited passages that were not supplied", detail=str(invented)
             )
         if judgment.state in EVIDENTIAL_JUDGMENT_STATES and not judgment.passage_ids:
             raise VerificationValidationError(
-                f"Evidential judgment for {judgment.commitment_id} must cite at least "
-                "one supplied passage"
+                "Evidential judgment must cite at least one supplied passage",
+                detail=judgment.commitment_id,
             )
 
 
@@ -210,7 +217,7 @@ def aggregate_verification(
             "commitments": [record.model_dump(mode="json") for record in records],
             "context_needed": list(context_needed),
             "relied_on_passage_ids": list(relied_on),
-            "prompt_version": VERIFIER_PROMPT_VERSION,
+            "prompt_version": proposal.prompt_version,
             "rubric_version": VERIFIER_RUBRIC_VERSION,
         }
     )
@@ -230,7 +237,7 @@ def aggregate_verification(
         context_needed=context_needed,
         relied_on_passage_ids=relied_on,
         context_expansions=0,
-        verifier_prompt_version=VERIFIER_PROMPT_VERSION,
+        verifier_prompt_version=proposal.prompt_version,
         verifier_rubric_version=VERIFIER_RUBRIC_VERSION,
         observed_at=clock(),
         provenance=ArtifactProvenance(

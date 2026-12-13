@@ -111,11 +111,13 @@ from novelty_harness.evidence.verification.models import (
     SupportVerification,
     VerifiedEvidenceEdge,
 )
+from novelty_harness.evidence.verification.prompts import VERIFIER_PROMPT_VERSION
 from novelty_harness.evidence.verification.verifier import (
     IndependentSupportVerifier,
     verify_with_context_retry,
 )
 from novelty_harness.runtime.artifacts.writer import RunArtifactWriter
+from novelty_harness.runtime.semantic.reask import StepReask, StepVerdictChanged
 from novelty_harness.runtime.semantic.structured import (
     SemanticOutputValidationError,
     SemanticRunner,
@@ -414,11 +416,17 @@ class EvidenceVerificationPipeline:
         max_versions_per_source: int = 3,
         max_expansions: int = 2,
         window_chars: int = DEFAULT_WINDOW_CHARS,
+        reask: StepReask | None = None,
+        verifier_prompt_version: str = VERIFIER_PROMPT_VERSION,
     ) -> None:
         if max_sources_per_mcu < 1 or max_versions_per_source < 1:
             raise ValueError("Candidate source/version bounds must be positive")
-        self.mapper = EvidenceMapperV2(runner)
-        self.verifier = IndependentSupportVerifier(runner)
+        # ADR-056: ``reask`` (reference profile only) gives each mapper and verifier
+        # call one guarded fixed-note re-ask; None keeps every request unchanged.
+        self.mapper = EvidenceMapperV2(runner, reask=reask)
+        self.verifier = IndependentSupportVerifier(
+            runner, reask=reask, prompt_version=verifier_prompt_version
+        )
         self.max_sources_per_mcu = max_sources_per_mcu
         self.max_versions_per_source = max_versions_per_source
         self.max_expansions = max_expansions
@@ -459,7 +467,10 @@ class EvidenceVerificationPipeline:
                 passages=source_passages,
                 clock=clock,
             )
-        except (SemanticOutputValidationError, MappingValidationError) as error:
+        except (SemanticOutputValidationError, MappingValidationError, StepVerdictChanged) as error:
+            # A mapping still rejected after its one ADR-056 re-ask (or whose re-ask
+            # changed a finding) is dropped exactly as before: FAILED_MAPPING in the
+            # candidate ledger, an EVIDENCE_MAPPING_FAILED trace and a report limitation.
             failure = (
                 f"{source.source_id}->{proposition.mcu_id}: mapping failed: {type(error).__name__}"
             )
@@ -1671,6 +1682,8 @@ async def verify_evidence_against_mcus(
     max_expansions: int = 2,
     window_chars: int = DEFAULT_WINDOW_CHARS,
     clock: Callable[[], datetime] = utc_now,
+    reask: StepReask | None = None,
+    verifier_prompt_version: str = VERIFIER_PROMPT_VERSION,
 ) -> Phase6EvidenceResult:
     """Run the complete Phase 6 pipeline and persist its graph fragment."""
 
@@ -1680,6 +1693,8 @@ async def verify_evidence_against_mcus(
         max_versions_per_source=max_versions_per_source,
         max_expansions=max_expansions,
         window_chars=window_chars,
+        reask=reask,
+        verifier_prompt_version=verifier_prompt_version,
     )
     return await pipeline.run(
         assessment_id=assessment_id,

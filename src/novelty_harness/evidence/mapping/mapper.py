@@ -6,9 +6,9 @@ cited passage exists, belongs to the source/version, and that relationship
 dimensions carry directed structure. A mapping never asserts support.
 """
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal, cast
 
 from pydantic import ConfigDict
 
@@ -34,6 +34,15 @@ from novelty_harness.evidence.mapping.prompts import (
 from novelty_harness.evidence.normalization.models import SourceRecord, SourceVersionRecord
 from novelty_harness.evidence.passages.models import PassageRecord
 from novelty_harness.ports.models import ContextBlock
+from novelty_harness.runtime.semantic.reask import (
+    FactsUnreadable,
+    StepGuard,
+    StepReask,
+    StepVerdictChanged,
+    json_rows,
+    json_text,
+    run_step_reask,
+)
 from novelty_harness.runtime.semantic.structured import SemanticRunner, SemanticTaskSpec
 from novelty_harness.runtime.tracing.hashing import canonical_hash, canonical_json
 
@@ -41,7 +50,96 @@ MAPPER_TASK = "map_evidence"
 
 
 class MappingValidationError(ValueError):
-    """The mapper proposal violated passage integrity or structure rules."""
+    """The mapper proposal violated passage integrity or structure rules.
+
+    The message is a constant (ADR-056 selects fixed notes by it); runtime detail
+    such as identifiers is kept on ``detail`` and never reaches a prompt.
+    """
+
+    def __init__(self, message: str, *, detail: str | None = None) -> None:
+        super().__init__(message)
+        self.detail = detail
+
+
+# The same text as before, one constant per relationship dimension.
+DIRECTED_MESSAGES: Mapping[ComparisonDimension, str] = {
+    dimension: f"{dimension.value} mappings require directed relationships"
+    for dimension in sorted(RELATIONSHIP_DIMENSIONS)
+}
+_KEEP = (
+    " Keep every dimension and its number of matching, missing and conflicting "
+    "statements exactly as in the rejected proposal."
+)
+MAP_NOTES: Mapping[str, tuple[str, str]] = {
+    **{
+        message: (
+            "MAP_DIRECTED_RELATIONSHIP",
+            "Every matching and conflicting statement of the RELATIONSHIPS and CONTROL_FLOW "
+            "dimensions carries a relationship with subject, relation and object." + _KEEP,
+        )
+        for message in DIRECTED_MESSAGES.values()
+    },
+    "Mapper cited passages that do not belong to the source/version": (
+        "MAP_PASSAGE_REFERENCE",
+        "Cite only passage_id values present in the passages block." + _KEEP,
+    ),
+    "A mapping must address at least one dimension": (
+        "MAP_NO_DIMENSION",
+        "Address at least one comparison dimension the passages let you judge, stating a "
+        "match, a gap or a conflict for it.",
+    ),
+    "A proposed dimension must state a match, gap or conflict": (
+        "MAP_EMPTY_DIMENSION",
+        "Every listed dimension states at least one matching, missing or conflicting entry; "
+        "omit a dimension you cannot judge." + _KEEP,
+    ),
+    "A proposal may state each dimension at most once": (
+        "MAP_DUPLICATE_DIMENSION",
+        "List each comparison dimension at most once; put all its statements in that one entry.",
+    ),
+}
+# Application-supplied passages, never a model slip.
+MAP_TERMINAL = frozenset(
+    {"Passage does not belong to the mapped source", "Passage belongs to another source version"}
+)
+
+
+Shape = dict[str, tuple[int, int, int]]
+
+
+def _mapper_shape(data: Any) -> Shape | None:
+    rows = json_rows(data, "dimensions")
+    if rows is None:
+        return None
+    shape: Shape = {}
+    for row in rows:
+        dimension = json_text(row, "dimension") or ""
+        if dimension not in {item.value for item in ComparisonDimension}:
+            raise FactsUnreadable()
+        counts: list[int] = []
+        for key in ("matching", "missing", "conflicting"):
+            items = row.get(key, [])
+            if not isinstance(items, list):
+                raise FactsUnreadable()
+            counts.append(len(cast(list[Any], items)))
+        if not any(counts):  # states nothing: no finding to keep
+            continue
+        if shape.setdefault(dimension, (counts[0], counts[1], counts[2])) != tuple(counts):
+            raise FactsUnreadable()  # the same dimension stated two different ways
+    return shape
+
+
+def _keep_shape(first: Shape, retry: Shape) -> None:
+    """ADR-056 guard: same dimension set and, per dimension, the same number of
+    matching, missing and conflicting statements; only passage IDs and relationships
+    may change. A first proposal with no dimension has nothing to drop. Facts are
+    read from plain JSON, so validator-rejected answers (a duplicated or empty
+    dimension) are guarded too; an empty dimension carries no finding."""
+    if first and first != retry:
+        raise StepVerdictChanged()
+
+
+_keep_dimensions: StepGuard[Shape] = StepGuard(_mapper_shape, _keep_shape)
 
 
 class MapperInput(ContractModel):
@@ -82,7 +180,7 @@ def _mapped_statement(
     unknown = [identity for identity in statement.passage_ids if identity not in index]
     if unknown:
         raise MappingValidationError(
-            f"Mapper cited passages that do not belong to the source/version: {unknown}"
+            "Mapper cited passages that do not belong to the source/version", detail=str(unknown)
         )
     return MappedStatement(
         dimension=dimension,
@@ -108,9 +206,8 @@ def build_mapping(
     for result in proposal.dimensions:
         if result.dimension in RELATIONSHIP_DIMENSIONS:
             if any(item.relationship is None for item in (*result.matching, *result.conflicting)):
-                raise MappingValidationError(
-                    f"{result.dimension.value} mappings require directed relationships"
-                )
+                message = DIRECTED_MESSAGES[result.dimension]
+                raise MappingValidationError(message)
         dimensions.append(
             DimensionMapping(
                 dimension=result.dimension,
@@ -163,8 +260,10 @@ def _mapper_provenance() -> ArtifactProvenance:
 class EvidenceMapperV2:
     """LLM-assisted proposal stage; never a verification or classification stage."""
 
-    def __init__(self, runner: SemanticRunner) -> None:
+    def __init__(self, runner: SemanticRunner, *, reask: StepReask | None = None) -> None:
+        # ADR-056: ``reask`` is set only by the reference profile; None is unchanged.
         self.runner = runner
+        self.reask = reask
 
     async def map_source_to_mcu(
         self,
@@ -181,46 +280,62 @@ class EvidenceMapperV2:
             proposition=proposition,
             passages=tuple(passages),
         )
-        proposal = await self.runner.run(
-            SemanticTaskSpec(MAPPER_TASK, MAPPER_PROMPT_VERSION, MapperProposal),
-            MAPPER_INSTRUCTION,
-            [
-                ContextBlock(
-                    label="proposition",
-                    text=canonical_json(inputs.proposition.model_dump(mode="json")),
+        spec = SemanticTaskSpec(MAPPER_TASK, MAPPER_PROMPT_VERSION, MapperProposal)
+        context = [
+            ContextBlock(
+                label="proposition",
+                text=canonical_json(inputs.proposition.model_dump(mode="json")),
+            ),
+            ContextBlock(
+                label="source_identity",
+                text=canonical_json(
+                    {
+                        "source_id": inputs.source_id,
+                        "source_version_id": inputs.source_version_id,
+                    }
                 ),
-                ContextBlock(
-                    label="source_identity",
-                    text=canonical_json(
+            ),
+            ContextBlock(
+                label="passages",
+                text=canonical_json(
+                    [
                         {
-                            "source_id": inputs.source_id,
-                            "source_version_id": inputs.source_version_id,
+                            "passage_id": passage.passage_id,
+                            "locator": passage.locator.kind.value,
+                            "text": passage.text,
                         }
-                    ),
+                        for passage in inputs.passages
+                    ]
                 ),
-                ContextBlock(
-                    label="passages",
-                    text=canonical_json(
-                        [
-                            {
-                                "passage_id": passage.passage_id,
-                                "locator": passage.locator.kind.value,
-                                "text": passage.text,
-                            }
-                            for passage in inputs.passages
-                        ]
-                    ),
-                ),
-            ],
+            ),
+        ]
+
+        def check(proposal: MapperProposal) -> SourceMCUMapping:
+            return build_mapping(
+                source=source,
+                version=version,
+                proposition=proposition,
+                passages=passages,
+                proposal=proposal,
+                observed_at=clock(),
+            )
+
+        if self.reask is None:
+            return check(await self.runner.run(spec, MAPPER_INSTRUCTION, context))
+        _, mapping = await run_step_reask(
+            self.reask,
+            self.runner,
+            spec,
+            MAPPER_INSTRUCTION,
+            context,
+            check=check,
+            notes=MAP_NOTES,
+            judge="evidence mapping check",
+            scope=f"{source.source_id}->{proposition.mcu_id}",
+            guard=_keep_dimensions,
+            error_types=(ValueError, MappingValidationError),
         )
-        return build_mapping(
-            source=source,
-            version=version,
-            proposition=proposition,
-            passages=passages,
-            proposal=proposal,
-            observed_at=clock(),
-        )
+        return mapping
 
 
 def propose_dimension(

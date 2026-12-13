@@ -25,6 +25,13 @@ from novelty_harness.adjudication.repository import (
     Phase7AdjudicationRepository,
     Phase7AuthorityError,
 )
+from novelty_harness.application.phase7_reask_guard import (
+    PHASE7_NATIVE_CATEGORY,
+    PHASE7_SCHEMA_CATEGORY,
+    batch_guard,
+    logged_message,
+    role_comparison_ids,
+)
 from novelty_harness.ports.adjudication_batch import (
     CompletedDefenseBatchV1,
     CompletedProsecutionBatchV1,
@@ -33,6 +40,14 @@ from novelty_harness.ports.execution_budget import Role
 from novelty_harness.ports.llm import LLMProvider
 from novelty_harness.ports.models import ContextBlock, LLMCallConfig, StructuredResult
 from novelty_harness.runtime.dispatch_identity import ModelDispatchIntentV1, bind_dispatch_intent
+from novelty_harness.runtime.semantic.reask import (
+    STEP_VERDICT_CATEGORY,
+    STEP_VERDICT_CHANGED,
+    FactsUnreadable,
+    StepReask,
+    StepRecovery,
+    StepVerdictChanged,
+)
 from novelty_harness.runtime.semantic.structured import (
     SemanticOutputValidationError,
     SemanticRunner,
@@ -75,9 +90,59 @@ class _ObservedProvider:
 class _BatchModelAdapter:
     role: Role
 
-    def __init__(self, runner: SemanticRunner, *, repository: Phase7AdjudicationRepository) -> None:
+    def __init__(
+        self,
+        runner: SemanticRunner,
+        *,
+        repository: Phase7AdjudicationRepository,
+        reask: StepReask | None = None,
+    ) -> None:
         self._runner = runner
         self._repository = repository
+        # ADR-056 (reference profile): guard attempt 2 against attempt 1 and journal.
+        # The attempt-2 request is unchanged (its digest is bound in the batch store).
+        self.reask = reask
+
+    def _first_response(self, attempt: RoleBatchAttemptV1) -> JsonValue | None:
+        """Attempt 1's rejected reply as plain JSON (ADR-056: guarded even when it
+        failed schema validation, because nested validators surface as schema errors)."""
+        if self.reask is None or attempt.attempt_number != 2:
+            return None
+        closure = self._repository.load_role_batch_closure(attempt.run_id)
+        first = next(
+            (
+                a
+                for a in closure.attempts
+                if a.configuration_id == attempt.configuration_id and a.attempt_number == 1
+            ),
+            None,
+        )
+        outcome = next(
+            (
+                o
+                for o in closure.outcomes
+                if first is not None
+                and o.invocation_id == first.invocation_id
+                and o.status == "REJECTED"
+            ),
+            None,
+        )
+        return None if outcome is None else outcome.response
+
+    def _record(
+        self, task: str, attempt: int, category: str, message: str, *, retry: bool = True
+    ) -> None:
+        if self.reask is not None:
+            self.reask.record(
+                StepRecovery(
+                    task=task,
+                    scope=self.role,
+                    attempt=attempt,
+                    category=category,
+                    message=message,
+                    will_retry=retry and attempt == 1 and category != STEP_VERDICT_CATEGORY,
+                )
+            )
 
     @property
     def execution_configuration(self) -> dict[str, JsonValue]:
@@ -116,6 +181,13 @@ class _BatchModelAdapter:
         task, version, instruction, response_model = batch_method(self.role)
         if attempt.attempt_number == 2:
             instruction += RECOVERY_INSTRUCTION
+        guard = batch_guard(
+            target_ids,
+            prosecution=self.role == "PROSECUTION",
+            held=role_comparison_ids(packet),
+        )
+        first_data = self._first_response(attempt)
+        first = None if first_data is None else guard.facts(first_data)
         failure: RoleBatchAttemptOutcomeV1 | None = None
         try:
             with bind_dispatch_intent(intent, journal=journal):
@@ -128,10 +200,46 @@ class _BatchModelAdapter:
                         projection_version=packet_projection(configuration.configuration),
                     ),
                 )
+            if first is not None:
+                # ADR-056: before this guard attempt 2 could change a verdict.
+                after = guard.facts(response.model_dump(mode="json"))
+                if after is None:
+                    raise StepVerdictChanged()
+                guard.keep(first, after)
             validated = validate_role_batch_response(self.role, packet, target_ids, response)
         except (SemanticOutputValidationError, ValueError) as error:
             if observed.result is None or not local.audits:
                 raise
+            cause: Exception = error
+            if (
+                self.reask is not None
+                and attempt.attempt_number == 1
+                and not isinstance(error, StepVerdictChanged)
+            ):
+                try:  # ADR-056: no retry when the first answer's verdicts are unreadable
+                    guard.facts(observed.result.data)
+                except FactsUnreadable as unreadable:
+                    cause = unreadable
+            if isinstance(error, StepVerdictChanged):
+                self._record(
+                    task, attempt.attempt_number, STEP_VERDICT_CATEGORY, STEP_VERDICT_CHANGED
+                )
+            elif isinstance(error, SemanticOutputValidationError):
+                self._record(
+                    task,
+                    attempt.attempt_number,
+                    PHASE7_SCHEMA_CATEGORY,
+                    str(error),
+                    retry=cause is error,
+                )
+            else:
+                self._record(
+                    task,
+                    attempt.attempt_number,
+                    PHASE7_NATIVE_CATEGORY,
+                    logged_message(error),
+                    retry=cause is error,
+                )
             audit = local.audits[-1]
             rejected = audit.call.status.value == "SUCCESS" and audit.validation_state in {
                 "INVALID",
@@ -155,7 +263,7 @@ class _BatchModelAdapter:
                     else "PROVIDER_FAILURE"
                 ),
             )
-            raise RoleBatchModelOutputError(failure) from error
+            raise RoleBatchModelOutputError(failure) from cause
         except asyncio.CancelledError:
             raise
         if observed.result is None or not local.audits:

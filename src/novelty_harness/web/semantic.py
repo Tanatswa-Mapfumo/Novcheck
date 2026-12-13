@@ -5,7 +5,7 @@ import json
 import os
 from collections.abc import Sequence
 from pathlib import Path
-from typing import cast
+from typing import NoReturn, cast
 
 from pydantic import BaseModel, JsonValue, ValidationError
 
@@ -14,6 +14,13 @@ from novelty_harness.intake.models import NormalizationDraft
 from novelty_harness.intake.normalization import GroundingError, validate_extractive_grounding
 from novelty_harness.intake.prompts import NORMALIZATION_VERSION, SUFFICIENCY_VERSION
 from novelty_harness.intake.sufficiency import SufficiencyReasoning, apply_sufficiency_ceiling
+from novelty_harness.mcu.alignment import (
+    ALIGNMENT_NOTES,
+    ALIGNMENT_VERSION,
+    AlignmentProposal,
+    candidate_pairs,
+    check_alignment_references,
+)
 from novelty_harness.mcu.critic import ReconciliationProposal, validate_criticism
 from novelty_harness.mcu.decomposition import validate_decomposition
 from novelty_harness.mcu.models import MCUDecomposition
@@ -25,6 +32,11 @@ from novelty_harness.mcu.prompts import (
 from novelty_harness.mcu.reference_prompts import REFERENCE_A_VERSION, REFERENCE_B_VERSION
 from novelty_harness.ports.llm import LLMProvider
 from novelty_harness.ports.models import ContextBlock, LLMCallConfig, StructuredResult
+from novelty_harness.runtime.semantic.reask import (
+    STEP_POLICY,
+    STEP_VERDICT_CATEGORY,
+    StepVerdictChanged,
+)
 from novelty_harness.runtime.semantic.structured import (
     SemanticCallAudit,
     SemanticOutputValidationError,
@@ -129,6 +141,22 @@ _GRAPH_NOTES = {
 }
 
 
+def _sufficiency_judgment(reasoning: SufficiencyReasoning) -> tuple[object, ...]:
+    """ADR-056: what a sufficiency re-proposal must keep from the first answer."""
+    signals = reasoning.signals
+    return (
+        reasoning.proposed_state,
+        signals.problem_defined,
+        signals.contribution_identifiable,
+        signals.mechanism_described,
+        signals.relationship_structure_described,
+        signals.comparison_scope_identifiable,
+        signals.withheld_mechanism,
+        signals.contradictory_specification,
+        frozenset(signals.critical_unknowns),
+    )
+
+
 class _GraphRejection(ValueError):
     """One named native graph rejection; unrelated ValueErrors remain terminal."""
 
@@ -139,6 +167,30 @@ class _SufficiencyRejection(ValueError):
 
 class _CriticRejection(ValueError):
     """One exact native critic rejection, never an unresolved scientific judgment."""
+
+
+class _AlignmentRejection(ValueError):
+    """ADR-056: one exact native align_mcus reference rejection (reference profile)."""
+
+    def __init__(self, message: str, proposal: BaseModel) -> None:
+        super().__init__(message)
+        self.proposal = proposal
+
+
+def _alignment_kept(first: AlignmentProposal, retry: AlignmentProposal) -> bool:
+    """ADR-056 review M1 guard: the retry may drop mappings (a foreign pair must go;
+    a dropped pair stays UNRESOLVED), but may not map a pair the first answer left
+    out nor change the feature pairs it gave for a pair."""
+
+    def mapped(proposal: AlignmentProposal) -> dict[tuple[str, str], set[tuple[str, str]]]:
+        found: dict[tuple[str, str], set[tuple[str, str]]] = {}
+        for item in proposal.mappings:
+            pairs = {(p.left_feature_id, p.right_feature_id) for p in item.feature_pairs}
+            found.setdefault((item.left_mcu_id, item.right_mcu_id), set()).update(pairs)
+        return found
+
+    before = mapped(first)
+    return all(key in before and before[key] == pairs for key, pairs in mapped(retry).items())
 
 
 # These exact native messages only select fixed, application-authored feedback.
@@ -251,6 +303,7 @@ def _check_native_grounding(
     context: Sequence[ContextBlock],
     *,
     prompt_version: str | None = None,
+    step_guards: bool = False,
 ) -> None:
     if task == "normalize_idea" and type(model) is NormalizationDraft:
         if model.prompt_version != NORMALIZATION_VERSION:
@@ -292,6 +345,22 @@ def _check_native_grounding(
             if type(error) is ValueError and str(error) in _SUFFICIENCY_NOTES:
                 raise _SufficiencyRejection(str(error)) from error
             raise
+    elif task == "align_mcus" and step_guards and type(model) is AlignmentProposal:
+        if model.prompt_version != ALIGNMENT_VERSION:
+            return  # align_decompositions owns its terminal version check.
+        sides: list[MCUDecomposition] = []
+        for label in ("left", "right"):
+            values = [block.text for block in context if block.label == label]
+            if len(values) != 1:
+                raise ValueError("alignment requires exactly one left and one right input")
+            sides.append(MCUDecomposition.model_validate_json(values[0]))
+        try:
+            # ADR-056: the unchanged check, made visible to this runner's loop.
+            check_alignment_references(model, candidate_pairs(sides[0], sides[1]))
+        except ValueError as error:
+            if type(error) is ValueError and str(error) in ALIGNMENT_NOTES:
+                raise _AlignmentRejection(str(error), model) from error
+            raise
     elif task == "criticize_mcus" and type(model) is ReconciliationProposal:
         if model.prompt_version != CRITIC_VERSION:
             return  # Native owner checks version first; never retry a protocol mismatch.
@@ -324,11 +393,19 @@ class AlphaSemanticRunner(SemanticRunner):
     """
 
     def __init__(
-        self, provider: LLMProvider, config: LLMCallConfig | None = None, *, recovery_dir: Path
+        self,
+        provider: LLMProvider,
+        config: LLMCallConfig | None = None,
+        *,
+        recovery_dir: Path,
+        step_guards: bool = False,
     ) -> None:
         self.capture = _Capture(provider)
         super().__init__(self.capture, config)
         self.recovery_dir = recovery_dir
+        # ADR-056 (reference profile only): a sufficiency re-proposal may not change
+        # the rejected first answer's judgment. False keeps the legacy behaviour.
+        self.step_guards = step_guards
         self._invocation_lock = asyncio.Lock()
 
     def _append_recovery_row(self, row: dict[str, JsonValue]) -> None:
@@ -373,6 +450,25 @@ class AlphaSemanticRunner(SemanticRunner):
                 "response_hash": audit.response_hash,
             }
         )
+
+    def _verdict_changed(self, task: str, attempt: int, max_attempts: int) -> NoReturn:
+        audit = self.audits[-1]
+        self._append_recovery_row(
+            {
+                "policy": STEP_POLICY,
+                "task": task,
+                "attempt": attempt,
+                "max_attempts": max_attempts,
+                "will_retry": False,
+                "error_type": "StepVerdictChanged",
+                "native_category": STEP_VERDICT_CATEGORY,
+                "schema_issues": [],
+                "semantic_request_hash": audit.request_hash,
+                "provider_request_hash": audit.call.request_hash,
+                "response_hash": audit.response_hash,
+            }
+        )
+        raise StepVerdictChanged()
 
     async def run[T: BaseModel](
         self,
@@ -453,6 +549,10 @@ class AlphaSemanticRunner(SemanticRunner):
             native_notes.extend(note for _, note in _GRAPH_NOTES.values())
             native_notes.extend(note for _, note in _CRITIC_NOTES.values())
             contract = "\nNative validation contract: " + " ".join(native_notes)
+        first: SufficiencyReasoning | None = None
+        # ADR-056 review M1: an alignment-reference rejection gets exactly one retry.
+        align_first: AlignmentProposal | None = None
+        last_attempt = 3
         for attempt in range(1, 4):
             offset = len(self.audits)
             blocks = (*context, *((rejected,) if rejected is not None else ()))
@@ -460,8 +560,24 @@ class AlphaSemanticRunner(SemanticRunner):
                 result = await super().run(
                     spec, instruction + contract + feedback + identity, blocks
                 )
+                if isinstance(result, SufficiencyReasoning) and self.step_guards:
+                    if first is not None and _sufficiency_judgment(first) != _sufficiency_judgment(
+                        result
+                    ):
+                        self._verdict_changed(spec.task_name, attempt, last_attempt)
+                    first = first or result
+                if (
+                    isinstance(result, AlignmentProposal)
+                    and align_first is not None
+                    and not _alignment_kept(align_first, result)
+                ):
+                    self._verdict_changed(spec.task_name, attempt, last_attempt)
                 _check_native_grounding(
-                    spec.task_name, result, context, prompt_version=spec.prompt_version
+                    spec.task_name,
+                    result,
+                    context,
+                    prompt_version=spec.prompt_version,
+                    step_guards=self.step_guards,
                 )
                 return result
             except (
@@ -470,6 +586,7 @@ class AlphaSemanticRunner(SemanticRunner):
                 _GraphRejection,
                 _SufficiencyRejection,
                 _CriticRejection,
+                _AlignmentRejection,
             ) as error:
                 audits = self.audits[offset:]
                 if len(audits) != 1 or self.capture.result is None:
@@ -489,6 +606,8 @@ class AlphaSemanticRunner(SemanticRunner):
                     if isinstance(error, _SufficiencyRejection)
                     else _CRITIC_NOTES
                     if isinstance(error, _CriticRejection)
+                    else ALIGNMENT_NOTES
+                    if isinstance(error, _AlignmentRejection)
                     else _GROUNDING_NOTES
                 )
                 category, note = notes.get(
@@ -505,8 +624,8 @@ class AlphaSemanticRunner(SemanticRunner):
                     "policy": POLICY,
                     "task": spec.task_name,
                     "attempt": attempt,
-                    "max_attempts": 3,
-                    "will_retry": attempt < 3,
+                    "max_attempts": last_attempt,
+                    "will_retry": attempt < last_attempt,
                     "error_type": type(error).__name__,
                     "native_category": category,
                     "schema_issues": issues,
@@ -515,8 +634,11 @@ class AlphaSemanticRunner(SemanticRunner):
                     "response_hash": audit.response_hash,
                 }
                 self._append_recovery_row(row)
-                if attempt == 3:
+                if attempt >= last_attempt:
                     raise
+                if isinstance(error, _AlignmentRejection):
+                    align_first = cast(AlignmentProposal, error.proposal)
+                    last_attempt = attempt + 1
                 rejected = ContextBlock(
                     label="alpha_rejected_proposal", text=canonical_json(self.capture.result.data)
                 )

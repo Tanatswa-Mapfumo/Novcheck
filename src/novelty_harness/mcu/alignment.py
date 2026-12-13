@@ -60,6 +60,17 @@ class SemanticMapping(ContractModel):
     explanation: NonBlankText
 
 
+# ADR-056: exact native message -> fixed (category, note), used by AlphaSemanticRunner.
+ALIGNMENT_NOTES: dict[str, tuple[str, str]] = {
+    "invalid semantic alignment references": (
+        "ALIGNMENT_REFERENCES",
+        "Give at most one mapping per (left_mcu_id, right_mcu_id) pair, and map only pairs "
+        "listed in the unresolved_pairs block; never use another MCU ID or pair.",
+    ),
+}
+ALIGNMENT_TERMINAL = frozenset({"alignment version mismatch"})
+
+
 class AlignmentProposal(ContractModel):
     model_config = ConfigDict(frozen=True)
     prompt_version: NonBlankText
@@ -150,12 +161,8 @@ def _consistent_mapping(mapping: SemanticMapping, left: MCU, right: MCU) -> bool
     return bool(mapped) and mapped == expected
 
 
-async def align_decompositions(
-    left: MCUDecomposition,
-    right: MCUDecomposition,
-    *,
-    runner: SemanticRunner | None = None,
-) -> DecompositionAlignment:
+def candidate_pairs(left: MCUDecomposition, right: MCUDecomposition) -> list[MCUAlignmentPair]:
+    """The deterministic cross-decomposition pairs (ADR-056: shared with the runner check)."""
     pairs = [
         pair
         for a in left.candidates
@@ -178,6 +185,30 @@ async def align_decompositions(
 
     # Shared citations are not competing meanings when both units have clear counterparts.
     pairs = [p for p in pairs if not unrelated_cross_pair(p)]
+    return pairs
+
+
+def check_alignment_references(
+    proposal: AlignmentProposal, pairs: list[MCUAlignmentPair]
+) -> dict[tuple[str, str], SemanticMapping]:
+    """The unchanged reference check: at most one mapping per UNRESOLVED pair."""
+    mappings = {(m.left_mcu_id, m.right_mcu_id): m for m in proposal.mappings}
+    if len(mappings) != len(proposal.mappings) or not set(mappings) <= {
+        (p.left_mcu_id, p.right_mcu_id) for p in pairs if p.relation == "UNRESOLVED"
+    }:
+        raise ValueError("invalid semantic alignment references")
+    return mappings
+
+
+async def align_decompositions(
+    left: MCUDecomposition,
+    right: MCUDecomposition,
+    *,
+    runner: SemanticRunner | None = None,
+) -> DecompositionAlignment:
+    pairs = candidate_pairs(left, right)
+    a_by_id = {c.mcu.mcu_id: c for c in left.candidates}
+    b_by_id = {c.mcu.mcu_id: c for c in right.candidates}
     unresolved = [(p.left_mcu_id, p.right_mcu_id) for p in pairs if p.relation == "UNRESOLVED"]
     if runner is not None and unresolved:
         listed = [{"left_mcu_id": a, "right_mcu_id": b} for a, b in unresolved]
@@ -192,9 +223,7 @@ async def align_decompositions(
         )
         if proposal.prompt_version != ALIGNMENT_VERSION:
             raise ValueError("alignment version mismatch")
-        mappings = {(m.left_mcu_id, m.right_mcu_id): m for m in proposal.mappings}
-        if len(mappings) != len(proposal.mappings) or not set(mappings) <= set(unresolved):
-            raise ValueError("invalid semantic alignment references")
+        mappings = check_alignment_references(proposal, pairs)
         for index, pair in enumerate(pairs):
             mapping = mappings.get((pair.left_mcu_id, pair.right_mcu_id))
             if mapping is not None and _consistent_mapping(

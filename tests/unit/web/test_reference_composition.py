@@ -248,7 +248,22 @@ async def test_explicit_profile_composes_native_inputs_without_claiming_a_report
             )
     (call,) = observed
     reference = profile == "private-alpha-reference-batch-v1"
+    # ADR-056: one shared step re-ask journal on the reference profile only.
+    step = call["research"].assessor.reask
+    assert (step is not None) == reference
+    assert call["research"].critic.reask is step
+    assert call["phase6"].reask is step
+    assert call["phase6"].verifier_prompt_version == (
+        "support-verifier-v2" if reference else "support-verifier-v1"
+    )
+    for port in ("prosecutor_rebuttal", "defender_rebuttal", "judge"):
+        assert getattr(call["phase7"], port).reask is step
+    if reference:
+        assert call["phase7"].batch_roles_factory.reask is step
+    if reference:
+        assert step.path == tmp_path / "step-recoveries.jsonl"
     if boundary == "understanding":
+        assert understanding[0].runner.step_guards == reference
         assert understanding[0].reconciliation_profile == (
             "mcu-reference-plan-v1" if reference else "legacy-v1"
         )
@@ -257,8 +272,15 @@ async def test_explicit_profile_composes_native_inputs_without_claiming_a_report
         if reference:
             assert ports.target_roles == {} and ports.batch_roles is None
             assert ports.batch_roles_factory is not None
+            # ADR-056 review M3: first-pass roles run only through the guarded batch
+            # adapters; the single-role ports fail closed if anything calls them.
+            for port in (ports.prosecutor, ports.defender):
+                assert isinstance(port, assessment._BatchOnlyRolePort)
+                with pytest.raises(RuntimeError, match="batch path"):
+                    await port.propose(None)
             assert isinstance(ports.execution_budget, assessment.ExecutionBudgetPlanRecorder)
         else:
+            assert isinstance(ports.prosecutor, assessment.ProsecutionModelAdapter)
             assert ports.target_roles and ports.batch_roles_factory is None
             assert ports.execution_budget is None
     elif boundary == "report":
