@@ -3,6 +3,8 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Literal
 
+from pydantic import ValidationError
+
 from novelty_harness.domain.base import ContractModel
 from novelty_harness.domain.idea import CanonicalIdeaRepresentation
 from novelty_harness.domain.ids import AssessmentId
@@ -15,6 +17,7 @@ from novelty_harness.research.models import (
     ResearchPlan,
     SearchIntent,
 )
+from novelty_harness.research.plan_reask import PlanRecovery, native_value_error, reask_unit
 from novelty_harness.research.prompts import (
     STRATEGIST,
     STRATEGIST_BATCH,
@@ -106,6 +109,48 @@ def require_single_mcu_output(
         raise ValueError("an MCU batch may reference only its supplied combinations")
 
 
+def check_unit(
+    intents: Sequence[SearchIntent],
+    omissions: Sequence[QueryOmission],
+    *,
+    assessment_id: AssessmentId,
+    as_of: date,
+    idea: CanonicalIdeaRepresentation,
+    index: int,
+    mcu_id: str,
+    mcu: MCU | None,
+    combination_ids: Sequence[str],
+    applicability: Sequence[EvidenceFamilyAssessment],
+    keep_prefixed: bool,
+) -> tuple[tuple[SearchIntent, ...], tuple[QueryOmission, ...]]:
+    """ADR-055: run the unchanged checks on one MCU's output alone.
+
+    Every ResearchPlan and validate_strategy rule is per branch or per intent, and the
+    qry_m{i}_ prefixes keep units' IDs apart, so a unit that passes here cannot make the
+    merged plan fail; the merged plan is still validated unchanged afterwards. Returns
+    the re-keyed intents and the omissions.
+    """
+    require_single_mcu_output(intents, omissions, mcu_id, combination_ids)
+    rekeyed = tuple(rekey_query(q, index, keep_prefixed=keep_prefixed) for q in intents)
+    try:
+        unit = ResearchPlan(
+            assessment_id=assessment_id,
+            as_of=as_of,
+            mcu_ids=(mcu_id,),
+            combination_ids=tuple(combination_ids),
+            family_assessments=tuple(applicability),
+            intents=rekeyed,
+            omissions=tuple(omissions),
+        )
+    except ValidationError as error:
+        native = native_value_error(error)
+        if native is error:
+            raise
+        raise native from error
+    validate_strategy(unit, idea, mcus=None if mcu is None else (mcu,))
+    return rekeyed, tuple(omissions)
+
+
 def validate_strategy(
     plan: ResearchPlan, idea: CanonicalIdeaRepresentation, *, mcus: Sequence[MCU] | None = None
 ) -> None:
@@ -160,6 +205,8 @@ class SearchStrategist:
         # ADR-054: per_mcu_batches is opt-in; the default single call is unchanged.
         self.runner = runner
         self.per_mcu_batches = per_mcu_batches
+        # ADR-055: noted rejections of per-MCU calls (each re-ask is a real call).
+        self.recoveries: list[PlanRecovery] = []
 
     async def build_plan(
         self,
@@ -172,7 +219,9 @@ class SearchStrategist:
         applicability: Sequence[EvidenceFamilyAssessment],
     ) -> ResearchPlan:
         if self.per_mcu_batches:
-            intents, omissions = await self._plan_batches(idea, mcus, combinations, applicability)
+            intents, omissions = await self._plan_batches(
+                assessment_id, as_of, idea, mcus, combinations, applicability
+            )
         else:
             context = planning_context(idea, mcus, combinations, applicability)
             proposal = await self.runner.run(
@@ -195,6 +244,8 @@ class SearchStrategist:
 
     async def _plan_batches(
         self,
+        assessment_id: AssessmentId,
+        as_of: date,
         idea: CanonicalIdeaRepresentation,
         mcus: Sequence[MCU],
         combinations: Sequence[MCUCombination],
@@ -218,19 +269,36 @@ class SearchStrategist:
                     ),
                 ),
             ]
-            proposal = await self.runner.run(
+
+            def check(
+                proposal: BatchPlanProposal, batch: PlanningBatch = batch
+            ) -> tuple[tuple[SearchIntent, ...], tuple[QueryOmission, ...]]:
+                return check_unit(
+                    proposal.intents,
+                    proposal.omissions,
+                    assessment_id=assessment_id,
+                    as_of=as_of,
+                    idea=idea,
+                    index=batch.index,
+                    mcu_id=batch.mcu.mcu_id,
+                    mcu=batch.mcu,
+                    combination_ids=[c.combination_id for c in batch.combinations],
+                    applicability=batch.applicability,
+                    keep_prefixed=False,
+                )
+
+            # ADR-055: at most one fixed-note re-ask of this MCU's call.
+            _, (unit_intents, unit_omissions) = await reask_unit(
+                self.runner,
                 SemanticTaskSpec("plan_research", STRATEGIST_BATCH_VERSION, BatchPlanProposal),
                 STRATEGIST_BATCH,
                 context,
+                check=check,
+                mcu_id=batch.mcu.mcu_id,
+                recoveries=self.recoveries,
             )
-            require_single_mcu_output(
-                proposal.intents,
-                proposal.omissions,
-                batch.mcu.mcu_id,
-                [c.combination_id for c in batch.combinations],
-            )
-            intents.extend(rekey_query(q, batch.index) for q in proposal.intents)
-            omissions.extend(proposal.omissions)
+            intents.extend(unit_intents)
+            omissions.extend(unit_omissions)
         return tuple(intents), tuple(omissions)
 
 

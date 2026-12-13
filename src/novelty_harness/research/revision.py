@@ -16,9 +16,9 @@ from novelty_harness.research.models import (
     SearchPlanIssue,
     SearchPlanReview,
 )
+from novelty_harness.research.plan_reask import PlanRecovery, reask_unit
 from novelty_harness.research.planning import (
-    rekey_query,
-    require_single_mcu_output,
+    check_unit,
     validate_strategy,
 )
 from novelty_harness.research.prompts import (
@@ -80,6 +80,8 @@ class SearchPlanReviser:
         # ADR-054: per_mcu_batches is opt-in; the default whole-plan call is unchanged.
         self.runner = runner
         self.per_mcu_batches = per_mcu_batches
+        # ADR-055: noted rejections of slice calls (each re-ask is a real call).
+        self.recoveries: list[PlanRecovery] = []
 
     async def revise(
         self,
@@ -171,7 +173,31 @@ class SearchPlanReviser:
                 if not issue_scope(plan, i) or mcu_id in issue_scope(plan, i)
             ]
             mcu = by_id.get(mcu_id)
-            proposal = await self.runner.run(
+
+            def check(
+                proposal: SliceRevisionProposal,
+                mcu_id: str = mcu_id,
+                index: int = index,
+                mcu: MCU | None = mcu,
+                allowed: list[str] = allowed,
+            ) -> tuple[tuple[SearchIntent, ...], tuple[QueryOmission, ...]]:
+                return check_unit(
+                    proposal.intents,
+                    proposal.omissions,
+                    assessment_id=plan.assessment_id,
+                    as_of=plan.as_of,
+                    idea=idea,
+                    index=index,
+                    mcu_id=mcu_id,
+                    mcu=mcu,
+                    combination_ids=allowed,
+                    applicability=[a for a in plan.family_assessments if a.mcu_id == mcu_id],
+                    keep_prefixed=True,
+                )
+
+            # ADR-055: at most one fixed-note re-ask of this slice's call.
+            _, replaced[mcu_id] = await reask_unit(
+                self.runner,
                 SemanticTaskSpec("revise_search", REVISER_SLICE_VERSION, SliceRevisionProposal),
                 REVISER_SLICE,
                 [
@@ -199,11 +225,9 @@ class SearchPlanReviser:
                         else []
                     ),
                 ],
-            )
-            require_single_mcu_output(proposal.intents, proposal.omissions, mcu_id, allowed)
-            replaced[mcu_id] = (
-                tuple(rekey_query(q, index, keep_prefixed=True) for q in proposal.intents),
-                proposal.omissions,
+                check=check,
+                mcu_id=mcu_id,
+                recoveries=self.recoveries,
             )
         intents: list[SearchIntent] = []
         omissions: list[QueryOmission] = []
