@@ -24,9 +24,23 @@ Branch `claude/searchable-run9` (worktree `novcheck-wt-run9`), from `0aa89de` (m
 
 None of the recorded v2 issues is a FAMILY_OMISSION, so the code alone rejects nothing in runs 7 and 8. Run 8's false round-2 claim becomes rejectable only if the v3 critic states it as asked.
 
-## Part 2: plan only searchable branches
+## Part 2: plan only searchable branches (done)
 
-See ADR-058 part 2. Status and tests are added below when committed.
+- `research-plan-v2` (`research/models.py`) adds `searchable_families` and `unsearchable_branches`. Both are derived by `searchable_scope()` from the applicability matrix and the registry's searchable families, validated (not chosen) and bound into the plan hash. A v1 plan serializes exactly as before (test).
+- `Phase3ResearchComponents(search_scope="searchable-branches-v1")` takes the set from `executor.registry.providers_for(f)`, the registry Phase 4 also uses (`application/research.py`). `web/assessment.py` selects it only for the reference profile; the default is `all-families-v1`.
+- New prompt versions `search-strategist-mcu-batch-v2` and `search-reviser-mcu-slice-v2` see only searchable rows. The critic (v2 plan) sees only searchable rows; the guards and `validate_strategy` skip unsearchable branches; queries or omissions there are rejected (`RESEARCH_UNSEARCHABLE_BRANCH` note).
+- Existing reporting path verified end to end in `test_unsearchable_branches_reach_coverage_gates_and_the_reader`. `evaluate_coverage` gives BLOCKED_NO_PROVIDER (`research/coverage.py:117`). Gate B adds `provider_or_access_blocked` (`adjudication/gates.py:302-309`). The reader shows "No search provider for 8 kinds of source" (`reporting/reader.py:641-650`).
+- Tests: `tests/unit/research/test_searchable_scope.py`.
+- Owner decision needed: narrowing the branch guard and diversity rule to searchable branches (ADR-058).
+
+## Part 4: does anything after Phase 5 read non-scholarly queries or assume nine families?
+
+Answer: nothing on the reference worker path breaks. There is one latent hard failure on a path the reference worker does not wire.
+
+- **Latent:** `application/phase7_research.py:119-129` (`Phase7ReviewedResearchAdapter.execute`) filters `plan.intents` by the gap request's `evidence_families`. It raises `Phase7AuthorityError("Reviewed Phase 3 plan lacks a query for the requested gap")` when none match. With a v2 plan, a gap request that names only non-scholarly families (e.g. PATENT) would fail the Phase 7 run (`dispatch_research_gap`, l.354-379, called from `application/phase7.py:339,508`). The reference worker builds `Phase7Ports` without `research_escalation` (`web/assessment.py`, `Phase7Ports(...)`), so `dispatch_research_gap` is never reached there today. Fixing it would touch the Phase 7 authority path, so it is left to the owner. Options: reject or defer such a gap as "no provider", or return a no-op limitation outcome.
+- Safe, from plan family assessments rather than intents: `adjudication/gates.py:325-385` requires all nine families per MCU in `plan.family_assessments`, which v2 keeps. Its per-branch `planned_query_families` match only matters for STRONG_POSITIVE_COVERAGE, which a BLOCKED_NO_PROVIDER cell already rules out (l.302-309).
+- Safe: `research/coverage.py:114-125` checks providers before diversity; `research/adaptive/pipeline.py:175-177,508,552` builds actions only from intents; `reporting/reader.py:641-657` counts blocked families and cells, not queries; `reporting/uncertainty.py:197-225` treats query history and cells generically; `application/research.py` legacy `SearchPlan` copies intents as they are; `application/vertical_slice.py:1110-1115` only checks that query IDs are known. The Phase 5/6 evidence modules never read `plan.intents` or query families. No `len(EvidenceFamily)`, hard-coded 9 or division by a query count was found.
+- Existing wording quirk (unchanged): `reader.py:652-657` calls DEGRADED/PROVIDER_FAILURE/BLOCKED_PLAN_DEFECT cells "searches".
 
 ## Part 3
 
