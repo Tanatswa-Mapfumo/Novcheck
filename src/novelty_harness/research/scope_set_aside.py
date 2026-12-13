@@ -11,8 +11,9 @@ log row is written. The branch itself stays reported as BLOCKED_NO_PROVIDER.
 
 Every other issue stands as filed: no ``evidence_family``, an empty scope (for example an
 unknown or excluded branch), a scope with any searchable branch, or a severity other than
-MATERIAL. The decision reads only ``severity``, ``mcu_id`` and ``evidence_family`` (all
-pinned by the ADR-056 guard) and the plan; prose and ``query_ids`` are never read.
+MATERIAL, or an issue that cites any query. The decision reads only ``severity``,
+``mcu_id``, ``evidence_family`` and whether ``query_ids`` is empty (all pinned by the v3
+retry guard) and the plan; prose is never read.
 """
 
 from collections.abc import Sequence

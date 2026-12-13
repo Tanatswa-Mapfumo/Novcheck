@@ -54,6 +54,7 @@ These are unchanged by run 9 and recorded for the owner:
 
 5. The model chooses severity, so a real problem can be filed as WARNING or INFO and not block the plan. Only the prompt addresses this.
 6. A full re-critique never carries earlier model issues forward. A scoped re-critique drops earlier issues that touch a changed MCU and relies on the critic raising them again; carried issues keep their severity (`revision.py:436-441`, `critique.py:573`; on this branch `revision.py:417-438` and `critique.py:514-523`).
+7. On the reference profile, a schema-invalid critic answer is retried by the native runner's own schema loop (`AlphaSemanticRunner`, a `NativeRejectionJournal`, so `run_step_reask` skips its plain-runner schema path, `reask.py:278`), and that loop does not apply the critic step guard. A first answer rejected by the schema (for example a malformed query id) can therefore be followed by any valid answer: it may drop an issue, shed a citation, or say PASS. This predates ADR-058 (ADR-056, Mechanism) and is unchanged by run 9. On a plain runner, a first answer whose citations are unreadable forbids only a raw retry PASS; that path is not reachable on the reference profile. Found by the final re-review, 13 Dec 2026.
 
 ## Part 2: plan only searchable branches (built)
 
