@@ -14,6 +14,13 @@ from novelty_harness.intake.models import NormalizationDraft
 from novelty_harness.intake.normalization import GroundingError, validate_extractive_grounding
 from novelty_harness.intake.prompts import NORMALIZATION_VERSION, SUFFICIENCY_VERSION
 from novelty_harness.intake.sufficiency import SufficiencyReasoning, apply_sufficiency_ceiling
+from novelty_harness.mcu.alignment import (
+    ALIGNMENT_NOTES,
+    ALIGNMENT_VERSION,
+    AlignmentProposal,
+    candidate_pairs,
+    check_alignment_references,
+)
 from novelty_harness.mcu.critic import ReconciliationProposal, validate_criticism
 from novelty_harness.mcu.decomposition import validate_decomposition
 from novelty_harness.mcu.models import MCUDecomposition
@@ -162,6 +169,10 @@ class _CriticRejection(ValueError):
     """One exact native critic rejection, never an unresolved scientific judgment."""
 
 
+class _AlignmentRejection(ValueError):
+    """ADR-056: one exact native align_mcus reference rejection (reference profile)."""
+
+
 # These exact native messages only select fixed, application-authored feedback.
 # Dynamic/unrecognized exception text never enters the trusted prompt or journal.
 _GROUNDING_NOTES = {
@@ -272,6 +283,7 @@ def _check_native_grounding(
     context: Sequence[ContextBlock],
     *,
     prompt_version: str | None = None,
+    step_guards: bool = False,
 ) -> None:
     if task == "normalize_idea" and type(model) is NormalizationDraft:
         if model.prompt_version != NORMALIZATION_VERSION:
@@ -312,6 +324,22 @@ def _check_native_grounding(
         except ValueError as error:
             if type(error) is ValueError and str(error) in _SUFFICIENCY_NOTES:
                 raise _SufficiencyRejection(str(error)) from error
+            raise
+    elif task == "align_mcus" and step_guards and type(model) is AlignmentProposal:
+        if model.prompt_version != ALIGNMENT_VERSION:
+            return  # align_decompositions owns its terminal version check.
+        sides: list[MCUDecomposition] = []
+        for label in ("left", "right"):
+            values = [block.text for block in context if block.label == label]
+            if len(values) != 1:
+                raise ValueError("alignment requires exactly one left and one right input")
+            sides.append(MCUDecomposition.model_validate_json(values[0]))
+        try:
+            # ADR-056: the unchanged check, made visible to this runner's loop.
+            check_alignment_references(model, candidate_pairs(sides[0], sides[1]))
+        except ValueError as error:
+            if type(error) is ValueError and str(error) in ALIGNMENT_NOTES:
+                raise _AlignmentRejection(str(error)) from error
             raise
     elif task == "criticize_mcus" and type(model) is ReconciliationProposal:
         if model.prompt_version != CRITIC_VERSION:
@@ -513,7 +541,11 @@ class AlphaSemanticRunner(SemanticRunner):
                         raise StepVerdictChanged()
                     first = first or result
                 _check_native_grounding(
-                    spec.task_name, result, context, prompt_version=spec.prompt_version
+                    spec.task_name,
+                    result,
+                    context,
+                    prompt_version=spec.prompt_version,
+                    step_guards=self.step_guards,
                 )
                 return result
             except (
@@ -522,6 +554,7 @@ class AlphaSemanticRunner(SemanticRunner):
                 _GraphRejection,
                 _SufficiencyRejection,
                 _CriticRejection,
+                _AlignmentRejection,
             ) as error:
                 audits = self.audits[offset:]
                 if len(audits) != 1 or self.capture.result is None:
@@ -541,6 +574,8 @@ class AlphaSemanticRunner(SemanticRunner):
                     if isinstance(error, _SufficiencyRejection)
                     else _CRITIC_NOTES
                     if isinstance(error, _CriticRejection)
+                    else ALIGNMENT_NOTES
+                    if isinstance(error, _AlignmentRejection)
                     else _GROUNDING_NOTES
                 )
                 category, note = notes.get(
