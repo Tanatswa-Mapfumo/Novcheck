@@ -13,7 +13,8 @@ batch store's ``role_batch_request`` digest), so fixed per-message notes and a
 rejected-proposal block would need a versioned Phase 7 request protocol.
 """
 
-from collections.abc import Mapping
+from collections import Counter
+from collections.abc import Iterable, Mapping
 from typing import Any, cast, get_args
 
 from novelty_harness.adjudication.packet import AdjudicationCasePacket
@@ -218,25 +219,66 @@ def _case_facts(record: Mapping[str, Any], prosecution: bool, held: Held) -> Fac
     return (target, counts, cited, tuple(sorted(direct, key=sorted)), _needs(record))
 
 
-def _split(pieces: list[frozenset[str]], rows: list[frozenset[str]]) -> bool:
+MAX_STITCHED_ROWS = 8  # above this the split exception is refused (exact rows only)
+
+Rows = tuple[frozenset[str], ...]
+
+
+def _canonical(rows: Iterable[frozenset[str]]) -> Rows:
+    return tuple(sorted(rows, key=lambda row: tuple(sorted(row))))
+
+
+def _split_possible(pieces: Rows, rows: Rows) -> bool:
+    """Cheap necessary conditions, checked before any search."""
+    if any(not piece for piece in pieces):
+        return False
+    if len(pieces) > sum(len(row) for row in rows):
+        return False
+    if not all(any(piece <= row for row in rows) for piece in pieces):
+        return False
+    held = Counter(x for row in rows for x in row)
+    cited = Counter(x for piece in pieces for x in piece)
+    return held == cited
+
+
+def _split(pieces: Rows, rows: Rows) -> bool:
     """Whether ``pieces`` partition ``rows`` exactly: every piece is a non-empty
-    subset of one row, the pieces of a row are disjoint and cover it."""
-    if not pieces:
-        return all(not row for row in rows)
-    piece, rest = pieces[0], pieces[1:]
-    for index, row in enumerate(rows):
-        if piece and piece <= row:
-            if _split(rest, [*rows[:index], row - piece, *rows[index + 1 :]]):
-                return True
-    return False
+    subset of one row, the pieces of a row are disjoint and cover it. Memoized on
+    the canonical (sorted) remaining pieces and rows."""
+    memo: dict[tuple[Rows, Rows], bool] = {}
+
+    def search(left: Rows, open_rows: Rows) -> bool:
+        if not left:
+            return all(not row for row in open_rows)
+        key = (left, open_rows)
+        if key not in memo:
+            piece, rest = left[0], left[1:]
+            memo[key] = any(
+                piece <= row
+                and search(
+                    rest,
+                    _canonical((*open_rows[:index], row - piece, *open_rows[index + 1 :])),
+                )
+                for index, row in enumerate(open_rows)
+                if index == 0 or row != open_rows[index - 1]  # identical rows: try once
+            )
+        return memo[key]
+
+    pieces, rows = _canonical(pieces), _canonical(rows)
+    return _split_possible(pieces, rows) and search(pieces, rows)
 
 
-def _keep_direct(first: tuple[frozenset[str], ...], retry: tuple[frozenset[str], ...]) -> None:
+def _keep_direct(first: Rows, retry: Rows) -> None:
     """Direct challenges, per row. A row citing at least two distinct packet-held
     comparisons (the stitched-challenge repair) may become several direct challenges,
     each citing a non-empty subset of its held IDs, disjoint and together exactly
     those IDs (at most one challenge per held ID). Every other direct row keeps
-    exactly its held set; no uncited direct challenge may be added."""
+    exactly its held set; no uncited direct challenge may be added. With more than
+    ``MAX_STITCHED_ROWS`` stitched rows the split exception is refused."""
+    if sum(len(row) >= 2 for row in first) > MAX_STITCHED_ROWS:
+        if Counter(first) != Counter(retry):
+            raise StepVerdictChanged()
+        return
     remaining = list(retry)
     stitched: list[frozenset[str]] = []
     for row in first:
@@ -246,7 +288,7 @@ def _keep_direct(first: tuple[frozenset[str], ...], retry: tuple[frozenset[str],
             remaining.remove(row)
         else:
             raise StepVerdictChanged()
-    if not _split(remaining, stitched):
+    if not _split(tuple(remaining), tuple(stitched)):
         raise StepVerdictChanged()
 
 

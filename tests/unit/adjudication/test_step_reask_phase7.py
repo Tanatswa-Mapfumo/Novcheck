@@ -531,3 +531,33 @@ def test_legitimate_split_passes(packet):
         direct(case, "cls_c", name="p7arg_c"),
     )
     assert not facts_kept(role, first, overlapping)
+
+
+# --- focused re-check of d76920c: the split search is bounded ---
+
+
+def adversarial(n):
+    stitched = [frozenset({"A", "B"})] * n
+    pieces = [frozenset({"A"})] * n + [frozenset({"B"})] * (n - 1) + [frozenset({"C"})]
+    return tuple(stitched), tuple(pieces)
+
+
+@pytest.mark.parametrize("n", [7, 12])
+def test_adversarial_split_is_rejected_quickly(n):
+    import time
+
+    first, retry = adversarial(n)
+    started = time.perf_counter()
+    with pytest.raises(reask.StepVerdictChanged):
+        guard._keep_direct(first, retry)
+    assert time.perf_counter() - started < 1.0
+
+
+def test_valid_split_of_many_rows_is_still_accepted_up_to_the_bound():
+    rows = tuple(frozenset({f"A{i}", f"B{i}"}) for i in range(8))
+    pieces = tuple(frozenset({x}) for row in rows for x in sorted(row))
+    guard._keep_direct(rows, pieces)
+    many = (*rows, frozenset({"A8", "B8"}))  # nine stitched rows: no split exception
+    with pytest.raises(reask.StepVerdictChanged):
+        guard._keep_direct(many, (*pieces, frozenset({"A8"}), frozenset({"B8"})))
+    guard._keep_direct(many, many)  # exact equality still allowed
