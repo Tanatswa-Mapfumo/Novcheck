@@ -38,18 +38,22 @@ from novelty_harness.runtime.semantic.reask import (
 from novelty_harness.runtime.semantic.structured import SemanticRunner, SemanticTaskSpec
 from novelty_harness.runtime.tracing.hashing import canonical_hash, canonical_json
 
-CRITIC_VERSION = "search-critic-v1"
+CRITIC_VERSION = "search-critic-v2"
 CRITIC = """Independently critique this persisted plan using every checklist category.
 Examine translation, concepts, synonyms/acronyms/spelling, functional/mechanistic coverage,
 relationships, historical terminology, adjacent disciplines, overly broad/narrow terms,
 Boolean/proximity assumptions and syntax, date/language/filter overrestriction, family omissions,
 and overreliance on user terminology (including renamed established concepts).
 Record structured issues and actionable corrections. Do not reason about novelty.
-You receive no strategist private context or call history."""
+You receive no strategist private context or call history.
+Status rule: return PASS when no MATERIAL issue remains, and still record every WARNING
+and INFO issue in full with faithful severity. Return REVISE when any MATERIAL issue exists.
+Return BLOCKED only when revising queries cannot correct the plan, for example because a
+required input or access is unavailable."""
 
 # ADR-055 part B: re-critique of only the MCUs a slice revision changed. The first
 # critique of every plan is always the full CRITIC call above.
-CRITIC_SCOPED_VERSION = "search-critic-changed-mcus-v1"
+CRITIC_SCOPED_VERSION = "search-critic-changed-mcus-v2"
 CRITIC_SCOPED = (
     CRITIC
     + """
@@ -65,14 +69,14 @@ MCUs."""
 
 
 class CriticProposal(ContractModel):
-    prompt_version: Literal["search-critic-v1"]
+    prompt_version: Literal["search-critic-v2"]
     status: Literal["PASS", "REVISE", "BLOCKED"]
     issues: tuple[SearchPlanIssue, ...]
     checked_categories: tuple[Category, ...]
 
 
 class ScopedCriticProposal(ContractModel):
-    prompt_version: Literal["search-critic-changed-mcus-v1"]
+    prompt_version: Literal["search-critic-changed-mcus-v2"]
     status: Literal["PASS", "REVISE", "BLOCKED"]
     issues: tuple[SearchPlanIssue, ...]
     checked_categories: tuple[Category, ...]

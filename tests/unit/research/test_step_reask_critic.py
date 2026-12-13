@@ -21,7 +21,7 @@ DUPLICATE = "duplicate review issue IDs"
 
 def response(status="REVISE", issues=(), checked=None):
     return {
-        "prompt_version": "search-critic-v1",
+        "prompt_version": "search-critic-v2",
         "status": status,
         "issues": list(issues),
         "checked_categories": checked

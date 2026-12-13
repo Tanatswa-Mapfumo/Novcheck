@@ -14,7 +14,7 @@ def critic_response():
     from novelty_harness.research.models import SearchPlanIssueCategory
 
     return {
-        "prompt_version": "search-critic-v1",
+        "prompt_version": "search-critic-v2",
         "status": "PASS",
         "issues": [],
         "checked_categories": [c.value for c in SearchPlanIssueCategory],

@@ -271,6 +271,8 @@ class DeepSeekProvider:
                 "query or branch merely to show coverage. Retain every distinct MATERIAL, "
                 "WARNING and INFO problem with faithful severity. Do not force PASS, "
                 "suppress a real issue or lower its severity for brevity or budget. "
+                "Choose status only by the task's status rule; WARNING and INFO issues "
+                "alone do not require REVISE. "
                 "Group only genuinely identical problems when category, severity, scope "
                 "and correction remain faithful, retaining all affected actual query IDs. "
                 "Keep distinct or branch-specific problems separate when their scope "
