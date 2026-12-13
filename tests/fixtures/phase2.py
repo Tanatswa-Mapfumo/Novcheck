@@ -83,7 +83,7 @@ def attack_responses(
             deepcopy(list(candidates)),
             combinations=deepcopy(list(combinations)),
         ),
-        "align_mcus": {"prompt_version": "alignment-v1", "mappings": []},
+        "align_mcus": {"prompt_version": "alignment-v2", "mappings": []},
         "criticize_mcus": critic,
     }
 

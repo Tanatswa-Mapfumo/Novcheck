@@ -43,3 +43,12 @@ An audit found rules that the native validators enforce but the prompts never st
    left/right MCU pairs are valid, but the context does not list the candidate pairs.
    Proposal: supply a deterministic `candidate_pairs` block (as reference-plan v3 did
    for `source_candidate_ref_ids`) and bump `alignment-v1`.
+
+   Resolved on branch `claude/alignment-v2` after live run 6 (2026-12-13) failed with
+   `invalid semantic alignment references`: the model also mapped
+   (mcu_only_indoors, mcu_only_indoors), which was already EQUIVALENT deterministically.
+   `alignment-v2` adds an `unresolved_pairs` block that lists exactly the UNRESOLVED
+   pairs asked about, and the instruction says to return mappings only for listed pairs.
+   The strict reference check is unchanged. Regression fixture: `tests/fixtures/live_smoke_06`.
+   Open: in that run, decomposition B fills `mechanism` with the predicate and A leaves
+   it null, so the material-scope rule keeps the four mapped pairs UNRESOLVED.

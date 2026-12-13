@@ -1,0 +1,77 @@
+{
+  "prompt_version": "alignment-v1",
+  "schema_version": "0.1",
+  "mappings": [
+    {
+      "left_mcu_id": "mcu_sensor_controls_relay",
+      "right_mcu_id": "mcu_sensor_controls_relay",
+      "feature_pairs": [
+        {
+          "left_feature_id": "f1",
+          "right_feature_id": "f_sensor"
+        },
+        {
+          "left_feature_id": "f2",
+          "right_feature_id": "f_relay"
+        }
+      ],
+      "explanation": "Both MCUs express 'Sensor controls relay' with same concepts and directed relation; feature IDs differ."
+    },
+    {
+      "left_mcu_id": "mcu_timer_controls_lamp",
+      "right_mcu_id": "mcu_timer_controls_lamp",
+      "feature_pairs": [
+        {
+          "left_feature_id": "f1",
+          "right_feature_id": "f_timer"
+        },
+        {
+          "left_feature_id": "f2",
+          "right_feature_id": "f_lamp"
+        }
+      ],
+      "explanation": "Both MCUs express 'Timer controls lamp' with same concepts and directed relation."
+    },
+    {
+      "left_mcu_id": "mcu_sensor_enables_timer",
+      "right_mcu_id": "mcu_sensor_enables_timer",
+      "feature_pairs": [
+        {
+          "left_feature_id": "f1",
+          "right_feature_id": "f_sensor"
+        },
+        {
+          "left_feature_id": "f2",
+          "right_feature_id": "f_timer"
+        }
+      ],
+      "explanation": "Both MCUs express 'Sensor enables Timer' with same concepts and directed relation."
+    },
+    {
+      "left_mcu_id": "mcu_only_indoors",
+      "right_mcu_id": "mcu_only_indoors",
+      "feature_pairs": [
+        {
+          "left_feature_id": "f1",
+          "right_feature_id": "f_indoors"
+        }
+      ],
+      "explanation": "Both MCUs contain the single concept 'indoors' with no relationships."
+    },
+    {
+      "left_mcu_id": "mcu_relay_controller_less_energy",
+      "right_mcu_id": "mcu_energy_comparison",
+      "feature_pairs": [
+        {
+          "left_feature_id": "f1",
+          "right_feature_id": "f_relay_controller"
+        },
+        {
+          "left_feature_id": "f2",
+          "right_feature_id": "f_fixed_timer"
+        }
+      ],
+      "explanation": "Both MCUs express 'relay controller uses less energy than fixed timer' with same concepts and directed relation."
+    }
+  ]
+}

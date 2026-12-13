@@ -77,7 +77,7 @@ async def test_semantic_alias_mapping_must_preserve_directed_relationships(rever
     if reverse:
         c["mcu"]["relationships"][0].update(subject="F2", object="F1")
     proposal = {
-        "prompt_version": "alignment-v1",
+        "prompt_version": "alignment-v2",
         "mappings": [
             {
                 "left_mcu_id": "mcu_control",

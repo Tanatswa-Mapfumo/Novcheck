@@ -25,7 +25,7 @@ async def test_shared_paragraph_does_not_make_identical_independent_units_disagr
     for task in ("decompose_a", "decompose_b"):
         for unit in responses[task]["candidates"]:
             unit["source_support"] = [text]
-    responses["align_mcus"] = {"prompt_version": "alignment-v1", "mappings": []}
+    responses["align_mcus"] = {"prompt_version": "alignment-v2", "mappings": []}
     result = await understand(text, responses)
     assert result.reconciliation.decomposition_stability == "STABLE"
     assert result.reconciliation.unresolved_disagreements == ()
