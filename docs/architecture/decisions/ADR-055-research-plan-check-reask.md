@@ -2,7 +2,7 @@
 
 - Status: DRAFT. Needs owner acceptance and an independent review before any paid run uses it.
 - Date: 13 December 2026
-- Scope: `research/plan_reask.py` (new), `research/planning.py`, `research/revision.py`, `application/research.py` (artifact only), `mcu/reference_reask.py` (keyword parameters with ADR-053 defaults). Prompts, schemas, `validate_strategy`, the `ResearchPlan` validators and the legacy single-call path are unchanged.
+- Scope: `research/plan_reask.py` (new), `research/planning.py`, `research/revision.py`, `application/research.py` (artifact only), `mcu/reference_reask.py` (keyword parameters with ADR-053 defaults). Part B adds `research/critique.py` (`review_changed`, new prompt `search-critic-changed-mcus-v1`) and the round logic in `research/revision.py`. Existing prompts, schemas, `validate_strategy`, the `ResearchPlan` validators and the legacy single-call path are unchanged.
 - Builds on ADR-053 (re-ask style) and ADR-054 (per-MCU planning and slice revision).
 
 ## Context
