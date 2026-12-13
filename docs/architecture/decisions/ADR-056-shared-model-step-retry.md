@@ -119,6 +119,21 @@ So the native facts are not carried across the step. Tests: `tests/unit/web/test
 
 Any design that runs those steps on a native loop must keep the native first facts for the whole step and check each later answer against both those facts and the accepted answer's facts. On the reference profile those steps run on plain `SemanticRunner`s today, where ADR-056's plain schema path already guards them.
 
+## Amendment: the Phase 7 batch retry names the rule (13 Dec 2026, draft)
+
+Owner card terms: "one retry ... with the error named". The batch-role attempt 2 (reference profile) now names the rule that attempt 1 broke. Rebuttal and judge retries are unchanged (still the generic `RECOVERY_INSTRUCTION`).
+
+- **Selector.** Batch configurations carry `LLMCallConfig.metadata["batch_recovery_note"]`. Absent or `generic-v1` keeps the legacy bytes exactly. `named-rule-v1` is set only by the reference composition (`web/assessment.py`, `runner(batch=True)`, next to `batch_packet_projection`). An unknown value is refused when the configuration is made. The selector is configuration identity only; it never reaches the wire.
+- **Bytes.** Attempt 1 is unchanged: the same instruction, context and schema. Under `named-rule-v1`, attempt 2 is the legacy instruction + `RECOVERY_INSTRUCTION` + `"\nRejected rule: <rule>. A retry may not add, remove or change any finding."`.
+- **Where `<rule>` comes from.** It is re-derived from the stored attempt-1 `REJECTED` outcome by the unchanged validators (`batch_prompts.rejected_rule`):
+  - for a schema rejection, the exact nested `ValueError` constant (`native_value_error`), otherwise "the response did not match the output schema";
+  - for a native rejection, the exact `ValueError` constant of `validate_role_batch_response`;
+  - in both cases only if the constant is in `PHASE7_MESSAGES` (now in `adjudication/rejection_messages.py`), otherwise "an unnamed validation check".
+  - Model or runtime text never enters the instruction.
+- **Binding.** The note is a pure function of persisted data (configuration, packet, attempt-1 response), so `role_batch_request(..., rejected)` stays the single source of the attempt-2 digest. The digest is recomputed and compared, as before, when the attempt is created, whenever the store reloads it (`_attempt` loads and validates the attempt-1 outcome under `named-rule-v1`), by the adapter before dispatch, and against `audit.request_hash`. Persisted closures without the selector are re-verified on the legacy path.
+- **Guard unchanged.** The ADR-056 batch guard still applies to attempt 2. A retry that changes a finding is still terminal (`StepVerdictChanged`).
+- Tests: `tests/contract/test_phase7_batch_named_retry.py`, and `tests/unit/web/test_reference_composition.py` (the selector is set on the reference profile).
+
 ## Consequences
 
 - One named slip per step call no longer ends the run; a repeat, an unknown message, a changed or added verdict, or an answer whose verdicts cannot be read does.

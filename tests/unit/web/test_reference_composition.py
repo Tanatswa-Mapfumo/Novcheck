@@ -287,6 +287,9 @@ async def test_explicit_profile_composes_native_inputs_without_claiming_a_report
         if reference:
             assert ports.target_roles == {} and ports.batch_roles is None
             assert ports.batch_roles_factory is not None
+            # The batch retry names attempt 1's rule (reference profile only).
+            batch_metadata = ports.batch_roles_factory.runner().config.metadata
+            assert batch_metadata["batch_recovery_note"] == "named-rule-v1"
             # ADR-056 review M3: first-pass roles run only through the guarded batch
             # adapters; the single-role ports fail closed if anything calls them.
             for port in (ports.prosecutor, ports.defender):

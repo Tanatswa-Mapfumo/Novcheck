@@ -11,16 +11,17 @@ from novelty_harness.adjudication.batch_models import (
     BatchProsecutionResponseV1,
     RoleBatchAttemptOutcomeV1,
     RoleBatchAttemptV1,
+    RoleBatchClosureV1,
 )
 from novelty_harness.adjudication.batch_prompts import (
     batch_context,
+    batch_instruction,
     batch_method,
     packet_projection,
     role_batch_request,
     validate_role_batch_response,
 )
 from novelty_harness.adjudication.packet import AdjudicationCasePacket
-from novelty_harness.adjudication.prompts import RECOVERY_INSTRUCTION
 from novelty_harness.adjudication.repository import (
     Phase7AdjudicationRepository,
     Phase7AuthorityError,
@@ -87,6 +88,30 @@ class _ObservedProvider:
         return self.result
 
 
+def _first_outcome(
+    closure: RoleBatchClosureV1, attempt: RoleBatchAttemptV1
+) -> RoleBatchAttemptOutcomeV1 | None:
+    """The stored REJECTED outcome of attempt 1 of ``attempt``'s configuration."""
+    first = next(
+        (
+            a
+            for a in closure.attempts
+            if a.configuration_id == attempt.configuration_id and a.attempt_number == 1
+        ),
+        None,
+    )
+    return next(
+        (
+            o
+            for o in closure.outcomes
+            if first is not None
+            and o.invocation_id == first.invocation_id
+            and o.status == "REJECTED"
+        ),
+        None,
+    )
+
+
 class _BatchModelAdapter:
     role: Role
 
@@ -108,25 +133,7 @@ class _BatchModelAdapter:
         failed schema validation, because nested validators surface as schema errors)."""
         if self.reask is None or attempt.attempt_number != 2:
             return None
-        closure = self._repository.load_role_batch_closure(attempt.run_id)
-        first = next(
-            (
-                a
-                for a in closure.attempts
-                if a.configuration_id == attempt.configuration_id and a.attempt_number == 1
-            ),
-            None,
-        )
-        outcome = next(
-            (
-                o
-                for o in closure.outcomes
-                if first is not None
-                and o.invocation_id == first.invocation_id
-                and o.status == "REJECTED"
-            ),
-            None,
-        )
+        outcome = _first_outcome(self._repository.load_role_batch_closure(attempt.run_id), attempt)
         return None if outcome is None else outcome.response
 
     def _record(
@@ -162,6 +169,7 @@ class _BatchModelAdapter:
             (c for c in closure.configurations if c.configuration_id == attempt.configuration_id),
             None,
         )
+        rejected = _first_outcome(closure, attempt) if attempt.attempt_number == 2 else None
         if (
             configuration is None
             or configuration.role != self.role
@@ -169,7 +177,9 @@ class _BatchModelAdapter:
             or configuration.configuration != self.execution_configuration
             or configuration.packet_digest != packet.digest
             or attempt not in closure.attempts
-            or canonical_hash(role_batch_request(configuration, packet, attempt.attempt_number))
+            or canonical_hash(
+                role_batch_request(configuration, packet, attempt.attempt_number, rejected)
+            )
             != attempt.semantic_request_hash
         ):
             raise Phase7AuthorityError("Batch adapter differs from native intent/configuration")
@@ -178,9 +188,9 @@ class _BatchModelAdapter:
         journal.verify_intent(intent)
         observed = _ObservedProvider(self._runner.provider)
         local = SemanticRunner(observed, self._runner.config)
-        task, version, instruction, response_model = batch_method(self.role)
-        if attempt.attempt_number == 2:
-            instruction += RECOVERY_INSTRUCTION
+        task, version, _, response_model = batch_method(self.role)
+        # Legacy: the generic recovery; named-rule-v1 names attempt 1's rule (bound above).
+        instruction = batch_instruction(configuration, packet, attempt.attempt_number, rejected)
         guard = batch_guard(
             target_ids,
             prosecution=self.role == "PROSECUTION",
