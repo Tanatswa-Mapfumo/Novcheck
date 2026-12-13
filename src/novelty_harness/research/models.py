@@ -1,8 +1,16 @@
+from collections.abc import Collection, Sequence
 from datetime import date
 from enum import StrEnum
-from typing import Literal, Self
+from typing import Any, Literal, Self
 
-from pydantic import ConfigDict, Field, JsonValue, model_validator
+from pydantic import (
+    ConfigDict,
+    Field,
+    JsonValue,
+    SerializerFunctionWrapHandler,
+    model_serializer,
+    model_validator,
+)
 
 from novelty_harness.domain.base import ContractModel
 from novelty_harness.domain.enums import EvidenceFamily
@@ -105,11 +113,41 @@ class SearchPlanReview(ContractModel):
         return self
 
 
+class UnsearchableBranch(ContractModel):
+    """ADR-058 part 2: a plausible branch whose evidence family has no wired provider."""
+
+    model_config = ConfigDict(frozen=True)
+    mcu_id: MCUId
+    evidence_family: EvidenceFamily
+
+
+SEARCH_SCOPE_POLICY = "searchable-branches-v1"
+
+
+def searchable_scope(
+    assessments: Sequence[EvidenceFamilyAssessment], searchable: Collection[EvidenceFamily]
+) -> dict[str, Any]:
+    """ADR-058 part 2: the research-plan-v2 scope fields, derived only from the
+    applicability matrix and the provider registry's searchable families."""
+    return {
+        "contract_kind": "research-plan-v2",
+        "searchable_families": tuple(f for f in EvidenceFamily if f in searchable),
+        "unsearchable_branches": tuple(
+            UnsearchableBranch(mcu_id=a.mcu_id, evidence_family=a.evidence_family)
+            for a in assessments
+            if a.applicability != FamilyApplicability.NOT_APPLICABLE
+            and a.evidence_family not in searchable
+        ),
+    }
+
+
 class ResearchPlan(ContractModel):
     """Rich Phase 3 artifact, distinct from the accepted domain SearchPlan projection."""
 
     model_config = ConfigDict(frozen=True)
-    contract_kind: Literal["research-plan-v1"] = "research-plan-v1"
+    # ADR-058 part 2: research-plan-v2 (reference profile only) adds the searchable
+    # scope; a v1 plan serializes exactly as before (the fields are omitted).
+    contract_kind: Literal["research-plan-v1", "research-plan-v2"] = "research-plan-v1"
     assessment_id: AssessmentId
     as_of: date
     mcu_ids: tuple[MCUId, ...]
@@ -121,6 +159,21 @@ class ResearchPlan(ContractModel):
     review_id: NonBlankText | None = None
     review: SearchPlanReview | None = None
     limitations: tuple[NonBlankText, ...] = ()
+    searchable_families: tuple[EvidenceFamily, ...] | None = None
+    unsearchable_branches: tuple[UnsearchableBranch, ...] | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_v1_scope(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        data: dict[str, Any] = handler(self)
+        if self.contract_kind == "research-plan-v1":
+            data.pop("searchable_families", None)
+            data.pop("unsearchable_branches", None)
+        return data
+
+    @property
+    def unsearchable(self) -> frozenset[tuple[str, EvidenceFamily]]:
+        """Branches that have no wired provider (empty for research-plan-v1)."""
+        return frozenset((b.mcu_id, b.evidence_family) for b in self.unsearchable_branches or ())
 
     def content_hash(self) -> str:
         return canonical_hash(
@@ -156,6 +209,23 @@ class ResearchPlan(ContractModel):
         for omission in self.omissions:
             if (omission.mcu_id, omission.evidence_family) not in branches:
                 raise ValueError("unknown omission branch")
+        if (self.contract_kind == "research-plan-v2") != (
+            self.searchable_families is not None and self.unsearchable_branches is not None
+        ):
+            raise ValueError("search scope fields require research-plan-v2")
+        if self.searchable_families is not None and searchable_scope(
+            self.family_assessments, self.searchable_families
+        ) != {
+            "contract_kind": self.contract_kind,
+            "searchable_families": self.searchable_families,
+            "unsearchable_branches": self.unsearchable_branches,
+        }:
+            raise ValueError("unsearchable branches must be derived from the searchable families")
+        unsearchable = self.unsearchable
+        if any(
+            (x.mcu_id, x.evidence_family) in unsearchable for x in (*self.intents, *self.omissions)
+        ):
+            raise ValueError("intents and omissions may not target an unsearchable branch")
         if self.reviewed and (self.review is None or self.review.status != "PASS"):
             raise ValueError("actual PASS review artifact required")
         if self.review is not None and (

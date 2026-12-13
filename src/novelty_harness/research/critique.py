@@ -25,6 +25,12 @@ from novelty_harness.research.query_validation import (
     terms_add_perspective,
     validate_mcu_context,
 )
+from novelty_harness.research.scope_set_aside import (
+    RESERVED_ID,
+    RESERVED_PREFIXES,
+    ScopeSetAside,
+    set_aside,
+)
 from novelty_harness.runtime.semantic.reask import (
     FactsUnreadable,
     StepGuard,
@@ -68,6 +74,27 @@ MCUs."""
 )
 
 
+# ADR-058 (reference profile only): two design rules, and model issues whose whole
+# scope is unsearchable are set aside (research/scope_set_aside.py).
+CRITIC_V3_VERSION = "search-critic-v3"
+_V3_RULES = """
+Design rules. DIRECT_CANONICAL queries keep the user's own wording by design; other query
+families translate it. Do not raise a MATERIAL issue because a DIRECT_CANONICAL query uses
+the user's terms. When the idea's unknowns declare an ambiguity (for example several
+readings of a relationship), that is an input limitation, not a plan defect: if every
+stated reading is searched, do not raise a MATERIAL issue about the ambiguity. Evidence
+families absent from the applicability block have no search provider in this run; they
+are recorded as coverage limitations outside the plan and are not plan defects.
+Issue IDs must not start with guard_, carried_ or unsearchable_."""
+CRITIC_V3 = CRITIC + _V3_RULES
+
+_SCOPED_SUFFIX = CRITIC_SCOPED.removeprefix(CRITIC)
+CRITIC_SCOPED_V3_VERSION = "search-critic-changed-mcus-v3"
+CRITIC_SCOPED_V3 = CRITIC_V3 + _SCOPED_SUFFIX
+
+CriticVersion = Literal["search-critic-v2", "search-critic-v3"]
+
+
 class CriticProposal(ContractModel):
     prompt_version: Literal["search-critic-v2"]
     status: Literal["PASS", "REVISE", "BLOCKED"]
@@ -80,6 +107,26 @@ class ScopedCriticProposal(ContractModel):
     status: Literal["PASS", "REVISE", "BLOCKED"]
     issues: tuple[SearchPlanIssue, ...]
     checked_categories: tuple[Category, ...]
+
+
+# ADR-058: v3 answers the v2 proposal schema; only the prompt version differs.
+class CriticProposalV3(ContractModel):
+    prompt_version: Literal["search-critic-v3"]
+    status: Literal["PASS", "REVISE", "BLOCKED"]
+    issues: tuple[SearchPlanIssue, ...]
+    checked_categories: tuple[Category, ...]
+
+
+class ScopedCriticProposalV3(ContractModel):
+    prompt_version: Literal["search-critic-changed-mcus-v3"]
+    status: Literal["PASS", "REVISE", "BLOCKED"]
+    issues: tuple[SearchPlanIssue, ...]
+    checked_categories: tuple[Category, ...]
+
+
+AnyCriticProposal = (
+    CriticProposal | ScopedCriticProposal | CriticProposalV3 | ScopedCriticProposalV3
+)
 
 
 def deterministic_issues(
@@ -119,6 +166,8 @@ def deterministic_issues(
         for a in applicability:
             if a.mcu_id != mcu.mcu_id or a.applicability == FamilyApplicability.NOT_APPLICABLE:
                 continue
+            if (a.mcu_id, a.evidence_family) in plan.unsearchable:
+                continue  # ADR-058 part 2: no provider; reported as BLOCKED_NO_PROVIDER
             queries = [
                 q
                 for q in plan.intents
@@ -215,12 +264,20 @@ CRITIC_NOTES: Mapping[str, tuple[str, str]] = {
         "CRITIC_ISSUE_IDS",
         "Every issue_id must be unique and must not start with guard_ or carried_." + _KEEP,
     ),
+    # ADR-058 (v3 only).
+    RESERVED_ID: (
+        "CRITIC_RESERVED_ID",
+        "No issue_id may start with guard_, carried_ or unsearchable_; rename only the "
+        "issue_id." + _KEEP,
+    ),
 }
 # Unreachable here: _review downgrades PASS with a MATERIAL issue before validation.
 CRITIC_TERMINAL = frozenset({"material issues prohibit PASS"})
 _STATUS_RANK = {"PASS": 0, "REVISE": 1, "BLOCKED": 2}
 
 
+# (category, severity, mcu_id, evidence_family). ADR-058: these pinned facts and the
+# plan are the only inputs of the unsearchable-scope set-aside, so v3 uses this guard.
 Finding = tuple[str, str, str | None, str | None]
 CriticFacts = tuple[str | None, list[Finding] | None]
 
@@ -283,6 +340,71 @@ def _keep_critic(first: CriticFacts, retry: CriticFacts) -> None:
 _keep_findings: StepGuard[CriticFacts] = StepGuard(_critic_facts, _keep_critic)
 
 
+# ADR-058 v3: each non-INFO finding also pins whether it cites any query, because the
+# unsearchable-scope set-aside never applies to an issue that cites one.
+CitedFacts = tuple[CriticFacts, list[bool] | None]
+
+
+def _cited_facts(data: Any) -> CitedFacts | None:
+    """The v2 facts plus, per issue in the same order, whether it cites any query.
+    Citations that cannot be read leave the per-issue list unreadable (``None``)."""
+    base = _critic_facts(data)
+    if base is None:
+        return None
+    rows = json_rows(data, "issues") if base[1] is not None else None
+    cites: list[bool] | None = None
+    if rows is not None:
+        cites = []
+        for row in rows:
+            raw: Any = row.get("query_ids", [])
+            if raw is None:
+                raw = []
+            if not isinstance(raw, list):
+                cites = None
+                break
+            ids = cast(list[Any], raw)
+            if not all(isinstance(i, str) for i in ids):
+                cites = None
+                break
+            cites.append(len(ids) > 0)
+    return base, cites
+
+
+def _keep_cited(first: CitedFacts, retry: CitedFacts) -> None:
+    """The v2 guard, and a first-answer non-INFO issue that cites a query is matched only
+    by a retry issue that still cites one, so a retry cannot shed a citation to have its
+    issue set aside. Adding or changing a citation is allowed. If the first answer's
+    citations cannot be read, the retry may not be PASS."""
+    (status, findings), cites = first
+    (after_status, after), after_cites = retry
+    _keep_critic((status, findings), (after_status, after))
+    assert after is not None
+    if findings is None:
+        return
+    if cites is None:
+        if after_status == "PASS":
+            raise StepVerdictChanged()
+        return
+    if after_cites is None:
+        raise StepVerdictChanged()
+    remaining = list(zip(after, after_cites, strict=True))
+    # Cited first findings first, so an uncited one never takes the only cited match.
+    order = sorted(range(len(findings)), key=lambda i: not cites[i])
+    for index in order:
+        key, cited = findings[index], cites[index]
+        if key[1] == "INFO":
+            continue
+        candidates = [r for r in remaining if r[0] == key and (r[1] or not cited)]
+        if not candidates:
+            raise StepVerdictChanged()
+        # Prefer an uncited match for an uncited finding, keeping cited ones for others.
+        pick = next((r for r in candidates if r[1] == cited), candidates[0])
+        remaining.remove(pick)
+
+
+_keep_findings_v3: StepGuard[CitedFacts] = StepGuard(_cited_facts, _keep_cited)
+
+
 def _unwrapped[T](build: Callable[[], T]) -> T:
     try:
         return build()
@@ -291,12 +413,41 @@ def _unwrapped[T](build: Callable[[], T]) -> T:
 
 
 class SearchPlanCritic:
-    def __init__(self, runner: SemanticRunner, *, reask: StepReask | None = None) -> None:
+    def __init__(
+        self,
+        runner: SemanticRunner,
+        *,
+        reask: StepReask | None = None,
+        critic_version: CriticVersion = "search-critic-v2",
+    ) -> None:
         # ADR-056: ``reask`` is set only by the reference profile; None is unchanged.
+        # ADR-058: ``search-critic-v3`` (reference profile only) adds the design rules
+        # and the unsearchable-scope set-aside; the v2 default is unchanged.
         self.runner = runner
         self.reask = reask
+        self.critic_version = critic_version
+        self.set_asides: list[ScopeSetAside] = []
+        self._rounds = 0
 
-    async def _run[P: CriticProposal | ScopedCriticProposal](
+    @property
+    def v3(self) -> bool:
+        return self.critic_version == "search-critic-v3"
+
+    def _model_issues(
+        self,
+        plan: ResearchPlan,
+        issues: Sequence[SearchPlanIssue],
+        version: str,
+        log: list[ScopeSetAside],
+    ) -> tuple[SearchPlanIssue, ...]:
+        """ADR-058: v3 sets aside model issues whose whole scope is unsearchable."""
+        if not self.v3:
+            return tuple(issues)
+        recorded, rows = set_aside(plan, issues, review_round=self._rounds, version=version)
+        log[:] = rows
+        return recorded
+
+    async def _run[P: AnyCriticProposal](
         self,
         spec: SemanticTaskSpec[P],
         instruction: str,
@@ -304,7 +455,9 @@ class SearchPlanCritic:
         finish: Callable[[P], SearchPlanReview],
     ) -> SearchPlanReview:
         if self.reask is None:
-            return finish(await self.runner.run(spec, instruction, context))
+            review = finish(await self.runner.run(spec, instruction, context))
+            self._rounds += 1
+            return review
         _, review = await run_step_reask(
             self.reask,
             self.runner,
@@ -315,8 +468,9 @@ class SearchPlanCritic:
             notes=CRITIC_NOTES,
             judge="search-plan review check",
             scope="plan",
-            guard=_keep_findings,
+            guard=_keep_findings_v3 if self.v3 else _keep_findings,
         )
+        self._rounds += 1
         return review
 
     async def review(
@@ -328,15 +482,25 @@ class SearchPlanCritic:
         plan: ResearchPlan,
     ) -> SearchPlanReview:
         validate_mcu_context(plan, mcus)
+        version = CRITIC_V3_VERSION if self.v3 else CRITIC_VERSION
+        accepted: list[ScopeSetAside] = []
 
-        def finish(proposal: CriticProposal) -> SearchPlanReview:
-            _check_proposal(plan, proposal.checked_categories, proposal.issues)
-            issues = (*proposal.issues, *deterministic_issues(plan, idea, mcus, applicability))
-            return _review(plan, proposal.status, issues, CRITIC_VERSION)
+        def finish(proposal: CriticProposal | CriticProposalV3) -> SearchPlanReview:
+            _check_proposal(plan, proposal.checked_categories, proposal.issues, v3=self.v3)
+            rows: list[ScopeSetAside] = []
+            issues = (
+                *self._model_issues(plan, proposal.issues, version, rows),
+                *deterministic_issues(plan, idea, mcus, applicability),
+            )
+            review = _review(plan, proposal.status, issues, version)
+            accepted[:] = [r.model_copy(update={"review_id": review.review_id}) for r in rows]
+            return review
 
-        return await self._run(
-            SemanticTaskSpec("criticize_search", CRITIC_VERSION, CriticProposal),
-            CRITIC,
+        review = await self._run(
+            SemanticTaskSpec("criticize_search", CRITIC_V3_VERSION, CriticProposalV3)
+            if self.v3
+            else SemanticTaskSpec("criticize_search", CRITIC_VERSION, CriticProposal),
+            CRITIC_V3 if self.v3 else CRITIC,
             [
                 ContextBlock(label="idea", text=idea.model_dump_json()),
                 ContextBlock(
@@ -344,12 +508,16 @@ class SearchPlanCritic:
                 ),
                 ContextBlock(
                     label="applicability",
-                    text=canonical_json([a.model_dump(mode="json") for a in applicability]),
+                    text=canonical_json(
+                        [a.model_dump(mode="json") for a in _shown(plan, applicability)]
+                    ),
                 ),
-                ContextBlock(label="plan", text=plan.model_dump_json()),
+                ContextBlock(label="plan", text=_plan_view(plan)),
             ],
             finish,
         )
+        self.set_asides.extend(accepted)
+        return review
 
     async def review_changed(
         self,
@@ -374,11 +542,18 @@ class SearchPlanCritic:
         scope = set(changed)
         if not scope or not scope <= set(plan.mcu_ids) or prior_plan.mcu_ids != plan.mcu_ids:
             raise ValueError("scoped re-critique requires changed MCUs of the same plan")
-        piece = plan.model_dump(mode="json", exclude={"reviewed", "review_id", "review"})
+        piece = plan.model_dump(
+            mode="json", exclude={"reviewed", "review_id", "review", "unsearchable_branches"}
+        )
         changed_ids: list[JsonValue] = [m for m in plan.mcu_ids if m in scope]
         piece["mcu_ids"] = changed_ids
         for key in ("family_assessments", "intents", "omissions"):
             piece[key] = [item for item in piece[key] if item["mcu_id"] in scope]
+        piece["family_assessments"] = [
+            a.model_dump(mode="json")
+            for a in _shown(plan, plan.family_assessments)
+            if a.mcu_id in scope
+        ]
         others: list[JsonValue] = [
             {
                 "query_id": q.query_id,
@@ -391,8 +566,13 @@ class SearchPlanCritic:
             if q.mcu_id not in scope
         ]
 
-        def finish(proposal: ScopedCriticProposal) -> SearchPlanReview:
-            _check_proposal(plan, proposal.checked_categories, proposal.issues)
+        version = CRITIC_SCOPED_V3_VERSION if self.v3 else CRITIC_SCOPED_VERSION
+        accepted: list[ScopeSetAside] = []
+
+        def finish(proposal: ScopedCriticProposal | ScopedCriticProposalV3) -> SearchPlanReview:
+            _check_proposal(plan, proposal.checked_categories, proposal.issues, v3=self.v3)
+            rows: list[ScopeSetAside] = []
+            model_issues = self._model_issues(plan, proposal.issues, version, rows)
             prior_guards = deterministic_issues(prior_plan, idea, mcus, applicability)
             owner = {q.query_id: q.mcu_id for q in prior_plan.intents}
             carried: list[SearchPlanIssue] = []
@@ -407,15 +587,19 @@ class SearchPlanCritic:
                         issue.model_copy(update={"issue_id": "carried_" + issue.issue_id})
                     )
             issues = (
-                *proposal.issues,
+                *model_issues,
                 *carried,
                 *deterministic_issues(plan, idea, mcus, applicability),
             )
-            return _review(plan, proposal.status, issues, CRITIC_SCOPED_VERSION)
+            review = _review(plan, proposal.status, issues, version)
+            accepted[:] = [r.model_copy(update={"review_id": review.review_id}) for r in rows]
+            return review
 
-        return await self._run(
-            SemanticTaskSpec("criticize_search", CRITIC_SCOPED_VERSION, ScopedCriticProposal),
-            CRITIC_SCOPED,
+        review = await self._run(
+            SemanticTaskSpec("criticize_search", CRITIC_SCOPED_V3_VERSION, ScopedCriticProposalV3)
+            if self.v3
+            else SemanticTaskSpec("criticize_search", CRITIC_SCOPED_VERSION, ScopedCriticProposal),
+            CRITIC_SCOPED_V3 if self.v3 else CRITIC_SCOPED,
             [
                 ContextBlock(label="idea", text=idea.model_dump_json()),
                 ContextBlock(
@@ -436,7 +620,11 @@ class SearchPlanCritic:
                 ContextBlock(
                     label="applicability",
                     text=canonical_json(
-                        [a.model_dump(mode="json") for a in applicability if a.mcu_id in scope]
+                        [
+                            a.model_dump(mode="json")
+                            for a in _shown(plan, applicability)
+                            if a.mcu_id in scope
+                        ]
                     ),
                 ),
                 ContextBlock(label="plan", text=canonical_json(piece)),
@@ -444,15 +632,40 @@ class SearchPlanCritic:
             ],
             finish,
         )
+        self.set_asides.extend(accepted)
+        return review
+
+
+def _shown(
+    plan: ResearchPlan, applicability: Sequence[EvidenceFamilyAssessment]
+) -> list[EvidenceFamilyAssessment]:
+    """ADR-058 part 2: a research-plan-v2 critic sees only searchable families' rows."""
+    searchable = plan.searchable_families
+    return [a for a in applicability if searchable is None or a.evidence_family in searchable]
+
+
+def _plan_view(plan: ResearchPlan) -> str:
+    """The plan block: unchanged for v1; for v2 without unsearchable rows."""
+    if plan.searchable_families is None:
+        return plan.model_dump_json()
+    view = plan.model_dump(mode="json", exclude={"unsearchable_branches"})
+    view["family_assessments"] = [
+        a.model_dump(mode="json") for a in _shown(plan, plan.family_assessments)
+    ]
+    return canonical_json(view)
 
 
 def _check_proposal(
     plan: ResearchPlan,
     checked_categories: Sequence[Category],
     issues: Sequence[SearchPlanIssue],
+    *,
+    v3: bool = False,
 ) -> None:
     if set(checked_categories) != set(Category) or len(checked_categories) != len(Category):
         raise ValueError("critic must examine the complete checklist")
+    if v3 and any(i.issue_id.startswith(RESERVED_PREFIXES) for i in issues):
+        raise ValueError("critic issue ID uses a reserved prefix")
     known_queries = {q.query_id for q in plan.intents}
     for issue in issues:
         if (

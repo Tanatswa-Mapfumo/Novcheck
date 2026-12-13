@@ -101,6 +101,13 @@ PLAN_CHECK_NOTES: Mapping[str, tuple[str, str]] = {
         "whose applicability is not NOT_APPLICABLE.",
     ),
     "unknown combination reference": ("RESEARCH_UNKNOWN_COMBINATION", _COMBINATION),
+    # ADR-058 part 2 (research-plan-v2 only).
+    "intents and omissions may not target an unsearchable branch": (
+        "RESEARCH_UNSEARCHABLE_BRANCH",
+        "Plan only for the supplied applicability rows. Evidence families that are not "
+        "supplied have no search provider in this run; give them no intents and no "
+        "omissions (they are recorded as coverage limitations).",
+    ),
     "unknown omission branch": (
         "RESEARCH_UNKNOWN_OMISSION_BRANCH",
         "Omissions may name only supplied applicability rows (mcu_id and evidence_family).",
@@ -118,6 +125,9 @@ PLAN_CHECK_TERMINAL = frozenset(
         "actual PASS review artifact required",
         "review does not bind this plan",
         "orphan review reference",
+        # ADR-058 part 2: the scope is derived from the provider registry, not chosen.
+        "search scope fields require research-plan-v2",
+        "unsearchable branches must be derived from the searchable families",
     }
 )
 

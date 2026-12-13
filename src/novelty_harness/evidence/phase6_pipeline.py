@@ -70,6 +70,7 @@ from novelty_harness.evidence.mapping.dimensions import (
 )
 from novelty_harness.evidence.mapping.mapper import EvidenceMapperV2, MappingValidationError
 from novelty_harness.evidence.mapping.models import EvidenceProposition, SourceMCUMapping
+from novelty_harness.evidence.mapping.prompts import MAPPER_PROMPT_VERSION
 from novelty_harness.evidence.normalization.models import (
     SourceAccessState,
     SourceRecord,
@@ -418,12 +419,13 @@ class EvidenceVerificationPipeline:
         window_chars: int = DEFAULT_WINDOW_CHARS,
         reask: StepReask | None = None,
         verifier_prompt_version: str = VERIFIER_PROMPT_VERSION,
+        mapper_prompt_version: str = MAPPER_PROMPT_VERSION,
     ) -> None:
         if max_sources_per_mcu < 1 or max_versions_per_source < 1:
             raise ValueError("Candidate source/version bounds must be positive")
         # ADR-056: ``reask`` (reference profile only) gives each mapper and verifier
         # call one guarded fixed-note re-ask; None keeps every request unchanged.
-        self.mapper = EvidenceMapperV2(runner, reask=reask)
+        self.mapper = EvidenceMapperV2(runner, reask=reask, prompt_version=mapper_prompt_version)
         self.verifier = IndependentSupportVerifier(
             runner, reask=reask, prompt_version=verifier_prompt_version
         )
@@ -1684,6 +1686,7 @@ async def verify_evidence_against_mcus(
     clock: Callable[[], datetime] = utc_now,
     reask: StepReask | None = None,
     verifier_prompt_version: str = VERIFIER_PROMPT_VERSION,
+    mapper_prompt_version: str = MAPPER_PROMPT_VERSION,
 ) -> Phase6EvidenceResult:
     """Run the complete Phase 6 pipeline and persist its graph fragment."""
 
@@ -1695,6 +1698,7 @@ async def verify_evidence_against_mcus(
         window_chars=window_chars,
         reask=reask,
         verifier_prompt_version=verifier_prompt_version,
+        mapper_prompt_version=mapper_prompt_version,
     )
     return await pipeline.run(
         assessment_id=assessment_id,

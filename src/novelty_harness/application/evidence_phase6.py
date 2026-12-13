@@ -11,6 +11,7 @@ from novelty_harness.evidence.graph.repository import EvidenceGraphRepository
 from novelty_harness.evidence.graph.sqlalchemy_repository import (
     SqlAlchemyEvidenceGraphRepository,
 )
+from novelty_harness.evidence.mapping.prompts import MAPPER_PROMPT_VERSION
 from novelty_harness.evidence.phase6_pipeline import (
     Phase6EvidenceResult,
     verify_evidence_against_mcus,
@@ -40,11 +41,13 @@ class Phase6EvidenceComponents:
         ),
         reask: StepReask | None = None,
         verifier_prompt_version: str = VERIFIER_PROMPT_VERSION,
+        mapper_prompt_version: str = MAPPER_PROMPT_VERSION,
     ) -> None:
         self.runner = runner
         # ADR-056: both set only by the reference profile.
         self.reask = reask
         self.verifier_prompt_version = verifier_prompt_version
+        self.mapper_prompt_version = mapper_prompt_version
         self.max_sources_per_mcu = max_sources_per_mcu
         self.max_expansions = max_expansions
         self.window_chars = window_chars
@@ -82,6 +85,7 @@ class Phase6EvidenceComponents:
                 clock=clock,
                 reask=self.reask,
                 verifier_prompt_version=self.verifier_prompt_version,
+                mapper_prompt_version=self.mapper_prompt_version,
             )
         finally:
             repository.close()

@@ -405,7 +405,7 @@ def _main_reason(view: _View, part: _Part) -> str:
     return "No limitation recorded"
 
 
-def _summary(view: _View, idea_text: str | None) -> str:
+def _summary(view: _View, idea_text: str | None, sources_per_unit: int | None = None) -> str:
     ir = view.ir
     overall = ir.overall_finding.verdict
     lines: list[str] = ["# Novelty report", ""]
@@ -460,7 +460,7 @@ def _summary(view: _View, idea_text: str | None) -> str:
             f"{VERDICT_SHORT[f.verdict]} | {closest} | "
             f"{_main_reason(view, part)} [{part.anchor}] |"
         )
-    lines += ["", *_questions(view)]
+    lines += ["", *_questions(view, sources_per_unit)]
     lines += [
         "",
         "---",
@@ -473,7 +473,7 @@ def _summary(view: _View, idea_text: str | None) -> str:
     return "\n".join(lines)
 
 
-def _questions(view: _View) -> list[str]:
+def _questions(view: _View, sources_per_unit: int | None = None) -> list[str]:
     ir = view.ir
     out: list[str] = []
 
@@ -629,12 +629,21 @@ def _questions(view: _View) -> list[str]:
         )
     section(8, "What you can say today", say)
 
-    section(9, "What was not checked", _not_checked(view))
+    section(9, "What was not checked", _not_checked(view, sources_per_unit))
     return out
 
 
-def _not_checked(view: _View) -> list[str]:
+_SOURCE_COUNT_WORDS = {1: ("One source", "was"), 2: ("Two sources", "were")}
+
+
+def _not_checked(view: _View, sources_per_unit: int | None = None) -> list[str]:
     lines: list[str] = []
+    if sources_per_unit is not None:
+        # ADR-059: stated only when a per-run limit below the default was applied.
+        words, verb = _SOURCE_COUNT_WORDS.get(
+            sources_per_unit, (f"{sources_per_unit} sources", "were")
+        )
+        lines.append(f"- {words} per unit {verb} compared (a per-run limit; the default is 3). [U]")
     codes = view.all_codes()
     if "budget_stopped" in codes:
         lines.append(f"- {LIMITATION_WORDS['budget_stopped']} [U]")
@@ -850,11 +859,18 @@ def _evidence(view: _View) -> str:
 
 
 def render_reader_report(
-    report: CompiledAssessmentReport, *, idea_text: str | None = None
+    report: CompiledAssessmentReport,
+    *,
+    idea_text: str | None = None,
+    sources_per_unit: int | None = None,
 ) -> ReaderRenditions:
-    """Render the reader report and its evidence appendix from one accepted report."""
+    """Render the reader report and its evidence appendix from one accepted report.
+
+    ``sources_per_unit`` (ADR-059) is set only for a run whose Phase 6 compared fewer
+    sources per unit than the default; when absent the output bytes are unchanged.
+    """
     view = _View(report)
-    summary = _summary(view, idea_text)
+    summary = _summary(view, idea_text, sources_per_unit)
     evidence = _evidence(view)
     return ReaderRenditions(
         report_id=report.report_id,
@@ -873,9 +889,10 @@ def validate_reader_renditions(
     renditions: ReaderRenditions,
     *,
     idea_text: str | None = None,
+    sources_per_unit: int | None = None,
 ) -> None:
     """Re-render and require identical bytes, and that every summary reference resolves."""
-    expected = render_reader_report(report, idea_text=idea_text)
+    expected = render_reader_report(report, idea_text=idea_text, sources_per_unit=sources_per_unit)
     if expected != renditions:
         raise ReportProposalError("reader rendition differs from its deterministic re-render")
     sections = {m.group(1) for m in re.finditer(r"^## ([A-Z])\. ", renditions.evidence, re.M)}

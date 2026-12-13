@@ -26,9 +26,12 @@ from novelty_harness.evidence.mapping.models import (
 from novelty_harness.evidence.mapping.prompts import (
     MAPPER_INSTRUCTION,
     MAPPER_PROMPT_VERSION,
+    MAPPER_REFERENCE_INSTRUCTION,
+    MAPPER_REFERENCE_PROMPT_VERSION,
     MAPPER_RUBRIC_VERSION,
     MapperDimensionResult,
     MapperProposal,
+    MapperProposalV2,
     MapperStatement,
 )
 from novelty_harness.evidence.normalization.models import SourceRecord, SourceVersionRecord
@@ -198,6 +201,7 @@ def build_mapping(
     passages: Sequence[PassageRecord],
     proposal: MapperProposal,
     observed_at: datetime,
+    prompt_version: str = MAPPER_PROMPT_VERSION,
 ) -> SourceMCUMapping:
     """Deterministically validate an untrusted proposal into a mapping."""
 
@@ -230,7 +234,7 @@ def build_mapping(
             "proposition_id": proposition.proposition_id,
             "dimensions": [item.model_dump(mode="json") for item in dimensions],
             "unresolved": list(proposal.unresolved),
-            "mapper_prompt_version": MAPPER_PROMPT_VERSION,
+            "mapper_prompt_version": prompt_version,
         }
     )
     mapping_id: MappingId = "map_" + identity
@@ -242,7 +246,7 @@ def build_mapping(
         proposition_id=proposition.proposition_id,
         dimensions=tuple(dimensions),
         unresolved=proposal.unresolved,
-        mapper_prompt_version=MAPPER_PROMPT_VERSION,
+        mapper_prompt_version=prompt_version,
         mapper_rubric_version=MAPPER_RUBRIC_VERSION,
         observed_at=observed_at,
         provenance=_mapper_provenance(),
@@ -260,10 +264,20 @@ def _mapper_provenance() -> ArtifactProvenance:
 class EvidenceMapperV2:
     """LLM-assisted proposal stage; never a verification or classification stage."""
 
-    def __init__(self, runner: SemanticRunner, *, reask: StepReask | None = None) -> None:
-        # ADR-056: ``reask`` is set only by the reference profile; None is unchanged.
+    def __init__(
+        self,
+        runner: SemanticRunner,
+        *,
+        reask: StepReask | None = None,
+        prompt_version: str = MAPPER_PROMPT_VERSION,
+    ) -> None:
+        # ADR-056: ``reask`` and the v2 prompt are set only by the reference profile;
+        # the defaults keep every request byte-identical.
+        if prompt_version not in (MAPPER_PROMPT_VERSION, MAPPER_REFERENCE_PROMPT_VERSION):
+            raise ValueError("unsupported mapper prompt version")
         self.runner = runner
         self.reask = reask
+        self.prompt_version = prompt_version
 
     async def map_source_to_mcu(
         self,
@@ -280,7 +294,13 @@ class EvidenceMapperV2:
             proposition=proposition,
             passages=tuple(passages),
         )
-        spec = SemanticTaskSpec(MAPPER_TASK, MAPPER_PROMPT_VERSION, MapperProposal)
+        reference = self.prompt_version == MAPPER_REFERENCE_PROMPT_VERSION
+        spec: SemanticTaskSpec[MapperProposal] = SemanticTaskSpec(
+            MAPPER_TASK,
+            self.prompt_version,
+            MapperProposalV2 if reference else MapperProposal,
+        )
+        instruction = MAPPER_REFERENCE_INSTRUCTION if reference else MAPPER_INSTRUCTION
         context = [
             ContextBlock(
                 label="proposition",
@@ -318,15 +338,16 @@ class EvidenceMapperV2:
                 passages=passages,
                 proposal=proposal,
                 observed_at=clock(),
+                prompt_version=self.prompt_version,
             )
 
         if self.reask is None:
-            return check(await self.runner.run(spec, MAPPER_INSTRUCTION, context))
+            return check(await self.runner.run(spec, instruction, context))
         _, mapping = await run_step_reask(
             self.reask,
             self.runner,
             spec,
-            MAPPER_INSTRUCTION,
+            instruction,
             context,
             check=check,
             notes=MAP_NOTES,

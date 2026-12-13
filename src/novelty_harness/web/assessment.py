@@ -55,6 +55,10 @@ from novelty_harness.domain.enums import TraceStatus
 from novelty_harness.domain.idea import CanonicalIdeaRepresentation, SufficiencyAssessment
 from novelty_harness.domain.mcu import MCU, MCUGraph
 from novelty_harness.evidence.graph.sqlalchemy_repository import SqlAlchemyEvidenceGraphRepository
+from novelty_harness.evidence.mapping.prompts import (
+    MAPPER_PROMPT_VERSION,
+    MAPPER_REFERENCE_PROMPT_VERSION,
+)
 from novelty_harness.evidence.verification.prompts import (
     VERIFIER_PROMPT_VERSION,
     VERIFIER_REFERENCE_PROMPT_VERSION,
@@ -85,6 +89,7 @@ from novelty_harness.providers.http import HTTPRuntime
 from novelty_harness.providers.openalex_semantic import OpenAlexRetrievalProvider
 from novelty_harness.providers.registry import ProviderRegistry
 from novelty_harness.reporting.models import ReportGenerationLimits, ReportOptions
+from novelty_harness.research.adaptive.scheduling import UNIT_ROUND_ROBIN_V1
 from novelty_harness.research.adaptive.stopping import StoppingPolicy
 from novelty_harness.research.applicability import EvidenceFamilyApplicabilityAssessor
 from novelty_harness.research.coverage import CoveragePolicy
@@ -103,7 +108,7 @@ from novelty_harness.runtime.semantic.structured import SemanticRunner
 from novelty_harness.runtime.tracing.hashing import canonical_hash, canonical_json
 from novelty_harness.runtime.tracing.models import TraceEvent
 from novelty_harness.runtime.wire_records import parse_wire_rows
-from novelty_harness.web.config import AlphaSettings
+from novelty_harness.web.config import PHASE6_DEFAULT_MAX_SOURCES_PER_MCU, AlphaSettings
 from novelty_harness.web.semantic import AlphaSemanticRunner
 
 
@@ -657,6 +662,20 @@ async def _run_with_clients(
     # ADR-056: one guarded fixed-note re-ask per model step, reference profile only;
     # every noted rejection is appended to step-recoveries.jsonl at once.
     step_reask = StepReask(data_dir / "step-recoveries.jsonl") if reference_profile else None
+    # ADR-059: a per-run Phase 6 source limit (reference profile, live smoke only,
+    # tightening only) is recorded in the job before any model work. Absent: default.
+    per_run_sources = settings.phase6_max_sources_per_mcu if reference_profile else None
+    if per_run_sources is not None:
+        (data_dir / "run-settings.json").write_text(
+            json.dumps(
+                {
+                    "phase6_max_sources_per_mcu": per_run_sources,
+                    "phase6_default_max_sources_per_mcu": PHASE6_DEFAULT_MAX_SOURCES_PER_MCU,
+                    "source": "live-smoke per-run setting (ADR-059, tightening only)",
+                }
+            )
+            + "\n"
+        )
     provider = DeepSeekProvider(
         model_client,
         api_key=settings.api_key.get_secret_value(),
@@ -674,6 +693,8 @@ async def _run_with_clients(
         )
         if batch:
             metadata["batch_packet_projection"] = "canonical-typed-v2"
+            # Batch attempt 2 names attempt 1's rejected rule (bound in the batch store).
+            metadata["batch_recovery_note"] = "named-rule-v1"
         result = SemanticRunner(
             audited_provider,
             config=LLMCallConfig(
@@ -793,9 +814,16 @@ async def _run_with_clients(
                 EvidenceFamilyApplicabilityAssessor(runner(), reask=step_reask),
                 # ADR-054: only the explicit reference profile plans and revises per MCU.
                 SearchStrategist(runner(thinking=True), per_mcu_batches=per_mcu_planning),
-                SearchPlanCritic(runner(), reask=step_reask),
+                # ADR-058: only the reference profile uses critic v3 and its set-aside.
+                SearchPlanCritic(
+                    runner(),
+                    reask=step_reask,
+                    critic_version="search-critic-v3" if reference_profile else "search-critic-v2",
+                ),
                 SearchPlanReviser(runner(), per_mcu_batches=per_mcu_planning),
                 ScreeningExecutor(registry, policy),
+                # ADR-058 part 2: only the reference profile plans searchable branches.
+                search_scope="searchable-branches-v1" if reference_profile else "all-families-v1",
             ),
             adaptive_research=Phase4ResearchComponents(
                 registry,
@@ -804,15 +832,23 @@ async def _run_with_clients(
                 StoppingPolicy(
                     min_providers=2, min_mechanisms=2, convergence_rounds=2, max_new_candidates=0
                 ),
+                # ADR-058: only the explicit reference profile interleaves units and
+                # caps each initial request at a fair share of the document budget.
+                initial_scheduling=UNIT_ROUND_ROBIN_V1 if reference_profile else None,
             ),
             evidence=Phase5EvidenceComponents(),
             phase6=Phase6EvidenceComponents(
                 runner(),
                 reask=step_reask,
+                max_sources_per_mcu=per_run_sources or PHASE6_DEFAULT_MAX_SOURCES_PER_MCU,
                 # ADR-056: the v2 verifier prompt states PARTIALLY_SUPPORTED's fields.
                 verifier_prompt_version=VERIFIER_REFERENCE_PROMPT_VERSION
                 if reference_profile
                 else VERIFIER_PROMPT_VERSION,
+                # The evidence-mapper-v2 prompt states the mapper's enforced rules.
+                mapper_prompt_version=MAPPER_REFERENCE_PROMPT_VERSION
+                if reference_profile
+                else MAPPER_PROMPT_VERSION,
             ),
             phase7=phase7,
             phase8=ReportCompilationRequest(
@@ -862,6 +898,7 @@ async def _run_with_clients(
                         repository=repository,
                         artifact_writer=writer,
                         idea_text=request.input_text,
+                        sources_per_unit=per_run_sources,
                     )
                 except Exception as error:
                     # Only the exception type is logged: its message or traceback

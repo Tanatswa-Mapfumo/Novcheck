@@ -1,6 +1,6 @@
 from collections.abc import Mapping, Sequence
 from enum import StrEnum
-from typing import Self
+from typing import Protocol, Self
 
 from pydantic import ConfigDict, Field, model_validator
 
@@ -171,3 +171,33 @@ def evaluate_coverage(
             )
         )
     return tuple(cells)
+
+
+class _NamedDescriptor(Protocol):
+    @property
+    def name(self) -> str: ...
+
+
+class _DescribedProvider(Protocol):
+    @property
+    def descriptor(self) -> _NamedDescriptor: ...
+
+
+class ProviderLookup(Protocol):
+    """Structural view of the provider registry; research must not import providers."""
+
+    def providers_for(self, family: EvidenceFamily) -> Sequence[_DescribedProvider]: ...
+
+
+def searchable_families(
+    registry: ProviderLookup, policy: CoveragePolicy
+) -> tuple[EvidenceFamily, ...]:
+    """ADR-058 part 2: families whose configured providers meet the coverage floor's
+    ``min_configured_providers``, the same test ``evaluate_coverage`` uses for
+    BLOCKED_NO_PROVIDER, so a branch is planned exactly when coverage can search it."""
+    return tuple(
+        f
+        for f in EvidenceFamily
+        if len(dict.fromkeys(p.descriptor.name for p in registry.providers_for(f)))
+        >= policy.by_family[f].min_configured_providers
+    )

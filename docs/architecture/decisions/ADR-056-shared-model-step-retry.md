@@ -28,6 +28,7 @@
 | `verify_support` | new retry; 3 runtime-built messages made constant (detail on `.detail`); `VERIFY_NOTES` | every judged commitment keeps its state; only missing commitments may be added |
 | `verify_support` prompt | `support-verifier-v2` (reference only): states each-commitment-once, PARTIALLY_SUPPORTED and its two fields, the citation rule | — |
 | `map_evidence` | new retry; 2 runtime-built messages made constant; `MAP_NOTES` | same dimension set and per-dimension matching/missing/conflicting counts (an empty first answer may add dimensions) |
+| `map_evidence` prompt | `evidence-mapper-v2` (reference only, second-half audit 2026-12-13): states at least one dimension, each dimension at most once, each listed dimension non-empty, passage IDs only from the passages block, a relationship on RELATIONSHIPS/CONTROL_FLOW statements; clarifies v1's unchanged "omit it rather than guessing" sentence (it is kept, not removed) by asking for a missing-only answer when the passages barely address the proposition | — |
 | `assess_sufficiency` | existing `AlphaSemanticRunner` loop gains a guard (`step_guards=True`) | proposed state, all signal booleans, `critical_unknowns` set |
 | Phase 7 batch roles, rebuttal, judge | existing retry now guarded and journaled | see below |
 | `align_mcus` | exactly one retry for `ALIGNMENT_REFERENCES` inside `AlphaSemanticRunner` (see below) | no mapping for a pair the first answer left out; the feature pairs of every kept pair unchanged |
@@ -70,6 +71,8 @@ Unchanged and not fatal: a mapping still rejected after its re-ask (or whose re-
 
 - Phase 6 records carry `verifier_prompt_version = support-verifier-v2`.
 - Verification identities include that version, so verification IDs differ from v1 runs.
+- Phase 6 mapping records carry `prompt_version = evidence-mapper-v2`, and the mapping identity hash includes it, so mapping IDs differ from v1 runs.
+- Under v2 a candidate whose passages barely address the proposition yields a missing-only mapping instead of possibly ending as `FAILED_MAPPING`; such candidates now go on to `verify_support`, which can add verification calls and changes ledger outcomes (fewer `FAILED_MAPPING`, more assessed-but-unsupported rows).
 No legacy golden file or reviewed recording references the reference verifier: `tests/golden/phase8/*` are legacy (v1) and `tests/fixtures/alpha_harness_reference_recording.json` contains no `verify_support` call. The offline reference transport fixture (`tests/fixtures/reference_alpha_transport.py`) now answers `support-verifier-v2`; `tests/integration/test_reference_batch_alpha.py` was not run here.
 
 ## Call counts (run-5 shape: 5 MCUs incl. 1 combination, 9 families, about 5 Phase 7 targets)
@@ -89,6 +92,57 @@ Both worst cases are far above 45, and two revision rounds already exceed 45 wit
 ## `align_mcus`
 
 `align_mcus` runs inside `AlphaSemanticRunner`, whose loop did not see the alignment check (`alignment.py` raised after the runner returned; run 6). On the reference profile (`step_guards=True`) the unchanged check (`check_alignment_references(proposal, candidate_pairs(left, right))`, shared with `align_decompositions`) runs inside the loop. An `ALIGNMENT_REFERENCES` rejection gets **exactly one** retry: the next attempt is the last, whatever it fails on (review M1; the runner's 3-attempt schema/grounding behaviour is otherwise unchanged). The retry is guarded: it may drop mappings (a foreign pair must go, and a dropped pair stays `UNRESOLVED`), but may not map a pair the first answer left out or change the feature pairs it gave for a pair. A violation writes a `STEP_VERDICT_CHANGED` row to `recovery-attempts.jsonl` and is terminal. Rebased onto alignment-v2: v2's instruction and `unresolved_pairs` block are kept.
+
+## Amendment: `review_mcu_structure` in the native schema loop (13 Dec 2026)
+
+Owner approvals: 22:44 on 12 Dec ("a retry on the structure review may not change a PASS or FAIL verdict") and 04:35 on 13 Dec (card terms above).
+
+**Gap.** `review_mcu_structure` (ADR-053, `mcu/reference_critic.py`) runs on the understanding runner, `AlphaSemanticRunner`. Its 3-attempt native loop re-asked a schema-rejected review and accepted any later valid answer. ADR-053's `preserve_structural_verdicts` applies only after the runner returns, and only for its approved category, so it never saw the schema-rejected answer.
+
+**Decision.** This applies on the reference profile only (`step_guards=True`) and to task `review_mcu_structure` only. `_run_serial` reads the structural verdicts from the plain JSON of **every** schema-rejected answer (`self.capture.result.data`) with `structural_verdict_facts`. That reader compares exactly what `preserve_structural_verdicts` compares: per structural test, `(test_name, passed, severity)`, keyed by `test_name`. Both now share `structural_verdicts_kept`, and `preserve_structural_verdicts` behaves as before.
+- **Merged pin (review F1).** The verdicts of every readable rejected answer are merged per test name (`merge_structural_verdicts`). An empty or absent `structural_tests` list adds nothing. A rejected answer that judges a pinned test differently stops the step at that attempt: its schema row is written with `will_retry: false`, then a `STEP_VERDICT_CHANGED` row, and `StepVerdictChanged` is raised. The accepted answer (read with `model_dump(mode="json")`, the same reader) must contain every pinned test exactly once with the same `passed` and `severity`; otherwise the same row is written and the same error raised. The first version of this amendment (1cda808) pinned only one answer. So `[]` or a partial set pinned too little, and a rejected attempt 2 that flipped a verdict was not checked. The independent review found this.
+- **Unreadable facts are terminal, at any attempt.** This covers a row that is not an object, an unknown test name or severity, `passed` missing or not a boolean/null, or one test judged two different ways in one answer. The row is journaled with `will_retry: false`, the schema error is raised, and nothing is re-asked. Names and severities are never normalized. **Accepted consequence (review, low):** a lowercase or unknown severity or test name in a rejected answer (for example `"removal"` or `"HIGH"`) now ends the run where the legacy loop would have re-asked it. This is safe for verdicts and is kept on purpose.
+- **Wrong top-level shape** (not an object, or `structural_tests` missing or not a list): there is no verdict to keep, so the loop continues as ADR-056 allows. Any later readable rejected answer is still merged into the pin.
+- Only schema rejections are read. `_check_native_grounding` has no branch for this task, so a schema rejection is the only native rejection it can get.
+- Request bytes are unchanged: the instruction, feedback, context and journal rows are identical to legacy whenever the guard does not fire (tested). With `step_guards=False`, or for any other task, behaviour is byte-identical. Sufficiency and alignment are unchanged.
+
+**Chain with ADR-053's re-ask (no carried facts needed).** After the native loop accepts A2 (which keeps the merged facts F1), ADR-053's check may re-ask. Its retry is a fresh `runner.run`, so it runs a fresh native loop that guards its own schema rejections.
+- ADR-053 guards every review re-ask category (review F2, below). So `preserve_structural_verdicts(A2, A3)` holds and so does keep(F1, A2). Both are "same name, exactly one equal entry", so every F1 test reappears unchanged in A3. The relation is transitive.
+
+So the native facts are not carried across the step. Tests: `tests/unit/web/test_structure_review_native_guard.py` and `tests/unit/mcu/test_reference_reask.py`.
+
+**Every ADR-053 review re-ask keeps every verdict (review F2; reference profile only).** `reconcile_reference_decompositions` now passes every `REVIEW_NOTES` category as `guard_categories` (only a noted message is re-asked, so every re-ask is guarded), including digest binding, binding inventory, test inventory/reference and missing support. On the reference profile this **replaces ADR-053's option (a) scope**, which guarded only the missing-evidence re-ask and let, for example, a `REVIEW_DIGEST_BINDING` re-ask turn a FAIL into a PASS.
+- Why no new decision is needed: the card approved at 22:44 on 12 Dec said that for the structure review a retry may not change a PASS or FAIL verdict, with no category exception. The approval at 04:35 on 13 Dec repeated it for every step: "a retry can never change a verdict or finding". The narrower ADR-053 scope was what did not match the approvals; this change tightens it to match.
+- Only the reference reconciliation (`mcu-reference-plan-v1`, reference profile) calls this, so legacy is unchanged. Request bytes are unchanged (tested).
+- Consequence: a digest or inventory re-ask that also changes a verdict now ends the step with `REVIEW_VERDICT_CHANGED`, where it was accepted before. `test_verdict_guard_applies_only_after_a_missing_evidence_rejection` was replaced by `test_verdict_guard_applies_to_every_reask_category`.
+
+**Warning for future work.** Chaining a native-loop guard with a step retry is **not** sound for every guard:
+- `verify_support`: the guard lets a retry drop a commitment, so attempt 2 can drop it and attempt 3 can re-add it with another state.
+- `criticize_search`: an unreadable first answer forbids PASS, but a later REVISE with no MATERIAL issue counts as PASS for the next comparison, so the following answer may pass.
+
+Any design that runs those steps on a native loop must keep the native first facts for the whole step and check each later answer against both those facts and the accepted answer's facts. On the reference profile those steps run on plain `SemanticRunner`s today, where ADR-056's plain schema path already guards them.
+
+## Amendment: the Phase 7 batch retry names the rule (13 Dec 2026, draft)
+
+Owner card terms: "one retry ... with the error named". The batch-role attempt 2 (reference profile) now names the rule that attempt 1 broke. Rebuttal and judge retries are unchanged (still the generic `RECOVERY_INSTRUCTION`).
+
+- **Selector.** Batch configurations carry `LLMCallConfig.metadata["batch_recovery_note"]`. Absent or `generic-v1` keeps the legacy bytes exactly. `named-rule-v1` is set only by the reference composition (`web/assessment.py`, `runner(batch=True)`, next to `batch_packet_projection`). An unknown value is refused when the configuration is made. The selector is configuration identity only; it never reaches the wire.
+- **Bytes.** Attempt 1 is unchanged: the same instruction, context and schema. Under `named-rule-v1`, attempt 2 is the legacy instruction + `RECOVERY_INSTRUCTION` + `"\nRejected rule: <rule>. A retry may not add, remove or change any finding."`.
+- **Where `<rule>` comes from.** It is derived **once**, when attempt 2 is created (`begin_role_batch_attempt`). The stored attempt-1 `REJECTED` outcome is re-checked by the unchanged validators (`batch_prompts.rejected_rule`):
+  - for a schema rejection, the exact nested `ValueError` constant (`native_value_error`), otherwise "the response did not match the output schema";
+  - for a native rejection, the exact `ValueError` constant of `validate_role_batch_response`;
+  - in both cases only if the constant is in `PHASE7_MESSAGES` (now in `adjudication/rejection_messages.py`), otherwise "an unnamed validation check".
+  - Model or runtime text never enters the instruction.
+- **Known coarseness.**
+  - A schema rejection with more than one pydantic error (or any error other than a single exact `value_error`, `reask.py:122`) is named only as "the response did not match the output schema".
+  - Only the first native violation is named, because validation stops at the first `ValueError`.
+- **Persistence (review M1).** The chosen rule is stored in the attempt record as `RoleBatchAttemptV1.recovery_rule`.
+  - **Why it is stored, not re-derived:** re-deriving it on every reload would tie each stored attempt-2 digest to the validators' current messages and check order. A later validator edit would then break every sealed closure.
+  - **What a reload checks:** the store accepts a stored rule only under `named-rule-v1` on attempt 2, and only if it is in `ALLOWED_RULES` (`PHASE7_MESSAGES` plus the two fixed phrases). It then rebuilds the attempt-2 bytes from that rule and compares the digest. Every other attempt must carry no rule.
+  - **Legacy records:** the field is omitted from serialization when it is absent (`exclude_if`). So legacy, attempt-1 and pre-change records keep byte-identical documents and digests, and load as before. The selector is the version, and `contract_kind` stays `phase7-role-batch-attempt-v1`.
+- **Binding.** `role_batch_request(..., rule)` stays the single source of the attempt-2 digest. The digest is checked when the attempt is created, when the store reloads it, by the adapter before dispatch (which uses `attempt.recovery_rule`), and against `audit.request_hash`.
+- **Guard unchanged.** The ADR-056 batch guard still applies to attempt 2. A retry that changes a finding is still terminal (`StepVerdictChanged`).
+- Tests: `tests/contract/test_phase7_batch_named_retry.py`, and `tests/unit/web/test_reference_composition.py` (the selector is set on the reference profile).
 
 ## Consequences
 

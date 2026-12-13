@@ -50,6 +50,9 @@ MIN_FREE_BYTES = 3 * 1024**3
 POLL_SECONDS = 15
 WATCH_SECONDS = 1
 SUPERVISOR_GRACE_SECONDS = 600
+# ADR-059: Phase 6 sources per unit; a per-run value may only tighten this default.
+PHASE6_DEFAULT_MAX_SOURCES_PER_MCU = 3
+PHASE6_SOURCES_KEY = "NOVCHECK_ALPHA_PHASE6_MAX_SOURCES_PER_MCU"
 
 OVERRIDE_KEYS = (
     "NOVCHECK_ALPHA_MODEL",
@@ -79,9 +82,19 @@ def validate_run_bounds(cap: int, deadline: int) -> None:
         )
 
 
-def overrides(cap: int, deadline: int) -> dict[str, str]:
+def validate_phase6_sources(value: int) -> None:
+    """A per-run Phase 6 source limit may lower the default, never raise it."""
+    if not 1 <= value <= PHASE6_DEFAULT_MAX_SOURCES_PER_MCU:
+        raise ValueError(
+            f"phase 6 sources per unit must be within 1..{PHASE6_DEFAULT_MAX_SOURCES_PER_MCU}"
+        )
+
+
+def overrides(
+    cap: int, deadline: int, *, phase6_max_sources_per_mcu: int | None = None
+) -> dict[str, str]:
     validate_run_bounds(cap, deadline)
-    return {
+    values = {
         "NOVCHECK_ALPHA_MODEL": MODEL,
         "NOVCHECK_ALPHA_MAX_MODEL_CALLS": str(cap),
         "NOVCHECK_ALPHA_MAX_OUTPUT_TOKENS": str(MAX_OUTPUT_TOKENS),
@@ -90,6 +103,10 @@ def overrides(cap: int, deadline: int) -> dict[str, str]:
         "NOVCHECK_ALPHA_DEADLINE_SECONDS": str(deadline),
         "NOVCHECK_ALPHA_LIVE_SMOKE_RUN": "true",
     }
+    if phase6_max_sources_per_mcu is not None:
+        validate_phase6_sources(phase6_max_sources_per_mcu)
+        values[PHASE6_SOURCES_KEY] = str(phase6_max_sources_per_mcu)
+    return values
 
 
 def config_presence(path: Path) -> Check:
@@ -174,6 +191,7 @@ def validate_approval(
     deadline: int,
     prior_calls: int,
     overall_cap: int = OVERALL_CALL_CAP,
+    phase6_max_sources_per_mcu: int | None = None,
 ) -> list[str]:
     """Return every mismatch between the owner approval record and this run."""
     expected: dict[str, Any] = {
@@ -192,6 +210,12 @@ def validate_approval(
         for key, value in expected.items()
         if record.get(key) != value
     ]
+    # ADR-059: the record names the per-run source limit exactly, or none at all.
+    if record.get("phase6_max_sources_per_mcu") != phase6_max_sources_per_mcu:
+        problems.append(
+            f"phase6_max_sources_per_mcu: expected {phase6_max_sources_per_mcu!r}, "
+            f"found {record.get('phase6_max_sources_per_mcu')!r}"
+        )
     approved_calls = record.get("maximum_new_calls")
     if not isinstance(approved_calls, int) or approved_calls < cap:
         problems.append(f"maximum_new_calls {approved_calls!r} does not cover cap {cap}")
@@ -289,11 +313,22 @@ def preflight(args: argparse.Namespace) -> tuple[list[Check], dict[str, Any]]:
         )
     except ValueError as error:
         checks.append(Check("cap_and_deadline", False, str(error)))
+    sources: int | None = args.phase6_max_sources_per_mcu
+    if sources is not None:
+        try:
+            validate_phase6_sources(sources)
+            checks.append(
+                Check("phase6_source_limit", True, f"{sources} per unit (default 3; tighten only)")
+            )
+        except ValueError as error:
+            checks.append(Check("phase6_source_limit", False, str(error)))
+            sources = None
     facts["effective_overlay"] = {
         key: value
         for key, value in overrides(
             min(max(args.cap, 1), HARD_CALL_CAP),
             min(max(args.deadline_seconds, MIN_DEADLINE_SECONDS), MAX_DEADLINE_SECONDS),
+            phase6_max_sources_per_mcu=sources,
         ).items()
     }
     checks.append(
@@ -387,6 +422,7 @@ def preflight(args: argparse.Namespace) -> tuple[list[Check], dict[str, Any]]:
                 deadline=args.deadline_seconds,
                 prior_calls=int(facts.get("ledger_calls", -1)),
                 overall_cap=args.overall_cap,
+                phase6_max_sources_per_mcu=args.phase6_max_sources_per_mcu,
             )
             consumed = consumed_approvals(args.evidence_root)
             digest = hashlib.sha256(args.approval_record.read_bytes()).hexdigest()
@@ -443,7 +479,7 @@ def summarize_job(job: Path) -> dict[str, Any]:
 
     observations = rows("model-observations.jsonl")
     status = json.loads((job / "status.json").read_text())
-    return {
+    summary: dict[str, Any] = {
         "job_id": job.name,
         "state": status.get("state"),
         "stage": status.get("stage"),
@@ -455,6 +491,12 @@ def summarize_job(job: Path) -> dict[str, Any]:
         "observed_output_tokens": sum(o.get("output_tokens") or 0 for o in observations),
         "unobserved_usage_calls": sum(1 for o in observations if o.get("input_tokens") is None),
     }
+    run_settings = job / "run-settings.json"
+    if run_settings.exists():  # ADR-059: written only when a per-run limit applied
+        summary["phase6_max_sources_per_mcu"] = json.loads(run_settings.read_text())[
+            "phase6_max_sources_per_mcu"
+        ]
+    return summary
 
 
 def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any]) -> int:
@@ -470,10 +512,14 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
     approval_bytes = args.approval_record.read_bytes()
     (evidence / "live-submission-approval.json").write_bytes(approval_bytes)
     derived = args.config.parent / f"alpha-live-smoke-{evidence.parent.name}-{evidence.name}.env"
-    values = overrides(args.cap, args.deadline_seconds)
+    values = overrides(
+        args.cap,
+        args.deadline_seconds,
+        phase6_max_sources_per_mcu=args.phase6_max_sources_per_mcu,
+    )
     write_smoke_overlay(args.config, derived, values)
     settings = read_private_settings(derived)
-    effective = {
+    effective: dict[str, Any] = {
         "execution_profile": settings.execution_profile,
         "model": settings.model,
         "max_model_calls": settings.max_model_calls,
@@ -483,6 +529,8 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
         "live_smoke_run": settings.live_smoke_run,
         "data_dir": str(settings.data_dir),
     }
+    if args.phase6_max_sources_per_mcu is not None:
+        effective["phase6_max_sources_per_mcu"] = settings.phase6_max_sources_per_mcu
     print("effective settings: " + json.dumps(effective))
     wanted = (PROFILE, MODEL, args.cap, MAX_OUTPUT_TOKENS, MAX_REPORT_CALLS, args.deadline_seconds)
     if (
@@ -492,7 +540,10 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
         settings.max_output_tokens,
         settings.max_report_calls,
         settings.deadline_seconds,
-    ) != wanted or not settings.live_smoke_run:
+    ) != wanted or (
+        not settings.live_smoke_run
+        or settings.phase6_max_sources_per_mcu != args.phase6_max_sources_per_mcu
+    ):
         dump(evidence / "refused.json", {"reason": "effective settings mismatch", **effective})
         print("REFUSED: effective settings do not match the approved run")
         return 2
@@ -600,6 +651,9 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--native-guard-dir", type=Path)
     # The owner-approved overall ledger ceiling; the approval record must name it.
     parser.add_argument("--overall-cap", type=int, default=OVERALL_CALL_CAP)
+    # ADR-059: optional per-run Phase 6 sources per unit (1..3, tighten only); the
+    # approval record must name the same value under phase6_max_sources_per_mcu.
+    parser.add_argument("--phase6-max-sources-per-mcu", type=int)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--dry-run", action="store_true")
     mode.add_argument("--i-approve-paid-run", action="store_true")

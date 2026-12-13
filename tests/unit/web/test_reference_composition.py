@@ -11,6 +11,7 @@ from novelty_harness.application.execution_budget import (
     plan_execution_budget,
 )
 from novelty_harness.ports.execution_budget import WireCallSnapshotV1
+from novelty_harness.runtime.semantic.reask import NativeRejectionJournal
 from novelty_harness.web import assessment
 from novelty_harness.web.config import AlphaSettings
 from tests.fixtures.reference_batch import reference_inputs
@@ -256,13 +257,30 @@ async def test_explicit_profile_composes_native_inputs_without_claiming_a_report
     assert call["phase6"].verifier_prompt_version == (
         "support-verifier-v2" if reference else "support-verifier-v1"
     )
+    assert call["phase6"].mapper_prompt_version == (
+        "evidence-mapper-v2" if reference else "evidence-mapper-v1"
+    )
     for port in ("prosecutor_rebuttal", "defender_rebuttal", "judge"):
         assert getattr(call["phase7"], port).reask is step
     if reference:
         assert call["phase7"].batch_roles_factory.reask is step
     if reference:
         assert step.path == tmp_path / "step-recoveries.jsonl"
+    # ADR-058 known property 7: the critic, the applicability assessor and Phase 6
+    # (map_evidence, verify_support) take ADR-056's guarded plain schema path only
+    # because their runners are not native rejection journals. Giving them one would
+    # route schema rejections into an unguarded native loop.
+    for port in (call["research"].critic, call["research"].assessor, call["phase6"]):
+        assert not isinstance(port.runner, NativeRejectionJournal)
+    # ADR-058: unit-round-robin-v1 initial screening on the reference profile only.
+    assert call["adaptive_research"].initial_scheduling == (
+        "unit-round-robin-v1" if reference else None
+    )
+    assert call["adaptive_research"].budget_limits.max_retrieved_documents == 12
+    assert call["adaptive_research"].budget_limits.max_provider_calls == 24
     if boundary == "understanding":
+        # Positive control: the understanding runner is the native journal.
+        assert isinstance(understanding[0].runner, NativeRejectionJournal)
         assert understanding[0].runner.step_guards == reference
         assert understanding[0].reconciliation_profile == (
             "mcu-reference-plan-v1" if reference else "legacy-v1"
@@ -272,6 +290,9 @@ async def test_explicit_profile_composes_native_inputs_without_claiming_a_report
         if reference:
             assert ports.target_roles == {} and ports.batch_roles is None
             assert ports.batch_roles_factory is not None
+            # The batch retry names attempt 1's rule (reference profile only).
+            batch_metadata = ports.batch_roles_factory.runner().config.metadata
+            assert batch_metadata["batch_recovery_note"] == "named-rule-v1"
             # ADR-056 review M3: first-pass roles run only through the guarded batch
             # adapters; the single-role ports fail closed if anything calls them.
             for port in (ports.prosecutor, ports.defender):
@@ -395,3 +416,89 @@ async def test_reader_export_failure_leaves_the_accepted_job_with_complete_expor
     logged = record.getMessage() + repr(vars(record))
     for forbidden in (secret_marker, "recorded-only-key", "recorded-owner-password"):
         assert forbidden not in logged
+
+
+async def _phase6_composition(tmp_path, monkeypatch, settings):
+    from tests.fixtures.phase1 import make_fixture
+    from tests.unit.mcu.test_reference_understanding import ReferenceLLM
+
+    class RecordedProvider(ReferenceLLM):
+        observations = ()
+        diagnostics = ()
+
+    monkeypatch.setattr(assessment, "DeepSeekProvider", lambda *a, **k: RecordedProvider())
+    observed = []
+
+    class CompositionObserved(Exception):
+        pass
+
+    async def capture(**kwargs):
+        observed.append(kwargs)
+        raise CompositionObserved
+
+    monkeypatch.setattr(assessment, "run_vertical_slice", capture)
+    budget = assessment.WireBudget(
+        tmp_path / "model-attempts.jsonl", limit=settings.max_model_calls, category="model"
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _: pytest.fail("unexpected HTTP dispatch")),
+        event_hooks={"request": [budget.before_request]},
+    ) as client:
+        with pytest.raises(CompositionObserved):
+            await assessment._run_with_clients(
+                make_fixture().request,
+                settings=settings,
+                data_dir=tmp_path,
+                progress=lambda _: None,
+                model_client=client,
+                research_client=client,
+                model_budget=budget,
+            )
+    (call,) = observed
+    return call
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("profile", ["legacy-v1", "private-alpha-reference-batch-v1"])
+async def test_phase6_source_limit_default_is_three_and_writes_no_run_settings(
+    tmp_path, monkeypatch, profile
+):
+    settings = AlphaSettings.model_validate(
+        {
+            "DEEPSEEK_API_KEY": "recorded-only",
+            "password": "recorded-owner-password",
+            "execution_profile": profile,
+            "max_model_calls": 33,
+            "max_report_calls": 0,
+        }
+    )
+    call = await _phase6_composition(tmp_path, monkeypatch, settings)
+    assert call["phase6"].max_sources_per_mcu == 3
+    assert not (tmp_path / "run-settings.json").exists()
+
+
+@pytest.mark.asyncio
+async def test_per_run_phase6_source_limit_reaches_the_pipeline_and_the_job_record(
+    tmp_path, monkeypatch
+):
+    settings = AlphaSettings.model_validate(
+        {
+            "DEEPSEEK_API_KEY": "recorded-only",
+            "password": "recorded-owner-password",
+            "execution_profile": "private-alpha-reference-batch-v1",
+            "live_smoke_run": True,
+            "max_model_calls": 33,
+            "max_report_calls": 0,
+            "phase6_max_sources_per_mcu": 1,
+        }
+    )
+    call = await _phase6_composition(tmp_path, monkeypatch, settings)
+    assert call["phase6"].max_sources_per_mcu == 1
+    assert json.loads((tmp_path / "run-settings.json").read_text()) == {
+        "phase6_max_sources_per_mcu": 1,
+        "phase6_default_max_sources_per_mcu": 3,
+        "source": "live-smoke per-run setting (ADR-059, tightening only)",
+    }
+    # Every other safety limit is unchanged.
+    assert call["adaptive_research"].budget_limits.max_retrieved_documents == 12
+    assert call["adaptive_research"].budget_limits.max_provider_calls == 24

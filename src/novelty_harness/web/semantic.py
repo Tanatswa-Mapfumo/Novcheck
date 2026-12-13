@@ -29,12 +29,18 @@ from novelty_harness.mcu.prompts import (
     DECOMPOSITION_A_VERSION,
     DECOMPOSITION_B_VERSION,
 )
+from novelty_harness.mcu.reference_critic import (
+    merge_structural_verdicts,
+    structural_verdict_facts,
+    structural_verdicts_kept,
+)
 from novelty_harness.mcu.reference_prompts import REFERENCE_A_VERSION, REFERENCE_B_VERSION
 from novelty_harness.ports.llm import LLMProvider
 from novelty_harness.ports.models import ContextBlock, LLMCallConfig, StructuredResult
 from novelty_harness.runtime.semantic.reask import (
     STEP_POLICY,
     STEP_VERDICT_CATEGORY,
+    FactsUnreadable,
     StepVerdictChanged,
 )
 from novelty_harness.runtime.semantic.structured import (
@@ -552,6 +558,11 @@ class AlphaSemanticRunner(SemanticRunner):
         first: SufficiencyReasoning | None = None
         # ADR-056 review M1: an alignment-reference rejection gets exactly one retry.
         align_first: AlignmentProposal | None = None
+        # ADR-056 amendment (reference profile only): the structural verdicts of every
+        # readable schema-rejected review answer, merged per test name. A rejected answer
+        # that contradicts them stops the step; the accepted answer must keep them all.
+        guard_review = self.step_guards and spec.task_name == "review_mcu_structure"
+        review_pinned: dict[str, tuple[bool | None, str]] = {}
         last_attempt = 3
         for attempt in range(1, 4):
             offset = len(self.audits)
@@ -572,6 +583,14 @@ class AlphaSemanticRunner(SemanticRunner):
                     and not _alignment_kept(align_first, result)
                 ):
                     self._verdict_changed(spec.task_name, attempt, last_attempt)
+                if review_pinned:
+                    try:
+                        after = structural_verdict_facts(result.model_dump(mode="json"))
+                    except FactsUnreadable:
+                        after = None
+                    pinned = [(name, *verdict) for name, verdict in review_pinned.items()]
+                    if after is None or not structural_verdicts_kept(pinned, after):
+                        self._verdict_changed(spec.task_name, attempt, last_attempt)
                 _check_native_grounding(
                     spec.task_name,
                     result,
@@ -610,6 +629,16 @@ class AlphaSemanticRunner(SemanticRunner):
                     if isinstance(error, _AlignmentRejection)
                     else _GROUNDING_NOTES
                 )
+                unreadable = conflict = False
+                if guard_review and isinstance(error, SemanticOutputValidationError):
+                    try:
+                        facts = structural_verdict_facts(self.capture.result.data)
+                    except FactsUnreadable:  # a verdict may exist but cannot be read
+                        unreadable = True
+                    else:
+                        conflict = facts is not None and not merge_structural_verdicts(
+                            review_pinned, facts
+                        )
                 category, note = notes.get(
                     str(error),
                     (
@@ -625,7 +654,7 @@ class AlphaSemanticRunner(SemanticRunner):
                     "task": spec.task_name,
                     "attempt": attempt,
                     "max_attempts": last_attempt,
-                    "will_retry": attempt < last_attempt,
+                    "will_retry": attempt < last_attempt and not (unreadable or conflict),
                     "error_type": type(error).__name__,
                     "native_category": category,
                     "schema_issues": issues,
@@ -634,7 +663,9 @@ class AlphaSemanticRunner(SemanticRunner):
                     "response_hash": audit.response_hash,
                 }
                 self._append_recovery_row(row)
-                if attempt >= last_attempt:
+                if conflict:  # a rejected answer changed an earlier verdict: stop here
+                    self._verdict_changed(spec.task_name, attempt, last_attempt)
+                if attempt >= last_attempt or unreadable:
                     raise
                 if isinstance(error, _AlignmentRejection):
                     align_first = cast(AlignmentProposal, error.proposal)

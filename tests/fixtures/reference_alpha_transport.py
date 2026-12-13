@@ -247,8 +247,10 @@ def research_plan(blocks):
                     }
                 )
     # ADR-054: the reference profile sends one batch per MCU with a planning_scope.
+    # ADR-058 part 2: it plans only searchable families (batch v2); the applicability
+    # block then holds only those rows, so this answer covers exactly them.
     version = (
-        "search-strategist-mcu-batch-v1" if "planning_scope" in blocks else "search-strategist-v1"
+        "search-strategist-mcu-batch-v2" if "planning_scope" in blocks else "search-strategist-v1"
     )
     return {"prompt_version": version, "intents": intents, "omissions": omissions}
 
@@ -335,7 +337,13 @@ class ReferenceHTTPRecording:
         elif task == "plan_research":
             response = research_plan(blocks)
         elif task == "criticize_search":
-            response = critic_response()
+            # ADR-058: the reference profile uses critic v3 (always PASS here).
+            response = {
+                **critic_response(),
+                "prompt_version": "search-critic-changed-mcus-v3"
+                if "critique_scope" in blocks
+                else "search-critic-v3",
+            }
         elif task in {"map_evidence", "verify_support"}:
             # The synthetic earlier abstract contains the literal control,
             # combination, qualifier and comparative statements from the input.
@@ -346,6 +354,9 @@ class ReferenceHTTPRecording:
             if task == "verify_support":
                 # ADR-056: the reference profile uses the support-verifier-v2 prompt.
                 response = {**response, "prompt_version": "support-verifier-v2"}
+            else:
+                # The reference profile uses the evidence-mapper-v2 prompt.
+                response = {**response, "prompt_version": "evidence-mapper-v2"}
         elif task in {"phase7_batch_prosecution", "phase7_batch_defense"}:
             response = batch_reply(task, blocks)
         elif task == "phase7_rebuttal":
