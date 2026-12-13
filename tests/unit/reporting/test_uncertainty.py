@@ -127,3 +127,47 @@ def test_source_version_access_and_metadata_limits_are_retained(report_case):
     assert any(i.reason == "Source translation incomplete" for i in items)
     assert any(i.reason == "Version appendix inaccessible" for i in items)
     assert any(i.upstream_kind == "SOURCE_ACCESS_STATE" for i in items)
+
+
+def test_failed_mapping_candidate_is_a_report_limitation_row(report_case):
+    """ADR-056 review: a mapping dropped after its one re-ask (FAILED_MAPPING in the
+    Phase 6 candidate ledger) is visible in the report as a limitation row."""
+    from novelty_harness.reporting.uncertainty import project_uncertainty
+    from novelty_harness.runtime.tracing.hashing import canonical_hash
+
+    bundle = report_case.bundle
+    closure = bundle.judge_resolutions_and_limitations
+    view = closure.phase6_view
+    original = view.candidate_outcomes[0]
+    reason = "src_1->mcu_1: mapping failed: StepVerdictChanged"
+    failed = original.model_copy(
+        update={"decision": "FAILED_MAPPING", "reason": reason, "failure_stage": "MAPPING"}
+    )
+    manifest = tuple(
+        d.model_copy(
+            update={
+                "authority_ref": d.authority_ref.model_copy(
+                    update={"digest": canonical_hash(failed)}
+                )
+            }
+        )
+        if d.authority_ref is not None
+        and d.authority_ref.kind == "CANDIDATE"
+        and d.authority_ref.digest == canonical_hash(original)
+        else d
+        for d in bundle.dependency_manifest
+    )
+    variant = bundle.model_copy(
+        update={
+            "dependency_manifest": manifest,
+            "judge_resolutions_and_limitations": closure.model_copy(
+                update={
+                    "phase6_view": view.model_copy(
+                        update={"candidate_outcomes": (failed, *view.candidate_outcomes[1:])}
+                    )
+                }
+            ),
+        }
+    )
+    rows = [i for i in project_uncertainty(variant) if i.upstream_kind == "CANDIDATE_LIMITATION"]
+    assert any(i.state == "FAILED_MAPPING" and i.reason == reason for i in rows)
