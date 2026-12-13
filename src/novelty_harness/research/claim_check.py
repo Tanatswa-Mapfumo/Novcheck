@@ -24,7 +24,7 @@ check. ``query_ids`` and prose are never read (a retry may change them).
 
 import re
 from collections.abc import Sequence
-from typing import Any, Literal, Self
+from typing import Any, Literal, Self, cast
 
 from pydantic import ConfigDict, model_validator
 
@@ -45,7 +45,7 @@ CLAIM_CHECK_POLICY = "critic-claim-check-v1"
 REJECTED_PREFIX = "rejected_claim_"
 RESERVED_PREFIXES = ("guard_", "carried_", REJECTED_PREFIX)
 
-ClaimSource = Literal["absence_claim", "category_scope"]
+ClaimSource = Literal["absence_claim"]
 ClaimKind = Literal["EVIDENCE_FAMILY", "BRANCH", "UNIT", "QUERY_FAMILY", "READING"]
 
 
@@ -64,30 +64,48 @@ class CriticIssueV3(SearchPlanIssue):
     absence_claim: AbsenceClaim | None = None
 
 
-CLAIM_INCOMPLETE = "critic absence claim is incomplete"
 RESERVED_ID = "critic issue ID uses a reserved prefix"
+
+# Review finding 1: each claim kind is valid only on the categories whose meaning it
+# states. A missing evidence family, branch or unit is a FAMILY_OMISSION; a missing
+# query family is a QUERY_FAMILY_GAP. READING (a missing reading of a relationship, the
+# declared-ambiguity case) is valid only on RELATIONSHIP_GAP: CONCEPT_COVERAGE and the
+# terminology categories also cover "the term is missing from some queries", which a
+# phrase-presence check cannot judge, so they are left to the critic (conservative).
+KIND_CATEGORIES: dict[str, frozenset[str]] = {
+    "EVIDENCE_FAMILY": frozenset({"FAMILY_OMISSION"}),
+    "BRANCH": frozenset({"FAMILY_OMISSION"}),
+    "UNIT": frozenset({"FAMILY_OMISSION"}),
+    "QUERY_FAMILY": frozenset({"QUERY_FAMILY_GAP"}),
+    "READING": frozenset({"RELATIONSHIP_GAP"}),
+}
+MIN_READING_WORDS = 2
 
 
 def scope_complete(
     kind: str,
+    category: str,
     mcu_id: str | None,
     evidence_family: str | None,
     query_family: str | None,
     reading_terms: Sequence[str],
 ) -> bool:
-    """Whether a claim's fields fit its kind (also read from plain JSON by the guard)."""
+    """Whether a claim fits its kind and its issue's category and scope (also read from
+    plain JSON by the guard). An incomplete claim is not checked: the issue stands."""
     scope_ok = {
         "EVIDENCE_FAMILY": evidence_family is not None,
         "BRANCH": mcu_id is not None and evidence_family is not None,
         "UNIT": mcu_id is not None and evidence_family is None,
         "QUERY_FAMILY": mcu_id is not None,
-        "READING": mcu_id is not None,
+        # READING is always judged over every searchable branch of the unit.
+        "READING": mcu_id is not None and evidence_family is None,
     }.get(kind, False)
     return (
         scope_ok
+        and category in KIND_CATEGORIES.get(kind, frozenset())
         and (query_family is not None) == (kind == "QUERY_FAMILY")
         and bool(reading_terms) == (kind == "READING")
-        and all(_words(t) for t in reading_terms)
+        and all(len(_words(t)) >= MIN_READING_WORDS for t in reading_terms)
     )
 
 
@@ -95,6 +113,7 @@ def claim_complete(issue: CriticIssueV3) -> bool:
     claim = issue.absence_claim
     return claim is None or scope_complete(
         claim.kind,
+        issue.category.value,
         issue.mcu_id,
         issue.evidence_family,
         claim.query_family,
@@ -118,12 +137,16 @@ class ClaimCheck(ContractModel):
     claim_source: ClaimSource | None
     query_family: QueryFamily | None = None
     reading_terms: tuple[str, ...] = ()
+    # The claim exactly as stated (also when it does not fit and is not checked).
+    absence_claim: AbsenceClaim | None = None
     outcome: Literal["REJECTED", "STANDS", "NOT_CHECKABLE"]
     reason: str
     checked_branches: tuple[str, ...] = ()
     unmet_branches: tuple[str, ...] = ()
     unsearchable_branches: tuple[str, ...] = ()
     evidence_query_ids: tuple[str, ...] = ()
+    # Set after the review is built; the review ID hashes the rows with this unset.
+    review_id: str | None = None
 
     @model_validator(mode="after")
     def consistent(self) -> Self:
@@ -144,18 +167,12 @@ def _contains(text: str, term: str) -> bool:
 
 
 def identify(issue: SearchPlanIssue) -> tuple[ClaimKind, ClaimSource] | None:
+    """Only an explicit, complete ``absence_claim`` is checkable (review finding 2: no
+    fallback from the category; an issue without a usable claim stands)."""
     claim = issue.absence_claim if isinstance(issue, CriticIssueV3) else None
-    if claim is not None:
-        return claim.kind, "absence_claim"
-    if issue.category != Category.FAMILY_OMISSION:
+    if claim is None or not claim_complete(cast(CriticIssueV3, issue)):
         return None
-    if issue.mcu_id is not None and issue.evidence_family is not None:
-        return "BRANCH", "category_scope"
-    if issue.evidence_family is not None:
-        return "EVIDENCE_FAMILY", "category_scope"
-    if issue.mcu_id is not None:
-        return "UNIT", "category_scope"
-    return None
+    return claim.kind, "absence_claim"
 
 
 def _label(branch: tuple[str, EvidenceFamily]) -> str:
@@ -179,6 +196,7 @@ def check_issue(
             evidence_family=issue.evidence_family,
             query_family=claim.query_family if claim else None,
             reading_terms=claim.reading_terms if claim else (),
+            absence_claim=claim,
             **outcome,
         )
 
@@ -189,7 +207,9 @@ def check_issue(
             claim_kind=None,
             claim_source=None,
             outcome="NOT_CHECKABLE",
-            reason="no structural absence claim (category and scope only)",
+            reason="no absence claim"
+            if claim is None
+            else "absence claim does not fit its category or scope (not checked)",
         )
     kind, source = found
     plausible = {

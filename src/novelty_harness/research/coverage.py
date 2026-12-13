@@ -1,6 +1,6 @@
 from collections.abc import Mapping, Sequence
 from enum import StrEnum
-from typing import Self
+from typing import TYPE_CHECKING, Self
 
 from pydantic import ConfigDict, Field, model_validator
 
@@ -11,6 +11,9 @@ from novelty_harness.domain.ids import MCUId, QueryId
 from novelty_harness.research.models import FamilyApplicability, ResearchPlan
 from novelty_harness.research.query_taxonomy import QueryFamily
 from novelty_harness.research.query_validation import distinct_query_texts
+
+if TYPE_CHECKING:
+    from novelty_harness.providers.registry import ProviderRegistry
 
 
 class CoverageFloor(ContractModel):
@@ -171,3 +174,17 @@ def evaluate_coverage(
             )
         )
     return tuple(cells)
+
+
+def searchable_families(
+    registry: "ProviderRegistry", policy: CoveragePolicy
+) -> tuple[EvidenceFamily, ...]:
+    """ADR-058 part 2: families whose configured providers meet the coverage floor's
+    ``min_configured_providers``, the same test ``evaluate_coverage`` uses for
+    BLOCKED_NO_PROVIDER, so a branch is planned exactly when coverage can search it."""
+    return tuple(
+        f
+        for f in EvidenceFamily
+        if len(dict.fromkeys(p.descriptor.name for p in registry.providers_for(f)))
+        >= policy.by_family[f].min_configured_providers
+    )

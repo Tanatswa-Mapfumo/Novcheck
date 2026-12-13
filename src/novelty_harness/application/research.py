@@ -13,9 +13,9 @@ from novelty_harness.domain.research import (
     SearchPlanReview,
 )
 from novelty_harness.research.applicability import EvidenceFamilyApplicabilityAssessor
-from novelty_harness.research.coverage import evaluate_coverage
+from novelty_harness.research.coverage import evaluate_coverage, searchable_families
 from novelty_harness.research.critique import SearchPlanCritic
-from novelty_harness.research.models import ResearchPlan
+from novelty_harness.research.models import SEARCH_SCOPE_POLICY, ResearchPlan
 from novelty_harness.research.planning import SearchStrategist
 from novelty_harness.research.revision import SearchPlanReviser, review_and_revise
 from novelty_harness.research.screening import ScreeningExecutor, ScreeningRunResult
@@ -86,8 +86,8 @@ class Phase3ResearchComponents:
         )
         scope: dict[str, Any] = {}
         searchable: tuple[EvidenceFamily, ...] | None = None
-        if self.search_scope == "searchable-branches-v1":
-            searchable = tuple(f for f in EvidenceFamily if self.executor.registry.providers_for(f))
+        if self.search_scope == SEARCH_SCOPE_POLICY:
+            searchable = searchable_families(self.executor.registry, self.executor.policy)
             scope["searchable_families"] = searchable
         try:
             plan = await self.strategist.build_plan(
@@ -119,8 +119,22 @@ class Phase3ResearchComponents:
             checks = tuple(getattr(self.critic, "claim_checks", ()))
             if checks:
                 writer.write_jsonl(assessment_id, "phase3/critic_claim_checks.jsonl", checks)
-        if searchable is not None and plan.searchable_families != searchable:
-            raise ValueError("Phase 3 plan scope differs from the provider registry")
+        if searchable is not None:
+            if plan.searchable_families != searchable:
+                raise ValueError("Phase 3 plan scope differs from the provider registry")
+            # ADR-058 part 2: the scope policy and its registry-derived inputs.
+            writer.write_json(
+                assessment_id,
+                "phase3/search_scope.json",
+                {
+                    "policy": SEARCH_SCOPE_POLICY,
+                    "plan_hash": plan.content_hash(),
+                    "searchable_families": [f.value for f in searchable],
+                    "unsearchable_branches": [
+                        b.model_dump(mode="json") for b in plan.unsearchable_branches or ()
+                    ],
+                },
+            )
         writer.write_json(assessment_id, "phase3/search_plan.json", plan)
         writer.write_jsonl(assessment_id, "phase3/search_plan_reviews.jsonl", reviews)
         writer.write_json(assessment_id, "phase3/search_plan_review.json", reviews[-1])

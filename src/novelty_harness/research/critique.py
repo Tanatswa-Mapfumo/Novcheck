@@ -10,13 +10,11 @@ from novelty_harness.domain.idea import CanonicalIdeaRepresentation
 from novelty_harness.domain.mcu import MCU
 from novelty_harness.ports.models import ContextBlock
 from novelty_harness.research.claim_check import (
-    CLAIM_INCOMPLETE,
     RESERVED_ID,
     RESERVED_PREFIXES,
     ClaimCheck,
     CriticIssueV3,
     check_claims,
-    claim_complete,
     scope_complete,
 )
 from novelty_harness.research.models import (
@@ -90,14 +88,17 @@ stated reading is searched, do not raise a MATERIAL issue about the ambiguity. E
 families absent from the applicability block have no search provider in this run; they
 are recorded as coverage limitations outside the plan and are not plan defects.
 Absence claims. When a MATERIAL issue claims that something is absent from the plan, also
-give absence_claim, scoped by the issue's own mcu_id and evidence_family: EVIDENCE_FAMILY
-(set evidence_family; mcu_id optional), BRANCH (set mcu_id and evidence_family), UNIT (set
-mcu_id only), QUERY_FAMILY (set mcu_id and query_family; evidence_family optional) or
-READING (set mcu_id and reading_terms, the exact words a query must contain to search each
-missing reading; evidence_family optional). Use FAMILY_OMISSION only for an evidence family
-or branch with no queries; a missing query family is a QUERY_FAMILY_GAP. The application
-checks every absence claim against the plan; a claim the plan disproves is recorded as a
-rejected claim. Issue IDs must not start with guard_, carried_ or rejected_claim_."""
+give absence_claim, scoped by the issue's own mcu_id and evidence_family. On a
+FAMILY_OMISSION issue (an evidence family or branch with no queries): EVIDENCE_FAMILY (set
+evidence_family; mcu_id optional), BRANCH (set mcu_id and evidence_family) or UNIT (set
+mcu_id only). On a QUERY_FAMILY_GAP issue: QUERY_FAMILY (set mcu_id and query_family;
+evidence_family optional). On a RELATIONSHIP_GAP issue that says a reading of the MCU's
+relationship is searched in no query: READING (set mcu_id only, and reading_terms, each the
+exact phrase of at least two words that a query must contain to search one missing
+reading). Give no absence_claim for any other claim. The application checks every absence
+claim against the plan; a claim the plan disproves is recorded as a rejected claim, and a
+claim that does not fit these rules is not checked. Issue IDs must not start with guard_,
+carried_ or rejected_claim_."""
 CRITIC_V3 = CRITIC + _V3_RULES
 
 _SCOPED_SUFFIX = CRITIC_SCOPED.removeprefix(CRITIC)
@@ -276,16 +277,6 @@ CRITIC_NOTES: Mapping[str, tuple[str, str]] = {
         "Every issue_id must be unique and must not start with guard_ or carried_." + _KEEP,
     ),
     # ADR-058 (v3 only).
-    CLAIM_INCOMPLETE: (
-        "CRITIC_ABSENCE_CLAIM",
-        "An absence_claim is scoped by its issue's mcu_id and evidence_family: "
-        "EVIDENCE_FAMILY needs evidence_family; BRANCH needs mcu_id and evidence_family; "
-        "UNIT needs mcu_id and no evidence_family; QUERY_FAMILY needs mcu_id and "
-        "query_family; READING needs mcu_id and nonempty reading_terms with words. Only "
-        "QUERY_FAMILY sets query_family and only READING sets reading_terms. Remove each "
-        "absence_claim that breaks these rules and keep its issue; do not complete or "
-        "change it." + _KEEP,
-    ),
     RESERVED_ID: (
         "CRITIC_RESERVED_ID",
         "No issue_id may start with guard_, carried_ or rejected_claim_; rename only the "
@@ -304,9 +295,9 @@ CriticFacts = tuple[str | None, list[Finding] | None]
 
 
 def _claim_fact(row: Mapping[str, Any], claims: bool) -> str | None:
-    """ADR-058: the absence claim as a canonical key, so the guard pins it. An
-    incomplete claim reads as no claim: its answer is rejected, and the retry may only
-    drop it (the issue then stands), never complete or change it."""
+    """ADR-058: the absence claim as a canonical key, so the guard pins it. A claim that
+    does not fit its kind, category or scope is never checked (the issue stands) and
+    reads as no claim, so a retry may drop it but never complete or change it."""
     if not claims or row.get("absence_claim") is None:
         return None
     claim = row["absence_claim"]
@@ -320,6 +311,7 @@ def _claim_fact(row: Mapping[str, Any], claims: bool) -> str | None:
     query_family = json_text(record, "query_family", optional=True)
     if not scope_complete(
         kind or "",
+        json_text(row, "category") or "",
         json_text(row, "mcu_id", optional=True),
         json_text(row, "evidence_family", optional=True),
         query_family,
@@ -488,8 +480,8 @@ class SearchPlanCritic:
                 *self._model_issues(plan, proposal.issues, version, rows),
                 *deterministic_issues(plan, idea, mcus, applicability),
             )
-            review = _review(plan, proposal.status, issues, version)
-            accepted[:] = rows
+            review = _review(plan, proposal.status, issues, version, rows if self.v3 else None)
+            accepted[:] = [r.model_copy(update={"review_id": review.review_id}) for r in rows]
             return review
 
         review = await self._run(
@@ -587,8 +579,8 @@ class SearchPlanCritic:
                 *carried,
                 *deterministic_issues(plan, idea, mcus, applicability),
             )
-            review = _review(plan, proposal.status, issues, version)
-            accepted[:] = rows
+            review = _review(plan, proposal.status, issues, version, rows if self.v3 else None)
+            accepted[:] = [r.model_copy(update={"review_id": review.review_id}) for r in rows]
             return review
 
         review = await self._run(
@@ -662,8 +654,6 @@ def _check_proposal(
         raise ValueError("critic must examine the complete checklist")
     if v3 and any(i.issue_id.startswith(RESERVED_PREFIXES) for i in issues):
         raise ValueError("critic issue ID uses a reserved prefix")
-    if v3 and not all(claim_complete(i) for i in issues if isinstance(i, CriticIssueV3)):
-        raise ValueError("critic absence claim is incomplete")
     known_queries = {q.query_id for q in plan.intents}
     for issue in issues:
         if (
@@ -681,6 +671,7 @@ def _review(
     status: Literal["PASS", "REVISE", "BLOCKED"],
     issues: tuple[SearchPlanIssue, ...],
     version: str,
+    claims: Sequence[ClaimCheck] | None = None,
 ) -> SearchPlanReview:
     # Status rule: MATERIAL issues (model, carried or guard) decide PASS versus REVISE;
     # WARNING and INFO issues stay recorded. A model BLOCKED is kept.
@@ -689,11 +680,17 @@ def _review(
         status = "REVISE"
     elif status == "REVISE" and not material:
         status = "PASS"
+    basis: list[JsonValue] = [
+        plan.content_hash(),
+        [i.model_dump(mode="json") for i in issues],
+        status,
+    ]
+    if claims is not None:
+        # ADR-058 (v3 only): the claim-check rows, with each stated absence claim, are
+        # bound into the review ID (and so into the reviewed plan); v2 is unchanged.
+        basis.append([c.model_dump(mode="json") for c in claims])
     return SearchPlanReview(
-        review_id="review_"
-        + canonical_hash(
-            [plan.content_hash(), [i.model_dump(mode="json") for i in issues], status]
-        ),
+        review_id="review_" + canonical_hash(basis),
         plan_hash=plan.content_hash(),
         status=status,
         issues=issues,

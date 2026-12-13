@@ -6,7 +6,7 @@ import pytest
 
 from novelty_harness.domain.enums import EvidenceFamily
 from novelty_harness.research import critique as module
-from novelty_harness.research.claim_check import CLAIM_INCOMPLETE, RESERVED_ID
+from novelty_harness.research.claim_check import RESERVED_ID
 from novelty_harness.research.critique import (
     CRITIC,
     CRITIC_SCOPED,
@@ -97,8 +97,25 @@ async def test_v2_default_is_unchanged_and_checks_nothing():
     assert critic.claim_checks == []
 
 
+BRANCH = {"kind": "BRANCH"}
+
+
+def partial_reading_plan(plan):
+    """mcu_control's PATENT branch no longer holds the phrase "temperature sensor"."""
+    return plan.model_copy(
+        update={
+            "intents": tuple(
+                q.model_copy(update={"text": q.text.replace("temperature sensor", "probe")})
+                if (q.mcu_id, q.evidence_family) == ("mcu_control", EvidenceFamily.PATENT)
+                else q
+                for q in plan.intents
+            )
+        }
+    )
+
+
 async def test_false_family_omission_is_rejected_kept_as_warning_and_logged():
-    false_claim = issue(mcu_id="mcu_control", evidence_family="PATENT")
+    false_claim = issue(claim=BRANCH, mcu_id="mcu_control", evidence_family="PATENT")
     review, critic, provider = await critique(response(issues=[false_claim]))
     assert instruction(provider.requests[0]) == CRITIC_V3
     assert provider.requests[0][3].metadata["prompt_version"] == CRITIC_V3_VERSION
@@ -112,33 +129,74 @@ async def test_false_family_omission_is_rejected_kept_as_warning_and_logged():
         "rejected_claim_i1",
         "REJECTED",
     )
-    assert (row.claim_kind, row.claim_source) == ("BRANCH", "category_scope")
+    assert (row.claim_kind, row.claim_source) == ("BRANCH", "absence_claim")
+    assert row.absence_claim is not None and row.absence_claim.kind == "BRANCH"
     assert row.checked_branches == ("mcu_control/PATENT",) and row.evidence_query_ids
+    assert row.review_id == review.review_id
+
+
+async def test_the_review_id_binds_the_claim_check_rows():
+    scope = {"mcu_id": "mcu_control", "evidence_family": "PATENT"}
+    with_claim, _, _ = await critique(response(issues=[issue(claim=BRANCH, **scope)]))
+    stated = {"kind": "BRANCH", "query_family": None, "reading_terms": []}
+    again, _, _ = await critique(response(issues=[issue(claim=stated, **scope)]))
+    assert again.review_id == with_claim.review_id  # same claim, same ID
+    other = {"kind": "QUERY_FAMILY", "query_family": "MECHANISM"}
+    a, _, _ = await critique(
+        response(issues=[issue(category="QUERY_FAMILY_GAP", claim=other, **scope)])
+    )
+    b, _, _ = await critique(
+        response(
+            issues=[
+                issue(
+                    category="QUERY_FAMILY_GAP",
+                    claim={**other, "query_family": "FUNCTIONAL"},
+                    **scope,
+                )
+            ]
+        )
+    )
+    assert [i.model_dump() for i in a.issues] == [i.model_dump() for i in b.issues]
+    assert a.review_id != b.review_id  # only the stated claim differs
 
 
 @pytest.mark.parametrize(
-    ("scope", "claim", "kind"),
+    ("category", "scope", "claim"),
     [
-        ({"evidence_family": "PATENT"}, None, "EVIDENCE_FAMILY"),
-        ({"mcu_id": "mcu_status"}, None, "UNIT"),
-        ({"mcu_id": "mcu_status"}, {"kind": "QUERY_FAMILY", "query_family": "MECHANISM"}, None),
+        ("FAMILY_OMISSION", {"evidence_family": "PATENT"}, {"kind": "EVIDENCE_FAMILY"}),
+        ("FAMILY_OMISSION", {"mcu_id": "mcu_status"}, {"kind": "UNIT"}),
         (
-            {"mcu_id": "mcu_control", "evidence_family": "SOFTWARE"},
-            {"kind": "READING", "reading_terms": ["Temperature  SENSOR"]},
-            None,
+            "QUERY_FAMILY_GAP",
+            {"mcu_id": "mcu_status"},
+            {"kind": "QUERY_FAMILY", "query_family": "MECHANISM"},
         ),
-        ({"mcu_id": "mcu_control"}, {"kind": "READING", "reading_terms": ["relay"]}, None),
+        (
+            "RELATIONSHIP_GAP",
+            {"mcu_id": "mcu_control"},
+            {"kind": "READING", "reading_terms": ["Temperature  SENSOR", "relay control"]},
+        ),
     ],
 )
-async def test_every_disproved_structural_claim_is_rejected(scope, claim, kind):
-    category = "FAMILY_OMISSION" if claim is None else "CONCEPT_COVERAGE"
+async def test_every_disproved_structural_claim_is_rejected(category, scope, claim):
     review, critic, _ = await critique(
         response(issues=[issue(category=category, claim=claim, **scope)])
     )
     [row] = critic.claim_checks
     assert row.outcome == "REJECTED" and review.status == "PASS"
-    assert row.claim_kind == (kind or claim["kind"])
+    assert row.claim_kind == claim["kind"]
     assert not row.unmet_branches
+
+
+async def test_a_reading_is_judged_over_every_branch_of_the_unit():
+    plan, _ = await build()
+    claim = {"kind": "READING", "reading_terms": ["temperature sensor"]}
+    review, critic, _ = await critique(
+        response(issues=[issue(category="RELATIONSHIP_GAP", claim=claim, mcu_id="mcu_control")]),
+        plan=partial_reading_plan(plan),
+    )
+    [row] = critic.claim_checks
+    assert row.outcome == "STANDS" and row.unmet_branches == ("mcu_control/PATENT",)
+    assert len(row.checked_branches) == 9 and review.status == "REVISE"
 
 
 @pytest.mark.parametrize(
@@ -150,18 +208,23 @@ async def test_every_disproved_structural_claim_is_rejected(scope, claim, kind):
             {"kind": "QUERY_FAMILY", "query_family": "COMBINATION"},
             9,
         ),
-        ({"mcu_id": "mcu_control"}, {"kind": "READING", "reading_terms": ["thermocouple"]}, 9),
+        (
+            {"mcu_id": "mcu_control"},
+            {"kind": "READING", "reading_terms": ["thermocouple probe"]},
+            9,
+        ),
         # Word order matters: the phrase "sensor temperature" occurs in no query.
         (
-            {"mcu_id": "mcu_control", "evidence_family": "PATENT"},
+            {"mcu_id": "mcu_control"},
             {"kind": "READING", "reading_terms": ["temperature sensor", "sensor temperature"]},
-            1,
+            9,
         ),
     ],
 )
 async def test_a_claim_the_plan_does_not_disprove_stands(scope, claim, unmet):
+    category = "QUERY_FAMILY_GAP" if claim["kind"] == "QUERY_FAMILY" else "RELATIONSHIP_GAP"
     review, critic, _ = await critique(
-        response(issues=[issue(category="CONCEPT_COVERAGE", claim=claim, **scope)])
+        response(issues=[issue(category=category, claim=claim, **scope)])
     )
     [row] = critic.claim_checks
     assert row.outcome == "STANDS" and len(row.unmet_branches) == unmet
@@ -196,7 +259,7 @@ async def test_a_claim_on_an_excluded_branch_stands():
         }
     )
     scope = {"mcu_id": excluded.mcu_id, "evidence_family": excluded.evidence_family.value}
-    review, critic, _ = await critique(response(issues=[issue(**scope)]), plan=plan)
+    review, critic, _ = await critique(response(issues=[issue(claim=BRANCH, **scope)]), plan=plan)
     assert critic.claim_checks[0].outcome == "STANDS" and review.status == "REVISE"
 
 
@@ -204,19 +267,82 @@ async def test_a_claim_on_an_excluded_branch_stands():
     "found",
     [
         issue(category="TERMINOLOGY_GAP", mcu_id="mcu_control"),
-        issue(category="FAMILY_OMISSION"),  # no scope: nothing to check
+        issue(category="FAMILY_OMISSION"),
+        # Review finding 2: no fallback from the category to a claim.
+        issue(category="FAMILY_OMISSION", mcu_id="mcu_control"),
+        issue(category="FAMILY_OMISSION", mcu_id="mcu_control", evidence_family="PATENT"),
+        issue(category="FAMILY_OMISSION", evidence_family="PATENT"),
         issue(category="QUESTION_TRANSLATION", mcu_id="mcu_control", evidence_family="PATENT"),
     ],
 )
-async def test_material_issue_without_structural_claim_stands_and_is_logged(found):
+async def test_material_issue_without_a_claim_stands_and_is_logged(found):
     review, critic, _ = await critique(response(issues=[found]))
     [row] = critic.claim_checks
     assert (row.outcome, row.claim_kind, row.recorded_issue_id) == ("NOT_CHECKABLE", None, "i1")
+    assert row.reason == "no absence claim" and review.status == "REVISE"
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        # Review finding 1: the kind does not fit the issue's category.
+        issue(
+            category="RELATIONSHIP_GAP",
+            claim=BRANCH,
+            mcu_id="mcu_control",
+            evidence_family="PATENT",
+        ),
+        issue(
+            category="CONCEPT_COVERAGE",
+            claim=BRANCH,
+            mcu_id="mcu_control",
+            evidence_family="PATENT",
+        ),
+        issue(
+            category="FAMILY_OMISSION",
+            claim={"kind": "QUERY_FAMILY", "query_family": "MECHANISM"},
+            mcu_id="mcu_control",
+        ),
+        issue(
+            category="CONCEPT_COVERAGE",
+            claim={"kind": "READING", "reading_terms": ["temperature sensor"]},
+            mcu_id="mcu_control",
+        ),
+        issue(category="QUERY_FAMILY_GAP", claim={"kind": "UNIT"}, mcu_id="mcu_control"),
+        # A generic one-word term, an empty term, and a branch-scoped reading.
+        issue(
+            category="RELATIONSHIP_GAP",
+            claim={"kind": "READING", "reading_terms": ["temperature"]},
+            mcu_id="mcu_control",
+        ),
+        issue(
+            category="RELATIONSHIP_GAP",
+            claim={"kind": "READING", "reading_terms": [" - "]},
+            mcu_id="mcu_control",
+        ),
+        issue(
+            category="RELATIONSHIP_GAP",
+            claim={"kind": "READING", "reading_terms": ["temperature sensor"]},
+            mcu_id="mcu_control",
+            evidence_family="PATENT",
+        ),
+        # Scope does not fit the kind.
+        issue(claim=BRANCH, mcu_id="mcu_control"),
+        issue(claim={"kind": "UNIT"}, mcu_id="mcu_control", evidence_family="PATENT"),
+        issue(category="QUERY_FAMILY_GAP", claim={"kind": "QUERY_FAMILY"}, mcu_id="mcu_control"),
+    ],
+)
+async def test_a_claim_that_does_not_fit_is_not_checked_and_stands(bad):
+    review, critic, provider = await critique(response(issues=[bad]))
+    assert len(provider.requests) == 1  # no retry: nothing to correct
+    [row] = critic.claim_checks
+    assert (row.outcome, row.claim_kind) == ("NOT_CHECKABLE", None)
+    assert row.absence_claim is not None and "does not fit" in row.reason
     assert review.status == "REVISE"
+    assert [i.issue_id for i in review.issues if i.severity == "MATERIAL"][:1] == ["i1"]
 
 
 async def test_warning_and_info_issues_are_never_checked():
-    claim = {"kind": "BRANCH"}
     review, critic, _ = await critique(
         response(
             status="PASS",
@@ -224,7 +350,7 @@ async def test_warning_and_info_issues_are_never_checked():
                 issue(
                     "w",
                     severity="WARNING",
-                    claim=claim,
+                    claim=BRANCH,
                     mcu_id="mcu_control",
                     evidence_family="PATENT",
                 ),
@@ -250,48 +376,15 @@ async def test_guard_and_carried_issues_are_never_touched():
     assert critic.claim_checks == [] and review.status == "REVISE"
 
 
-@pytest.mark.parametrize(
-    ("bad", "message"),
-    [
-        (
-            issue(category="CONCEPT_COVERAGE", claim={"kind": "BRANCH"}, mcu_id="mcu_control"),
-            CLAIM_INCOMPLETE,
-        ),
-        (
-            issue(
-                category="CONCEPT_COVERAGE",
-                claim={"kind": "UNIT"},
-                mcu_id="mcu_control",
-                evidence_family="PATENT",
-            ),
-            CLAIM_INCOMPLETE,
-        ),
-        (
-            issue(
-                category="CONCEPT_COVERAGE",
-                claim={"kind": "READING", "reading_terms": [" - "]},
-                mcu_id="mcu_control",
-            ),
-            CLAIM_INCOMPLETE,
-        ),
-        (
-            issue(
-                category="CONCEPT_COVERAGE", claim={"kind": "QUERY_FAMILY"}, mcu_id="mcu_control"
-            ),
-            CLAIM_INCOMPLETE,
-        ),
-        (issue("rejected_claim_x", category="CONCEPT_COVERAGE", mcu_id="mcu_control"), RESERVED_ID),
-        (issue("guard_0", category="CONCEPT_COVERAGE", mcu_id="mcu_control"), RESERVED_ID),
-    ],
-)
-async def test_incomplete_claims_and_reserved_ids_get_one_fixed_note(bad, message):
+@pytest.mark.parametrize("bad_id", ["rejected_claim_x", "guard_0", "carried_y"])
+async def test_reserved_ids_get_one_fixed_note(bad_id):
+    bad = issue(bad_id, category="CONCEPT_COVERAGE", mcu_id="mcu_control")
     good = {**bad, "issue_id": "i1"}
-    if message == CLAIM_INCOMPLETE:
-        good.pop("absence_claim")
     review, _, provider = await critique(response(issues=[bad]), response(issues=[good]))
     assert len(provider.requests) == 2 and review.status == "REVISE"
-    category, note = module.CRITIC_NOTES[message]
-    assert note in instruction(provider.requests[1]) and message not in instruction(
+    category, note = module.CRITIC_NOTES[RESERVED_ID]
+    assert category == "CRITIC_RESERVED_ID"
+    assert note in instruction(provider.requests[1]) and RESERVED_ID not in instruction(
         provider.requests[1]
     )
     assert instruction(provider.requests[1]).startswith(CRITIC_V3)
@@ -303,27 +396,55 @@ def short(data):
     return data
 
 
+SCOPE = {"mcu_id": "mcu_control", "evidence_family": "PATENT"}
+
+
 @pytest.mark.parametrize(
-    "retry_claim",
+    ("first", "retry"),
     [
-        {"kind": "BRANCH"},  # added: would turn a standing MATERIAL issue into a rejection
-        None,
+        # Added: would turn a standing MATERIAL issue into a rejection.
+        (issue(**SCOPE), issue(claim=BRANCH, **SCOPE)),
+        # A claim that does not fit reads as none, so it cannot be completed on retry.
+        (
+            issue(claim=BRANCH, mcu_id="mcu_control"),
+            issue(claim={"kind": "UNIT"}, mcu_id="mcu_control"),
+        ),
+        # Changed.
+        (
+            issue(
+                category="QUERY_FAMILY_GAP",
+                claim={"kind": "QUERY_FAMILY", "query_family": "COMBINATION"},
+                **SCOPE,
+            ),
+            issue(
+                category="QUERY_FAMILY_GAP",
+                claim={"kind": "QUERY_FAMILY", "query_family": "MECHANISM"},
+                **SCOPE,
+            ),
+        ),
+        # Dropped: would let a rejected claim's issue stand differently.
+        (issue(claim=BRANCH, **SCOPE), issue(**SCOPE)),
     ],
 )
-async def test_a_retry_cannot_add_or_change_a_claim(retry_claim):
-    scope = {"mcu_id": "mcu_control", "evidence_family": "PATENT"}
-    first_claim = None if retry_claim else {"kind": "READING", "reading_terms": ["thermocouple"]}
-    first = short(response(issues=[issue(category="CONCEPT_COVERAGE", claim=first_claim, **scope)]))
-    retry = response(issues=[issue(category="CONCEPT_COVERAGE", claim=retry_claim, **scope)])
+async def test_a_retry_cannot_add_complete_change_or_drop_a_claim(first, retry):
     with pytest.raises(ValueError, match=reask.STEP_VERDICT_CHANGED):
-        await critique(first, retry)
+        await critique(short(response(issues=[first])), response(issues=[retry]))
+
+
+async def test_a_retry_may_drop_a_claim_that_does_not_fit():
+    unfit = issue(claim=BRANCH, mcu_id="mcu_control")
+    review, critic, _ = await critique(
+        short(response(issues=[unfit])), response(issues=[issue(mcu_id="mcu_control")])
+    )
+    assert critic.claim_checks[0].outcome == "NOT_CHECKABLE" and review.status == "REVISE"
 
 
 async def test_a_retry_may_change_query_ids_and_text_with_the_same_outcome():
-    scope = {"mcu_id": "mcu_control", "evidence_family": "PATENT"}
-    first = short(response(issues=[issue(**scope)]))
+    first = short(response(issues=[issue(claim=BRANCH, **SCOPE)]))
     retry = response(
-        issues=[{**issue("renamed", **scope), "explanation": "Patents are not searched"}]
+        issues=[
+            {**issue("renamed", claim=BRANCH, **SCOPE), "explanation": "Patents are not searched"}
+        ]
     )
     review, critic, provider = await critique(first, retry)
     assert len(provider.requests) == 2
@@ -340,7 +461,9 @@ async def test_scoped_recritique_uses_v3_and_checks_claims():
             "criticize_search": [
                 response(issues=[issue("c1", category="TERMINOLOGY_GAP", mcu_id="mcu_status")]),
                 response(
-                    issues=[issue("c2", mcu_id="mcu_control", evidence_family="PATENT")],
+                    issues=[
+                        issue("c2", claim=BRANCH, mcu_id="mcu_control", evidence_family="PATENT")
+                    ],
                     version=CRITIC_SCOPED_V3_VERSION,
                 ),
             ]

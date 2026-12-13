@@ -248,8 +248,16 @@ async def test_critic_sees_only_searchable_rows_and_rejects_unsearchable_claims(
             "criticize_search": [
                 response(
                     issues=[
-                        issue("p", evidence_family="PATENT"),
-                        issue("u", mcu_id="mcu_control"),
+                        issue("p", claim={"kind": "EVIDENCE_FAMILY"}, evidence_family="PATENT"),
+                        issue("u", claim={"kind": "UNIT"}, mcu_id="mcu_control"),
+                        # Mixed scope: 8 unsearchable branches set aside, and the one
+                        # searchable branch has no COMBINATION query, so the claim stands.
+                        issue(
+                            "m",
+                            category="QUERY_FAMILY_GAP",
+                            claim={"kind": "QUERY_FAMILY", "query_family": "COMBINATION"},
+                            mcu_id="mcu_status",
+                        ),
                         issue("s", category="CONCEPT_COVERAGE", mcu_id="mcu_status"),
                     ]
                 )
@@ -277,6 +285,9 @@ async def test_critic_sees_only_searchable_rows_and_rejects_unsearchable_claims(
         "mcu_control/SCHOLARLY",
     )
     assert rows["s"].outcome == "NOT_CHECKABLE"
+    assert rows["m"].outcome == "STANDS"
+    assert rows["m"].unmet_branches == ("mcu_status/SCHOLARLY",)
+    assert len(rows["m"].unsearchable_branches) == 8
     assert review.status == "REVISE"
 
 
@@ -362,3 +373,76 @@ def test_unsearchable_branches_reach_coverage_gates_and_the_reader(tmp_path, rep
     )
     summary = reader.render_reader_report(shown).summary
     assert "No search provider for 8 kinds of source" in summary
+
+
+def test_searchable_families_use_the_coverage_floor():
+    """Review finding 4: Phase 3's searchable set and coverage's BLOCKED_NO_PROVIDER test
+    come from one source, the floor's min_configured_providers."""
+    from novelty_harness.research.coverage import CoverageFloor, searchable_families
+
+    policy = CoveragePolicy.standard()
+    providers = registry()
+    assert searchable_families(providers, policy) == SCHOLARLY
+    # Today every floor is 1; if one rises, the plan and coverage move together.
+    assert {f.min_configured_providers for f in policy.by_family.values()} == {1}
+    raised = policy.model_copy(
+        update={
+            "by_family": {
+                **policy.by_family,
+                EvidenceFamily.SCHOLARLY: CoverageFloor.model_validate(
+                    {
+                        **policy.by_family[EvidenceFamily.SCHOLARLY].model_dump(),
+                        "min_configured_providers": 3,
+                    }
+                ),
+            }
+        }
+    )
+    assert searchable_families(providers, raised) == ()
+    plan = asyncio.run(build_v2())[0]
+    names = {
+        f: tuple(p.descriptor.name for p in providers.providers_for(f)) for f in EvidenceFamily
+    }
+    for floor_policy in (policy, raised):
+        searchable = set(searchable_families(providers, floor_policy))
+        for cell in evaluate_coverage(plan, floor_policy, names):
+            blocked = cell.state == CoverageState.BLOCKED_NO_PROVIDER
+            assert blocked == (cell.evidence_family not in searchable)
+
+
+async def test_prepare_writes_the_search_scope_policy(tmp_path):
+    from novelty_harness.application.research import Phase3ResearchComponents
+    from novelty_harness.research.models import SEARCH_SCOPE_POLICY
+    from novelty_harness.research.screening import ScreeningExecutor
+    from novelty_harness.runtime.artifacts.writer import RunArtifactWriter
+    from tests.fixtures.phase2 import RecordedLLM
+
+    class Assessor:
+        async def assess(self, *, idea, mcus):
+            return applicability()
+
+    fixture = make_fixture()
+    runner = SemanticRunner(SearchablePlanner(version=STRATEGIST_BATCH_V2_VERSION))
+    critic = QueuedLLM({"criticize_search": response(status="PASS")})
+    research = Phase3ResearchComponents(
+        Assessor(),
+        SearchStrategist(runner, per_mcu_batches=True),
+        SearchPlanCritic(
+            SemanticRunner(critic), reask=reask.StepReask(), critic_version="search-critic-v3"
+        ),
+        SearchPlanReviser(SemanticRunner(RecordedLLM({})), per_mcu_batches=True),
+        ScreeningExecutor(registry(), CoveragePolicy.standard()),
+        search_scope=SEARCH_SCOPE_POLICY,
+    )
+    prepared = await research.prepare(
+        assessment_id="asm_research",
+        idea=fixture.idea,
+        graph=fixture.graph,
+        writer=RunArtifactWriter(tmp_path),
+    )
+    [path] = tmp_path.rglob("search_scope.json")
+    scope = json.loads(path.read_text())
+    assert scope["policy"] == SEARCH_SCOPE_POLICY == "searchable-branches-v1"
+    assert scope["plan_hash"] == prepared.plan.content_hash()
+    assert scope["searchable_families"] == ["SCHOLARLY"]
+    assert len(scope["unsearchable_branches"]) == 16

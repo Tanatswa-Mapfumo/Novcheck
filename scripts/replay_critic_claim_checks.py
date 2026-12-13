@@ -110,7 +110,15 @@ def replay(job: Path) -> list[tuple[Any, ...]]:
                 None,
             )
             if claim is not None:
-                variants.append(("hypothetical v3 claim", {**raw, "absence_claim": claim}))
+                # As filed (its own category), and as the v3 prompt asks a missing
+                # reading to be filed (RELATIONSHIP_GAP; ADR-058 review finding 1).
+                variants.append(("v3 claim, as filed", {**raw, "absence_claim": claim}))
+                variants.append(
+                    (
+                        "v3 claim, as RELATIONSHIP_GAP",
+                        {**raw, "category": "RELATIONSHIP_GAP", "absence_claim": claim},
+                    )
+                )
             for label, data in variants:
                 issue = CriticIssueV3.model_validate(data)
                 _, row = check_issue(
