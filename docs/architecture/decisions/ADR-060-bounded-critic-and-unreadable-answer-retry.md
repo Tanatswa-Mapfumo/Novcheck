@@ -3,7 +3,7 @@
 - Status: DRAFT. Needs owner acceptance and an independent review before any paid run uses it.
 - Date: 13 December 2026
 - Input: `docs/development/run9-critic-truncation-20261213.md` (run 9: the first full `criticize_search` answer was cut off at the 32,768-token per-call limit, `DEEPSEEK_INVALID_RESPONSE`, no retry, text not kept).
-- Scope: execution profile `private-alpha-reference-batch-v1` only. Legacy profiles keep byte-identical requests, artifacts and behaviour. No limit changes (documents 12, provider calls 24, 45-call cap, max output tokens 32,768).
+- Scope: execution profile `private-alpha-reference-batch-v1` only. Legacy profiles keep byte-identical requests, artifacts and behaviour. (The v2/v3 unread-first-answer check in `_keep_critic` cannot change legacy behaviour only because the legacy profile has no step re-ask, `web/assessment.py:696`, so that guard never runs there.) No limit changes (documents 12, provider calls 24, 45-call cap, max output tokens 32,768).
 
 ## 1. Unreadable answers are kept (run record)
 
@@ -65,4 +65,4 @@ ADR-056 treats "a verdict that may exist but cannot be read" as a reason not to 
 - A cut-off critic answer no longer ends the run if one shorter answer can be read; a cut-off answer whose verdict could have been favourable cannot become favourable by retrying.
 - The critic's answer is bounded by the prompt and enforced in code; the reviser may see fewer listed WARNING/INFO issues, and unlisted problems force whole-plan revision and full re-critique (possibly more revision rounds within the existing limit of 2).
 - Each retry is a paid call within the same 45-call cap.
-- To revert: drop the commits. Legacy is unaffected either way; v3 remains available.
+- To revert: drop the commits. Legacy is unaffected either way (it has no step re-ask, so the v2 guard change never runs there); v3 remains available.
