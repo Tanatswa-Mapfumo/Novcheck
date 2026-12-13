@@ -2,8 +2,10 @@
 
 Before ADR-056 the Phase 7 retries (batch roles, rebuttal, judge) accepted a second
 answer whose verdict or findings differed from the rejected first answer. The guard
-compares the re-ask with the first answer whenever the first was schema-valid (so it
-had a verdict to keep); any difference is terminal, including an added finding.
+reads the verdict-bearing facts of the first answer from plain JSON (so an answer
+rejected by a nested validator is guarded too) and requires the retry to keep them.
+Citation and link fields may change: the unchanged deterministic checks validate
+them. Unreadable facts are terminal; only a non-object answer retries unguarded.
 
 The retry requests themselves are unchanged: their instruction bytes are bound by
 persisted hashes (``adjudication/execution.py`` approved-recovery hashes and the
@@ -11,21 +13,22 @@ batch store's ``role_batch_request`` digest), so fixed per-message notes and a
 rejected-proposal block would need a versioned Phase 7 request protocol.
 """
 
-from collections import Counter
-from collections.abc import Hashable, Iterable
+from collections.abc import Mapping
+from typing import Any, cast, get_args
 
-from novelty_harness.adjudication.batch_models import (
-    BatchDefenseResponseV1,
-    BatchProsecutionResponseV1,
-)
-from novelty_harness.adjudication.judge import JudgeFinding
 from novelty_harness.adjudication.packet import AdjudicationCasePacket
-from novelty_harness.adjudication.roles import DefenseCase, ProsecutionCase, RebuttalCase
-from novelty_harness.runtime.semantic.reask import StepVerdictChanged
+from novelty_harness.adjudication.roles import ChallengeEffect
+from novelty_harness.runtime.semantic.reask import (
+    FactsUnreadable,
+    StepGuard,
+    StepVerdictChanged,
+    json_text,
+)
 
 PHASE7_SCHEMA_CATEGORY = "PHASE7_SCHEMA_REJECTED"
 PHASE7_NATIVE_CATEGORY = "PHASE7_NATIVE_REJECTED"
 UNCLASSIFIED_MESSAGE = "<unclassified Phase 7 message>"
+UNREADABLE_MESSAGE = "Phase 7 rejected answer has unreadable verdict facts"
 
 # Every constant ValueError message of the Phase 7 validators a retry can follow
 # (roles.py, judge.py, needs.py and batch_prompts.py; a test keeps this set exact).
@@ -120,58 +123,103 @@ def logged_message(error: BaseException) -> str:
     return text if text in PHASE7_MESSAGES else UNCLASSIFIED_MESSAGE
 
 
-def _same(first: Iterable[Hashable], retry: Iterable[Hashable]) -> None:
-    """ADR-056 review: no finding may be dropped, changed or added on a retry."""
-    if Counter(first) != Counter(retry):
-        raise StepVerdictChanged()
+_EFFECTS = frozenset(get_args(ChallengeEffect))
+_DISPOSITIONS = frozenset({"CONCESSION", "OBJECTION", "UNRESOLVED"})
+_ROLES = frozenset({"PROSECUTOR", "DEFENDER"})
+_GROUPS = ("accepted_challenge_ids", "rejected_challenge_ids", "uncertain_challenge_ids")
+
+Facts = tuple[Any, ...]
 
 
-def _needs(case: ProsecutionCase | DefenseCase | RebuttalCase | JudgeFinding) -> list[Hashable]:
-    return [
-        *(("NEED", n.target_id, n.material_gate) for n in case.input_needs),
-        *(("GAP", g.target_id, g.gap_type, g.requesting_stage) for g in case.research_gaps),
+def _object(data: Any) -> dict[str, Any] | None:
+    return cast(dict[str, Any], data) if isinstance(data, dict) else None
+
+
+def _list(record: Mapping[str, Any], key: str, *, required: bool = False) -> list[Any]:
+    value = record.get(key)
+    if value is None and not required:
+        return []
+    if not isinstance(value, list):
+        raise FactsUnreadable()
+    return cast(list[Any], value)
+
+
+def _rows(record: Mapping[str, Any], key: str, *, required: bool = False) -> list[dict[str, Any]]:
+    rows = _list(record, key, required=required)
+    if not all(isinstance(row, dict) for row in rows):
+        raise FactsUnreadable()
+    return cast(list[dict[str, Any]], rows)
+
+
+def _texts(record: Mapping[str, Any], key: str) -> list[str]:
+    values = _list(record, key)
+    if not all(isinstance(value, str) for value in values):
+        raise FactsUnreadable()
+    return cast(list[str], values)
+
+
+def _needs(record: Mapping[str, Any]) -> tuple[Any, ...]:
+    """Input needs and research gaps: kind, target and gate/type/stage."""
+    needs = [
+        ("NEED", json_text(row, "target_id"), json_text(row, "material_gate", optional=True))
+        for row in _rows(record, "input_needs")
     ]
+    gaps = [
+        (
+            "GAP",
+            json_text(row, "target_id"),
+            json_text(row, "gap_type"),
+            json_text(row, "requesting_stage"),
+        )
+        for row in _rows(record, "research_gaps")
+    ]
+    return tuple(sorted(needs, key=repr)) + tuple(sorted(gaps, key=repr))
 
 
-def _role_findings(
-    case: ProsecutionCase | DefenseCase, *, with_target: bool = True
-) -> list[Hashable]:
-    if isinstance(case, ProsecutionCase):
-        items: list[Hashable] = [
-            ("CHALLENGE", c.target_id, c.effect, tuple(sorted(c.comparison_ids)))
-            for c in case.challenges
-        ]
-    else:
-        items = [
-            ("POINT", p.target_id, p.disposition, tuple(sorted(p.comparison_ids)))
-            for p in case.points
-        ]
-    target: list[Hashable] = [("TARGET", case.target_id)] if with_target else []
-    return [*target, *items, *_needs(case)]
+def _case_facts(record: Mapping[str, Any], prosecution: bool) -> Facts:
+    """Target, the multiset of finding kinds (challenge effects or point dispositions)
+    and needs. Argument/point IDs are labels and citations are links: both may change."""
+    key, field, allowed = (
+        ("challenges", "effect", _EFFECTS)
+        if prosecution
+        else ("points", "disposition", _DISPOSITIONS)
+    )
+    kinds = [json_text(row, field) or "" for row in _rows(record, key, required=True)]
+    if any(kind not in allowed for kind in kinds):
+        raise FactsUnreadable()
+    return (json_text(record, "target_id"), tuple(sorted(kinds)), _needs(record))
 
 
-def guard_role_case(
-    first: ProsecutionCase | DefenseCase, retry: ProsecutionCase | DefenseCase
-) -> None:
-    """No argument, concession, input need or research gap of the first answer may be
-    dropped or change its kind (effect/disposition), target or comparison, and no new
-    one may be added: a retry repairs form, it never adds findings."""
-    if type(first) is not type(retry):
+def _equal(first: Facts, retry: Facts) -> None:
+    if first != retry:
         raise StepVerdictChanged()
-    _same(_role_findings(first), _role_findings(retry))
 
 
-def guard_rebuttal(first: RebuttalCase, retry: RebuttalCase) -> None:
-    if first.role != retry.role or first.target_id != retry.target_id:
-        raise StepVerdictChanged()
-    for before, after in (
-        (first.dispute_ids, retry.dispute_ids),
-        (first.argument_ids, retry.argument_ids),
-        (first.comparison_ids, retry.comparison_ids),
-    ):
-        if set(before) != set(after):
-            raise StepVerdictChanged()
-    _same(_needs(first), _needs(retry))
+def role_case_guard(*, prosecution: bool) -> StepGuard[Facts]:
+    """First-pass role: same target, same number of findings of each kind, same needs.
+    No finding may be added, removed or change its effect/disposition."""
+
+    def facts(data: Any) -> Facts | None:
+        record = _object(data)
+        return None if record is None else _case_facts(record, prosecution)
+
+    return StepGuard(facts, _equal)
+
+
+def rebuttal_guard() -> StepGuard[Facts]:
+    """Rebuttal: same role, target and needs. Dispute, argument and comparison links
+    may change (the unchanged checks validate them)."""
+
+    def facts(data: Any) -> Facts | None:
+        record = _object(data)
+        if record is None:
+            return None
+        role = json_text(record, "role")
+        if role not in _ROLES:
+            raise FactsUnreadable()
+        return (role, json_text(record, "target_id"), _needs(record))
+
+    return StepGuard(facts, _equal)
 
 
 def judge_basis_ids(packet: AdjudicationCasePacket, target_id: str) -> frozenset[str]:
@@ -192,60 +240,70 @@ def judge_basis_ids(packet: AdjudicationCasePacket, target_id: str) -> frozenset
     )
 
 
-def _counterfactual(finding: JudgeFinding) -> Hashable:
-    item = finding.counterfactual
-    if item is None:
-        return None
-    return (
-        item.nearest_comparison_id,
-        item.removed_element,
-        tuple(item.remaining_differences),
-        item.substantial_equivalence_after_removal,
-    )
+def judge_guard(arguments: frozenset[str], basis: frozenset[str]) -> StepGuard[Facts]:
+    """Judge: each supplied argument keeps its accepted/rejected/uncertain group (an
+    argument the first answer put in two groups may settle in either; one it left
+    unclassified stays so; IDs that are not exactly a supplied argument are
+    dropped), the same proposed Gate C and Gate D, the counterfactual's presence,
+    removed element and conclusion, and the same needs. Phase 6 basis IDs the packet
+    holds may not be dropped; other citations (and the counterfactual's nearest
+    comparison) may change."""
+
+    def facts(data: Any) -> Facts | None:
+        record = _object(data)
+        if record is None:
+            return None
+        groups: dict[str, frozenset[str]] = {}
+        for group in _GROUPS:
+            for argument in _texts(record, group):
+                if argument in arguments:
+                    groups[argument] = groups.get(argument, frozenset()) | {group}
+        counterfactual = record.get("counterfactual")
+        conclusion: Any = None
+        if counterfactual is not None:
+            item = _object(counterfactual)
+            if item is None:
+                raise FactsUnreadable()
+            equivalent = item.get("substantial_equivalence_after_removal")
+            if equivalent is not None and not isinstance(equivalent, bool):
+                raise FactsUnreadable()
+            conclusion = ("COUNTERFACTUAL", json_text(item, "removed_element"), equivalent)
+        return (
+            groups,
+            json_text(record, "proposed_gate_c", optional=True),
+            json_text(record, "proposed_gate_d", optional=True),
+            frozenset(_texts(record, "phase6_basis_ids")),
+            conclusion,
+            _needs(record),
+        )
+
+    def keep(first: Facts, retry: Facts) -> None:
+        groups, gate_c, gate_d, cited, conclusion, needs = first
+        after_groups, after_c, after_d, after_cited, after_conclusion, after_needs = retry
+        for argument in arguments:
+            before = groups.get(argument, frozenset())
+            after = after_groups.get(argument, frozenset())
+            if bool(before) != bool(after) or not after <= before or len(after) > 1:
+                raise StepVerdictChanged()
+        if (gate_c, gate_d, conclusion, needs) != (
+            after_c,
+            after_d,
+            after_conclusion,
+            after_needs,
+        ) or not (cited & basis) <= after_cited:
+            raise StepVerdictChanged()
+
+    return StepGuard(facts, keep)
 
 
-def guard_judge(
-    first: JudgeFinding, retry: JudgeFinding, *, known: frozenset[str] | None = None
-) -> None:
-    """The accepted/rejected/uncertain partition, proposed Gate C and Gate D, the
-    Phase 6 basis and the counterfactual's content (comparison, removed element,
-    remaining differences, equivalence after removal) must be identical. With
-    ``known`` (the packet's citable IDs) the retry may only drop basis IDs the
-    packet does not hold; it may never add one."""
-    basis = set(first.phase6_basis_ids)
-    if known is not None:
-        basis &= known
-    if (
-        set(first.accepted_challenge_ids) != set(retry.accepted_challenge_ids)
-        or set(first.rejected_challenge_ids) != set(retry.rejected_challenge_ids)
-        or set(first.uncertain_challenge_ids) != set(retry.uncertain_challenge_ids)
-        or first.proposed_gate_c != retry.proposed_gate_c
-        or first.proposed_gate_d != retry.proposed_gate_d
-        or basis != set(retry.phase6_basis_ids)
-        or _counterfactual(first) != _counterfactual(retry)
-    ):
-        raise StepVerdictChanged()
-    _same(_needs(first), _needs(retry))
+def batch_guard(target_ids: tuple[str, ...], *, prosecution: bool) -> StepGuard[Facts]:
+    """Batch roles: per selected target, the same role-case facts as a first pass."""
 
+    def facts(data: Any) -> Facts | None:
+        record = _object(data)
+        if record is None:
+            return None
+        cases = [_case_facts(row, prosecution) for row in _rows(record, "items", required=True)]
+        return tuple(sorted((c for c in cases if c[0] in target_ids), key=repr))
 
-def guard_batch(
-    first: BatchProsecutionResponseV1 | BatchDefenseResponseV1,
-    retry: BatchProsecutionResponseV1 | BatchDefenseResponseV1,
-    target_ids: tuple[str, ...],
-) -> None:
-    """Per selected target, the retry has exactly the first answer's findings."""
-    if type(first) is not type(retry):
-        raise StepVerdictChanged()
-    after: list[Hashable] = [
-        x
-        for item in retry.items
-        if item.target_id in target_ids
-        for x in _role_findings(item, with_target=False)
-    ]
-    before: list[Hashable] = [
-        x
-        for item in first.items
-        if item.target_id in target_ids
-        for x in _role_findings(item, with_target=False)
-    ]
-    _same(before, after)
+    return StepGuard(facts, _equal)

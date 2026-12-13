@@ -1,7 +1,7 @@
 """Bounded structured model adapters; proposals remain untrusted until validation."""
 
 from collections.abc import Callable, Sequence
-from typing import cast
+from typing import Any, cast
 
 from pydantic import BaseModel, ConfigDict, JsonValue
 
@@ -33,17 +33,20 @@ from novelty_harness.adjudication.roles import (
 from novelty_harness.application.phase7_reask_guard import (
     PHASE7_NATIVE_CATEGORY,
     PHASE7_SCHEMA_CATEGORY,
-    guard_judge,
-    guard_rebuttal,
-    guard_role_case,
+    UNREADABLE_MESSAGE,
     judge_basis_ids,
+    judge_guard,
     logged_message,
+    rebuttal_guard,
+    role_case_guard,
 )
 from novelty_harness.domain.base import ContractModel
 from novelty_harness.ports.models import ContextBlock, LLMCallConfig
 from novelty_harness.runtime.semantic.reask import (
     STEP_VERDICT_CATEGORY,
     STEP_VERDICT_CHANGED,
+    FactsUnreadable,
+    StepGuard,
     StepReask,
     StepRecovery,
     StepVerdictChanged,
@@ -96,6 +99,17 @@ class Phase7ModelAdapter:
         # ADR-056 (reference profile only): guard the existing retry and journal it.
         # None keeps the legacy behaviour; the request bytes are identical either way.
         self.reask = reask
+
+    @staticmethod
+    def _read_first(guard: StepGuard[Any] | None, data: Any) -> Any:
+        """The first answer's guarded facts; ``None`` (nothing to guard: no guard or
+        a non-object answer) or ``False`` (unreadable: no retry)."""
+        if guard is None or data is None:
+            return None
+        try:
+            return guard.facts(data)
+        except FactsUnreadable:
+            return False
 
     def _record(self, task: str, attempt: int, category: str, message: str, retry: bool) -> None:
         if self.reask is not None:
@@ -169,9 +183,13 @@ class Phase7ModelAdapter:
         instruction: str,
         blocks: Sequence[ContextBlock],
         validate: Callable[[T], T],
-        guard: Callable[[T, T], None] | None = None,
+        guard: StepGuard[Any] | None = None,
     ) -> T:
-        first: T | None = None
+        # ADR-056: the first answer's verdict facts, read from plain JSON, so an
+        # answer rejected by a nested validator (a schema error) is guarded too.
+        guarded = guard if self.reask is not None else None
+        first_data: Any = None
+        first_facts: Any = None
         for attempt in range(2):
             current_instruction = instruction
             if attempt:
@@ -205,11 +223,16 @@ class Phase7ModelAdapter:
                     }
                 )
                 result = await self._runner.run(spec, current_instruction, blocks)
-                if self.reask is not None and guard is not None and first is not None:
+                if not attempt:
+                    first_data = result.model_dump(mode="json")
+                elif guarded is not None and first_facts is not None:
                     # ADR-056: before this guard a retry could change the verdict.
                     try:
-                        guard(first, result)
-                    except StepVerdictChanged as changed:
+                        after = guarded.facts(result.model_dump(mode="json"))
+                        if after is None:
+                            raise StepVerdictChanged()
+                        guarded.keep(first_facts, after)
+                    except (StepVerdictChanged, FactsUnreadable) as changed:
                         self._record(
                             spec.task_name,
                             attempt,
@@ -220,8 +243,6 @@ class Phase7ModelAdapter:
                         raise Phase7ModelOutputError(
                             "Phase 7 re-ask changed a verdict or finding", self.audits
                         ) from changed
-                if not attempt:
-                    first = result  # schema-valid: it has a verdict for the guard to keep
                 proposal = validate(result)
                 if self.model_config_id != config_id:
                     raise ValueError("Semantic model configuration changed during execution")
@@ -254,21 +275,35 @@ class Phase7ModelAdapter:
                 return proposal
             except SemanticOutputValidationError as error:
                 if error.audit.validation_state == "INVALID":
+                    readable = attempt or self._read_first(guarded, error.data)
                     self._record(
-                        spec.task_name, attempt, PHASE7_SCHEMA_CATEGORY, str(error), not attempt
+                        spec.task_name,
+                        attempt,
+                        PHASE7_SCHEMA_CATEGORY,
+                        str(error),
+                        not attempt and readable is not False,
                     )
-                if error.audit.validation_state != "INVALID" or attempt:
-                    raise Phase7ModelOutputError(str(error), self.audits) from error
+                    if not attempt and readable is not False:
+                        first_facts = readable
+                        continue
+                    if readable is False:
+                        raise Phase7ModelOutputError(UNREADABLE_MESSAGE, self.audits) from error
+                raise Phase7ModelOutputError(str(error), self.audits) from error
             except ValueError as error:
                 if isinstance(error, Phase7ModelOutputError):
                     raise  # the ADR-056 guard rejection is terminal
+                readable = attempt or self._read_first(guarded, first_data)
                 self._record(
                     spec.task_name,
                     attempt,
                     PHASE7_NATIVE_CATEGORY,
                     logged_message(error),
-                    not attempt,
+                    not attempt and readable is not False,
                 )
+                if readable is False:
+                    raise Phase7ModelOutputError(UNREADABLE_MESSAGE, self.audits) from error
+                if not attempt:
+                    first_facts = readable
                 if attempt:
                     raise Phase7ModelOutputError(
                         "Phase 7 proposal failed packet membership validation", self.audits
@@ -294,7 +329,7 @@ class ProsecutionModelAdapter(Phase7ModelAdapter):
             lambda case: self._validate_role_target(
                 validate_prosecution_case(clarify_unproved_gate_d(case, packet), packet)
             ),
-            guard_role_case,
+            role_case_guard(prosecution=True),
         )
 
 
@@ -308,7 +343,7 @@ class DefenseModelAdapter(Phase7ModelAdapter):
             lambda case: self._validate_role_target(
                 validate_defense_case(clarify_unproved_gate_d(case, packet), packet)
             ),
-            guard_role_case,
+            role_case_guard(prosecution=False),
         )
 
 
@@ -331,7 +366,7 @@ class RebuttalModelAdapter(Phase7ModelAdapter):
                 ContextBlock(label="other_case", text=canonical_json(other_case)),
             ),
             lambda case: validate_rebuttal_case(clarify_unproved_gate_d(case, packet), packet),
-            guard_rebuttal,
+            rebuttal_guard(),
         )
 
 
@@ -374,7 +409,8 @@ class EvidenceJudgeModelAdapter(Phase7ModelAdapter):
             lambda finding: validate_judge_finding(
                 clarify_unproved_gate_d(finding, packet), packet, arguments
             ),
-            lambda first, retry: guard_judge(
-                first, retry, known=judge_basis_ids(packet, first.target_id)
+            judge_guard(
+                frozenset(item.argument_id for item in arguments),
+                judge_basis_ids(packet, arguments[0].target_id),
             ),
         )

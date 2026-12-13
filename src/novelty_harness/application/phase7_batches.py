@@ -36,7 +36,7 @@ from novelty_harness.ports.execution_budget import (
     Role,
 )
 from novelty_harness.runtime.dispatch_identity import ModelDispatchIntentV1
-from novelty_harness.runtime.semantic.reask import StepVerdictChanged
+from novelty_harness.runtime.semantic.reask import FactsUnreadable, StepVerdictChanged
 from novelty_harness.runtime.tracing.hashing import canonical_hash
 
 
@@ -274,8 +274,9 @@ async def run_independent_batched_first_passes(
                     repository.record_role_batch_outcome(run_id, error.outcome)
                     if error.outcome.status != "REJECTED":
                         raise
-                    if isinstance(error.__cause__, StepVerdictChanged):
-                        # ADR-056: a re-ask that changed a verdict is terminal.
+                    if isinstance(error.__cause__, (StepVerdictChanged, FactsUnreadable)):
+                        # ADR-056: a re-ask that changed a verdict, or a first answer
+                        # whose verdicts cannot be read, is terminal.
                         raise error.__cause__ from error
                 except BaseException as error:
                     journal = repository.role_batch_dispatch_journal(run_id)
