@@ -29,6 +29,11 @@ _COMBINATION = (
     "account for COMBINATION by an omission with a rationale."
 )
 
+_NO_EVASION = (
+    " Do not satisfy this rule by replacing the query with an omission or by weakening "
+    "the research; keep the query and fix it."
+)
+
 PLAN_CHECK_NOTES: Mapping[str, tuple[str, str]] = {
     "every plausible branch needs diverse queries and explicit omissions": (
         "RESEARCH_BRANCH_ACCOUNTING",
@@ -48,14 +53,14 @@ PLAN_CHECK_NOTES: Mapping[str, tuple[str, str]] = {
         "a word of the supplied MCU's feature concepts (of the query's own concepts when "
         "the MCU declares no relationships). The query text also contains, as complete "
         "phrases, the subject feature concept and the object feature concept of at least "
-        "one relationship the supplied MCU declares.",
+        "one relationship the supplied MCU declares." + _NO_EVASION,
     ),
     "historical queries require changed terminology": (
         "RESEARCH_HISTORICAL_TERMS",
         "Each HISTORICAL_TERMINOLOGY query lists nonempty historical_terms, and every term "
         "appears in the query text. At least one term contains a word that occurs in no "
         "DIRECT_CANONICAL query text of the same mcu_id and evidence_family (in none of "
-        "the query's own concepts when that branch has no DIRECT_CANONICAL query).",
+        "the query's own concepts when that branch has no DIRECT_CANONICAL query)." + _NO_EVASION,
     ),
     "combination queries require a separate combination reference": (
         "RESEARCH_COMBINATION_REFERENCE",

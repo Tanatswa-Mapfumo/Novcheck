@@ -417,3 +417,18 @@ async def test_prepare_writes_no_recovery_file_without_rejections(tmp_path):
             writer=RunArtifactWriter(tmp_path),
         )
     assert not list(tmp_path.rglob("plan_recoveries.jsonl"))
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "relationship search must include the relation, not only nouns",
+        "historical queries require changed terminology",
+    ],
+)
+def test_family_rule_notes_forbid_evading_the_rule_by_omission(message: str) -> None:
+    from novelty_harness.research.plan_reask import PLAN_CHECK_NOTES
+
+    _, note = PLAN_CHECK_NOTES[message]
+    assert "Do not satisfy this rule by replacing the query with an omission" in note
+    assert "or by weakening the research" in note
