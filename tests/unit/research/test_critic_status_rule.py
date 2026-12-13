@@ -13,7 +13,7 @@ from novelty_harness.research.critique import (
 )
 from novelty_harness.research.models import SearchPlanIssueCategory
 from tests.unit.research.test_per_mcu_planning import SliceReviser, build_batched
-from tests.unit.research.test_scoped_recritique import QueuedCritic, finding, loop
+from tests.unit.research.test_scoped_recritique import PartialReviser, QueuedCritic, finding, loop
 from tests.unit.research.test_search_critique import critic_response, critique
 from tests.unit.research.test_strategist import build
 
@@ -117,3 +117,27 @@ async def test_scoped_warning_only_revise_passes_and_ends_the_loop():
     assert [r.status for r in reviews] == ["REVISE", "PASS"]
     assert reviews[-1].critic_prompt_version == CRITIC_SCOPED_VERSION
     assert final.reviewed and final.review == reviews[-1]
+
+
+async def test_model_revise_with_only_a_guard_material_issue_stays_revise():
+    plan, _ = await build()
+    canonical = tuple(q for q in plan.intents if q.query_family.value == "DIRECT_CANONICAL")
+    plan = plan.model_copy(update={"intents": canonical})
+    review, _ = await critique(plan, {**critic_response(), "status": "REVISE"})
+    assert review.status == "REVISE"
+    assert review.issues and all(i.issue_id.startswith("guard_") for i in review.issues)
+    assert any(i.severity == "MATERIAL" for i in review.issues)
+
+
+async def test_scoped_revise_with_only_a_carried_material_issue_stays_revise():
+    plan, _ = await build_batched()
+    critic = QueuedCritic(
+        ("REVISE", [finding("i1", mcu_id="mcu_status"), finding("i2", mcu_id="mcu_control")]),
+        ("REVISE", []),
+        ("REVISE", []),
+    )
+    _, reviews = await loop(plan, critic, PartialReviser({"mcu_status"}))
+    second = reviews[1]
+    assert second.critic_prompt_version == CRITIC_SCOPED_VERSION
+    assert [(i.issue_id, i.severity) for i in second.issues] == [("carried_i2", "MATERIAL")]
+    assert second.status == "REVISE"

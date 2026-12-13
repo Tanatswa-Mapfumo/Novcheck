@@ -257,13 +257,18 @@ def _critic_facts(data: Any) -> CriticFacts | None:
 def _keep_critic(first: CriticFacts, retry: CriticFacts) -> None:
     """ADR-056 guard: status never moves toward PASS; no non-INFO issue is dropped or
     changes category, severity or scope (only IDs/query_ids may change). If the first
-    answer's status or issues could not be read, the retry may not be PASS."""
+    answer's status or issues could not be read, the retry may not be PASS. A first
+    REVISE whose readable issues hold no MATERIAL one counts as PASS (status rule)."""
     status, findings = first
     after_status, after = retry
     if after_status is None or after is None:
         raise StepVerdictChanged()
     if (status is None or findings is None) and after_status == "PASS":
         raise StepVerdictChanged()
+    # Status rule (option B): _review turns a REVISE without MATERIAL issues into PASS,
+    # so a retry PASS on such a first answer does not move toward PASS.
+    if status == "REVISE" and findings is not None and all(f[1] != "MATERIAL" for f in findings):
+        status = "PASS"
     if status is not None and _STATUS_RANK[after_status] < _STATUS_RANK[status]:
         raise StepVerdictChanged()
     remaining = list(after)

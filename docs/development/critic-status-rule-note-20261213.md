@@ -2,12 +2,12 @@
 
 - Scope: `research/critique.py` (search-plan critic), `providers/deepseek.py` (critic supplement), `research/revision.py` (review loop).
 - Trigger: live run 7 stopped with "Phase 3 search-plan review blocked" although its last two reviews held no MATERIAL issue.
-- Status: two options prepared on branch `claude/critic-status-rule`, neither merged. The owner chooses.
+- Status: two options prepared on branch `claude/critic-status-rule`, neither merged: A (commit 1) and B (commits 2 and 3). The owner chooses.
 
 ## What the spec says
 
 - §16, Search-plan critic: "The critic MUST return structured corrections, not simply a pass/fail opinion."
-- FR-SRCH-004, Search review gate: search "MUST NOT start before the relevant search plan has passed critic review" (the requirement continues: or the failure is explicitly recorded and overridden).
+- FR-SRCH-004, Search review gate: a `DEEP` or `ESCALATED` search "MUST NOT start before the relevant search plan has passed critic review" (the requirement continues: or the failure is explicitly recorded and overridden).
 
 The spec does not define the statuses PASS, REVISE or BLOCKED. It does not say how WARNING-only or INFO-only reviews are handled. The rule below is therefore a design decision for the owner, not a spec requirement.
 
@@ -27,13 +27,14 @@ The spec does not define the statuses PASS, REVISE or BLOCKED. It does not say h
 - The DeepSeek supplement keeps "Do not force PASS, suppress a real issue or lower its severity". It adds: "Choose status only by the task's status rule; WARNING and INFO issues alone do not require REVISE."
 - Code is unchanged apart from the version constants. A live result depends on the model following the prompt.
 
-## Option B: deterministic rule (commit 2, on top of A)
+## Option B: deterministic rule (commits 2 and 3, on top of A)
 
 - In `_review`, a model REVISE with zero MATERIAL issues becomes PASS. The issue count includes guard and carried issues.
 - A model BLOCKED stays BLOCKED. PASS with a MATERIAL issue still becomes REVISE.
 - The result does not depend on the model.
-- ADR-056 retry guard: the guard compares the retry's raw status and issues with the first answer's. B runs later, in `finish`, on the accepted proposal. The guard semantics are unchanged.
-  - Known edge case: if the first answer is REVISE with only WARNING issues and the retry says PASS, the guard still treats that as a terminal verdict change. A retry that keeps REVISE (which the fixed re-ask note requires) becomes PASS through B.
+- ADR-056 retry guard (commit 3, part of B): before comparing statuses, the guard treats a first answer of REVISE whose readable issues hold no MATERIAL issue as PASS, because `_review` would have turned it into PASS. A fixed retry that answers PASS on a warning-only first answer is therefore accepted.
+  - The guard is otherwise unchanged. A retry PASS is still caught when the first answer's readable issues include a MATERIAL issue, or when its issues cannot be read.
+- Under A alone, that edge case stops the step. The v2 prompt tells the model to answer PASS, but the fixed re-ask note says to keep the rejected answer's status, and the unchanged guard rejects REVISE → PASS. This is a point in favour of B.
 
 ## WARNING and INFO issues do not reach the report (gap)
 

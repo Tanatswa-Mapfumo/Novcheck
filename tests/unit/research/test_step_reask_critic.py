@@ -180,3 +180,29 @@ async def test_missing_status_with_readable_material_issue_forbids_pass():
     first = {k: v for k, v in response(issues=[issue()]).items() if k != "status"}
     with pytest.raises(reask.StepVerdictChanged):
         await critique(first, response(status="PASS", issues=[]))
+
+
+# --- status rule (option B): the guard compares with the first answer's effective status ---
+
+
+async def test_retry_pass_on_a_warning_only_first_answer_is_accepted():
+    first = short_checklist(response(issues=[issue(severity="WARNING")]))
+    review, provider, _ = await critique(
+        first, response(status="PASS", issues=[issue(severity="WARNING")])
+    )
+    assert len(provider.requests) == 2 and review.status == "PASS"
+    assert [i.severity for i in review.issues] == ["WARNING"]
+
+
+async def test_retry_pass_on_a_first_answer_with_a_material_issue_is_caught():
+    issues = [issue("i1", "WARNING"), issue("i2")]
+    first = short_checklist(response(issues=issues))
+    with pytest.raises(reask.StepVerdictChanged):
+        await critique(first, response(status="PASS", issues=issues))
+
+
+@pytest.mark.parametrize("unreadable", [{"issues": "not a list"}, {"issues": None}])
+async def test_retry_pass_on_a_first_answer_with_unreadable_issues_is_caught(unreadable):
+    first = short_checklist(response()) | unreadable
+    with pytest.raises(reask.StepVerdictChanged):
+        await critique(first, response(status="PASS", issues=[]))
