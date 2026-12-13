@@ -11,6 +11,8 @@ ADR-056 adds the plain-runner schema rejection (``STEP_SCHEMA_REJECTED``) to the
 two calls. ADR-057 part A adds one more application rejection of a revised slice: it
 is identical to the slice under review although the review holds an open MATERIAL
 issue for that MCU (``UNADDRESSED_MESSAGE``); see ``revision._revise_slices``.
+ADR-060 adds one plain retry of a cut-off or unparsable answer to the same two calls
+(in effect reference profile only: only its provider keeps such an answer).
 """
 
 from collections.abc import Callable, Mapping, Sequence
@@ -20,8 +22,8 @@ from pydantic import BaseModel
 
 from novelty_harness.domain.base import ContractModel
 from novelty_harness.ports.models import ContextBlock
+from novelty_harness.runtime.semantic.reask import PLAIN_RETRY, run_with_reask
 from novelty_harness.runtime.semantic.reask import native_value_error as native_value_error
-from novelty_harness.runtime.semantic.reask import run_with_reask
 from novelty_harness.runtime.semantic.structured import SemanticRunner, SemanticTaskSpec
 
 POLICY = "alpha-research-plan-reask-v1"
@@ -251,4 +253,7 @@ async def reask_unit[T: BaseModel, R](
         on_rejection=record,
         # ADR-056: a plain runner's schema rejection shares these two calls.
         schema_reask=True,
+        # ADR-060: so does an answer the provider kept as cut off or unparsable (only
+        # the reference profile's provider keeps one). No verdict: a plain retry.
+        truncation=PLAIN_RETRY,
     )

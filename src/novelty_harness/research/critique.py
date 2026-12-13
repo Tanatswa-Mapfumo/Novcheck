@@ -37,6 +37,7 @@ from novelty_harness.runtime.semantic.reask import (
     StepGuard,
     StepReask,
     StepVerdictChanged,
+    TruncationRetry,
     json_rows,
     json_text,
     native_value_error,
@@ -602,7 +603,33 @@ def _keep_v4(first: V4Facts, retry: V4Facts) -> None:
         raise StepVerdictChanged()
 
 
-_keep_findings_v4: StepGuard[V4Facts] = StepGuard(_v4_facts, _keep_v4)
+_keep_findings_v4: StepGuard[V4Facts] = StepGuard(
+    _v4_facts, _keep_v4, prefix=lambda data: _v4_facts(data, complete=False)
+)
+
+
+def _prefix_shows_pass(facts: Any) -> bool:
+    """ADR-060: a cut-off v4 answer's prefix shows PASS only if its status is PASS, no
+    complete listed issue is MATERIAL and both counts were read with none MATERIAL."""
+    if not isinstance(facts, V4Facts):
+        return False
+    (status, findings), _ = facts.cited
+    return (
+        status == "PASS"
+        and findings is not None
+        and all(f[1] != "MATERIAL" for f in findings)
+        and facts.unlisted is not None
+        and facts.unlisted[0] == 0
+    )
+
+
+# ADR-060: the critic's favourable outcome is a PASS review (the code-derived status,
+# after the status rule and the set-aside). After an unreadable first answer it is
+# refused unless the answer's readable prefix already showed PASS.
+CRITIC_TRUNCATION: TruncationRetry[SearchPlanReview] = TruncationRetry(
+    favourable=lambda review: review.status == "PASS",
+    prefix_favourable=_prefix_shows_pass,
+)
 
 
 def _unwrapped[T](build: Callable[[], T]) -> T:
@@ -679,6 +706,7 @@ class SearchPlanCritic:
             else _keep_findings_v3
             if self.v3
             else _keep_findings,
+            truncation=CRITIC_TRUNCATION,
         )
         self._rounds += 1
         return review
