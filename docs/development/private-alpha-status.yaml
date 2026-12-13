@@ -1013,3 +1013,11 @@ live_smoke_run_08_20261213:
 reviser_must_act_merged_20261213:
   merged: "claude/reviser-must-act-a at 0aa89de (ADR-057 part A): an MCU with an open MATERIAL issue whose revised slice is unchanged is re-asked once inside ADR-055's two-call budget; a rejected re-ask keeps the valid first slice; KeptRecovery rows carry a reason. Relaxes nothing. Independent review CONFORMING (low notes: the fallback catches any ValueError from check_unit; no test for a non-INVALID schema error on the re-ask). Recorded e2e 3/3 on 0aa89de."
   not_merged: "ADR-057 part B (late MATERIAL demotion, claude/reviser-must-act 41a806b): withdrawn, review found a retry could demote MATERIAL to PASS"
+run9_sources_per_part_decision_20261213:
+  decided_at: "2026-12-13T20:17:35Z"
+  card: "Choose how many sources run 9 compares with each part of the idea"
+  choice: "One source per part, this run only"
+  card_text: "Run 9 compares each part of the idea with its best-matching source instead of three. About 39 calls, so it fits the 45-call limit and can start without you at the Mac."
+  scope: "run 9 only: Phase 6 max_sources_per_mcu=1 carried per run; the reference profile default stays 3; any later run needs a new decision"
+  reason: "second-half audit and recount: at 3 sources per unit a real run needs about 54-59 calls clean (Phase 6 about 25-30), over the 45-call cap"
+  pending: "card 'Approve the changes that let run 9 search every part of the idea' still unanswered: no merge of claude/run9-final, no run"
