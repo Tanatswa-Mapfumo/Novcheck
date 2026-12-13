@@ -94,6 +94,7 @@ from novelty_harness.runtime.dispatch_identity import (
     current_dispatch_intent,
     current_dispatch_journal,
 )
+from novelty_harness.runtime.semantic.reask import StepReask
 from novelty_harness.runtime.semantic.structured import SemanticRunner
 from novelty_harness.runtime.tracing.hashing import canonical_hash, canonical_json
 from novelty_harness.runtime.tracing.models import TraceEvent
@@ -639,6 +640,9 @@ async def _run_with_clients(
         data_dir / "model-attempts.jsonl", limit=settings.max_model_calls, category="model"
     )
     plan_recorder = ExecutionBudgetPlanRecorder(data_dir) if reference_profile else None
+    # ADR-056: one guarded fixed-note re-ask per model step, reference profile only;
+    # every noted rejection is appended to step-recoveries.jsonl at once.
+    step_reask = StepReask(data_dir / "step-recoveries.jsonl") if reference_profile else None
     provider = DeepSeekProvider(
         model_client,
         api_key=settings.api_key.get_secret_value(),
@@ -766,10 +770,10 @@ async def _run_with_clients(
             trace_sink=sink,
             artifact_writer=writer,
             research=Phase3ResearchComponents(
-                EvidenceFamilyApplicabilityAssessor(runner()),
+                EvidenceFamilyApplicabilityAssessor(runner(), reask=step_reask),
                 # ADR-054: only the explicit reference profile plans and revises per MCU.
                 SearchStrategist(runner(thinking=True), per_mcu_batches=per_mcu_planning),
-                SearchPlanCritic(runner()),
+                SearchPlanCritic(runner(), reask=step_reask),
                 SearchPlanReviser(runner(), per_mcu_batches=per_mcu_planning),
                 ScreeningExecutor(registry, policy),
             ),

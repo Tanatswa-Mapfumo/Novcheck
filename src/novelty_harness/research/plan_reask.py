@@ -7,16 +7,19 @@ a fixed application-authored note selected by the EXACT native ``ValueError`` me
 Unknown, dynamic or subclassed errors, provider failures and budget denials are
 terminal. The mechanism is ADR-053's ``run_with_reask`` with this policy's identifiers.
 Only the per-MCU path (ADR-054) uses it; the legacy single call never re-asks.
+ADR-056 adds the plain-runner schema rejection (``STEP_SCHEMA_REJECTED``) to the same
+two calls.
 """
 
 from collections.abc import Callable, Mapping, Sequence
 from typing import Literal
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel
 
 from novelty_harness.domain.base import ContractModel
-from novelty_harness.mcu.reference_reask import run_with_reask
 from novelty_harness.ports.models import ContextBlock
+from novelty_harness.runtime.semantic.reask import native_value_error as native_value_error
+from novelty_harness.runtime.semantic.reask import run_with_reask
 from novelty_harness.runtime.semantic.structured import SemanticRunner, SemanticTaskSpec
 
 POLICY = "alpha-research-plan-reask-v1"
@@ -128,21 +131,6 @@ class PlanRecovery(ContractModel):
     will_retry: bool
 
 
-def native_value_error(error: ValidationError) -> Exception:
-    """The exact ValueError a model validator raised, when it is the only error.
-
-    ``ResearchPlan`` validators surface as a pydantic ``ValidationError``; its single
-    ``value_error`` carries the original exception. Anything else stays as it is (and is
-    therefore terminal).
-    """
-    errors = error.errors()
-    if len(errors) == 1 and errors[0]["type"] == "value_error":
-        inner = errors[0].get("ctx", {}).get("error")
-        if type(inner) is ValueError:
-            return inner
-    return error
-
-
 async def reask_unit[T: BaseModel, R](
     runner: SemanticRunner,
     spec: SemanticTaskSpec[T],
@@ -178,5 +166,8 @@ async def reask_unit[T: BaseModel, R](
         judge=JUDGE,
         policy=POLICY,
         rejected_label=REJECTED_LABEL,
+        verdict_category="RESEARCH_VERDICT_CHANGED",  # unused: no guard
         on_rejection=record,
+        # ADR-056: a plain runner's schema rejection shares these two calls.
+        schema_reask=True,
     )

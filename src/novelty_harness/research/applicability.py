@@ -1,4 +1,4 @@
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Literal
 
 from novelty_harness.domain.base import ContractModel
@@ -8,7 +8,24 @@ from novelty_harness.domain.mcu import MCU
 from novelty_harness.ports.models import ContextBlock
 from novelty_harness.research.models import EvidenceFamilyAssessment, FamilyApplicability
 from novelty_harness.research.prompts import APPLICABILITY, APPLICABILITY_VERSION
+from novelty_harness.runtime.semantic.reask import StepReask, StepVerdictChanged, run_step_reask
 from novelty_harness.runtime.semantic.structured import SemanticRunner, SemanticTaskSpec
+
+# ADR-056: exact native message -> fixed (category, note). The check is unchanged.
+FAMILY_NOTES: Mapping[str, tuple[str, str]] = {
+    "applicability must assess all families exactly once per known MCU": (
+        "FAMILY_MATRIX",
+        "Return exactly one assessment row per supplied mcu_id and evidence family: every "
+        "supplied MCU, all nine evidence families, no duplicate row and no other mcu_id. "
+        "Keep the applicability of every row you already assessed exactly as it was.",
+    ),
+    "exclusion is required only for NOT_APPLICABLE": (
+        "FAMILY_EXCLUSION_REASON",
+        "Set exclusion_reason on every NOT_APPLICABLE row and on no other row. Keep the "
+        "applicability of every row exactly as it was.",
+    ),
+}
+FAMILY_TERMINAL: frozenset[str] = frozenset()
 
 
 class FamilyProposal(EvidenceFamilyAssessment):
@@ -23,48 +40,91 @@ class ApplicabilityProposal(ContractModel):
     assessments: tuple[FamilyProposal, ...]
 
 
+def _keep_applicability(
+    mcus: Sequence[MCU],
+) -> Callable[[ApplicabilityProposal, ApplicabilityProposal], None]:
+    """ADR-056 guard: a re-ask may only add missing rows, never change a verdict."""
+    known = {m.mcu_id for m in mcus}
+
+    def guard(first: ApplicabilityProposal, retry: ApplicabilityProposal) -> None:
+        before: dict[tuple[str, str], set[FamilyApplicability]] = {}
+        for row in first.assessments:
+            if row.mcu_id in known:
+                key = (row.mcu_id, row.evidence_family.value)
+                before.setdefault(key, set()).add(row.applicability)
+        after: dict[tuple[str, str], set[FamilyApplicability]] = {}
+        for row in retry.assessments:
+            key = (row.mcu_id, row.evidence_family.value)
+            after.setdefault(key, set()).add(row.applicability)
+        for key, verdicts in before.items():
+            if key not in after or not after[key] <= verdicts:
+                raise StepVerdictChanged()
+
+    return guard
+
+
 class EvidenceFamilyApplicabilityAssessor:
-    def __init__(self, runner: SemanticRunner) -> None:
+    def __init__(self, runner: SemanticRunner, *, reask: StepReask | None = None) -> None:
+        # ADR-056: ``reask`` is set only by the reference profile; None is unchanged.
         self.runner = runner
+        self.reask = reask
 
     async def assess(
         self, *, idea: CanonicalIdeaRepresentation, mcus: Sequence[MCU]
     ) -> list[EvidenceFamilyAssessment]:
-        proposal = await self.runner.run(
-            SemanticTaskSpec("assess_families", APPLICABILITY_VERSION, ApplicabilityProposal),
+        spec = SemanticTaskSpec("assess_families", APPLICABILITY_VERSION, ApplicabilityProposal)
+        context = [
+            ContextBlock(label="idea", text=idea.model_dump_json()),
+            ContextBlock(
+                label="mcus", text="[" + ",".join(m.model_dump_json() for m in mcus) + "]"
+            ),
+        ]
+        if self.reask is None:
+            proposal = await self.runner.run(spec, APPLICABILITY, context)
+            return _check(proposal, idea, mcus)
+        _, result = await run_step_reask(
+            self.reask,
+            self.runner,
+            spec,
             APPLICABILITY,
-            [
-                ContextBlock(label="idea", text=idea.model_dump_json()),
-                ContextBlock(
-                    label="mcus", text="[" + ",".join(m.model_dump_json() for m in mcus) + "]"
-                ),
-            ],
+            context,
+            check=lambda proposal: _check(proposal, idea, mcus),
+            notes=FAMILY_NOTES,
+            judge="family applicability check",
+            scope="all_mcus",
+            guard=_keep_applicability(mcus),
         )
-        expected = {(m.mcu_id, family) for m in mcus for family in EvidenceFamily}
-        actual = [(a.mcu_id, a.evidence_family) for a in proposal.assessments]
-        if len(actual) != len(set(actual)) or set(actual) != expected:
-            raise ValueError("applicability must assess all families exactly once per known MCU")
-        by_id = {m.mcu_id: m for m in mcus}
-        result: list[EvidenceFamilyAssessment] = []
-        for row in proposal.assessments:
-            data = row.model_dump(exclude={"exclusion_basis", "exclusion_support"})
-            mcu = by_id[row.mcu_id]
-            if row.applicability == FamilyApplicability.NOT_APPLICABLE:
-                supported = (
-                    row.exclusion_basis == "SEMANTIC_INCOMPATIBILITY"
-                    and bool(row.exclusion_support)
-                    and all(quote in idea.original_input for quote in row.exclusion_support)
-                    and bool(mcu.features or mcu.relationships or mcu.mechanism)
-                )
-                if not supported:
-                    data.update(
-                        applicability=FamilyApplicability.UNRESOLVED,
-                        exclusion_reason=None,
-                        limitations=(
-                            *row.limitations,
-                            "Exclusion lacks grounded semantic support; "
-                            "applicability remains unresolved",
-                        ),
-                    )
-            result.append(EvidenceFamilyAssessment.model_validate(data))
         return result
+
+
+def _check(
+    proposal: ApplicabilityProposal, idea: CanonicalIdeaRepresentation, mcus: Sequence[MCU]
+) -> list[EvidenceFamilyAssessment]:
+    expected = {(m.mcu_id, family) for m in mcus for family in EvidenceFamily}
+    actual = [(a.mcu_id, a.evidence_family) for a in proposal.assessments]
+    if len(actual) != len(set(actual)) or set(actual) != expected:
+        raise ValueError("applicability must assess all families exactly once per known MCU")
+    by_id = {m.mcu_id: m for m in mcus}
+    result: list[EvidenceFamilyAssessment] = []
+    for row in proposal.assessments:
+        data = row.model_dump(exclude={"exclusion_basis", "exclusion_support"})
+        mcu = by_id[row.mcu_id]
+        if row.applicability == FamilyApplicability.NOT_APPLICABLE:
+            supported = (
+                row.exclusion_basis == "SEMANTIC_INCOMPATIBILITY"
+                and bool(row.exclusion_support)
+                and all(quote in idea.original_input for quote in row.exclusion_support)
+                and bool(mcu.features or mcu.relationships or mcu.mechanism)
+            )
+            if not supported:
+                data.update(
+                    applicability=FamilyApplicability.UNRESOLVED,
+                    exclusion_reason=None,
+                    limitations=(
+                        *row.limitations,
+                        "Exclusion lacks grounded semantic support; "
+                        "applicability remains unresolved",
+                    ),
+                )
+        result.append(EvidenceFamilyAssessment.model_validate(data))
+    return result

@@ -1,8 +1,8 @@
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import date
 from typing import Literal
 
-from pydantic import JsonValue
+from pydantic import JsonValue, ValidationError
 
 from novelty_harness.domain.base import ContractModel
 from novelty_harness.domain.enums import EvidenceFamily
@@ -24,6 +24,12 @@ from novelty_harness.research.query_validation import (
     distinct_query_texts,
     terms_add_perspective,
     validate_mcu_context,
+)
+from novelty_harness.runtime.semantic.reask import (
+    StepReask,
+    StepVerdictChanged,
+    native_value_error,
+    run_step_reask,
 )
 from novelty_harness.runtime.semantic.structured import SemanticRunner, SemanticTaskSpec
 from novelty_harness.runtime.tracing.hashing import canonical_hash, canonical_json
@@ -181,9 +187,84 @@ def deterministic_issues(
     return issues
 
 
+# ADR-056: exact native message -> fixed (category, note). The checks are unchanged.
+_KEEP = (
+    " Keep status and every issue's category, severity, mcu_id and evidence_family "
+    "exactly as in the rejected proposal."
+)
+CRITIC_NOTES: Mapping[str, tuple[str, str]] = {
+    "critic must examine the complete checklist": (
+        "CRITIC_CHECKLIST",
+        "checked_categories lists every one of the thirteen checklist categories exactly "
+        "once." + _KEEP,
+    ),
+    "critic issue has unknown references": (
+        "CRITIC_REFERENCES",
+        "Each issue's mcu_id must be an MCU ID of the plan and its query_ids must be query "
+        "IDs present in the plan or plan_context; correct only the query_ids." + _KEEP,
+    ),
+    "duplicate review issue IDs": (
+        "CRITIC_ISSUE_IDS",
+        "Every issue_id must be unique and must not start with guard_ or carried_." + _KEEP,
+    ),
+}
+# Unreachable here: _review downgrades PASS with a MATERIAL issue before validation.
+CRITIC_TERMINAL = frozenset({"material issues prohibit PASS"})
+_STATUS_RANK = {"PASS": 0, "REVISE": 1, "BLOCKED": 2}
+
+
+def _keep_findings(
+    first: "CriticProposal | ScopedCriticProposal", retry: "CriticProposal | ScopedCriticProposal"
+) -> None:
+    """ADR-056 guard: status never moves toward PASS; no WARNING/MATERIAL issue is
+    dropped or changes category, severity or scope (only IDs/query_ids may change)."""
+    if _STATUS_RANK[retry.status] < _STATUS_RANK[first.status]:
+        raise StepVerdictChanged()
+    remaining = [(i.category, i.severity, i.mcu_id, i.evidence_family) for i in retry.issues]
+    for item in first.issues:
+        if item.severity == "INFO":
+            continue
+        key = (item.category, item.severity, item.mcu_id, item.evidence_family)
+        if key not in remaining:
+            raise StepVerdictChanged()
+        remaining.remove(key)
+
+
+def _unwrapped[T](build: Callable[[], T]) -> T:
+    try:
+        return build()
+    except ValidationError as error:
+        raise native_value_error(error) from error
+
+
 class SearchPlanCritic:
-    def __init__(self, runner: SemanticRunner) -> None:
+    def __init__(self, runner: SemanticRunner, *, reask: StepReask | None = None) -> None:
+        # ADR-056: ``reask`` is set only by the reference profile; None is unchanged.
         self.runner = runner
+        self.reask = reask
+
+    async def _run[P: CriticProposal | ScopedCriticProposal](
+        self,
+        spec: SemanticTaskSpec[P],
+        instruction: str,
+        context: list[ContextBlock],
+        finish: Callable[[P], SearchPlanReview],
+    ) -> SearchPlanReview:
+        if self.reask is None:
+            return finish(await self.runner.run(spec, instruction, context))
+        _, review = await run_step_reask(
+            self.reask,
+            self.runner,
+            spec,
+            instruction,
+            context,
+            check=lambda proposal: _unwrapped(lambda: finish(proposal)),
+            notes=CRITIC_NOTES,
+            judge="search-plan review check",
+            scope="plan",
+            guard=_keep_findings,
+        )
+        return review
 
     async def review(
         self,
@@ -194,7 +275,13 @@ class SearchPlanCritic:
         plan: ResearchPlan,
     ) -> SearchPlanReview:
         validate_mcu_context(plan, mcus)
-        proposal = await self.runner.run(
+
+        def finish(proposal: CriticProposal) -> SearchPlanReview:
+            _check_proposal(plan, proposal.checked_categories, proposal.issues)
+            issues = (*proposal.issues, *deterministic_issues(plan, idea, mcus, applicability))
+            return _review(plan, proposal.status, issues, CRITIC_VERSION)
+
+        return await self._run(
             SemanticTaskSpec("criticize_search", CRITIC_VERSION, CriticProposal),
             CRITIC,
             [
@@ -208,10 +295,8 @@ class SearchPlanCritic:
                 ),
                 ContextBlock(label="plan", text=plan.model_dump_json()),
             ],
+            finish,
         )
-        _check_proposal(plan, proposal.checked_categories, proposal.issues)
-        issues = (*proposal.issues, *deterministic_issues(plan, idea, mcus, applicability))
-        return _review(plan, proposal.status, issues, CRITIC_VERSION)
 
     async def review_changed(
         self,
@@ -252,7 +337,30 @@ class SearchPlanCritic:
             for q in plan.intents
             if q.mcu_id not in scope
         ]
-        proposal = await self.runner.run(
+
+        def finish(proposal: ScopedCriticProposal) -> SearchPlanReview:
+            _check_proposal(plan, proposal.checked_categories, proposal.issues)
+            prior_guards = deterministic_issues(prior_plan, idea, mcus, applicability)
+            owner = {q.query_id: q.mcu_id for q in prior_plan.intents}
+            carried: list[SearchPlanIssue] = []
+            for issue in prior_review.issues:
+                if issue in prior_guards:
+                    continue  # recomputed on the whole current plan below
+                touched = {owner[q] for q in issue.query_ids if q in owner}
+                if issue.mcu_id is not None:
+                    touched.add(issue.mcu_id)
+                if touched and not touched & scope:
+                    carried.append(
+                        issue.model_copy(update={"issue_id": "carried_" + issue.issue_id})
+                    )
+            issues = (
+                *proposal.issues,
+                *carried,
+                *deterministic_issues(plan, idea, mcus, applicability),
+            )
+            return _review(plan, proposal.status, issues, CRITIC_SCOPED_VERSION)
+
+        return await self._run(
             SemanticTaskSpec("criticize_search", CRITIC_SCOPED_VERSION, ScopedCriticProposal),
             CRITIC_SCOPED,
             [
@@ -281,25 +389,8 @@ class SearchPlanCritic:
                 ContextBlock(label="plan", text=canonical_json(piece)),
                 ContextBlock(label="plan_context", text=canonical_json(others)),
             ],
+            finish,
         )
-        _check_proposal(plan, proposal.checked_categories, proposal.issues)
-        prior_guards = deterministic_issues(prior_plan, idea, mcus, applicability)
-        owner = {q.query_id: q.mcu_id for q in prior_plan.intents}
-        carried: list[SearchPlanIssue] = []
-        for issue in prior_review.issues:
-            if issue in prior_guards:
-                continue  # recomputed on the whole current plan below
-            touched = {owner[q] for q in issue.query_ids if q in owner}
-            if issue.mcu_id is not None:
-                touched.add(issue.mcu_id)
-            if touched and not touched & scope:
-                carried.append(issue.model_copy(update={"issue_id": "carried_" + issue.issue_id}))
-        issues = (
-            *proposal.issues,
-            *carried,
-            *deterministic_issues(plan, idea, mcus, applicability),
-        )
-        return _review(plan, proposal.status, issues, CRITIC_SCOPED_VERSION)
 
 
 def _check_proposal(

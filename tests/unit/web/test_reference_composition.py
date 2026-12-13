@@ -248,6 +248,12 @@ async def test_explicit_profile_composes_native_inputs_without_claiming_a_report
             )
     (call,) = observed
     reference = profile == "private-alpha-reference-batch-v1"
+    # ADR-056: one shared step re-ask journal on the reference profile only.
+    step = call["research"].assessor.reask
+    assert (step is not None) == reference
+    assert call["research"].critic.reask is step
+    if reference:
+        assert step.path == tmp_path / "step-recoveries.jsonl"
     if boundary == "understanding":
         assert understanding[0].reconciliation_profile == (
             "mcu-reference-plan-v1" if reference else "legacy-v1"
