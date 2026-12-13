@@ -1,5 +1,5 @@
-from collections.abc import Callable, Mapping, Sequence
-from typing import Literal
+from collections.abc import Mapping, Sequence
+from typing import Any, Literal
 
 from novelty_harness.domain.base import ContractModel
 from novelty_harness.domain.enums import EvidenceFamily
@@ -8,7 +8,15 @@ from novelty_harness.domain.mcu import MCU
 from novelty_harness.ports.models import ContextBlock
 from novelty_harness.research.models import EvidenceFamilyAssessment, FamilyApplicability
 from novelty_harness.research.prompts import APPLICABILITY, APPLICABILITY_VERSION
-from novelty_harness.runtime.semantic.reask import StepReask, StepVerdictChanged, run_step_reask
+from novelty_harness.runtime.semantic.reask import (
+    FactsUnreadable,
+    StepGuard,
+    StepReask,
+    StepVerdictChanged,
+    json_rows,
+    json_text,
+    run_step_reask,
+)
 from novelty_harness.runtime.semantic.structured import SemanticRunner, SemanticTaskSpec
 
 # ADR-056: exact native message -> fixed (category, note). The check is unchanged.
@@ -40,27 +48,35 @@ class ApplicabilityProposal(ContractModel):
     assessments: tuple[FamilyProposal, ...]
 
 
-def _keep_applicability(
-    mcus: Sequence[MCU],
-) -> Callable[[ApplicabilityProposal, ApplicabilityProposal], None]:
-    """ADR-056 guard: a re-ask may only add missing rows, never change a verdict."""
+Verdicts = dict[tuple[str, str], set[str]]
+
+
+def _keep_applicability(mcus: Sequence[MCU]) -> StepGuard[Verdicts]:
+    """ADR-056 guard: a re-ask may only add missing rows, never change a verdict.
+
+    Facts are read from plain JSON, so a first answer rejected by a validator
+    (for example a stray exclusion_reason) is guarded the same way."""
     known = {m.mcu_id for m in mcus}
 
-    def guard(first: ApplicabilityProposal, retry: ApplicabilityProposal) -> None:
-        before: dict[tuple[str, str], set[FamilyApplicability]] = {}
-        for row in first.assessments:
-            if row.mcu_id in known:
-                key = (row.mcu_id, row.evidence_family.value)
-                before.setdefault(key, set()).add(row.applicability)
-        after: dict[tuple[str, str], set[FamilyApplicability]] = {}
-        for row in retry.assessments:
-            key = (row.mcu_id, row.evidence_family.value)
-            after.setdefault(key, set()).add(row.applicability)
-        for key, verdicts in before.items():
-            if key not in after or not after[key] <= verdicts:
+    def facts(data: Any) -> Verdicts | None:
+        rows = json_rows(data, "assessments")
+        if rows is None:
+            return None
+        verdicts: Verdicts = {}
+        for row in rows:
+            key = (json_text(row, "mcu_id") or "", json_text(row, "evidence_family") or "")
+            verdict = json_text(row, "applicability")
+            if verdict not in {item.value for item in FamilyApplicability}:
+                raise FactsUnreadable()
+            verdicts.setdefault(key, set()).add(verdict)
+        return verdicts
+
+    def keep(first: Verdicts, retry: Verdicts) -> None:
+        for key, verdicts in first.items():
+            if key[0] in known and (key not in retry or not retry[key] <= verdicts):
                 raise StepVerdictChanged()
 
-    return guard
+    return StepGuard(facts, keep)
 
 
 class EvidenceFamilyApplicabilityAssessor:

@@ -136,3 +136,38 @@ def test_every_mapper_message_is_constant_and_classified_exactly_once():
     assert not set(module.MAP_NOTES) & module.MAP_TERMINAL
     for message, (category, note) in module.MAP_NOTES.items():
         assert message not in note and category.startswith("MAP_")
+
+
+# --- review B1: a validator-rejected first answer still has findings to keep ---
+
+
+def duplicated_flow():
+    data = flow()
+    data["dimensions"].append(data["dimensions"][0])
+    return data
+
+
+async def test_changed_dimension_after_a_validator_rejection_is_caught():
+    retry = proposal(
+        MapperDimensionResult(
+            dimension=ComparisonDimension.RELATIONSHIPS,
+            matching=(statement("flow matches", "pass_1", EDGE),),
+        )
+    )
+    with pytest.raises(reask.StepVerdictChanged):
+        await run(duplicated_flow(), retry)
+
+
+async def test_empty_dimension_may_be_omitted_after_its_validator_rejection():
+    first = flow()
+    first["dimensions"].append(
+        {
+            "contract_kind": "mapper-dimension-result-v1",
+            "dimension": "MECHANISM",
+            "matching": [],
+            "missing": [],
+            "conflicting": [],
+        }
+    )
+    mapping, provider, _ = await run(first)
+    assert len(provider.requests) == 2 and len(mapping.dimensions) == 1

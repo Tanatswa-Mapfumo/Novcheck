@@ -8,7 +8,7 @@ dimensions carry directed structure. A mapping never asserts support.
 
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal, cast
 
 from pydantic import ConfigDict
 
@@ -34,7 +34,15 @@ from novelty_harness.evidence.mapping.prompts import (
 from novelty_harness.evidence.normalization.models import SourceRecord, SourceVersionRecord
 from novelty_harness.evidence.passages.models import PassageRecord
 from novelty_harness.ports.models import ContextBlock
-from novelty_harness.runtime.semantic.reask import StepReask, StepVerdictChanged, run_step_reask
+from novelty_harness.runtime.semantic.reask import (
+    FactsUnreadable,
+    StepGuard,
+    StepReask,
+    StepVerdictChanged,
+    json_rows,
+    json_text,
+    run_step_reask,
+)
 from novelty_harness.runtime.semantic.structured import SemanticRunner, SemanticTaskSpec
 from novelty_harness.runtime.tracing.hashing import canonical_hash, canonical_json
 
@@ -96,19 +104,42 @@ MAP_TERMINAL = frozenset(
 )
 
 
-def _keep_dimensions(first: MapperProposal, retry: MapperProposal) -> None:
+Shape = dict[str, tuple[int, int, int]]
+
+
+def _mapper_shape(data: Any) -> Shape | None:
+    rows = json_rows(data, "dimensions")
+    if rows is None:
+        return None
+    shape: Shape = {}
+    for row in rows:
+        dimension = json_text(row, "dimension") or ""
+        if dimension not in {item.value for item in ComparisonDimension}:
+            raise FactsUnreadable()
+        counts: list[int] = []
+        for key in ("matching", "missing", "conflicting"):
+            items = row.get(key, [])
+            if not isinstance(items, list):
+                raise FactsUnreadable()
+            counts.append(len(cast(list[Any], items)))
+        if not any(counts):  # states nothing: no finding to keep
+            continue
+        if shape.setdefault(dimension, (counts[0], counts[1], counts[2])) != tuple(counts):
+            raise FactsUnreadable()  # the same dimension stated two different ways
+    return shape
+
+
+def _keep_shape(first: Shape, retry: Shape) -> None:
     """ADR-056 guard: same dimension set and, per dimension, the same number of
     matching, missing and conflicting statements; only passage IDs and relationships
-    may change. A first proposal with no dimension has nothing to drop."""
-
-    def shape(proposal: MapperProposal) -> list[tuple[str, int, int, int]]:
-        return sorted(
-            (d.dimension.value, len(d.matching), len(d.missing), len(d.conflicting))
-            for d in proposal.dimensions
-        )
-
-    if first.dimensions and shape(first) != shape(retry):
+    may change. A first proposal with no dimension has nothing to drop. Facts are
+    read from plain JSON, so validator-rejected answers (a duplicated or empty
+    dimension) are guarded too; an empty dimension carries no finding."""
+    if first and first != retry:
         raise StepVerdictChanged()
+
+
+_keep_dimensions: StepGuard[Shape] = StepGuard(_mapper_shape, _keep_shape)
 
 
 class MapperInput(ContractModel):

@@ -141,3 +141,18 @@ def test_every_critic_message_is_classified_exactly_once():
     assert not set(module.CRITIC_NOTES) & module.CRITIC_TERMINAL
     for message, (category, note) in module.CRITIC_NOTES.items():
         assert message not in note and category.startswith("CRITIC_")
+
+
+# --- review B1: a schema-rejected first answer still has a status and findings ---
+
+
+async def test_status_toward_pass_after_a_schema_rejection_is_caught():
+    first = response(issues=[issue(explanation="")])  # schema: blank explanation
+    with pytest.raises(reask.StepVerdictChanged):
+        await critique(first, response(status="PASS", issues=[]))
+
+
+async def test_unreadable_severity_after_a_schema_rejection_is_terminal():
+    first = response(issues=[issue(severity="HIGH")])
+    with pytest.raises(ValueError, match="invalid structured semantic output"):
+        _, provider, _ = await critique(first, response(status="PASS", issues=[]))

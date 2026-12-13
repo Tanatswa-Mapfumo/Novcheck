@@ -81,10 +81,11 @@ async def test_schema_level_exclusion_message_is_unwrapped_to_its_note():
 
 async def test_other_schema_rejection_gets_generic_note_with_sanitized_paths():
     bad = applicability_response()
-    bad["assessments"][0]["applicability"] = "MAYBE"
+    bad["assessments"][0]["exclusion_support"] = "SECRET-TEXT"
     _, provider, log = await assess(bad)
     text = instruction(provider.requests[1])
-    assert reask.SCHEMA_NOTE in text and '"applicability"' in text and "MAYBE" not in text
+    assert reask.SCHEMA_NOTE in text and '"exclusion_support"' in text
+    assert "SECRET-TEXT" not in text
     assert [r.category for r in log.records] == [reask.SCHEMA_CATEGORY]
 
 
@@ -138,3 +139,22 @@ def test_every_family_message_is_classified_exactly_once():
     assert not set(module.FAMILY_NOTES) & module.FAMILY_TERMINAL
     for message, (category, note) in module.FAMILY_NOTES.items():
         assert message not in note and category.startswith("FAMILY_")
+
+
+# --- review B1: a validator-rejected first answer still has verdicts to keep ---
+
+
+async def test_flipped_applicability_after_a_validator_rejection_is_caught():
+    bad = applicability_response()
+    bad["assessments"][0]["exclusion_reason"] = "stray reason"  # validator rejection
+    retry = applicability_response()
+    retry["assessments"][1]["applicability"] = "APPLICABLE"
+    with pytest.raises(reask.StepVerdictChanged):
+        await assess(bad, retry)
+
+
+async def test_unreadable_applicability_is_terminal_without_a_retry():
+    bad = applicability_response()
+    bad["assessments"][0]["applicability"] = "MAYBE"
+    with pytest.raises(ValueError, match="invalid structured semantic output"):
+        await assess(bad)

@@ -90,9 +90,14 @@ async def test_constant_citation_messages_are_noted(first, message):
 
 async def test_partial_support_schema_message_is_unwrapped_to_its_note():
     first = judged(("mech", "PARTIALLY_SUPPORTED"), ("outcome", "NOT_SUPPORTED"))
-    _, provider, log = await verify(first)
+    retry = judged(("mech", "PARTIALLY_SUPPORTED"), ("outcome", "NOT_SUPPORTED"))
+    retry["judgments"][0] |= {"supported_subset": "the loop", "unsupported_remainder": "the rest"}
+    result, provider, log = await verify(first, retry)
     assert module.VERIFY_NOTES[PARTIAL][1] in instruction(provider.requests[1])
     assert [r.message for r in log.records] == [PARTIAL]
+    assert {r.commitment_id: r.state for r in result.commitment_states}["mech"] == (
+        "PARTIALLY_SUPPORTED"
+    )
 
 
 async def test_messages_keep_their_detail_out_of_band():
@@ -207,3 +212,49 @@ async def test_legacy_verifier_records_v1_and_schema_is_unchanged():
     from novelty_harness.evidence.verification.prompts import VerifierProposal
 
     assert provider.requests[0][1] == VerifierProposal.model_json_schema()
+
+
+# --- review B1: a validator-rejected first answer still has verdicts to keep ---
+
+
+@pytest.mark.parametrize(
+    "first",
+    [
+        judged(("mech", "PARTIALLY_SUPPORTED"), ("outcome", "NOT_SUPPORTED")),  # partial fields
+        {  # the same commitment judged twice
+            **judged(("mech", "SUPPORTED"), ("mech", "SUPPORTED"), ("outcome", "NOT_SUPPORTED"))
+        },
+    ],
+)
+async def test_flipped_state_after_a_validator_rejection_is_caught(first):
+    retry = judged(("mech", "NOT_SUPPORTED"), ("outcome", "NOT_SUPPORTED"))
+    with pytest.raises(reask.StepVerdictChanged):
+        await verify(first, retry)
+
+
+async def test_validator_rejection_retry_keeping_states_is_accepted():
+    first = judged(("mech", "SUPPORTED"), ("mech", "SUPPORTED"), ("outcome", "NOT_SUPPORTED"))
+    result, provider, _ = await verify(first)
+    assert len(provider.requests) == 2 and result.commitment_states
+
+
+async def test_wrong_top_level_shape_retries_unguarded():
+    result, provider, log = await verify(
+        {"prompt_version": VERIFIER_PROMPT_VERSION, "judgments": "not a list"}
+    )
+    assert len(provider.requests) == 2
+    assert [r.category for r in log.records] == [reask.SCHEMA_CATEGORY]
+
+
+async def test_unreadable_judgment_after_a_validator_rejection_is_terminal():
+    first = judged(("mech", "SUPPORTED"), ("mech", "NOT_SUPPORTED"), ("outcome", "NOT_SUPPORTED"))
+    provider = QueuedLLM({"verify_support": GOOD}, {"verify_support": [first]})
+    log = reask.StepReask()
+    with pytest.raises(ValueError, match="invalid structured semantic output"):
+        await IndependentSupportVerifier(SemanticRunner(provider), reask=log).verify(
+            bundle(), clock=lambda: NOW
+        )
+    assert len(provider.requests) == 1
+    assert [(r.message, r.will_retry) for r in log.records] == [
+        ("Each commitment must be judged at most once", False)
+    ]

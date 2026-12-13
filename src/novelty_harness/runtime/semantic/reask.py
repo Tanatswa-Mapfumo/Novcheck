@@ -14,8 +14,10 @@ rejection, an always-on guard and a message-bearing rejection observer.
 
 import json
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
-from typing import Literal, Protocol, cast, runtime_checkable
+from typing import Any, Literal, Protocol, cast, runtime_checkable
 
 from pydantic import BaseModel, JsonValue, ValidationError
 
@@ -49,6 +51,45 @@ class StepVerdictChanged(ValueError):
 
     def __init__(self) -> None:
         super().__init__(STEP_VERDICT_CHANGED)
+
+
+class FactsUnreadable(ValueError):
+    """The guarded facts of a rejected answer cannot be read reliably: terminal."""
+
+
+@dataclass(frozen=True, slots=True)
+class StepGuard[F]:
+    """ADR-056 guard over plain JSON, so it also covers validator-rejected answers.
+
+    ``facts`` reads only the guarded identifiers and verdicts from plain JSON
+    (no model validation). It returns ``None`` only for a wrong top-level shape
+    (nothing to read) and raises ``FactsUnreadable`` when the shape is right but a
+    guarded fact is unclear. ``keep(first, retry)`` raises ``StepVerdictChanged``.
+    """
+
+    facts: Callable[[Any], F | None]
+    keep: Callable[[F, F], None]
+
+
+def json_rows(data: Any, key: str) -> list[dict[str, Any]] | None:
+    """The ``key`` list of a JSON object; ``None`` for a wrong top-level shape."""
+    if not isinstance(data, dict):
+        return None
+    rows = cast(dict[str, Any], data).get(key)
+    if not isinstance(rows, list):
+        return None
+    if not all(isinstance(row, dict) for row in cast(list[Any], rows)):
+        raise FactsUnreadable()
+    return cast(list[dict[str, Any]], rows)
+
+
+def json_text(row: Mapping[str, Any], key: str, *, optional: bool = False) -> str | None:
+    value = row.get(key)
+    if value is None and optional:
+        return None
+    if not isinstance(value, str):
+        raise FactsUnreadable()
+    return value
 
 
 @runtime_checkable
@@ -178,6 +219,7 @@ async def run_with_reask[T: BaseModel, R](
     on_rejected: Callable[[str, str, int, bool], None] | None = None,
     error_types: tuple[type[Exception], ...] = (ValueError,),
     schema_reask: bool = False,
+    step_guard: StepGuard[Any] | None = None,
 ) -> tuple[T, R]:
     """Return the proposal and ``check``'s result; at most one fixed-note re-ask.
 
@@ -194,11 +236,16 @@ async def run_with_reask[T: BaseModel, R](
     - ``on_rejection(category, attempt, will_retry)`` and
       ``on_rejected(category, message, attempt, will_retry)`` observe each noted
       rejection, including a terminal guard rejection.
+    - ``step_guard`` (ADR-056 steps) guards every re-ask against the facts of the
+      first answer read as plain JSON, including an answer that failed model
+      validation. A noted validator message whose facts cannot be read is terminal;
+      only an answer with a wrong top-level shape is re-asked unguarded.
     """
     feedback = ""
     rejected: tuple[ContextBlock, ...] = ()
     first: T | None = None
     first_category = ""
+    pending: Callable[[Any], None] | None = None
     plain = not isinstance(runner, NativeRejectionJournal)
 
     def observe(category: str, message: str, attempt: int, will_retry: bool) -> None:
@@ -240,21 +287,37 @@ async def run_with_reask[T: BaseModel, R](
                 category, note = SCHEMA_CATEGORY, SCHEMA_NOTE
                 message = SCHEMA_MESSAGE
                 note += " Paths: " + json.dumps(safe_schema_paths(error, spec.output_model))
+            pending = None
+            if step_guard is not None and not final:
+                try:
+                    facts = step_guard.facts(error.data)
+                except FactsUnreadable:
+                    facts, unreadable = None, True
+                else:
+                    unreadable = facts is None and entry is not None
+                if unreadable:  # a verdict may exist but cannot be read: no re-ask
+                    observe(category, message, attempt, False)
+                    raise
+                if facts is not None:
+                    pending = _fact_guard(step_guard, facts)
             observe(category, message, attempt, not final)
             if final:
                 raise
-            # No parsed proposal exists, so there is no verdict to guard.
+            # Only a wrong top-level shape (nothing to read) is re-asked unguarded.
             first, first_category, rejected = None, category, ()
             feedback = _feedback(policy, judge, rejected_label, category, note, rejected=False)
             continue
 
-        if (
+        if pending is None and (
             guard is not None
             and first is not None
             and (guard_categories is None or first_category in guard_categories)
         ):
+            pending = partial(guard, first)
+
+        if pending is not None:
             try:
-                guard(first, proposal)
+                pending(proposal)
             except Exception as error:
                 if on_proposal is not None:
                     on_proposal(proposal, True)
@@ -275,6 +338,13 @@ async def run_with_reask[T: BaseModel, R](
                 on_proposal(proposal, final)
             category, note = entry
             journal(category, error)
+            pending = None
+            if step_guard is not None and not final:
+                facts = _readable(step_guard, proposal.model_dump(mode="json"))
+                if facts is None:  # parsed, so only unclear facts land here: no re-ask
+                    observe(category, str(error), attempt, False)
+                    raise
+                pending = _fact_guard(step_guard, facts)
             observe(category, str(error), attempt, not final)
             if final:
                 raise
@@ -291,6 +361,23 @@ async def run_with_reask[T: BaseModel, R](
             on_proposal(proposal, True)
         return proposal, checked
     raise AssertionError("finite re-ask loop must return or fail")
+
+
+def _readable(step_guard: StepGuard[Any], data: Any) -> Any:
+    try:
+        return step_guard.facts(data)
+    except FactsUnreadable:
+        return None
+
+
+def _fact_guard(step_guard: StepGuard[Any], facts: Any) -> Callable[[BaseModel], None]:
+    def check(retry: BaseModel) -> None:
+        after = _readable(step_guard, retry.model_dump(mode="json"))
+        if after is None:
+            raise StepVerdictChanged()
+        step_guard.keep(facts, after)
+
+    return check
 
 
 def _feedback(
@@ -320,7 +407,7 @@ async def run_step_reask[T: BaseModel, R](
     notes: Mapping[str, tuple[str, str]],
     judge: str,
     scope: str,
-    guard: Callable[[T, T], None] | None = None,
+    guard: StepGuard[Any] | None = None,
     error_types: tuple[type[Exception], ...] = (ValueError,),
 ) -> tuple[T, R]:
     """ADR-056: one guarded fixed-note re-ask of a step, journaled in ``reask``."""
@@ -348,8 +435,7 @@ async def run_step_reask[T: BaseModel, R](
         policy=STEP_POLICY,
         rejected_label=STEP_REJECTED_LABEL,
         verdict_category=STEP_VERDICT_CATEGORY,
-        guard=guard,
-        guard_categories=None,
+        step_guard=guard,
         on_rejected=record,
         error_types=error_types,
         schema_reask=True,

@@ -1,3 +1,4 @@
+import json
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Literal, cast
@@ -29,9 +30,14 @@ class SemanticCallAudit(ContractModel):
 
 
 class SemanticOutputValidationError(ValueError):
-    def __init__(self, message: str, audit: SemanticCallAudit) -> None:
+    def __init__(
+        self, message: str, audit: SemanticCallAudit, *, data: JsonValue | None = None
+    ) -> None:
         super().__init__(message)
         self.audit = audit
+        # ADR-056: the rejected answer as plain JSON (INVALID only), so a step re-ask
+        # can read the facts it must keep without trusting model validation.
+        self.data = data
 
 
 async def run_structured_semantic_task[T: BaseModel](
@@ -102,7 +108,9 @@ async def run_structured_semantic_task[T: BaseModel](
         validated = spec.output_model.model_validate_json(canonical_json(result.data), strict=True)
     except ValidationError as error:
         raise SemanticOutputValidationError(
-            "invalid structured semantic output", audit("INVALID")
+            "invalid structured semantic output",
+            audit("INVALID"),
+            data=cast(JsonValue, json.loads(canonical_json(result.data))),
         ) from error
     audit("VALIDATED")
     return validated

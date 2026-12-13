@@ -11,6 +11,7 @@ or report wording.
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 
 from novelty_harness.domain.base import utc_now
 from novelty_harness.domain.enums import SupportVerificationState
@@ -42,7 +43,15 @@ from novelty_harness.evidence.verification.prompts import (
     VerifierProposalV2,
 )
 from novelty_harness.ports.models import ContextBlock
-from novelty_harness.runtime.semantic.reask import StepReask, StepVerdictChanged, run_step_reask
+from novelty_harness.runtime.semantic.reask import (
+    FactsUnreadable,
+    StepGuard,
+    StepReask,
+    StepVerdictChanged,
+    json_rows,
+    json_text,
+    run_step_reask,
+)
 from novelty_harness.runtime.semantic.structured import SemanticRunner, SemanticTaskSpec
 from novelty_harness.runtime.tracing.hashing import canonical_hash, canonical_json
 
@@ -84,14 +93,37 @@ VERIFY_NOTES: Mapping[str, tuple[str, str]] = {
 VERIFY_TERMINAL = frozenset({"Blinded input does not match the support claim"})
 
 
-def _keep_states(first: VerifierProposal, retry: VerifierProposal) -> None:
+_STATES = frozenset(
+    {"SUPPORTED", "PARTIALLY_SUPPORTED", "NOT_SUPPORTED", "CONTRADICTED", "INSUFFICIENT"}
+)
+
+
+def _verifier_states(data: Any) -> dict[str, str] | None:
+    rows = json_rows(data, "judgments")
+    if rows is None:
+        return None
+    states: dict[str, str] = {}
+    for row in rows:
+        commitment = json_text(row, "commitment_id") or ""
+        state = json_text(row, "state") or ""
+        if state not in _STATES:
+            raise FactsUnreadable()
+        if states.setdefault(commitment, state) != state:  # two verdicts: unclear
+            raise FactsUnreadable()
+    return states
+
+
+def _keep_verifier_states(first: dict[str, str], retry: dict[str, str]) -> None:
     """ADR-056 guard: every commitment judged first keeps its state (a downgrade
     would weaken prior-art support, the direction that favours novelty). Only
-    missing commitments may be added; passages and partial fields may change."""
-    after = {j.commitment_id: j.state for j in retry.judgments}
-    for judgment in first.judgments:
-        if judgment.commitment_id in after and after[judgment.commitment_id] != judgment.state:
+    missing commitments may be added; passages and partial fields may change.
+    Facts are read from plain JSON, so validator-rejected answers are guarded too."""
+    for commitment, state in first.items():
+        if commitment in retry and retry[commitment] != state:
             raise StepVerdictChanged()
+
+
+_keep_states: StepGuard[dict[str, str]] = StepGuard(_verifier_states, _keep_verifier_states)
 
 
 class IndependentSupportVerifier:

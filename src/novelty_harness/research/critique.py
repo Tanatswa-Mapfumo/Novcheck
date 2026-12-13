@@ -1,6 +1,6 @@
 from collections.abc import Callable, Mapping, Sequence
 from datetime import date
-from typing import Literal
+from typing import Any, Literal, cast
 
 from pydantic import JsonValue, ValidationError
 
@@ -26,8 +26,12 @@ from novelty_harness.research.query_validation import (
     validate_mcu_context,
 )
 from novelty_harness.runtime.semantic.reask import (
+    FactsUnreadable,
+    StepGuard,
     StepReask,
     StepVerdictChanged,
+    json_rows,
+    json_text,
     native_value_error,
     run_step_reask,
 )
@@ -213,21 +217,46 @@ CRITIC_TERMINAL = frozenset({"material issues prohibit PASS"})
 _STATUS_RANK = {"PASS": 0, "REVISE": 1, "BLOCKED": 2}
 
 
-def _keep_findings(
-    first: "CriticProposal | ScopedCriticProposal", retry: "CriticProposal | ScopedCriticProposal"
-) -> None:
-    """ADR-056 guard: status never moves toward PASS; no WARNING/MATERIAL issue is
-    dropped or changes category, severity or scope (only IDs/query_ids may change)."""
-    if _STATUS_RANK[retry.status] < _STATUS_RANK[first.status]:
+CriticFacts = tuple[str, list[tuple[str, str, str | None, str | None]]]
+
+
+def _critic_facts(data: Any) -> CriticFacts | None:
+    rows = json_rows(data, "issues")
+    if rows is None:
+        return None
+    status = json_text(cast(dict[str, Any], data), "status")
+    if status not in _STATUS_RANK:
+        raise FactsUnreadable()
+    findings = [
+        (
+            json_text(row, "category") or "",
+            json_text(row, "severity") or "",
+            json_text(row, "mcu_id", optional=True),
+            json_text(row, "evidence_family", optional=True),
+        )
+        for row in rows
+    ]
+    if any(item[1] not in ("INFO", "WARNING", "MATERIAL") for item in findings):
+        raise FactsUnreadable()
+    return status, findings
+
+
+def _keep_critic(first: CriticFacts, retry: CriticFacts) -> None:
+    """ADR-056 guard: status never moves toward PASS; no non-INFO issue is dropped or
+    changes category, severity or scope (only IDs/query_ids may change). Facts are
+    read from plain JSON, so schema-rejected answers are guarded too."""
+    if _STATUS_RANK[retry[0]] < _STATUS_RANK[first[0]]:
         raise StepVerdictChanged()
-    remaining = [(i.category, i.severity, i.mcu_id, i.evidence_family) for i in retry.issues]
-    for item in first.issues:
-        if item.severity == "INFO":
+    remaining = list(retry[1])
+    for key in first[1]:
+        if key[1] == "INFO":
             continue
-        key = (item.category, item.severity, item.mcu_id, item.evidence_family)
         if key not in remaining:
             raise StepVerdictChanged()
         remaining.remove(key)
+
+
+_keep_findings: StepGuard[CriticFacts] = StepGuard(_critic_facts, _keep_critic)
 
 
 def _unwrapped[T](build: Callable[[], T]) -> T:
