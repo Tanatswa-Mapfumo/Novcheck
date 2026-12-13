@@ -1001,3 +1001,12 @@ critic_status_rule_approval_20261213:
   scope: option 1 (A+B) only; the readable-warnings-in-report follow-up (docs/development/search-review-warnings-to-report-proposal-20261213.md) is NOT approved and stays a proposal
   merged: "38a6888: claude/critic-status-rule at 57c9c79 (critic prompts v2, REVISE without MATERIAL -> PASS, B-aware critic retry guard); independent review CONFORMING WITH FINDINGS (findings fixed in 57c9c79); recorded e2e 3/3 on 57c9c79; 56 critic tests pass on the merged tree; merged tree differs from 57c9c79 only in tests/slow_tests.txt (508f23d)"
   run_8: "approval record live-smoke-approval-08.json; standing terms unchanged; cap 45 (60 approved, waits for owner at the Mac)"
+live_smoke_run_08_20261213:
+  job: 2510f4fef5274b66aaf8d5bc7d177621
+  code: dfd1712 (ADR-056 shared retry + critic status rule option 1); approval_record live-smoke-approval-08.json (cap 45)
+  started: 2026-12-13T10:24:12Z; elapsed_s: 1873
+  calls: 23; tokens_in: 483267; tokens_out: 277379; cost_usd: 0.868; ledger_after: 235/335; cumulative_spend_usd: 3.132
+  retries_used: "1 (ADR-055 plan-check retry on revise_search for mcu ...24daa8, RESEARCH_RELATIONSHIP_TERMS; the retry passed)"
+  stop_reason: "Phase 3 search-plan review blocked after max_revisions=2 with MATERIAL issues still open (critic v2 statuses REVISE, REVISE, then BLOCKED); not a warning-only case"
+  findings: "(1) the critic raised new MATERIAL issues each round on different aspects (round 0: indoor-constraint unit and no query combining the three functional units; round 1: 'Sensor enables Timer' translation, alternative fixed-timer terms; round 2: new translation/ambiguity issues on 'Sensor enables Timer'); (2) round-2 revision of mcu ...24daa8 left the MATERIAL 'alternative fixed-timer terms' issue unaddressed, so it was carried; (3) the plan-wide 'combine all three functional units' issue reflects per-MCU planning having no cross-unit system queries"
+  series: "same check (search-plan review blocked) failed in runs 7 and 8 in a row: series stopped per standing terms; no run 9 until the coordinator/owner decide"
