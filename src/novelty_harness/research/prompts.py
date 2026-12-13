@@ -53,3 +53,16 @@ kept as they are. Keep existing query_id values for unchanged intents. Leave fil
 empty unless each filter value is exactly one of the idea's constraints strings,
 character for character; the compiler applies the assessment cutoff, so never add date
 or language filters."""
+
+# ADR-058 part 2 (reference profile only): the planner and the slice reviser receive
+# only the applicability rows of evidence families with a wired search provider. The
+# other plausible branches are recorded in the plan as unsearchable branches and are
+# reported as coverage limitations (BLOCKED_NO_PROVIDER); they get no queries.
+_SEARCHABLE_SCOPE = """
+Only evidence families with a search provider in this run are supplied. Plausible
+branches of other evidence families are recorded by the application as coverage
+limitations; do not plan, omit or mention queries for them."""
+STRATEGIST_BATCH_V2_VERSION = "search-strategist-mcu-batch-v2"
+STRATEGIST_BATCH_V2 = STRATEGIST_BATCH + _SEARCHABLE_SCOPE
+REVISER_SLICE_V2_VERSION = "search-reviser-mcu-slice-v2"
+REVISER_SLICE_V2 = REVISER_SLICE + _SEARCHABLE_SCOPE

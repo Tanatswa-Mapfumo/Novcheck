@@ -177,6 +177,8 @@ def deterministic_issues(
         for a in applicability:
             if a.mcu_id != mcu.mcu_id or a.applicability == FamilyApplicability.NOT_APPLICABLE:
                 continue
+            if (a.mcu_id, a.evidence_family) in plan.unsearchable:
+                continue  # ADR-058 part 2: no provider; reported as BLOCKED_NO_PROVIDER
             queries = [
                 q
                 for q in plan.intents
@@ -502,9 +504,11 @@ class SearchPlanCritic:
                 ),
                 ContextBlock(
                     label="applicability",
-                    text=canonical_json([a.model_dump(mode="json") for a in applicability]),
+                    text=canonical_json(
+                        [a.model_dump(mode="json") for a in _shown(plan, applicability)]
+                    ),
                 ),
-                ContextBlock(label="plan", text=plan.model_dump_json()),
+                ContextBlock(label="plan", text=_plan_view(plan)),
             ],
             finish,
         )
@@ -534,11 +538,18 @@ class SearchPlanCritic:
         scope = set(changed)
         if not scope or not scope <= set(plan.mcu_ids) or prior_plan.mcu_ids != plan.mcu_ids:
             raise ValueError("scoped re-critique requires changed MCUs of the same plan")
-        piece = plan.model_dump(mode="json", exclude={"reviewed", "review_id", "review"})
+        piece = plan.model_dump(
+            mode="json", exclude={"reviewed", "review_id", "review", "unsearchable_branches"}
+        )
         changed_ids: list[JsonValue] = [m for m in plan.mcu_ids if m in scope]
         piece["mcu_ids"] = changed_ids
         for key in ("family_assessments", "intents", "omissions"):
             piece[key] = [item for item in piece[key] if item["mcu_id"] in scope]
+        piece["family_assessments"] = [
+            a.model_dump(mode="json")
+            for a in _shown(plan, plan.family_assessments)
+            if a.mcu_id in scope
+        ]
         others: list[JsonValue] = [
             {
                 "query_id": q.query_id,
@@ -605,7 +616,11 @@ class SearchPlanCritic:
                 ContextBlock(
                     label="applicability",
                     text=canonical_json(
-                        [a.model_dump(mode="json") for a in applicability if a.mcu_id in scope]
+                        [
+                            a.model_dump(mode="json")
+                            for a in _shown(plan, applicability)
+                            if a.mcu_id in scope
+                        ]
                     ),
                 ),
                 ContextBlock(label="plan", text=canonical_json(piece)),
@@ -615,6 +630,25 @@ class SearchPlanCritic:
         )
         self.claim_checks.extend(accepted)
         return review
+
+
+def _shown(
+    plan: ResearchPlan, applicability: Sequence[EvidenceFamilyAssessment]
+) -> list[EvidenceFamilyAssessment]:
+    """ADR-058 part 2: a research-plan-v2 critic sees only searchable families' rows."""
+    searchable = plan.searchable_families
+    return [a for a in applicability if searchable is None or a.evidence_family in searchable]
+
+
+def _plan_view(plan: ResearchPlan) -> str:
+    """The plan block: unchanged for v1; for v2 without unsearchable rows."""
+    if plan.searchable_families is None:
+        return plan.model_dump_json()
+    view = plan.model_dump(mode="json", exclude={"unsearchable_branches"})
+    view["family_assessments"] = [
+        a.model_dump(mode="json") for a in _shown(plan, plan.family_assessments)
+    ]
+    return canonical_json(view)
 
 
 def _check_proposal(

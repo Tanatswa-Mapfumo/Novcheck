@@ -122,6 +122,7 @@ class ClaimCheck(ContractModel):
     reason: str
     checked_branches: tuple[str, ...] = ()
     unmet_branches: tuple[str, ...] = ()
+    unsearchable_branches: tuple[str, ...] = ()
     evidence_query_ids: tuple[str, ...] = ()
 
     @model_validator(mode="after")
@@ -206,7 +207,10 @@ def check_issue(
         scope = [(str(issue.mcu_id), issue.evidence_family)]
     else:
         scope = [b for b in plausible if b[0] == issue.mcu_id]
-    typed = [(m, f) for m, f in scope if f is not None]
+    # ADR-058 part 2: a branch with no wired provider (research-plan-v2) is a recorded
+    # coverage limitation (BLOCKED_NO_PROVIDER), not a plan defect the reviser can fix.
+    limited = [(m, f) for m, f in scope if f is not None and (m, f) in plan.unsearchable]
+    typed = [(m, f) for m, f in scope if f is not None and (m, f) not in plan.unsearchable]
     unmet: list[str] = []
     evidence: list[str] = []
     for branch in typed:
@@ -230,9 +234,13 @@ def check_issue(
             evidence.append(queries[0].query_id)
         else:
             unmet.append(_label(branch))
-    rejected = bool(typed) and not unmet
+    rejected = bool(typed or limited) and not unmet
     if rejected:
-        reason = "the plan disproves the claim in every branch of its scope"
+        reason = (
+            "the plan disproves the claim in every branch of its scope"
+            if typed
+            else "every branch of the claim's scope has no search provider (recorded limitation)"
+        )
         recorded = plain.model_copy(
             update={"issue_id": REJECTED_PREFIX + issue.issue_id, "severity": "WARNING"}
         )
@@ -251,6 +259,7 @@ def check_issue(
         reason=reason,
         checked_branches=tuple(_label(b) for b in typed),
         unmet_branches=tuple(unmet),
+        unsearchable_branches=tuple(_label(b) for b in limited),
         evidence_query_ids=tuple(dict.fromkeys(evidence)),
     )
 

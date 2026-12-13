@@ -1,6 +1,7 @@
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Any, Literal, Protocol
 
+from novelty_harness.domain.enums import EvidenceFamily
 from novelty_harness.domain.evidence import SourcePassage, SourceRecord
 from novelty_harness.domain.idea import ArtifactProvenance, CanonicalIdeaRepresentation
 from novelty_harness.domain.ids import AssessmentId
@@ -46,6 +47,7 @@ class Phase3ResearchComponents:
         executor: ScreeningExecutor,
         *,
         max_revisions: int = 2,
+        search_scope: Literal["all-families-v1", "searchable-branches-v1"] = "all-families-v1",
     ) -> None:
         self.assessor, self.strategist, self.critic, self.reviser = (
             assessor,
@@ -54,6 +56,9 @@ class Phase3ResearchComponents:
             reviser,
         )
         self.executor, self.max_revisions = executor, max_revisions
+        # ADR-058 part 2: "searchable-branches-v1" (reference profile only) plans only
+        # branches whose evidence family has a provider in the executor's registry.
+        self.search_scope = search_scope
         self._offsets: dict[int, int] = {}
 
     def drain_research_audits(self) -> tuple[SemanticCallAudit, ...]:
@@ -79,6 +84,11 @@ class Phase3ResearchComponents:
             "phase3/family_applicability.json",
             [a.model_dump(mode="json") for a in applicability],
         )
+        scope: dict[str, Any] = {}
+        searchable: tuple[EvidenceFamily, ...] | None = None
+        if self.search_scope == "searchable-branches-v1":
+            searchable = tuple(f for f in EvidenceFamily if self.executor.registry.providers_for(f))
+            scope["searchable_families"] = searchable
         try:
             plan = await self.strategist.build_plan(
                 assessment_id=assessment_id,
@@ -87,6 +97,7 @@ class Phase3ResearchComponents:
                 mcus=graph.mcus,
                 combinations=graph.combinations,
                 applicability=applicability,
+                **scope,
             )
             plan, reviews = await review_and_revise(
                 plan=plan,
@@ -108,6 +119,8 @@ class Phase3ResearchComponents:
             checks = tuple(getattr(self.critic, "claim_checks", ()))
             if checks:
                 writer.write_jsonl(assessment_id, "phase3/critic_claim_checks.jsonl", checks)
+        if searchable is not None and plan.searchable_families != searchable:
+            raise ValueError("Phase 3 plan scope differs from the provider registry")
         writer.write_json(assessment_id, "phase3/search_plan.json", plan)
         writer.write_jsonl(assessment_id, "phase3/search_plan_reviews.jsonl", reviews)
         writer.write_json(assessment_id, "phase3/search_plan_review.json", reviews[-1])

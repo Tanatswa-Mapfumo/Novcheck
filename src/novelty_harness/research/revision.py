@@ -32,6 +32,8 @@ from novelty_harness.research.planning import (
 from novelty_harness.research.prompts import (
     REVISER,
     REVISER_SLICE,
+    REVISER_SLICE_V2,
+    REVISER_SLICE_V2_VERSION,
     REVISER_SLICE_VERSION,
     REVISER_VERSION,
 )
@@ -55,6 +57,12 @@ class SliceRevisionProposal(ContractModel):
     omissions: tuple[QueryOmission, ...]
 
 
+class SliceRevisionProposalV2(ContractModel):
+    prompt_version: Literal["search-reviser-mcu-slice-v2"]
+    intents: tuple[SearchIntent, ...]
+    omissions: tuple[QueryOmission, ...]
+
+
 def issue_scope(plan: ResearchPlan, issue: SearchPlanIssue) -> set[str]:
     """MCUs an issue names directly or through its query IDs; empty means plan-wide."""
     owner = {q.query_id: q.mcu_id for q in plan.intents}
@@ -65,11 +73,15 @@ def issue_scope(plan: ResearchPlan, issue: SearchPlanIssue) -> set[str]:
 
 
 def plausible_mcus(plan: ResearchPlan) -> tuple[str, ...]:
+    """MCUs with a plausible branch to search (ADR-058 part 2: a searchable one)."""
+    unsearchable = plan.unsearchable
     return tuple(
         m
         for m in plan.mcu_ids
         if any(
-            a.mcu_id == m and a.applicability != FamilyApplicability.NOT_APPLICABLE
+            a.mcu_id == m
+            and a.applicability != FamilyApplicability.NOT_APPLICABLE
+            and (a.mcu_id, a.evidence_family) not in unsearchable
             for a in plan.family_assessments
         )
     )
@@ -208,6 +220,8 @@ class SearchPlanReviser:
         combinations: Sequence[MCUCombination] | None,
     ) -> ResearchPlan:
         by_id = {m.mcu_id: m for m in mcus} if mcus is not None else {}
+        # ADR-058 part 2: a research-plan-v2 slice shows only searchable families.
+        searchable = plan.searchable_families
         replaced: dict[str, tuple[tuple[SearchIntent, ...], tuple[QueryOmission, ...]]] = {}
         for mcu_id in affected_mcus(plan, review):
             index = plan.mcu_ids.index(mcu_id)
@@ -228,7 +242,10 @@ class SearchPlanReviser:
                 "mcu_id": mcu_id,
                 "combination_ids": list(allowed),
                 "family_assessments": [
-                    a.model_dump(mode="json") for a in plan.family_assessments if a.mcu_id == mcu_id
+                    a.model_dump(mode="json")
+                    for a in plan.family_assessments
+                    if a.mcu_id == mcu_id
+                    and (searchable is None or a.evidence_family in searchable)
                 ],
                 "intents": [q.model_dump(mode="json") for q in plan.intents if q.mcu_id == mcu_id],
                 "omissions": [
@@ -251,7 +268,7 @@ class SearchPlanReviser:
             reasked: list[bool] = []
 
             def check(
-                proposal: SliceRevisionProposal,
+                proposal: SliceRevisionProposal | SliceRevisionProposalV2,
                 mcu_id: str = mcu_id,
                 index: int = index,
                 mcu: MCU | None = mcu,
@@ -274,6 +291,7 @@ class SearchPlanReviser:
                         combination_ids=allowed,
                         applicability=[a for a in plan.family_assessments if a.mcu_id == mcu_id],
                         keep_prefixed=True,
+                        searchable_families=searchable,
                     )
                 except ValueError:
                     if reasked:
@@ -288,10 +306,20 @@ class SearchPlanReviser:
             # ADR-055: at most one fixed-note re-ask of this slice's call.
             reason: KeptReason | None = None
             try:
+                spec: (
+                    SemanticTaskSpec[SliceRevisionProposal]
+                    | SemanticTaskSpec[SliceRevisionProposalV2]
+                ) = (
+                    SemanticTaskSpec("revise_search", REVISER_SLICE_VERSION, SliceRevisionProposal)
+                    if searchable is None
+                    else SemanticTaskSpec(
+                        "revise_search", REVISER_SLICE_V2_VERSION, SliceRevisionProposalV2
+                    )
+                )
                 _, replaced[mcu_id] = await reask_unit(
                     self.runner,
-                    SemanticTaskSpec("revise_search", REVISER_SLICE_VERSION, SliceRevisionProposal),
-                    REVISER_SLICE,
+                    spec,
+                    REVISER_SLICE if searchable is None else REVISER_SLICE_V2,
                     [
                         ContextBlock(label="idea", text=idea.model_dump_json()),
                         ContextBlock(

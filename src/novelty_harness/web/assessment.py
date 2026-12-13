@@ -801,6 +801,8 @@ async def _run_with_clients(
                 ),
                 SearchPlanReviser(runner(), per_mcu_batches=per_mcu_planning),
                 ScreeningExecutor(registry, policy),
+                # ADR-058 part 2: only the reference profile plans searchable branches.
+                search_scope="searchable-branches-v1" if reference_profile else "all-families-v1",
             ),
             adaptive_research=Phase4ResearchComponents(
                 registry,

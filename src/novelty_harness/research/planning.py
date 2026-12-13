@@ -6,6 +6,7 @@ from typing import Literal
 from pydantic import ValidationError
 
 from novelty_harness.domain.base import ContractModel
+from novelty_harness.domain.enums import EvidenceFamily
 from novelty_harness.domain.idea import CanonicalIdeaRepresentation
 from novelty_harness.domain.ids import AssessmentId
 from novelty_harness.domain.mcu import MCU, MCUCombination
@@ -16,11 +17,14 @@ from novelty_harness.research.models import (
     QueryOmission,
     ResearchPlan,
     SearchIntent,
+    searchable_scope,
 )
 from novelty_harness.research.plan_reask import PlanRecovery, native_value_error, reask_unit
 from novelty_harness.research.prompts import (
     STRATEGIST,
     STRATEGIST_BATCH,
+    STRATEGIST_BATCH_V2,
+    STRATEGIST_BATCH_V2_VERSION,
     STRATEGIST_BATCH_VERSION,
     STRATEGIST_VERSION,
 )
@@ -42,6 +46,12 @@ class PlanProposal(ContractModel):
 
 class BatchPlanProposal(ContractModel):
     prompt_version: Literal["search-strategist-mcu-batch-v1"]
+    intents: tuple[SearchIntent, ...]
+    omissions: tuple[QueryOmission, ...]
+
+
+class BatchPlanProposalV2(ContractModel):
+    prompt_version: Literal["search-strategist-mcu-batch-v2"]
     intents: tuple[SearchIntent, ...]
     omissions: tuple[QueryOmission, ...]
 
@@ -122,6 +132,7 @@ def check_unit(
     combination_ids: Sequence[str],
     applicability: Sequence[EvidenceFamilyAssessment],
     keep_prefixed: bool,
+    searchable_families: Sequence[EvidenceFamily] | None = None,
 ) -> tuple[tuple[SearchIntent, ...], tuple[QueryOmission, ...]]:
     """ADR-055: run the unchanged checks on one MCU's output alone.
 
@@ -141,6 +152,11 @@ def check_unit(
             family_assessments=tuple(applicability),
             intents=rekeyed,
             omissions=tuple(omissions),
+            **(
+                searchable_scope(applicability, searchable_families)
+                if searchable_families is not None
+                else {}
+            ),
         )
     except ValidationError as error:
         native = native_value_error(error)
@@ -155,9 +171,12 @@ def validate_strategy(
     plan: ResearchPlan, idea: CanonicalIdeaRepresentation, *, mcus: Sequence[MCU] | None = None
 ) -> None:
     by_id = validate_mcu_context(plan, mcus) if mcus is not None else {}
+    unsearchable = plan.unsearchable
     for branch in plan.family_assessments:
         if branch.applicability == FamilyApplicability.NOT_APPLICABLE:
             continue
+        if (branch.mcu_id, branch.evidence_family) in unsearchable:
+            continue  # ADR-058 part 2: no provider; the plan validator forbids queries
         queries = [
             q
             for q in plan.intents
@@ -217,10 +236,21 @@ class SearchStrategist:
         mcus: Sequence[MCU],
         combinations: Sequence[MCUCombination],
         applicability: Sequence[EvidenceFamilyAssessment],
+        searchable_families: Sequence[EvidenceFamily] | None = None,
     ) -> ResearchPlan:
+        # ADR-058 part 2: ``searchable_families`` (reference profile, per-MCU path only)
+        # makes a research-plan-v2 that plans only branches with a wired provider.
+        if searchable_families is not None and not self.per_mcu_batches:
+            raise ValueError("searchable-branch planning requires per-MCU batches")
         if self.per_mcu_batches:
             intents, omissions = await self._plan_batches(
-                assessment_id, as_of, idea, mcus, combinations, applicability
+                assessment_id,
+                as_of,
+                idea,
+                mcus,
+                combinations,
+                applicability,
+                searchable_families,
             )
         else:
             context = planning_context(idea, mcus, combinations, applicability)
@@ -238,6 +268,11 @@ class SearchStrategist:
             family_assessments=tuple(applicability),
             intents=intents,
             omissions=omissions,
+            **(
+                searchable_scope(applicability, searchable_families)
+                if searchable_families is not None
+                else {}
+            ),
         )
         validate_strategy(plan, idea, mcus=mcus)
         return plan
@@ -250,14 +285,23 @@ class SearchStrategist:
         mcus: Sequence[MCU],
         combinations: Sequence[MCUCombination],
         applicability: Sequence[EvidenceFamilyAssessment],
+        searchable_families: Sequence[EvidenceFamily] | None = None,
     ) -> tuple[tuple[SearchIntent, ...], tuple[QueryOmission, ...]]:
         intents: list[SearchIntent] = []
         omissions: list[QueryOmission] = []
         for batch in planning_batches(mcus, combinations, applicability):
-            if not batch.plausible:
-                continue  # every branch is excluded: nothing to account for
+            # ADR-058 part 2: the model sees only the searchable families' rows.
+            shown = (
+                batch.applicability
+                if searchable_families is None
+                else tuple(
+                    a for a in batch.applicability if a.evidence_family in searchable_families
+                )
+            )
+            if not any(a.applicability != FamilyApplicability.NOT_APPLICABLE for a in shown):
+                continue  # nothing searchable to account for
             context = [
-                *planning_context(idea, [batch.mcu], batch.combinations, batch.applicability),
+                *planning_context(idea, [batch.mcu], batch.combinations, shown),
                 ContextBlock(
                     label="planning_scope",
                     text=canonical_json(
@@ -271,7 +315,7 @@ class SearchStrategist:
             ]
 
             def check(
-                proposal: BatchPlanProposal, batch: PlanningBatch = batch
+                proposal: BatchPlanProposal | BatchPlanProposalV2, batch: PlanningBatch = batch
             ) -> tuple[tuple[SearchIntent, ...], tuple[QueryOmission, ...]]:
                 return check_unit(
                     proposal.intents,
@@ -285,13 +329,21 @@ class SearchStrategist:
                     combination_ids=[c.combination_id for c in batch.combinations],
                     applicability=batch.applicability,
                     keep_prefixed=False,
+                    searchable_families=searchable_families,
                 )
 
             # ADR-055: at most one fixed-note re-ask of this MCU's call.
+            spec: SemanticTaskSpec[BatchPlanProposal] | SemanticTaskSpec[BatchPlanProposalV2] = (
+                SemanticTaskSpec("plan_research", STRATEGIST_BATCH_VERSION, BatchPlanProposal)
+                if searchable_families is None
+                else SemanticTaskSpec(
+                    "plan_research", STRATEGIST_BATCH_V2_VERSION, BatchPlanProposalV2
+                )
+            )
             _, (unit_intents, unit_omissions) = await reask_unit(
                 self.runner,
-                SemanticTaskSpec("plan_research", STRATEGIST_BATCH_VERSION, BatchPlanProposal),
-                STRATEGIST_BATCH,
+                spec,
+                STRATEGIST_BATCH if searchable_families is None else STRATEGIST_BATCH_V2,
                 context,
                 check=check,
                 mcu_id=batch.mcu.mcu_id,
