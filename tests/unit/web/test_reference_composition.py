@@ -272,8 +272,15 @@ async def test_explicit_profile_composes_native_inputs_without_claiming_a_report
         if reference:
             assert ports.target_roles == {} and ports.batch_roles is None
             assert ports.batch_roles_factory is not None
+            # ADR-056 review M3: first-pass roles run only through the guarded batch
+            # adapters; the single-role ports fail closed if anything calls them.
+            for port in (ports.prosecutor, ports.defender):
+                assert isinstance(port, assessment._BatchOnlyRolePort)
+                with pytest.raises(RuntimeError, match="batch path"):
+                    await port.propose(None)
             assert isinstance(ports.execution_budget, assessment.ExecutionBudgetPlanRecorder)
         else:
+            assert isinstance(ports.prosecutor, assessment.ProsecutionModelAdapter)
             assert ports.target_roles and ports.batch_roles_factory is None
             assert ports.execution_budget is None
     elif boundary == "report":

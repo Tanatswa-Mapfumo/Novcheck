@@ -530,6 +530,15 @@ class MetadataOnlyResolver:
         raise ValueError("No full-text resolver is configured for this private alpha")
 
 
+class _BatchOnlyRolePort:
+    """ADR-056 review M3: on the reference profile first-pass roles run only through
+    the guarded batch adapters (``batch_roles_factory`` is always bound), so the
+    single-role ports are never called; this fails closed if one ever is."""
+
+    async def propose(self, *args: object, **kwargs: object) -> Never:
+        raise RuntimeError("reference profile roles run only through the batch path")
+
+
 class _UnusedLegacyPorts:
     async def plan(self, *args: object, **kwargs: object) -> Never:
         raise RuntimeError("unused legacy planner invoked")
@@ -753,8 +762,10 @@ async def _run_with_clients(
         )
         sink = _ProgressSink(progress)
         phase7 = Phase7Ports(
-            prosecutor=ProsecutionModelAdapter(runner()),
-            defender=DefenseModelAdapter(runner()),
+            prosecutor=_BatchOnlyRolePort()
+            if reference_profile
+            else ProsecutionModelAdapter(runner()),
+            defender=_BatchOnlyRolePort() if reference_profile else DefenseModelAdapter(runner()),
             prosecutor_rebuttal=RebuttalModelAdapter(runner(), reask=step_reask),
             defender_rebuttal=RebuttalModelAdapter(runner(), reask=step_reask),
             judge=EvidenceJudgeModelAdapter(runner(), reask=step_reask),
