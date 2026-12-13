@@ -61,11 +61,11 @@ LEGACY_FIXTURE_FINGERPRINT = "1d9d1ff1982c552965680b0fea05c64a6ae0596a672835b519
 LEGACY_FIVE_UNIT_FINGERPRINT = "f3a97b08061f93735c159adeef473f9dfd50e033cbff43ea6bdd8517636663e4"
 
 
-def five_unit_plan() -> ResearchPlan:
+def five_unit_plan(units=UNITS, families=FAMILIES) -> ResearchPlan:
     plan = ResearchPlan(
         assessment_id="asm_research",
         as_of=date(2026, 9, 26),
-        mcu_ids=UNITS,
+        mcu_ids=units,
         family_assessments=tuple(
             EvidenceFamilyAssessment(
                 mcu_id=unit,
@@ -73,7 +73,7 @@ def five_unit_plan() -> ResearchPlan:
                 applicability=FamilyApplicability.APPLICABLE,
                 rationale="Scholarly literature is plausible",
             )
-            for unit in UNITS
+            for unit in units
         ),
         intents=tuple(
             SearchIntent(
@@ -85,8 +85,8 @@ def five_unit_plan() -> ResearchPlan:
                 rationale="Screen this unit",
                 concepts=("thermal relay",),
             )
-            for unit in UNITS
-            for index, family in enumerate(FAMILIES)
+            for unit in units
+            for index, family in enumerate(families)
         ),
     )
     review = SearchPlanReview(
@@ -136,7 +136,9 @@ def many_hits():
     return respond
 
 
-async def run_five(*, limits=REFERENCE_LIMITS, writer=None, **scheduling):
+async def run_five(
+    *, limits=REFERENCE_LIMITS, writer=None, units=UNITS, families=FAMILIES, **scheduling
+):
     requests: list[httpx.Request] = []
     respond = many_hits()
 
@@ -156,8 +158,8 @@ async def run_five(*, limits=REFERENCE_LIMITS, writer=None, **scheduling):
         sink = InMemoryTraceSink()
         result = await run_adaptive_research(
             assessment=assessment(),
-            mcus=[mcu.model_copy(update={"mcu_id": unit}) for unit in UNITS],
-            reviewed_plan=five_unit_plan(),
+            mcus=[mcu.model_copy(update={"mcu_id": unit}) for unit in units],
+            reviewed_plan=five_unit_plan(units, families),
             provider_registry=registry,
             coverage_policy=CoveragePolicy.standard(),
             budget_controller=BudgetController(),
@@ -176,6 +178,10 @@ def page(event) -> int:
     return int(params.get("per_page", params.get("rows", 0)))
 
 
+def wire_pages(requests) -> list[int]:
+    return [int(r.url.params.get("per_page", r.url.params.get("rows", 0))) for r in requests]
+
+
 def screened_pairs(result) -> set[tuple[str, str]]:
     return {(c.mcu_id, c.provider_name) for b in result.batches for c in b.candidates}
 
@@ -183,8 +189,15 @@ def screened_pairs(result) -> set[tuple[str, str]]:
 async def test_round_robin_reaches_every_unit_on_both_providers_and_no_request_takes_all():
     result, requests, sink = await run_five(initial_scheduling=UNIT_ROUND_ROBIN_V1)
     assert screened_pairs(result) == {(u, p) for u in UNITS for p in ("openalex", "crossref")}
-    assert max(len(b.candidates) for b in result.batches) < 12
-    assert all(page(e) < 12 for e in result.request_events)
+    # A = 5 units x 4 queries x 2 providers = 40 initial actions > D = 12, so
+    # max(1, 12 // 40) = 1 from the start: twelve one-document requests, round 1
+    # for every unit plus unit 1's second-ranked query on both providers.
+    assert wire_pages(requests) == [1] * 12
+    assert [len(b.candidates) for b in result.batches] == [1] * 12
+    assert [(b.candidates[0].query_id, b.provider_name) for b in result.batches[10:]] == [
+        (f"qry_{UNITS[0]}_2", "openalex"),
+        (f"qry_{UNITS[0]}_2", "crossref"),
+    ]
     assert result.budget_usage.retrieved_documents == 12
     assert result.budget_usage.provider_calls == len(requests) <= 24
     # Round 1 is unit 1..5 query 1 on OpenAlex then Crossref, in plan MCU order.
@@ -201,6 +214,20 @@ async def test_round_robin_reaches_every_unit_on_both_providers_and_no_request_t
     assert "BUDGET_STOPPED" in reasons and "SATURATED" not in reasons
     # The arithmetic limit: 12 documents cannot give every unit the coverage floor.
     assert not all(c.screening.state.value == "SCREENED" for c in result.coverage_matrix)
+
+
+async def test_round_robin_with_documents_at_least_actions_splits_the_budget_evenly():
+    # A = 2 units x 1 query x 2 providers = 4 <= D = 12: pages 12//4, 9//3, 6//2, 3//1.
+    units = UNITS[:2]
+    result, requests, _ = await run_five(
+        units=units, families=FAMILIES[:1], initial_scheduling=UNIT_ROUND_ROBIN_V1
+    )
+    assert wire_pages(requests) == [3, 3, 3, 3]
+    assert [len(b.candidates) for b in result.batches] == [3, 3, 3, 3]
+    assert screened_pairs(result) == {(u, p) for u in units for p in ("openalex", "crossref")}
+    assert result.budget_usage.retrieved_documents == 12
+    reasons = {c.stop.reason.value for c in result.coverage_matrix}
+    assert "SATURATED" not in reasons
 
 
 async def test_round_robin_tag_is_recorded_in_phase4_artifacts(tmp_path):

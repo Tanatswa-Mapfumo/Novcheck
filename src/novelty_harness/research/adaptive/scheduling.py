@@ -2,7 +2,7 @@
 
 Plan order runs every query of the first unit before the second unit gets one, so a
 small document budget can be spent on one unit. This schedule interleaves units and
-caps each request's page so that one request cannot take the whole budget.
+caps each request's page at a fair share of the documents that remain.
 """
 
 from collections.abc import Sequence
@@ -89,11 +89,12 @@ def fair_page_size(remaining_documents: int | None, remaining_actions: int) -> i
     """Largest page one initial request may ask for.
 
     ``max(1, D // A)`` for D remaining documents and A initial actions not yet run
-    (this one included). Each request takes at most D/A documents while D >= A, so
-    D/A never falls and every one of the A actions can run; while D < A each request
-    takes at most one document, so at least D more actions run. Hence at least
-    ``min(D, A)`` initial requests always run, and a request takes the whole budget
-    only when it is the last initial action.
+    (this one included). Guarantee: at least ``min(D, A)`` initial requests run
+    (counting from the start of initial screening), and no request takes more than
+    ``max(1, D_remaining // A_remaining)``. While D >= A each request takes at most
+    D/A, so D/A never falls and all A can run; while D < A each takes at most one
+    document, so at least D more run. Once D_remaining < A_remaining a request may
+    take the last document; the cap is relative to what remains, not to the start.
     """
     if remaining_documents is None or remaining_actions <= 0:
         return remaining_documents

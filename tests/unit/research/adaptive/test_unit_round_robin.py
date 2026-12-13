@@ -128,20 +128,18 @@ def test_fair_page_size(documents, actions, expected):
 
 @pytest.mark.parametrize("documents", range(0, 31))
 @pytest.mark.parametrize("actions", range(1, 41))
-def test_worst_case_every_request_fills_its_page_still_runs_min_of_documents_and_actions(
-    documents, actions
-):
-    # Adversarial provider: every request returns its full page. The rule still lets
-    # at least min(documents, actions) initial requests run, and no request may take
-    # the whole document budget while two or more initial requests remain.
+def test_worst_case_full_pages_still_run_min_of_documents_and_actions(documents, actions):
+    # Adversarial provider: every request returns its full page. The guarantee is
+    # exactly: at least min(D, A) initial requests run, and no request takes more
+    # than max(1, D_remaining // A_remaining). (Once D_remaining < A_remaining, a
+    # one-document page can take the last document; that is within the bound.)
     remaining, executed = documents, 0
     for pending in range(actions, 0, -1):
         if remaining == 0:
             break
         page = fair_page_size(remaining, pending)
+        assert page == max(1, remaining // pending)
         assert page is not None and 1 <= page <= remaining
-        if pending > 1 and documents > 1:
-            assert page < documents
         remaining -= page
         executed += 1
     assert executed >= min(documents, actions)
