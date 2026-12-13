@@ -340,6 +340,71 @@ def _keep_critic(first: CriticFacts, retry: CriticFacts) -> None:
 _keep_findings: StepGuard[CriticFacts] = StepGuard(_critic_facts, _keep_critic)
 
 
+# ADR-058 v3: each non-INFO finding also pins whether it cites any query, because the
+# unsearchable-scope set-aside never applies to an issue that cites one.
+CitedFacts = tuple[CriticFacts, list[bool] | None]
+
+
+def _cited_facts(data: Any) -> CitedFacts | None:
+    """The v2 facts plus, per issue in the same order, whether it cites any query.
+    Citations that cannot be read leave the per-issue list unreadable (``None``)."""
+    base = _critic_facts(data)
+    if base is None:
+        return None
+    rows = json_rows(data, "issues") if base[1] is not None else None
+    cites: list[bool] | None = None
+    if rows is not None:
+        cites = []
+        for row in rows:
+            raw: Any = row.get("query_ids", [])
+            if raw is None:
+                raw = []
+            if not isinstance(raw, list):
+                cites = None
+                break
+            ids = cast(list[Any], raw)
+            if not all(isinstance(i, str) for i in ids):
+                cites = None
+                break
+            cites.append(len(ids) > 0)
+    return base, cites
+
+
+def _keep_cited(first: CitedFacts, retry: CitedFacts) -> None:
+    """The v2 guard, and a first-answer non-INFO issue that cites a query is matched only
+    by a retry issue that still cites one, so a retry cannot shed a citation to have its
+    issue set aside. Adding or changing a citation is allowed. If the first answer's
+    citations cannot be read, the retry may not be PASS."""
+    (status, findings), cites = first
+    (after_status, after), after_cites = retry
+    _keep_critic((status, findings), (after_status, after))
+    assert after is not None
+    if findings is None:
+        return
+    if cites is None:
+        if after_status == "PASS":
+            raise StepVerdictChanged()
+        return
+    if after_cites is None:
+        raise StepVerdictChanged()
+    remaining = list(zip(after, after_cites, strict=True))
+    # Cited first findings first, so an uncited one never takes the only cited match.
+    order = sorted(range(len(findings)), key=lambda i: not cites[i])
+    for index in order:
+        key, cited = findings[index], cites[index]
+        if key[1] == "INFO":
+            continue
+        candidates = [r for r in remaining if r[0] == key and (r[1] or not cited)]
+        if not candidates:
+            raise StepVerdictChanged()
+        # Prefer an uncited match for an uncited finding, keeping cited ones for others.
+        pick = next((r for r in candidates if r[1] == cited), candidates[0])
+        remaining.remove(pick)
+
+
+_keep_findings_v3: StepGuard[CitedFacts] = StepGuard(_cited_facts, _keep_cited)
+
+
 def _unwrapped[T](build: Callable[[], T]) -> T:
     try:
         return build()
@@ -403,7 +468,7 @@ class SearchPlanCritic:
             notes=CRITIC_NOTES,
             judge="search-plan review check",
             scope="plan",
-            guard=_keep_findings,
+            guard=_keep_findings_v3 if self.v3 else _keep_findings,
         )
         self._rounds += 1
         return review

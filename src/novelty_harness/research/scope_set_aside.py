@@ -55,9 +55,11 @@ class ScopeSetAside(ContractModel):
 
 
 def unsearchable_scope(plan: ResearchPlan, issue: SearchPlanIssue) -> tuple[str, ...]:
-    """The issue's branches if it has a non-empty scope that is wholly unsearchable."""
+    """The issue's branches if it cites no query and its non-empty scope is wholly
+    unsearchable. Unsearchable branches hold no queries, so an issue citing any query is
+    about the plan as written and always stands (the v3 retry guard pins citing)."""
     family = issue.evidence_family
-    if family is None:
+    if family is None or issue.query_ids:
         return ()
     if issue.mcu_id is not None:
         scope = [(issue.mcu_id, family)]

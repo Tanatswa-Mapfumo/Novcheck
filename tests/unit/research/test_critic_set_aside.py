@@ -337,3 +337,45 @@ async def test_scoped_recritique_uses_v3_and_never_touches_carried_issues():
     assert ids == {"unsearchable_c2": "WARNING", "carried_c1": "MATERIAL"}
     assert [(r.review_round, r.issue_id) for r in critic.set_asides] == [(1, "c2")]
     assert second.status == "REVISE"  # the carried MATERIAL issue is untouched
+
+
+async def test_an_issue_that_cites_any_query_stands():
+    # Unsearchable branches hold no queries, so a cited query is a real, searchable one:
+    # the complaint is about the plan as written, not purely about an unsearchable branch.
+    plan = await v2_plan()
+    cited = plan.intents[0].query_id
+    filed = issue(mcu_id="mcu_control", evidence_family="PATENT", query_ids=[cited])
+    review, critic, _ = await critique(response(issues=[filed]), plan=plan)
+    assert model_issues(review)["i1"].severity == "MATERIAL" and review.status == "REVISE"
+    assert critic.set_asides == []
+
+
+async def test_a_v3_retry_cannot_shed_a_citation_to_be_set_aside():
+    plan = await v2_plan()
+    scope = {"mcu_id": "mcu_control", "evidence_family": "PATENT"}
+    first = short(response(issues=[issue(query_ids=[plan.intents[0].query_id], **scope)]))
+    with pytest.raises(ValueError, match=reask.STEP_VERDICT_CHANGED):
+        await critique(first, response(issues=[issue(**scope)]), plan=plan)
+
+
+async def test_a_v3_retry_may_add_a_citation_or_change_which_query_is_cited():
+    plan = await v2_plan()
+    scope = {"mcu_id": "mcu_control", "evidence_family": "PATENT"}
+    q0, q1 = plan.intents[0].query_id, plan.intents[1].query_id
+    for first, retry in (
+        (issue(**scope), issue(query_ids=[q0], **scope)),
+        (issue(query_ids=[q0], **scope), issue(query_ids=[q1], **scope)),
+    ):
+        review, critic, provider = await critique(
+            short(response(issues=[first])), response(issues=[retry]), plan=plan
+        )
+        assert len(provider.requests) == 2
+        assert model_issues(review)["i1"].severity == "MATERIAL" and critic.set_asides == []
+
+
+@pytest.mark.parametrize("query_ids", ["q1", [1], [None]])
+async def test_unreadable_citations_on_a_rejected_v3_answer_forbid_a_retry_pass(query_ids):
+    scope = {"mcu_id": "mcu_control", "evidence_family": "PATENT"}
+    first = short(response(issues=[{**issue(**scope), "query_ids": query_ids}]))
+    with pytest.raises(ValueError, match=reask.STEP_VERDICT_CHANGED):
+        await critique(first, response(status="PASS", issues=[issue(**scope)]))

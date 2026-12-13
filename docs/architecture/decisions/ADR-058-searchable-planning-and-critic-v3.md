@@ -22,7 +22,7 @@ v3 answers the v2 proposal schema (plain `SearchPlanIssue`); only the `prompt_ve
 
 The exact rule, applied in v3 to the model's own issues only:
 
-1. It applies only to a model issue with severity MATERIAL that names `evidence_family`.
+1. It applies only to a model issue with severity MATERIAL that names `evidence_family` and cites no query (`query_ids` empty). Unsearchable branches hold no queries, so an issue citing any query complains about the plan as written and always stands (added after the final review's caveat 1).
 2. Its scope is `(mcu_id, evidence_family)` when the issue names an MCU, otherwise every plausible (not NOT_APPLICABLE) `(m, evidence_family)` branch of the plan.
 3. If the scope is not empty and every branch in it is in the plan's `unsearchable_branches`, the issue is recorded with its text and scope unchanged, `issue_id` `unsearchable_<id>` and severity WARNING. One log row is written to `phase3/critic_set_asides.jsonl` (review round, prompt version, issue ID, recorded ID, category, scope, the unsearchable branches, review ID). The branches stay BLOCKED_NO_PROVIDER in coverage, gates and the report (part 2).
 4. Everything else stands as filed: no `evidence_family`, an empty scope (an excluded or unknown branch), any searchable branch in scope, WARNING or INFO. Under rule 2 a scope never mixes searchable and unsearchable branches (one family is searchable for every MCU or for none); a unit-scope issue (MCU, no family) over a mixed unit stands under rule 4 (test). An unknown MCU never reaches the rule: `_check_proposal` rejects it first ("critic issue has unknown references").
@@ -30,7 +30,7 @@ The exact rule, applied in v3 to the model's own issues only:
 
 With a research-plan-v1 plan `unsearchable_branches` is empty, so nothing is set aside. v2 critics never run the rule.
 
-- **Retry safety.** The decision reads only `severity`, `mcu_id` and `evidence_family`, plus the plan, which is the same for every attempt. The unchanged ADR-056 guard (`_keep_findings`) already pins `(category, severity, mcu_id, evidence_family)` of every non-INFO finding, so v3 uses it as is. A retry cannot move an issue into or out of an unsearchable scope (tests). Prose and `query_ids` are never read.
+- **Retry safety.** The decision reads only `severity`, `mcu_id`, `evidence_family` and whether `query_ids` is empty, plus the plan, which is the same for every attempt. v3 uses its own guard `_keep_findings_v3`: the unchanged ADR-056 guard (pinning `(category, severity, mcu_id, evidence_family)` of every non-INFO finding and the status rule), plus a citation pin: a first-answer non-INFO finding that cites a query is matched only by a retry finding that still cites one. A retry may add a citation or change which query is cited, but cannot shed one to have its issue set aside. If the first answer's citations cannot be read, the retry may not be PASS. v2 keeps `_keep_findings` byte-identically. Prose is never read. Tests: `test_a_v3_retry_cannot_shed_a_citation_to_be_set_aside`, `test_a_v3_retry_may_add_a_citation_or_change_which_query_is_cited`, `test_unreadable_citations_on_a_rejected_v3_answer_forbid_a_retry_pass`.
 - **Binding.** The review ID hashes the plan hash, the recorded issues (including `unsearchable_*` IDs and severities) and the status, exactly as in v2. The set-aside is a function of those, so no extra rows are hashed.
 - **Order.** Raw answer → ADR-056 guard → `_check_proposal` → set-aside → `+ carried + guard_` issues → status rule (MATERIAL decides PASS/REVISE; model BLOCKED kept). A REVISE whose only MATERIAL issues are set aside becomes PASS. `prepare` writes the log in its `finally`.
 
@@ -42,6 +42,11 @@ Review-fix round 1 had a structured `absence_claim` (EVIDENCE_FAMILY, BRANCH, UN
 - QUERY_FAMILY trusted the strategist's own `query_family` label, which nothing verifies.
 
 The owner then left the general check (disproved BRANCH, EVIDENCE_FAMILY or UNIT claims on searchable branches) out of run 9. The full work is kept unmerged on `claude/critic-claim-check-later` (`5793f1f`), including the offline replay of runs 7 and 8. Consequence: run 8's false round-2 claim (iss_m2_002) is not rejected by code; only the v3 prompt rules (i) and (ii) address it, and the direct-canonical issue (iss_m2_001) likewise.
+
+### Accepted caveats (final review, 13 Dec 2026)
+
+- **More full re-critiques.** `plausible_mcus` counts only searchable plausible branches, so an MCU whose branches are all unsearchable drops out, and `set(plausible_mcus(after)) <= set(changed)` (`revision.py:135`) holds more often. Each full re-critique drops earlier model issues that are not raised again: known property 6 below, triggered more often. No new path.
+- **A third prompt-only line.** The v3 block also says evidence families absent from the applicability block are not plan defects. It restates the part 2 narrowing and is not enforced by code beyond the set-aside rule above.
 
 ### Known properties (predate this ADR)
 
