@@ -18,8 +18,9 @@ from novelty_harness.research.models import (
 )
 from novelty_harness.research.plan_reask import (
     UNADDRESSED_CATEGORY,
-    UNADDRESSED_KEPT_CATEGORY,
     UNADDRESSED_MESSAGE,
+    KeptReason,
+    KeptRecovery,
     PlanRecovery,
     reask_unit,
     unaddressed_note,
@@ -34,7 +35,11 @@ from novelty_harness.research.prompts import (
     REVISER_SLICE_VERSION,
     REVISER_VERSION,
 )
-from novelty_harness.runtime.semantic.structured import SemanticRunner, SemanticTaskSpec
+from novelty_harness.runtime.semantic.structured import (
+    SemanticOutputValidationError,
+    SemanticRunner,
+    SemanticTaskSpec,
+)
 from novelty_harness.runtime.tracing.hashing import canonical_json
 
 
@@ -241,6 +246,9 @@ class SearchPlanReviser:
             material = open_material_categories(plan, review, mcu_id)
             before = mcu_slice(plan, mcu_id)
             start = len(self.recoveries)
+            # Set when the must-act note was sent; flags a plan-check rejection of the
+            # re-ask's answer (that answer is never used).
+            reasked: list[bool] = []
 
             def check(
                 proposal: SliceRevisionProposal,
@@ -251,74 +259,95 @@ class SearchPlanReviser:
                 material: tuple[str, ...] = material,
                 before: tuple[object, ...] = before,
                 start: int = start,
+                reasked: list[bool] = reasked,
             ) -> tuple[tuple[SearchIntent, ...], tuple[QueryOmission, ...]]:
-                result = check_unit(
-                    proposal.intents,
-                    proposal.omissions,
-                    assessment_id=plan.assessment_id,
-                    as_of=plan.as_of,
-                    idea=idea,
-                    index=index,
-                    mcu_id=mcu_id,
-                    mcu=mcu,
-                    combination_ids=allowed,
-                    applicability=[a for a in plan.family_assessments if a.mcu_id == mcu_id],
-                    keep_prefixed=True,
-                )
+                try:
+                    result = check_unit(
+                        proposal.intents,
+                        proposal.omissions,
+                        assessment_id=plan.assessment_id,
+                        as_of=plan.as_of,
+                        idea=idea,
+                        index=index,
+                        mcu_id=mcu_id,
+                        mcu=mcu,
+                        combination_ids=allowed,
+                        applicability=[a for a in plan.family_assessments if a.mcu_id == mcu_id],
+                        keep_prefixed=True,
+                    )
+                except ValueError:
+                    if reasked:
+                        reasked.append(False)  # the must-act re-ask failed the check
+                    raise
                 # A noted rejection means this is the last attempt: keep its result.
                 if material and result == before and len(self.recoveries) == start:
+                    reasked.append(True)
                     raise ValueError(UNADDRESSED_MESSAGE)
                 return result
 
             # ADR-055: at most one fixed-note re-ask of this slice's call.
-            _, replaced[mcu_id] = await reask_unit(
-                self.runner,
-                SemanticTaskSpec("revise_search", REVISER_SLICE_VERSION, SliceRevisionProposal),
-                REVISER_SLICE,
-                [
-                    ContextBlock(label="idea", text=idea.model_dump_json()),
-                    ContextBlock(
-                        label="planning_scope",
-                        text=canonical_json(
-                            {"mcu_index": index, "mcu_id": mcu_id, "mcu_count": len(plan.mcu_ids)}
+            reason: KeptReason | None = None
+            try:
+                _, replaced[mcu_id] = await reask_unit(
+                    self.runner,
+                    SemanticTaskSpec("revise_search", REVISER_SLICE_VERSION, SliceRevisionProposal),
+                    REVISER_SLICE,
+                    [
+                        ContextBlock(label="idea", text=idea.model_dump_json()),
+                        ContextBlock(
+                            label="planning_scope",
+                            text=canonical_json(
+                                {
+                                    "mcu_index": index,
+                                    "mcu_id": mcu_id,
+                                    "mcu_count": len(plan.mcu_ids),
+                                }
+                            ),
                         ),
-                    ),
-                    ContextBlock(label="plan", text=canonical_json(piece)),
-                    ContextBlock(
-                        label="review",
-                        text=canonical_json(
-                            {
-                                "review_id": review.review_id,
-                                "status": review.status,
-                                "issues": issues,
-                            }
+                        ContextBlock(label="plan", text=canonical_json(piece)),
+                        ContextBlock(
+                            label="review",
+                            text=canonical_json(
+                                {
+                                    "review_id": review.review_id,
+                                    "status": review.status,
+                                    "issues": issues,
+                                }
+                            ),
                         ),
+                        *(
+                            [ContextBlock(label="mcus", text="[" + mcu.model_dump_json() + "]")]
+                            if mcu is not None
+                            else []
+                        ),
+                    ],
+                    check=check,
+                    mcu_id=mcu_id,
+                    recoveries=self.recoveries,
+                    extra_notes=(
+                        {UNADDRESSED_MESSAGE: (UNADDRESSED_CATEGORY, unaddressed_note(material))}
+                        if material
+                        else None
                     ),
-                    *(
-                        [ContextBlock(label="mcus", text="[" + mcu.model_dump_json() + "]")]
-                        if mcu is not None
-                        else []
-                    ),
-                ],
-                check=check,
-                mcu_id=mcu_id,
-                recoveries=self.recoveries,
-                extra_notes=(
-                    {UNADDRESSED_MESSAGE: (UNADDRESSED_CATEGORY, unaddressed_note(material))}
-                    if material
-                    else None
-                ),
-            )
-            if material and replaced[mcu_id] == before and len(self.recoveries) > start:
-                # Still unchanged after the second call: kept; the critic carries it.
+                )
+            except SemanticOutputValidationError as error:
+                # The must-act re-ask's answer failed the schema: keep the valid first
+                # slice (as ADR-055 would have). Provider failures stay terminal.
+                if not reasked or error.audit.validation_state != "INVALID":
+                    raise
+                replaced[mcu_id], reason = before, "reask_rejected"
+            except ValueError:
+                # The must-act re-ask's answer failed the plan check: same fallback.
+                if reasked[-1:] != [False]:
+                    raise
+                replaced[mcu_id], reason = before, "reask_rejected"
+            else:
+                if material and replaced[mcu_id] == before and len(self.recoveries) > start:
+                    reason = "unchanged_after_reask" if reasked else "note_not_sent"
+            if reason is not None:
+                # Kept unchanged under an open MATERIAL issue; the critic carries it.
                 self.recoveries.append(
-                    PlanRecovery(
-                        task="revise_search",
-                        mcu_id=mcu_id,
-                        attempt=2,
-                        category=UNADDRESSED_KEPT_CATEGORY,
-                        will_retry=False,
-                    )
+                    KeptRecovery(task="revise_search", mcu_id=mcu_id, reason=reason)
                 )
         intents: list[SearchIntent] = []
         omissions: list[QueryOmission] = []

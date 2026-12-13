@@ -5,7 +5,9 @@ being answered (model, guard_ or carried_) and whose revised slice is identical 
 the slice under review (the comparison scoped_recritique uses) is re-asked once,
 inside the same ADR-055 two-call budget, with a fixed note naming the unresolved
 issue categories. If it is still unchanged, it is kept (the critic carries the
-issue). The legacy whole-plan path is untouched.
+issue). If the re-ask's answer is rejected (plan check or schema), the valid first
+slice is kept instead, as ADR-055 would have accepted it; the rejected answer is never
+used. The legacy whole-plan path is untouched.
 """
 
 import json
@@ -94,6 +96,10 @@ def log(reviser):
     return [(r.task, r.mcu_id, r.attempt, r.category, r.will_retry) for r in reviser.recoveries]
 
 
+def reasons(reviser):
+    return [getattr(r, "reason", None) for r in reviser.recoveries]
+
+
 async def test_unchanged_slice_with_open_material_issue_is_reasked_once():
     plan, _ = await build_batched()
     review = review_for(
@@ -136,6 +142,7 @@ async def test_still_unchanged_after_the_reask_is_kept_without_failure():
         ("revise_search", "mcu_status", 1, UNADDRESSED, True),
         ("revise_search", "mcu_status", 2, KEPT, False),
     ]
+    assert reasons(reviser) == [None, "unchanged_after_reask"]
 
 
 @pytest.mark.parametrize(
@@ -207,13 +214,59 @@ async def test_plan_check_reask_and_must_act_share_the_two_call_budget():
         (1, "RESEARCH_RELATIONSHIP_TERMS", True),
         (2, KEPT, False),
     ]
+    # The must-act note was never sent: the KEPT row says so.
+    assert reasons(reviser) == [None, "note_not_sent"]
 
 
-async def test_plan_check_failure_on_the_must_act_reask_is_terminal():
+def break_schema(data):
+    data["intents"] = "not a list"
+
+
+@pytest.mark.parametrize(
+    ("defect", "rejection"),
+    [(drop_relation, "RESEARCH_RELATIONSHIP_TERMS"), (break_schema, "STEP_SCHEMA_REJECTED")],
+    ids=["plan_check", "schema"],
+)
+async def test_rejected_must_act_reask_keeps_the_valid_first_slice(defect, rejection):
     plan, _ = await build_batched()
-    provider = ScriptedReviser("same", drop_relation)
+    provider = ScriptedReviser("same", defect)
+    revised, reviser = await revise(
+        plan, review_for(plan, [issue("i1", mcu_id="mcu_status")]), provider
+    )
+    assert len(provider.requests) == 2  # still budgeted: +1 call, never more
+    # The attempt-1 slice (valid, unchanged) is kept; the rejected answer is never used.
+    assert changed_mcus(plan, revised) == ()
+    assert revised.intents == plan.intents and revised.omissions == plan.omissions
+    assert [(r.attempt, r.category, r.will_retry) for r in reviser.recoveries] == [
+        (1, UNADDRESSED, True),
+        (2, rejection, False),
+        (2, KEPT, False),
+    ]
+    assert reasons(reviser) == [None, None, "reask_rejected"]
+
+
+async def test_foreign_mcu_on_the_must_act_reask_keeps_the_first_slice():
+    def foreign(data):
+        data["intents"][0]["mcu_id"] = "mcu_control"
+
+    plan, _ = await build_batched()
+    provider = ScriptedReviser("same", foreign)
+    revised, reviser = await revise(
+        plan, review_for(plan, [issue("i1", mcu_id="mcu_status")]), provider
+    )
+    assert changed_mcus(plan, revised) == ()
+    assert reviser.recoveries[-1].category == KEPT
+    assert reasons(reviser)[-1] == "reask_rejected"
+
+
+async def test_plan_check_failure_without_the_must_act_note_stays_terminal():
+    # ADR-055 unchanged: no open MATERIAL issue, attempt 1 and 2 both fail the check.
+    plan, _ = await build_batched()
+    provider = ScriptedReviser(drop_relation, drop_relation)
     with pytest.raises(ValueError, match="relationship search"):
-        await revise(plan, review_for(plan, [issue("i1", mcu_id="mcu_status")]), provider)
+        await revise(
+            plan, review_for(plan, [issue("w1", "WARNING", mcu_id="mcu_status")]), provider
+        )
     assert len(provider.requests) == 2
 
 
@@ -320,6 +373,8 @@ async def test_loop_reasks_a_stuck_mcu_and_prepare_logs_it(tmp_path):
         ("revise_search", "mcu_status", 1, UNADDRESSED),
         ("revise_search", "mcu_status", 2, KEPT),
     ]
+    assert "reason" not in rows[0]  # ADR-055 rows are unchanged
+    assert rows[1]["reason"] == "unchanged_after_reask"
 
 
 async def test_review_and_revise_without_stuck_mcus_makes_no_extra_call():

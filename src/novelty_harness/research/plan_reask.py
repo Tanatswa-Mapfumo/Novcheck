@@ -127,9 +127,13 @@ PLAN_CHECK_TERMINAL = frozenset(
 # ``revision._revise_slices`` on the first attempt only; never raised by validate_strategy.
 UNADDRESSED_MESSAGE = "revised slice left a MATERIAL issue unaddressed"
 UNADDRESSED_CATEGORY = "RESEARCH_MATERIAL_UNADDRESSED"
-# Logged (attempt 2, will_retry False) when the slice is still unchanged after its
-# second call: it is kept and the critic judges or carries the issue as before.
+# Logged (attempt 2, will_retry False) when a slice with an open MATERIAL issue is
+# kept unchanged; the critic judges or carries the issue as before. ``reason`` says
+# why: still unchanged after the must-act re-ask, the re-ask's answer was rejected
+# (plan check or schema) so the valid first slice was kept, or the must-act note was
+# never sent because the first answer was itself rejected (ADR-055 re-ask).
 UNADDRESSED_KEPT_CATEGORY = "RESEARCH_MATERIAL_UNADDRESSED_KEPT"
+KeptReason = Literal["unchanged_after_reask", "reask_rejected", "note_not_sent"]
 
 # Fixed, application-authored text per issue category. The issue's own explanation and
 # correction stay in the untrusted review block of the same call.
@@ -186,6 +190,15 @@ class PlanRecovery(ContractModel):
     attempt: int
     category: str
     will_retry: bool
+
+
+class KeptRecovery(PlanRecovery):
+    """ADR-057 part A: a slice kept unchanged under an open MATERIAL issue."""
+
+    category: str = UNADDRESSED_KEPT_CATEGORY
+    attempt: int = 2
+    will_retry: bool = False
+    reason: KeptReason
 
 
 async def reask_unit[T: BaseModel, R](
