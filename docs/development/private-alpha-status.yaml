@@ -949,3 +949,7 @@ per_unit_research_planning_approval_20261212:
 live_smoke_per_run_cap_20261212:
   user_approval: "2026-12-12T23:54:59Z owner decision card 'Yes, raise it to 45' on 'Raise the live-run limit from 33 to 45 calls per run?' (card: The per-run limit goes from 33 to 45 calls in scripts/live_smoke.py and web/config.py, still inside the 56 calls and 5 dollars you approved.)"
   change: HARD_CALL_CAP and LIVE_SMOKE_MAX_MODEL_CALLS 33 -> 45 (claude/research-plan-batching); web default and all other limits unchanged
+fixes_before_run_05_20261213:
+  merged: "3f432c4: per-unit research planning and slice revision (ADR-054, owner-approved 23:31Z; independent review CONFORMING WITH FINDINGS, MEDIUM combination scoping fixed in e7ab0ec); later-stage prompt fixes (Phase 7 v3, reviser v2); per-run cap 45 (owner-approved 23:54Z)"
+  tests: "tests/unit/research + DeepSeek contract 233 passed; recorded e2e test_reference_batch_alpha 3 passed on e7ab0ec (1035 s; 26 reservations on 3122a9d, <=33 assertion unchanged); merged-tree focused 88 passed; pyright 0"
+  expected_calls_run_05: "37 with no retries; 41 with one critique/revision round on all 5 units (ADR-054 table); per-run cap 45; approved calls left 56"
