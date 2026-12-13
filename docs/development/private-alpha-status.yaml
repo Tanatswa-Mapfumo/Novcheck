@@ -991,3 +991,8 @@ live_smoke_run_07_20261213:
   stop_reason: "Phase 3 search-plan review blocked: round 0 critique REVISE with 2 MATERIAL issues; after revision 1 the critic returned REVISE with only WARNING issues; after revision 2 again REVISE with only WARNING issues; max_revisions=2 reached so the review is persisted as BLOCKED (revision.py:330)"
   cause: "the critic prompts (search-critic-v1, search-critic-changed-mcus-v1) never state when to return PASS, REVISE or BLOCKED; code only forces PASS->REVISE when a MATERIAL issue exists (critique.py:330); the model returned REVISE for warning-only plans"
   next: owner decision on how a warning-only review should be decided; no re-run of unchanged code
+shared_model_step_retry_merged_20261213:
+  merged: "c3f9205: ADR-056 shared model-step retry with verdict guards (branch claude/shared-step-retry at 98b59f5)"
+  reviews: "independent review 1 NOT CONFORMING (B1 validator-path guard gap) -> fixed; review 2 NOT CONFORMING (critic status could move to PASS) -> fixed; review 3 CONFORMING WITH FINDINGS (Phase 7 prior-art swap, judge basis/nearest, batch omitted targets, two-group argument) -> fixed; re-check of 48066b1 (stitched exception) -> fixed d76920c; re-check of d76920c (unbounded split search) -> fixed 98b59f5"
+  checks: "recorded e2e 3/3 on 98b59f5; core tier: only the 12 known pre-existing failing files (plus worktree-only test_recovery_macos_batches); pyright 0; ruff clean; replay of run 7 identical (22/22 calls, same blocked review)"
+  accepted_limitations: "per ADR-056: some citation repairs now terminal; align retry may drop mappings; intake keeps its earlier 3-attempt loop; Phase 7 retry notes stay generic (persisted request hashes of the frozen path); per-run retry pool not built (cap 45 unchanged)"
