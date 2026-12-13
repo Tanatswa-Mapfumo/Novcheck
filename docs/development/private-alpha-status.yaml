@@ -1021,3 +1021,11 @@ run9_sources_per_part_decision_20261213:
   scope: "run 9 only: Phase 6 max_sources_per_mcu=1 carried per run; the reference profile default stays 3; any later run needs a new decision"
   reason: "second-half audit and recount: at 3 sources per unit a real run needs about 54-59 calls clean (Phase 6 about 25-30), over the 45-call cap"
   pending: "card 'Approve the changes that let run 9 search every part of the idea' still unanswered: no merge of claude/run9-final, no run"
+run9_changes_approval_20261213:
+  decided_at: "2026-12-13T20:42:07Z"
+  card: "Approve the changes that let run 9 search every part of the idea"
+  choice: "Yes, all three changes"
+  card_text: "Plan only for sources that can be searched today, share the 12 documents across every part of the idea, and give the critic two design rules it lacks. Roughly a day of work, then run 9."
+  narrowings_told_to_owner: "Plans would skip sources that can't be searched, which the report still lists. The critic could no longer treat the idea's own wording, or an ambiguity in the idea, as a serious problem."
+  with: "run9_sources_per_part_decision_20261213 (one source per part, run 9 only, 20:17:35Z)"
+  effect: "run 9 approved under the standing terms: reference idea, forced reference batch profile, deepseek-v4-pro, 45-call per-run limit unchanged, 90 min, stop at first failure surviving its retry, total spend at most 10 USD (3.132 spent), at most 335 calls (235 used), off-peak only"
