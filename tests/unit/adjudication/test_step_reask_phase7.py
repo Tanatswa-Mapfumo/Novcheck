@@ -424,7 +424,7 @@ def test_stitched_challenge_may_split_or_drop_but_not_add(packet):
         ],
     }
     assert facts_kept(role, stitched, split)
-    assert facts_kept(role, stitched, case)  # drop
+    assert not facts_kept(role, stitched, case)  # a held ID leaves only by a split
     added = {**case, "challenges": [challenge(case, comparison_ids=["cls_c"])]}
     assert not facts_kept(role, stitched, added)
     unstitched = guard.role_case_guard(prosecution=True, held=held(case, "cls_b"))
@@ -468,3 +468,66 @@ def test_batch_retry_may_add_an_omitted_or_mistargeted_target(packet):
     # A target the first answer gave correctly keeps exactly its facts.
     assert not facts_kept(batch, full, {"items": [{**case, "challenges": []}, second]})
     assert not facts_kept(batch, full, {"items": [second]})
+
+
+# --- focused check of 48066b1: the stitched exception is per row ---
+
+
+def direct(case, *ids, name="p7arg_valid"):
+    return challenge(case, argument_id=name, comparison_ids=list(ids))
+
+
+def rows(case, *challenges):
+    return {**case, "challenges": list(challenges)}
+
+
+@pytest.mark.parametrize("probe", [1, 2, 3, 4])
+def test_stitch_probes_are_caught(packet, probe):
+    case = dumped(valid_case(packet))
+    a = case["challenges"][0]["comparison_ids"][0]
+    role = guard.role_case_guard(prosecution=True, held=held(case, "cls_b", "cls_c"))
+    first, retry = {
+        1: (  # [A, junk] is not stitched: no extra uncited challenge
+            rows(case, direct(case, a, "cls_junk")),
+            rows(case, direct(case, a), direct(case, name="p7arg_u")),
+        ),
+        2: (  # [A, A] is not stitched
+            rows(case, direct(case, a, a)),
+            rows(case, direct(case, a), direct(case, a, name="p7arg_2")),
+        ),
+        3: (  # a split may not add an uncited challenge
+            rows(case, direct(case, a, "cls_b")),
+            rows(
+                case,
+                direct(case, a),
+                direct(case, "cls_b", name="p7arg_b"),
+                direct(case, name="p7arg_u"),
+            ),
+        ),
+        4: (  # a non-stitched direct row keeps its held comparison
+            rows(case, direct(case, a, "cls_b"), direct(case, "cls_c", name="p7arg_c")),
+            rows(case, direct(case, a), direct(case, "cls_b", name="p7arg_b")),
+        ),
+    }[probe]
+    assert not facts_kept(role, first, retry)
+
+
+def test_legitimate_split_passes(packet):
+    case = dumped(valid_case(packet))
+    a = case["challenges"][0]["comparison_ids"][0]
+    role = guard.role_case_guard(prosecution=True, held=held(case, "cls_b", "cls_c"))
+    first = rows(case, direct(case, a, "cls_b"), direct(case, "cls_c", name="p7arg_c"))
+    retry = rows(
+        case,
+        direct(case, a),
+        direct(case, "cls_b", name="p7arg_b"),
+        direct(case, "cls_c", name="p7arg_c"),
+    )
+    assert facts_kept(role, first, retry)
+    overlapping = rows(
+        case,
+        direct(case, a, "cls_b"),
+        direct(case, "cls_b", name="p7arg_b"),
+        direct(case, "cls_c", name="p7arg_c"),
+    )
+    assert not facts_kept(role, first, overlapping)

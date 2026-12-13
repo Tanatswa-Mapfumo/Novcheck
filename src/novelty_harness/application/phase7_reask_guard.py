@@ -192,9 +192,10 @@ def role_comparison_ids(packet: AdjudicationCasePacket) -> dict[str, frozenset[s
 
 def _case_facts(record: Mapping[str, Any], prosecution: bool, held: Held) -> Facts:
     """Target; per finding kind (challenge effect or point disposition) the count and
-    the set of packet-held comparison IDs cited; whether a direct challenge stitched
-    several comparisons; and needs. IDs, thesis and wording may change; comparison
-    IDs the packet does not hold are not facts (the unchanged check rejects them)."""
+    the set of packet-held comparison IDs cited; each direct challenge's held set (the
+    stitched-challenge repair is checked per row); and needs. IDs, thesis and wording
+    may change; comparison IDs the packet does not hold are not facts (the unchanged
+    check rejects them)."""
     key, field, allowed = (
         ("challenges", "effect", _EFFECTS)
         if prosecution
@@ -204,34 +205,64 @@ def _case_facts(record: Mapping[str, Any], prosecution: bool, held: Held) -> Fac
     known = held.get(target, frozenset())
     counts: dict[str, int] = {}
     cited: dict[str, frozenset[str]] = {}
-    stitched = False
+    direct: list[frozenset[str]] = []
     for row in _rows(record, key, required=True):
         kind = json_text(row, field) or ""
         if kind not in allowed:
             raise FactsUnreadable()
         ids = _texts(row, "comparison_ids")
-        stitched |= kind == _DIRECT and len(ids) > 1
+        if kind == _DIRECT:
+            direct.append(frozenset(ids) & known)
         counts[kind] = counts.get(kind, 0) + 1
         cited[kind] = cited.get(kind, frozenset()) | (frozenset(ids) & known)
-    return (target, counts, cited, stitched, _needs(record))
+    return (target, counts, cited, tuple(sorted(direct, key=sorted)), _needs(record))
+
+
+def _split(pieces: list[frozenset[str]], rows: list[frozenset[str]]) -> bool:
+    """Whether ``pieces`` partition ``rows`` exactly: every piece is a non-empty
+    subset of one row, the pieces of a row are disjoint and cover it."""
+    if not pieces:
+        return all(not row for row in rows)
+    piece, rest = pieces[0], pieces[1:]
+    for index, row in enumerate(rows):
+        if piece and piece <= row:
+            if _split(rest, [*rows[:index], row - piece, *rows[index + 1 :]]):
+                return True
+    return False
+
+
+def _keep_direct(first: tuple[frozenset[str], ...], retry: tuple[frozenset[str], ...]) -> None:
+    """Direct challenges, per row. A row citing at least two distinct packet-held
+    comparisons (the stitched-challenge repair) may become several direct challenges,
+    each citing a non-empty subset of its held IDs, disjoint and together exactly
+    those IDs (at most one challenge per held ID). Every other direct row keeps
+    exactly its held set; no uncited direct challenge may be added."""
+    remaining = list(retry)
+    stitched: list[frozenset[str]] = []
+    for row in first:
+        if len(row) >= 2:
+            stitched.append(row)
+        elif row in remaining:
+            remaining.remove(row)
+        else:
+            raise StepVerdictChanged()
+    if not _split(remaining, stitched):
+        raise StepVerdictChanged()
 
 
 def _keep_case(first: Facts, retry: Facts) -> None:
-    """Same target, needs, count per kind and held comparisons per kind. Exception
-    (the stitched-challenge repair): when a first direct challenge cited several
-    comparisons, direct challenges may split or drop comparisons, never add one."""
-    target, counts, cited, stitched, needs = first
-    after_target, after_counts, after_cited, _, after_needs = retry
+    """Same target and needs; per kind the same count and held comparisons, except
+    direct challenges, which are checked per row (``_keep_direct``)."""
+    target, counts, cited, direct, needs = first
+    after_target, after_counts, after_cited, after_direct, after_needs = retry
     if (target, needs) != (after_target, after_needs):
         raise StepVerdictChanged()
-    for kind in set(counts) | set(after_counts):
+    for kind in (set(counts) | set(after_counts)) - {_DIRECT}:
         before, after = counts.get(kind, 0), after_counts.get(kind, 0)
         was, now = cited.get(kind, frozenset()), after_cited.get(kind, frozenset())
-        if stitched and kind == _DIRECT:
-            if not (before <= after <= before + len(was)) or not now <= was:
-                raise StepVerdictChanged()
-        elif before != after or was != now:
+        if before != after or was != now:
             raise StepVerdictChanged()
+    _keep_direct(direct, after_direct)
 
 
 def _equal(first: Facts, retry: Facts) -> None:
