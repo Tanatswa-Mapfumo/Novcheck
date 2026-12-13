@@ -1,36 +1,18 @@
 # Run 9 preparation: progress and handoff (13 December 2026)
 
-Branch `claude/searchable-run9` (worktree `novcheck-wt-run9`), from `0aa89de` (main `35ced06` + ADR-057 part A). Everything here applies to the reference profile only, is off by default and is versioned. Decision record: ADR-058. Local commits only.
+Branch `claude/searchable-run9` (worktree `novcheck-wt-run9`), from `0aa89de` (main `35ced06` + ADR-057 part A). Everything here applies to the reference profile only, is off by default and is versioned. Decision record: ADR-058 (`docs/architecture/decisions/ADR-058-searchable-planning-and-critic-v3.md`). Local commits only.
 
-## Part 1: critic v3 and the absence-claim check (done)
+## Part 1: critic v3 and the unsearchable-scope set-aside (done)
 
-- New prompt versions `search-critic-v3` and `search-critic-changed-mcus-v3` (`research/critique.py`) add two design rules: DIRECT_CANONICAL keeps the user's wording, and a declared ambiguity whose readings are all searched is an input limitation. They also add a structured optional `absence_claim` on each issue (`CriticIssueV3`).
-- `research/claim_check.py` checks every model MATERIAL issue. A structural claim the plan disproves is kept as `rejected_claim_<id>` (WARNING, text unchanged); everything else stands. Every checked issue is logged to `phase3/critic_claim_checks.jsonl`. `guard_` and `carried_` issues are never touched.
-- Retry safety: the decision reads only `category`, `severity`, `mcu_id`, `evidence_family` and `absence_claim`, and the v3 ADR-056 guard pins all five. `query_ids` and prose are never read.
+- New prompt versions `search-critic-v3` and `search-critic-changed-mcus-v3` (`research/critique.py`) add two design rules: (i) DIRECT_CANONICAL keeps the user's wording, and (ii) a declared ambiguity whose readings are all searched is an input limitation. They also say families absent from the applicability block have no provider, and reserve the ID prefixes `guard_`, `carried_` and `unsearchable_`. v3 answers the v2 proposal schema.
+- `research/scope_set_aside.py`: a model MATERIAL issue that names `evidence_family`, whose scope (`(mcu, family)`, or every plausible `(m, family)` without an MCU) is non-empty and wholly unsearchable, is recorded unchanged as `unsearchable_<id>` with severity WARNING and logged to `phase3/critic_set_asides.jsonl`. Everything else stands. `guard_` and `carried_` issues are never touched.
+- Retry safety: the rule reads only `severity`, `mcu_id` and `evidence_family`, which the unchanged ADR-056 guard `_keep_findings` already pins. The review ID is computed exactly as in v2.
 - Wiring: `web/assessment.py` uses v3 only when `reference_profile`. The fixture `tests/fixtures/reference_alpha_transport.py` answers v3.
-- Tests: `tests/unit/research/test_critic_claim_check.py` (28).
-- Replay: `scripts/replay_critic_claim_checks.py <job_dir>...` rebuilds each critiqued plan from saved answers; the rebuilt final plan matches `search_plan.json` for runs 7 and 8.
+- Tests: `tests/unit/research/test_critic_set_aside.py`, plus the critic and `prepare` tests in `test_searchable_scope.py`.
 
-| Run | Round | Issue | Category | Result |
-|---|---|---|---|---|
-| 7 | 0 | crit_001 | QUESTION_TRANSLATION | stands (not checkable: content) |
-| 7 | 0 | crit_002 | CONCEPT_COVERAGE | stands (not checkable: content) |
-| 8 | 0 | crit_001 | QUESTION_TRANSLATION | stands (not checkable: content) |
-| 8 | 0 | crit_002 | CONCEPT_COVERAGE | stands (full-system combination; not structural) |
-| 8 | 1 | crit_001 | QUESTION_TRANSLATION | stands (not checkable: content) |
-| 8 | 1 | crit_002 | CONCEPT_COVERAGE | stands (term co-occurrence) |
-| 8 | 2 | iss_m2_001 | QUESTION_TRANSLATION | stands (user's wording in DIRECT_CANONICAL: v3 rule (i), prompt only) |
-| 8 | 2 | iss_m2_002 | CONCEPT_COVERAGE | stands as recorded; **rejected** if stated as v3 READING claim ("sensor powers timer", "sensor triggers timer": present in all 9 branches) |
+### History: the general claim check (removed)
 
-The recorded v2 issues carry no claims, so the code rejects nothing in runs 7 and 8. Run 8's false round-2 claim becomes rejectable only if the v3 critic files it as a RELATIONSHIP_GAP with a READING claim; filed as CONCEPT_COVERAGE, the claim does not fit and the issue stands.
-
-### Review fixes (independent review: conforming with findings)
-
-1. (high) Each claim kind is now bound to its category: BRANCH, EVIDENCE_FAMILY and UNIT on FAMILY_OMISSION; QUERY_FAMILY on QUERY_FAMILY_GAP; READING on RELATIONSHIP_GAP only. READING terms need at least 2 words, and a reading is judged over every searchable branch of the unit. A claim that does not fit is not checked and its issue stands, with no retry.
-2. (medium) The fallback from a FAMILY_OMISSION scope is gone: without an explicit claim, the issue stands.
-3. (low) The v3 review ID hashes the claim-check rows, and each row carries the stated claim and the review ID. `prepare` writes `phase3/search_scope.json` with policy `searchable-branches-v1`.
-4. (low) The searchable set is derived from coverage's `min_configured_providers` floor (`coverage.searchable_families`). A test pins the floors at 1 and checks that a raised floor moves both together.
-5. New tests: wrong-kind claims, a one-word term, a partial reading, no fallback, and a mixed scope (unsearchable branches set aside plus one unmet searchable branch, so the claim stands).
+Part 1 and review round 1 built a structured `absence_claim` check (EVIDENCE_FAMILY, BRANCH, UNIT, QUERY_FAMILY, READING). The re-review found READING ignored query syntax (excluded phrases, `NOT`, split quotes, hyphenated words) and QUERY_FAMILY trusted the strategist's unverified `query_family` label. The owner then left the whole general check out of run 9. It is kept unmerged on `claude/critic-claim-check-later` (`5793f1f`), with its tests and the offline replay of runs 7 and 8 (`scripts/replay_critic_claim_checks.py`). Run 8's false round-2 claim is therefore not rejected by code; only v3 rules (i) and (ii) address it. Review findings 3-4 survive in part 2 (`search_scope.json`, the coverage-floor derivation).
 
 ## Part 2: plan only searchable branches (done)
 

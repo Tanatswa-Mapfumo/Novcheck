@@ -1,67 +1,54 @@
-# ADR-058: Critic v3 with a deterministic claim check, and plan only searchable branches
+# ADR-058: Critic v3, and plan only searchable branches
 
-- Status: DRAFT (independent review: conforming with findings; findings 1-5 addressed 13 Dec 2026). Needs owner acceptance and an independent review before a paid run uses it. Part 2 narrows two existing checks to searchable branches; the owner must confirm that (see "Owner decisions").
+- Status: DRAFT (independent review: conforming with findings; findings 1-5 addressed 13 Dec 2026; the general claim check was then removed, see "Removed: the general claim check"). Needs owner acceptance and an independent review before a paid run uses it. Part 2 narrows two existing checks to searchable branches; the owner must confirm that (see "Owner decisions").
 - Date: 13 December 2026
 - Scope: execution profile `private-alpha-reference-batch-v1` only. Every other profile keeps byte-identical requests, plans and reviews (tests). No limit changes (`max_documents`, `max_provider_calls`, `max_model_calls`, call caps).
 - Inputs: `docs/development/plan-only-searchable-design-20261213.md` (branch `claude/plan-searchable-design`), `docs/development/searchable-relationship-units-20261213.md` (branch `claude/searchable-relationship-units`), live runs 7 (`c484fb98`) and 8 (`2510f4fe`). Amends ADR-054, ADR-055, ADR-056 (critic guard) and builds on ADR-057 part A.
 
-## Part 1: critic v3 and the absence-claim check (built)
+## Part 1: critic v3 and the unsearchable-scope set-aside (built)
 
 ### Prompts
 
 `search-critic-v3` and `search-critic-changed-mcus-v3` are the v2 prompts plus one fixed block:
 
-- DIRECT_CANONICAL queries keep the user's own wording by design; using the user's terms there is not MATERIAL.
-- An ambiguity the idea's unknowns declare is an input limitation, not a plan defect; if every stated reading is searched it is not MATERIAL.
+- (i) DIRECT_CANONICAL queries keep the user's own wording by design; using the user's terms there is not MATERIAL.
+- (ii) An ambiguity the idea's unknowns declare is an input limitation, not a plan defect; if every stated reading is searched it is not MATERIAL.
 - Evidence families absent from the applicability block have no provider (part 2) and are not plan defects.
-- A MATERIAL issue that claims something is absent states it in a structured `absence_claim`. Each kind belongs to one category: EVIDENCE_FAMILY, BRANCH and UNIT go on FAMILY_OMISSION; QUERY_FAMILY goes on QUERY_FAMILY_GAP; READING goes on RELATIONSHIP_GAP, with terms of at least two words. IDs may not start with `guard_`, `carried_` or `rejected_claim_`.
+- Issue IDs may not start with `guard_`, `carried_` or `unsearchable_` (new fixed note `CRITIC_RESERVED_ID`, covered by the existing AST classification test).
 
-The v3 issue schema is `CriticIssueV3` = `SearchPlanIssue` + optional `absence_claim {kind, query_family, reading_terms}`. Its scope is the issue's own `mcu_id` and `evidence_family`. Kinds: EVIDENCE_FAMILY, BRANCH, UNIT, QUERY_FAMILY, READING. The review record keeps plain `SearchPlanIssue`s; the claim goes to the log.
+v3 answers the v2 proposal schema (plain `SearchPlanIssue`); only the `prompt_version` literal differs. There is no `absence_claim`.
 
-### Claim check (`research/claim_check.py`, policy `critic-claim-check-v1`)
+### Unsearchable-scope set-aside (`research/scope_set_aside.py`, policy `unsearchable-scope-set-aside-v1`)
 
-- Applies to model MATERIAL issues only. `guard_` and `carried_` issues, and WARNING/INFO issues, are never touched.
-- **Identification: only an explicit, fitting `absence_claim`, never prose and never a fallback** (review findings 1 and 2). An issue without a claim stands, including a FAMILY_OMISSION issue with a scope; there is no inference from category or scope. A claim is checked only if it fits:
+The exact rule, applied in v3 to the model's own issues only:
 
-  | Kind | Issue category | Scope (the issue's own fields) |
-  |---|---|---|
-  | EVIDENCE_FAMILY | FAMILY_OMISSION | `evidence_family` (`mcu_id` optional) |
-  | BRANCH | FAMILY_OMISSION | `mcu_id` + `evidence_family` |
-  | UNIT | FAMILY_OMISSION | `mcu_id`, no `evidence_family` |
-  | QUERY_FAMILY | QUERY_FAMILY_GAP | `mcu_id` + `query_family` (`evidence_family` optional) |
-  | READING | RELATIONSHIP_GAP | `mcu_id`, no `evidence_family`; every term ≥ 2 words |
+1. It applies only to a model issue with severity MATERIAL that names `evidence_family`.
+2. Its scope is `(mcu_id, evidence_family)` when the issue names an MCU, otherwise every plausible (not NOT_APPLICABLE) `(m, evidence_family)` branch of the plan.
+3. If the scope is not empty and every branch in it is in the plan's `unsearchable_branches`, the issue is recorded with its text and scope unchanged, `issue_id` `unsearchable_<id>` and severity WARNING. One log row is written to `phase3/critic_set_asides.jsonl` (review round, prompt version, issue ID, recorded ID, category, scope, the unsearchable branches, review ID). The branches stay BLOCKED_NO_PROVIDER in coverage, gates and the report (part 2).
+4. Everything else stands as filed: no `evidence_family`, an empty scope (an excluded or unknown branch), any searchable branch in scope, WARNING or INFO. Under rule 2 a scope never mixes searchable and unsearchable branches (one family is searchable for every MCU or for none); a unit-scope issue (MCU, no family) over a mixed unit stands under rule 4 (test). An unknown MCU never reaches the rule: `_check_proposal` rejects it first ("critic issue has unknown references").
+5. `guard_` and `carried_` issues are never touched; the rule runs on the model's issues before carried and guard issues are added.
 
-  A claim that does not fit is recorded as stated in the log row (NOT_CHECKABLE, "does not fit"), and its issue stands as MATERIAL. It does not trigger a retry.
-- **Why READING is RELATIONSHIP_GAP only.** A reading claim says that a reading of the MCU's relationship is searched by no query. That is the declared-ambiguity case. CONCEPT_COVERAGE, TERMINOLOGY_GAP and OVERRELIANCE issues also cover "a term is missing from *some* queries" (run 8's "fixed timer" issue). A phrase-presence check cannot judge that, so those categories are left to the critic. One-word terms ("temperature") are too generic to stand for a reading.
-- **Verification semantics, against the critiqued plan.** Scope is the named branch, or every plausible branch of the family or unit.
-  - BRANCH, EVIDENCE_FAMILY and UNIT are disproved when every branch in scope has at least one intent.
-  - QUERY_FAMILY is disproved when every branch in scope has an intent of that query family. An omission does not count, because the critic may dispute it.
-  - READING is disproved only when **every searchable plausible branch of the unit** has, for **each** term, at least one query whose words contain the term's words contiguously and in order (case-folded, punctuation ignored, no stemming). A reading present in only some branches stands. The check errs toward letting the claim stand.
-  - A NOT_APPLICABLE branch in scope leaves the claim standing.
-- **Outcome.** If the plan disproves the claim, the issue is kept with its text unchanged as `rejected_claim_<id>` with severity WARNING. Otherwise it stands as MATERIAL.
-- **Binding** (review finding 3). In v3 the review ID hashes the plan hash, the issues, the status and the claim-check rows, each row carrying the claim exactly as stated. So the reviewed plan's `review_id` covers every stated claim and its outcome. Rows record that `review_id` after the review is built; the hash takes them without it. The v2 review ID is unchanged.
-- **Log.** Every checked MATERIAL issue (REJECTED, STANDS or NOT_CHECKABLE) is logged to `phase3/critic_claim_checks.jsonl` with review round, prompt version, issue ID, recorded ID, claim kind and source, branches checked, unmet branches and evidence query IDs. `Phase3ResearchComponents.prepare` writes the file in its `finally`, so it is also written when the review blocks (test).
-- **Order.** Raw answer → ADR-056 guard (`run_step_reask`, on plain JSON) → `_check_proposal` → claim check → `+ carried + guard_` issues → status rule (option 1: MATERIAL decides PASS/REVISE, model BLOCKED kept). A REVISE whose only MATERIAL issues are rejected becomes PASS.
-- **A retry cannot exploit the check.** The decision reads only `category`, `severity`, `mcu_id`, `evidence_family` and `absence_claim`, plus the plan, which is the same for every attempt. It never reads `query_ids` or prose, which a retry may change. The v3 ADR-056 guard (`_keep_findings_v3`) pins `absence_claim` as a fifth key of every non-INFO finding, next to the four already pinned. A retry therefore cannot add, drop or change a claim on any first-answer finding, and every first-answer finding gets the same decision in the retry. A claim that does not fit reads as "no claim" to the guard. A retry may therefore drop it, which still leaves the issue standing, but may never complete or change it. Fit is decided from the pinned category and scope plus the claim. The B design was rejected because its decision depended on facts the guard did not pin; this design does not. New note: `CRITIC_RESERVED_ID`, checked by the existing AST classification test.
+With a research-plan-v1 plan `unsearchable_branches` is empty, so nothing is set aside. v2 critics never run the rule.
 
-### Replay of runs 7 and 8 (offline: `scripts/replay_critic_claim_checks.py`)
+- **Retry safety.** The decision reads only `severity`, `mcu_id` and `evidence_family`, plus the plan, which is the same for every attempt. The unchanged ADR-056 guard (`_keep_findings`) already pins `(category, severity, mcu_id, evidence_family)` of every non-INFO finding, so v3 uses it as is. A retry cannot move an issue into or out of an unsearchable scope (tests). Prose and `query_ids` are never read.
+- **Binding.** The review ID hashes the plan hash, the recorded issues (including `unsearchable_*` IDs and severities) and the status, exactly as in v2. The set-aside is a function of those, so no extra rows are hashed.
+- **Order.** Raw answer → ADR-056 guard → `_check_proposal` → set-aside → `+ carried + guard_` issues → status rule (MATERIAL decides PASS/REVISE; model BLOCKED kept). A REVISE whose only MATERIAL issues are set aside becomes PASS. `prepare` writes the log in its `finally`.
 
-The script rebuilds each critiqued plan from the saved `plan_research` and `revise_search` answers. The rebuilt final plan equals the persisted `search_plan.json` for both runs.
+### Removed: the general claim check
 
-| Run | Round | Issue | Category | As recorded (v2 fields) | Why |
-|---|---|---|---|---|---|
-| 7 | 0 | crit_001 | QUESTION_TRANSLATION | NOT_CHECKABLE, stands | content claim (system context missing from comparison queries) |
-| 7 | 0 | crit_002 | CONCEPT_COVERAGE | NOT_CHECKABLE, stands | content claim ("fixed timer" dropped from some queries) |
-| 8 | 0 | crit_001 | QUESTION_TRANSLATION | NOT_CHECKABLE, stands | content claim (indoor not combined with functional MCUs) |
-| 8 | 0 | crit_002 | CONCEPT_COVERAGE | NOT_CHECKABLE, stands | full-system combination; not a family/branch/query-family absence |
-| 8 | 1 | crit_001 | QUESTION_TRANSLATION | NOT_CHECKABLE, stands | content claim (system context) |
-| 8 | 1 | crit_002 | CONCEPT_COVERAGE | NOT_CHECKABLE, stands | term co-occurrence ("fixed timer" alternatives with "relay controller") |
-| 8 | 2 | iss_m2_001 | QUESTION_TRANSLATION | NOT_CHECKABLE, stands | asks to replace the user's wording in DIRECT_CANONICAL: covered by v3 rule (i), not by code |
-| 8 | 2 | iss_m2_002 | CONCEPT_COVERAGE | NOT_CHECKABLE, stands | v2 had no structured claim |
-| 8 | 2 | iss_m2_002 | hypothetical READING claim ("sensor powers timer", "sensor triggers timer"), filed as CONCEPT_COVERAGE | NOT_CHECKABLE, stands | READING fits only RELATIONSHIP_GAP |
-| 8 | 2 | iss_m2_002 | same claim, filed as RELATIONSHIP_GAP | **REJECTED** | all 9 branches of the unit hold both phrases |
+Review-fix round 1 had a structured `absence_claim` (EVIDENCE_FAMILY, BRANCH, UNIT, QUERY_FAMILY, READING) checked against the plan's intents. A re-review found it not tight:
 
-The recorded v2 answers carry no claims, so the code rejects nothing from them. With v3, run 8's false round-2 claim is rejectable only if the critic files it as the prompt asks: a RELATIONSHIP_GAP issue with a READING claim. The direct-canonical wording issue (iss_m2_001) and the declared ambiguity depend on the v3 prompt rules. This is a judgment call that the code does not make.
+- READING matched phrases in the raw query text and ignored query syntax, so a reading inside an excluded phrase (`-"..."`, `NOT "..."`), across split quotes, or a single hyphenated word could "disprove" a claim the plan does not disprove.
+- QUERY_FAMILY trusted the strategist's own `query_family` label, which nothing verifies.
+
+The owner then left the general check (disproved BRANCH, EVIDENCE_FAMILY or UNIT claims on searchable branches) out of run 9. The full work is kept unmerged on `claude/critic-claim-check-later` (`5793f1f`), including the offline replay of runs 7 and 8. Consequence: run 8's false round-2 claim (iss_m2_002) is not rejected by code; only the v3 prompt rules (i) and (ii) address it, and the direct-canonical issue (iss_m2_001) likewise.
+
+### Known properties (predate this ADR)
+
+These are unchanged by run 9 and recorded for the owner:
+
+5. The model chooses severity, so a real problem can be filed as WARNING or INFO and not block the plan. Only the prompt addresses this.
+6. A full re-critique never carries earlier model issues forward. A scoped re-critique drops earlier issues that touch a changed MCU and relies on the critic raising them again; carried issues keep their severity (`revision.py:436-441`, `critique.py:573`; on this branch `revision.py:417-438` and `critique.py:514-523`).
 
 ## Part 2: plan only searchable branches (built)
 
@@ -70,12 +57,12 @@ The recorded v2 answers carry no claims, so the code rejects nothing from them. 
 - **Planner.** `search-strategist-mcu-batch-v2` (per-MCU path only; the single-call path refuses a scope). Each batch sees only the searchable families' applicability rows. An MCU with no searchable plausible branch gets no call. The unit check builds a v2 unit plan with the full matrix.
 - **Slice reviser.** `search-reviser-mcu-slice-v2`, used when the plan is v2: the slice shows only searchable rows; the re-check keeps the scope. `plausible_mcus` (and so `affected_mcus` and `scoped_recritique`) counts only searchable plausible branches.
 - **validate_strategy** applies the unchanged diversity rule to searchable plausible branches and skips unsearchable ones; the plan validator rejects queries for them.
-- **Critic.** The `applicability` block and the plan block (and the scoped `plan`) show only searchable rows; `unsearchable_branches` is not shown. The deterministic guards (including "Search this plausible evidence branch") skip unsearchable branches. A v3 absence claim whose whole scope is unsearchable is REJECTED as a recorded limitation (logged with `unsearchable_branches`). Unsearchable branches in a mixed scope are set aside and the rest is checked: one unmet searchable branch keeps the claim standing (test).
+- **Critic.** The `applicability` block and the plan block (and the scoped `plan`) show only searchable rows; `unsearchable_branches` is not shown. The deterministic guards (including "Search this plausible evidence branch") skip unsearchable branches. A model MATERIAL issue whose whole scope is unsearchable is set aside as a logged WARNING (part 1).
 - **Reporting is unchanged and verified end to end** (`test_unsearchable_branches_reach_coverage_gates_and_the_reader`). `evaluate_coverage` marks every unsearchable branch BLOCKED_NO_PROVIDER, because the provider floor is checked before query diversity (`coverage.py:117`). Gate B adds `provider_or_access_blocked` (`gates.py:302-309`). The reader prints "No search provider for 8 kinds of source" (`reader.py:641-650`). Phase 4 queues no action for a provider-less family whether or not it has intents (`adaptive/pipeline.py:552-565`).
 
 ### Owner decisions
 
-- The guard "Search this plausible evidence branch" and `validate_strategy`'s diversity rule no longer apply to unsearchable branches, and a critic claim about an unsearchable branch is rejected. I hold this is not a loosening: those branches never produced a request, they stay BLOCKED_NO_PROVIDER in the matrix, gates and report, and the plan now must *not* query them. The owner must confirm.
+- The guard "Search this plausible evidence branch" and `validate_strategy`'s diversity rule no longer apply to unsearchable branches, and a model MATERIAL issue whose whole scope is unsearchable is set aside as a WARNING. I hold this is not a loosening: those branches never produced a request, they stay BLOCKED_NO_PROVIDER in the matrix, gates and report, and the plan now must *not* query them. The owner must confirm.
 - Rule (ii) (a declared ambiguity whose readings are all searched is not MATERIAL) narrows what the critic may call MATERIAL. It needs the owner's approval, as the option-1 status rule did.
 
 ## Part 3: unit round-robin (placeholder)
@@ -84,16 +71,17 @@ Being built on `claude/unit-round-robin` by someone else (`unit-round-robin-v1` 
 
 ## Versions changed (reference profile only)
 
-`search-critic-v2 → v3`, `search-critic-changed-mcus-v2 → v3`, `search-strategist-mcu-batch-v1 → v2`, `search-reviser-mcu-slice-v1 → v2`, `research-plan-v1 → v2`; new `critic-claim-check-v1`, `searchable-branches-v1`. The recorded e2e transport (`tests/fixtures/reference_alpha_transport.py`) answers the new versions; `tests/integration/test_reference_batch_alpha.py` was not run here.
+`search-critic-v2 → v3`, `search-critic-changed-mcus-v2 → v3`, `search-strategist-mcu-batch-v1 → v2`, `search-reviser-mcu-slice-v1 → v2`, `research-plan-v1 → v2`; new `unsearchable-scope-set-aside-v1`, `searchable-branches-v1`. The recorded e2e transport (`tests/fixtures/reference_alpha_transport.py`) answers the new versions; `tests/integration/test_reference_batch_alpha.py` was not run here.
 
 ## Call budget
 
-- Part 1: no new call. A v3 critic answer that breaks the new claim or ID rules uses ADR-056's existing single retry, inside the same call budget.
+- Part 1: no new call. A v3 critic answer that breaks the new ID rule uses ADR-056's existing single retry, inside the same call budget.
 - Part 2: no new call. An MCU with no searchable plausible branch now gets no planning or revision call (fewer calls). The design note estimates planning output falls about 9×.
 
 ## Consequences
 
-- A false structural MATERIAL claim no longer blocks the loop. It stays visible as `rejected_claim_*` and in the log.
-- Judgment issues (wording, co-occurrence, declared ambiguity) still stand unless the v3 prompt rules prevent them.
+- A MATERIAL issue about a branch that has no provider no longer blocks the loop. It stays visible as `unsearchable_*` and in the log; the branch stays BLOCKED_NO_PROVIDER.
+- A false MATERIAL claim about a searchable branch still blocks the loop until the critic drops it (the general claim check was removed).
+- Judgment issues (wording, co-occurrence, declared ambiguity) still stand unless the v3 prompt rules (i) and (ii) prevent them.
 - One latent Phase 7 issue applies once the plan holds no non-scholarly intents. `Phase7ReviewedResearchAdapter.execute` (`application/phase7_research.py:119-129`) raises "Reviewed Phase 3 plan lacks a query for the requested gap" for a gap request naming only non-scholarly families. The reference worker wires no `research_escalation` port (`web/assessment.py`, `Phase7Ports`), so this path is unreachable there today. See the run-9 progress note.
 - To revert: drop the commits. The legacy profile is unaffected.
