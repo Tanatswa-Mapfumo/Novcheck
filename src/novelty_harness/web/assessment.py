@@ -679,6 +679,8 @@ async def _run_with_clients(
         )
         if batch:
             metadata["batch_packet_projection"] = "canonical-typed-v2"
+            # Batch attempt 2 names attempt 1's rejected rule (bound in the batch store).
+            metadata["batch_recovery_note"] = "named-rule-v1"
         result = SemanticRunner(
             audited_provider,
             config=LLMCallConfig(

@@ -61,6 +61,9 @@ class RoleBatchAttemptV1(Phase7Scoped):
     status: Literal["INTENT"] = "INTENT"
     semantic_request_hash: Digest
     created_at: UTCDateTime
+    # named-rule-v1 attempt 2 only: the rule chosen once at creation. Omitted from
+    # serialization when absent, so legacy and attempt-1 records keep their bytes.
+    recovery_rule: NonBlankText | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class RoleBatchAttemptOutcomeV1(BudgetRecord):
