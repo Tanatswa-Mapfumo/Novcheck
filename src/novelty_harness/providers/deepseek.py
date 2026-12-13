@@ -218,8 +218,12 @@ class DeepSeekProvider:
         return tuple(self._diagnostics)
 
     def unreadable_answer(self, request_hash: str) -> UnreadableAnswer | None:
-        """The kept unreadable answer of this request (ADR-060; opt-in only)."""
-        return self._unreadable.get(request_hash)
+        """The kept unreadable answer of this request (ADR-060; opt-in only).
+
+        Consumed on read (review F3): the semantic runner reads it right after the
+        failing call, so a later failure of an identical payload (for example a
+        timeout) never finds an earlier call's text."""
+        return self._unreadable.pop(request_hash, None)
 
     async def generate_structured(
         self,
@@ -517,5 +521,5 @@ class DeepSeekProvider:
             else "OTHER"
         )
         answer = UnreadableAnswer(request_hash, finish_reason, kind, text)
-        self._unreadable[request_hash] = answer
+        self._unreadable[request_hash] = answer  # replaces any unread earlier entry
         self._on_unreadable(answer)

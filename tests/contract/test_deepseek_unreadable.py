@@ -58,6 +58,9 @@ async def test_unreadable_answer_text_is_kept_exactly_when_opted_in(content, rea
     assert kept == [UnreadableAnswer(result.call.request_hash, reason, kind, content)]
     assert isinstance(provider, UnreadableAnswerSource)
     assert provider.unreadable_answer(result.call.request_hash) == kept[0]
+    # Review F3: consumed by the failing call's reader; a later identical payload
+    # (for example a timeout) never finds it.
+    assert provider.unreadable_answer(result.call.request_hash) is None
 
 
 @pytest.mark.asyncio

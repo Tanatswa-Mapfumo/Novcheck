@@ -108,12 +108,15 @@ async def run_structured_semantic_task[T: BaseModel](
         return entry
 
     if result.call.provider_name != provider.name or result.call.status.value != "SUCCESS":
+        # ADR-060 review F3: read (and so consume) only this failing call's answer.
         unreadable = (
             provider.unreadable_answer(result.call.request_hash)
             if isinstance(provider, UnreadableAnswerSource)
             and result.call.provider_name == provider.name
             else None
         )
+        if unreadable is not None and unreadable.request_hash != result.call.request_hash:
+            unreadable = None
         raise SemanticOutputValidationError(
             "semantic provider call failed", audit("PROVIDER_FAILURE"), unreadable=unreadable
         )

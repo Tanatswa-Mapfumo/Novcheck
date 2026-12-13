@@ -111,7 +111,7 @@ class TruncatingLLM(QueuedLLM):
         self.kept: dict[str, Any] = {}
 
     def unreadable_answer(self, request_hash: str) -> Any:
-        return self.kept.get(request_hash)
+        return self.kept.pop(request_hash, None)  # consumed like the adapter (F3)
 
     async def generate_structured(
         self,
