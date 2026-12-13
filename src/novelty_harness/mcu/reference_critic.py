@@ -317,10 +317,10 @@ async def reconcile_reference_decompositions(
         judge="validator",
         on_proposal=emitter("mcu_structural_review_v2.json"),
         guard=preserve_structural_verdicts,
-        # Owner-approved option (a): only a missing-evidence re-ask must keep verdicts.
-        guard_categories=frozenset(
-            {REVIEW_NOTES["meaning-level structural judgment requires input support"][0]}
-        ),
+        # ADR-056 amendment (review F2): every review re-ask keeps every verdict. This
+        # replaces ADR-053 option (a), which guarded only the missing-evidence re-ask;
+        # the owner's approvals make no category exception. Reference profile only.
+        guard_categories=frozenset(category for category, _ in REVIEW_NOTES.values()),
     )
     common = derive_reconciliation_result(left, right, alignment, native)
     return ReconciliationResultV2.model_validate(

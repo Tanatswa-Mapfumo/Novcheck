@@ -104,10 +104,14 @@ Owner approvals: 22:44 on 12 Dec ("a retry on the structure review may not chang
 - Request bytes are unchanged: the instruction, feedback, context and journal rows are identical to legacy whenever the guard does not fire (tested). With `step_guards=False`, or for any other task, behaviour is byte-identical. Sufficiency and alignment are unchanged.
 
 **Chain with ADR-053's re-ask (no carried facts needed).** After the native loop accepts A2 (which keeps the merged facts F1), ADR-053's check may re-ask. Its retry is a fresh `runner.run`, so it runs a fresh native loop that guards its own schema rejections.
-- In the guarded category (`REVIEW_STRUCTURAL_SUPPORT`), `preserve_structural_verdicts(A2, A3)` holds and so does keep(F1, A2). Both are "same name, exactly one equal entry", so every F1 test reappears unchanged in A3. The relation is transitive.
-- In ADR-053's unguarded categories, the approved scope (option (a)) already lets A3 differ from A2, which carries F1's verdicts. Guarding against F1 there would add a restriction ADR-053 did not approve.
+- ADR-053 guards every review re-ask category (review F2, below). So `preserve_structural_verdicts(A2, A3)` holds and so does keep(F1, A2). Both are "same name, exactly one equal entry", so every F1 test reappears unchanged in A3. The relation is transitive.
 
-So the native first facts are not carried across the step. Test: `tests/unit/web/test_structure_review_native_guard.py`.
+So the native facts are not carried across the step. Tests: `tests/unit/web/test_structure_review_native_guard.py` and `tests/unit/mcu/test_reference_reask.py`.
+
+**Every ADR-053 review re-ask keeps every verdict (review F2; reference profile only).** `reconcile_reference_decompositions` now passes every `REVIEW_NOTES` category as `guard_categories` (only a noted message is re-asked, so every re-ask is guarded), including digest binding, binding inventory, test inventory/reference and missing support. On the reference profile this **replaces ADR-053's option (a) scope**, which guarded only the missing-evidence re-ask and let, for example, a `REVIEW_DIGEST_BINDING` re-ask turn a FAIL into a PASS.
+- Why no new decision is needed: the card approved at 22:44 on 12 Dec said that for the structure review a retry may not change a PASS or FAIL verdict, with no category exception. The approval at 04:35 on 13 Dec repeated it for every step: "a retry can never change a verdict or finding". The narrower ADR-053 scope was what did not match the approvals; this change tightens it to match.
+- Only the reference reconciliation (`mcu-reference-plan-v1`, reference profile) calls this, so legacy is unchanged. Request bytes are unchanged (tested).
+- Consequence: a digest or inventory re-ask that also changes a verdict now ends the step with `REVIEW_VERDICT_CHANGED`, where it was accepted before. `test_verdict_guard_applies_only_after_a_missing_evidence_rejection` was replaced by `test_verdict_guard_applies_to_every_reask_category`.
 
 **Warning for future work.** Chaining a native-loop guard with a step retry is **not** sound for every guard:
 - `verify_support`: the guard lets a retry drop a commitment, so attempt 2 can drop it and attempt 3 can re-add it with another state.
