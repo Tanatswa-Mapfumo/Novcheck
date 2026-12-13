@@ -22,12 +22,20 @@ Branch `claude/searchable-run9` (worktree `novcheck-wt-run9`), from `0aa89de` (m
 | 8 | 2 | iss_m2_001 | QUESTION_TRANSLATION | stands (user's wording in DIRECT_CANONICAL: v3 rule (i), prompt only) |
 | 8 | 2 | iss_m2_002 | CONCEPT_COVERAGE | stands as recorded; **rejected** if stated as v3 READING claim ("sensor powers timer", "sensor triggers timer": present in all 9 branches) |
 
-None of the recorded v2 issues is a FAMILY_OMISSION, so the code alone rejects nothing in runs 7 and 8. Run 8's false round-2 claim becomes rejectable only if the v3 critic states it as asked.
+The recorded v2 issues carry no claims, so the code rejects nothing in runs 7 and 8. Run 8's false round-2 claim becomes rejectable only if the v3 critic files it as a RELATIONSHIP_GAP with a READING claim; filed as CONCEPT_COVERAGE, the claim does not fit and the issue stands.
+
+### Review fixes (independent review: conforming with findings)
+
+1. (high) Each claim kind is now bound to its category: BRANCH, EVIDENCE_FAMILY and UNIT on FAMILY_OMISSION; QUERY_FAMILY on QUERY_FAMILY_GAP; READING on RELATIONSHIP_GAP only. READING terms need at least 2 words, and a reading is judged over every searchable branch of the unit. A claim that does not fit is not checked and its issue stands, with no retry.
+2. (medium) The fallback from a FAMILY_OMISSION scope is gone: without an explicit claim, the issue stands.
+3. (low) The v3 review ID hashes the claim-check rows, and each row carries the stated claim and the review ID. `prepare` writes `phase3/search_scope.json` with policy `searchable-branches-v1`.
+4. (low) The searchable set is derived from coverage's `min_configured_providers` floor (`coverage.searchable_families`). A test pins the floors at 1 and checks that a raised floor moves both together.
+5. New tests: wrong-kind claims, a one-word term, a partial reading, no fallback, and a mixed scope (unsearchable branches set aside plus one unmet searchable branch, so the claim stands).
 
 ## Part 2: plan only searchable branches (done)
 
 - `research-plan-v2` (`research/models.py`) adds `searchable_families` and `unsearchable_branches`. Both are derived by `searchable_scope()` from the applicability matrix and the registry's searchable families, validated (not chosen) and bound into the plan hash. A v1 plan serializes exactly as before (test).
-- `Phase3ResearchComponents(search_scope="searchable-branches-v1")` takes the set from `executor.registry.providers_for(f)`, the registry Phase 4 also uses (`application/research.py`). `web/assessment.py` selects it only for the reference profile; the default is `all-families-v1`.
+- `Phase3ResearchComponents(search_scope="searchable-branches-v1")` takes the set from `coverage.searchable_families(executor.registry, executor.policy)`: providers that meet the coverage floor, in the registry Phase 4 also uses (`application/research.py`). `web/assessment.py` selects it only for the reference profile; the default is `all-families-v1`.
 - New prompt versions `search-strategist-mcu-batch-v2` and `search-reviser-mcu-slice-v2` see only searchable rows. The critic (v2 plan) sees only searchable rows; the guards and `validate_strategy` skip unsearchable branches; queries or omissions there are rejected (`RESEARCH_UNSEARCHABLE_BRANCH` note).
 - Existing reporting path verified end to end in `test_unsearchable_branches_reach_coverage_gates_and_the_reader`. `evaluate_coverage` gives BLOCKED_NO_PROVIDER (`research/coverage.py:117`). Gate B adds `provider_or_access_blocked` (`adjudication/gates.py:302-309`). The reader shows "No search provider for 8 kinds of source" (`reporting/reader.py:641-650`).
 - Tests: `tests/unit/research/test_searchable_scope.py`.
