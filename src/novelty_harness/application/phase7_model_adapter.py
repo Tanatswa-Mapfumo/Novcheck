@@ -39,6 +39,7 @@ from novelty_harness.application.phase7_reask_guard import (
     logged_message,
     rebuttal_guard,
     role_case_guard,
+    role_comparison_ids,
 )
 from novelty_harness.domain.base import ContractModel
 from novelty_harness.ports.models import ContextBlock, LLMCallConfig
@@ -329,7 +330,7 @@ class ProsecutionModelAdapter(Phase7ModelAdapter):
             lambda case: self._validate_role_target(
                 validate_prosecution_case(clarify_unproved_gate_d(case, packet), packet)
             ),
-            role_case_guard(prosecution=True),
+            role_case_guard(prosecution=True, held=role_comparison_ids(packet)),
         )
 
 
@@ -343,7 +344,7 @@ class DefenseModelAdapter(Phase7ModelAdapter):
             lambda case: self._validate_role_target(
                 validate_defense_case(clarify_unproved_gate_d(case, packet), packet)
             ),
-            role_case_guard(prosecution=False),
+            role_case_guard(prosecution=False, held=role_comparison_ids(packet)),
         )
 
 

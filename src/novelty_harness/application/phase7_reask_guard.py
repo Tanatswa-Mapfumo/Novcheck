@@ -176,18 +176,62 @@ def _needs(record: Mapping[str, Any]) -> tuple[Any, ...]:
     return tuple(sorted(needs, key=repr)) + tuple(sorted(gaps, key=repr))
 
 
-def _case_facts(record: Mapping[str, Any], prosecution: bool) -> Facts:
-    """Target, the multiset of finding kinds (challenge effects or point dispositions)
-    and needs. Argument/point IDs are labels and citations are links: both may change."""
+Held = Mapping[str, frozenset[str]]
+_DIRECT = "DIRECT_CHALLENGE"
+
+
+def role_comparison_ids(packet: AdjudicationCasePacket) -> dict[str, frozenset[str]]:
+    """Per target, the packet comparison IDs a role may cite (mirror of the role
+    citation check, used only to tell which cited IDs the packet holds)."""
+    held: dict[str, set[str]] = {}
+    for item in packet.comparisons:
+        target = item.comparison.comparison.chain.edge.mcu_id
+        held.setdefault(target, set()).add(str(item.comparison.classification.classification_id))
+    return {target: frozenset(ids) for target, ids in held.items()}
+
+
+def _case_facts(record: Mapping[str, Any], prosecution: bool, held: Held) -> Facts:
+    """Target; per finding kind (challenge effect or point disposition) the count and
+    the set of packet-held comparison IDs cited; whether a direct challenge stitched
+    several comparisons; and needs. IDs, thesis and wording may change; comparison
+    IDs the packet does not hold are not facts (the unchanged check rejects them)."""
     key, field, allowed = (
         ("challenges", "effect", _EFFECTS)
         if prosecution
         else ("points", "disposition", _DISPOSITIONS)
     )
-    kinds = [json_text(row, field) or "" for row in _rows(record, key, required=True)]
-    if any(kind not in allowed for kind in kinds):
-        raise FactsUnreadable()
-    return (json_text(record, "target_id"), tuple(sorted(kinds)), _needs(record))
+    target = json_text(record, "target_id") or ""
+    known = held.get(target, frozenset())
+    counts: dict[str, int] = {}
+    cited: dict[str, frozenset[str]] = {}
+    stitched = False
+    for row in _rows(record, key, required=True):
+        kind = json_text(row, field) or ""
+        if kind not in allowed:
+            raise FactsUnreadable()
+        ids = _texts(row, "comparison_ids")
+        stitched |= kind == _DIRECT and len(ids) > 1
+        counts[kind] = counts.get(kind, 0) + 1
+        cited[kind] = cited.get(kind, frozenset()) | (frozenset(ids) & known)
+    return (target, counts, cited, stitched, _needs(record))
+
+
+def _keep_case(first: Facts, retry: Facts) -> None:
+    """Same target, needs, count per kind and held comparisons per kind. Exception
+    (the stitched-challenge repair): when a first direct challenge cited several
+    comparisons, direct challenges may split or drop comparisons, never add one."""
+    target, counts, cited, stitched, needs = first
+    after_target, after_counts, after_cited, _, after_needs = retry
+    if (target, needs) != (after_target, after_needs):
+        raise StepVerdictChanged()
+    for kind in set(counts) | set(after_counts):
+        before, after = counts.get(kind, 0), after_counts.get(kind, 0)
+        was, now = cited.get(kind, frozenset()), after_cited.get(kind, frozenset())
+        if stitched and kind == _DIRECT:
+            if not (before <= after <= before + len(was)) or not now <= was:
+                raise StepVerdictChanged()
+        elif before != after or was != now:
+            raise StepVerdictChanged()
 
 
 def _equal(first: Facts, retry: Facts) -> None:
@@ -195,15 +239,15 @@ def _equal(first: Facts, retry: Facts) -> None:
         raise StepVerdictChanged()
 
 
-def role_case_guard(*, prosecution: bool) -> StepGuard[Facts]:
-    """First-pass role: same target, same number of findings of each kind, same needs.
-    No finding may be added, removed or change its effect/disposition."""
+def role_case_guard(*, prosecution: bool, held: Held) -> StepGuard[Facts]:
+    """First-pass role: no finding may be added, removed, change its kind or move to
+    other prior art (see ``_keep_case``)."""
 
     def facts(data: Any) -> Facts | None:
         record = _object(data)
-        return None if record is None else _case_facts(record, prosecution)
+        return None if record is None else _case_facts(record, prosecution, held)
 
-    return StepGuard(facts, _equal)
+    return StepGuard(facts, _keep_case)
 
 
 def rebuttal_guard() -> StepGuard[Facts]:
@@ -242,12 +286,12 @@ def judge_basis_ids(packet: AdjudicationCasePacket, target_id: str) -> frozenset
 
 def judge_guard(arguments: frozenset[str], basis: frozenset[str]) -> StepGuard[Facts]:
     """Judge: each supplied argument keeps its accepted/rejected/uncertain group (an
-    argument the first answer put in two groups may settle in either; one it left
-    unclassified stays so; IDs that are not exactly a supplied argument are
-    dropped), the same proposed Gate C and Gate D, the counterfactual's presence,
-    removed element and conclusion, and the same needs. Phase 6 basis IDs the packet
-    holds may not be dropped; other citations (and the counterfactual's nearest
-    comparison) may change."""
+    argument the first answer put in two groups may settle only as uncertain; one it
+    left unclassified stays so; IDs that are not exactly a supplied argument are
+    dropped), the same proposed Gate C and Gate D, exactly the same packet-held Phase
+    6 basis IDs, the counterfactual's presence, removed element, conclusion and (when
+    the packet holds it) nearest comparison, and the same needs. Only IDs the packet
+    does not hold may change."""
 
     def facts(data: Any) -> Facts | None:
         record = _object(data)
@@ -267,12 +311,18 @@ def judge_guard(arguments: frozenset[str], basis: frozenset[str]) -> StepGuard[F
             equivalent = item.get("substantial_equivalence_after_removal")
             if equivalent is not None and not isinstance(equivalent, bool):
                 raise FactsUnreadable()
-            conclusion = ("COUNTERFACTUAL", json_text(item, "removed_element"), equivalent)
+            nearest = json_text(item, "nearest_comparison_id", optional=True)
+            conclusion = (
+                "COUNTERFACTUAL",
+                json_text(item, "removed_element"),
+                equivalent,
+                nearest if nearest in basis else None,  # a held nearest comparison stays
+            )
         return (
             groups,
             json_text(record, "proposed_gate_c", optional=True),
             json_text(record, "proposed_gate_d", optional=True),
-            frozenset(_texts(record, "phase6_basis_ids")),
+            frozenset(_texts(record, "phase6_basis_ids")) & basis,
             conclusion,
             _needs(record),
         )
@@ -283,27 +333,46 @@ def judge_guard(arguments: frozenset[str], basis: frozenset[str]) -> StepGuard[F
         for argument in arguments:
             before = groups.get(argument, frozenset())
             after = after_groups.get(argument, frozenset())
-            if bool(before) != bool(after) or not after <= before or len(after) > 1:
+            if len(before) > 1:  # listed in two groups: may settle only as uncertain
+                if after != {"uncertain_challenge_ids"}:
+                    raise StepVerdictChanged()
+            elif before != after:
                 raise StepVerdictChanged()
-        if (gate_c, gate_d, conclusion, needs) != (
-            after_c,
-            after_d,
-            after_conclusion,
-            after_needs,
-        ) or not (cited & basis) <= after_cited:
+        if (gate_c, gate_d, cited, needs) != (after_c, after_d, after_cited, after_needs):
+            raise StepVerdictChanged()
+        if (conclusion is None) != (after_conclusion is None):
+            raise StepVerdictChanged()
+        if conclusion is not None and (
+            conclusion[:3] != after_conclusion[:3]
+            or (conclusion[3] is not None and conclusion[3] != after_conclusion[3])
+        ):
             raise StepVerdictChanged()
 
     return StepGuard(facts, keep)
 
 
-def batch_guard(target_ids: tuple[str, ...], *, prosecution: bool) -> StepGuard[Facts]:
-    """Batch roles: per selected target, the same role-case facts as a first pass."""
+def batch_guard(
+    target_ids: tuple[str, ...], *, prosecution: bool, held: Held
+) -> StepGuard[dict[str, Facts]]:
+    """Batch roles: every selected target the first answer gave keeps exactly its
+    role-case facts. Like families, a retry may add a case for a selected target the
+    first answer omitted (or gave under a target ID matching no selected target)."""
 
-    def facts(data: Any) -> Facts | None:
+    def facts(data: Any) -> dict[str, Facts] | None:
         record = _object(data)
         if record is None:
             return None
-        cases = [_case_facts(row, prosecution) for row in _rows(record, "items", required=True)]
-        return tuple(sorted((c for c in cases if c[0] in target_ids), key=repr))
+        cases: dict[str, Facts] = {}
+        for row in _rows(record, "items", required=True):
+            case = _case_facts(row, prosecution, held)
+            if case[0] in target_ids and cases.setdefault(case[0], case) != case:
+                raise FactsUnreadable()  # one target stated two different ways
+        return cases
 
-    return StepGuard(facts, _equal)
+    def keep(first: dict[str, Facts], retry: dict[str, Facts]) -> None:
+        for target, case in first.items():
+            if target not in retry:
+                raise StepVerdictChanged()
+            _keep_case(case, retry[target])
+
+    return StepGuard(facts, keep)

@@ -165,6 +165,11 @@ def facts_kept(step_guard, first, retry):
     return True
 
 
+def held(case, *extra):
+    ids = {i for c in case["challenges"] for i in c["comparison_ids"]} | set(extra)
+    return {case["target_id"]: frozenset(ids)}
+
+
 def challenge(case, **update):
     return {**case["challenges"][0], **update}
 
@@ -172,21 +177,21 @@ def challenge(case, **update):
 def test_batch_guard_requires_the_same_findings_per_target(packet):
     case = dumped(valid_case(packet))
     target = case["target_id"]
-    batch = guard.batch_guard((target,), prosecution=True)
+    batch = guard.batch_guard((target,), prosecution=True, held=held(case))
     empty = {"items": [{**case, "challenges": []}]}
     full = {"items": [case]}
     assert facts_kept(batch, full, full)
     assert not facts_kept(batch, full, empty)
     assert not facts_kept(batch, empty, full)  # no new finding on retry
     relinked = {"items": [{**case, "challenges": [challenge(case, comparison_ids=[])]}]}
-    assert facts_kept(batch, full, relinked)  # citations may change
+    assert not facts_kept(batch, full, relinked)  # a held comparison may not be dropped
     flipped = {"items": [{**case, "challenges": [challenge(case, effect="NO_MATERIAL_CHALLENGE")]}]}
     assert not facts_kept(batch, full, flipped)
 
 
 def test_role_guard_keeps_kinds_not_labels_or_links(packet):
     case = dumped(valid_case(packet))
-    role = guard.role_case_guard(prosecution=True)
+    role = guard.role_case_guard(prosecution=True, held=held(case))
     extra = {**case, "challenges": [*case["challenges"], challenge(case, argument_id="p7arg_x")]}
     assert not facts_kept(role, case, extra)
     renamed = {**case, "challenges": [challenge(case, argument_id="p7arg_renamed")]}
@@ -236,27 +241,21 @@ async def test_rebuttal_without_a_dispute_is_repaired_by_the_retry(packet):
     assert [r.message for r in log.records] == ["Rebuttal must name a dispute and an argument"]
 
 
-async def test_role_link_repairs_are_accepted_and_flips_still_caught(packet):
+async def test_role_retry_that_adds_held_prior_art_is_terminal(packet):
+    """Third review: the held comparisons cited per effect are fixed, so a first
+    answer citing only an absent comparison (or none) cannot gain one on retry."""
     case = dumped(valid_case(packet))
     absent = {**case, "challenges": [challenge(case, comparison_ids=["cls_absent"])]}
     uncited = {**case, "challenges": [challenge(case, comparison_ids=[])]}
     duplicate = {**case, "challenges": [challenge(case), challenge(case)]}  # schema error
     flipped = {**case, "challenges": [challenge(case, effect="NO_MATERIAL_CHALLENGE")]}
-    for first, message in (
-        (absent, "Role comparison ID is absent from the packet target"),
-        (uncited, "Role citation requires a packet comparison ID"),
-    ):
+    for first in (absent, uncited):
         provider = QueuedLLM({"phase7_prosecutor": case}, {"phase7_prosecutor": [first]})
-        log = reask.StepReask()
-        assert await ProsecutionModelAdapter(SemanticRunner(provider), reask=log).propose(
-            packet
-        ) == valid_case(packet)
-        assert [r.message for r in log.records] == [message]
-        provider = QueuedLLM({"phase7_prosecutor": case}, {"phase7_prosecutor": [first, flipped]})
         with pytest.raises(Phase7ModelOutputError, match="changed a verdict"):
             await ProsecutionModelAdapter(
                 SemanticRunner(provider), reask=reask.StepReask()
             ).propose(packet)
+    assert flipped
     # "Challenge IDs must be unique" surfaces as a schema error: still guarded.
     provider = QueuedLLM({"phase7_prosecutor": case}, {"phase7_prosecutor": [duplicate]})
     with pytest.raises(Phase7ModelOutputError, match="changed a verdict"):
@@ -286,7 +285,7 @@ def test_stitch_repair_keeps_the_finding(packet):
     """'One direct challenge cannot stitch multiple comparisons': the retry may cite
     one comparison; the challenge and its effect stay."""
     case = dumped(valid_case(packet))
-    role = guard.role_case_guard(prosecution=True)
+    role = guard.role_case_guard(prosecution=True, held=held(case))
     stitched = {
         **case,
         "challenges": [
@@ -323,13 +322,19 @@ def test_judge_guard_split_gates_and_basis(packet):
     absent = first | {"accepted_challenge_ids": ["p7arg_valid", "p7arg_absent"]}
     contradictory = first | {"rejected_challenge_ids": ["p7arg_valid"]}
     assert facts_kept(judged, absent, first)
-    assert facts_kept(judged, contradictory, first)
+    # Third review: an argument listed in two groups may settle only as uncertain.
+    assert not facts_kept(judged, contradictory, first)
     assert not facts_kept(
+        judged,
+        contradictory,
+        first | {"accepted_challenge_ids": [], "rejected_challenge_ids": ["p7arg_valid"]},
+    )
+    assert facts_kept(
         judged,
         contradictory,
         first | {"accepted_challenge_ids": [], "uncertain_challenge_ids": ["p7arg_valid"]},
     )
-    # Extra and absent basis IDs may change; only a held one may not be dropped.
+    # Basis IDs the packet does not hold may change; held ones are fixed (third review).
     assert facts_kept(
         judged, first | {"phase6_basis_ids": [*finding.phase6_basis_ids, "bad"]}, first
     )
@@ -392,3 +397,74 @@ def test_journaled_phase7_messages_are_exactly_the_validator_constants():
     found.add("Role response differs from the explicitly selected target")
     assert found == guard.PHASE7_MESSAGES
     assert guard.logged_message(ValueError("dynamic pass_123")) == guard.UNCLASSIFIED_MESSAGE
+
+
+# --- third review ---
+
+
+def test_role_retry_that_swaps_the_cited_prior_art_is_caught(packet):
+    case = dumped(valid_case(packet))
+    role = guard.role_case_guard(prosecution=True, held=held(case, "cls_other"))
+    swapped = {**case, "challenges": [challenge(case, comparison_ids=["cls_other"])]}
+    assert not facts_kept(role, case, swapped)
+    batch = guard.batch_guard((case["target_id"],), prosecution=True, held=held(case, "cls_other"))
+    assert not facts_kept(batch, {"items": [case]}, {"items": [swapped]})
+
+
+def test_stitched_challenge_may_split_or_drop_but_not_add(packet):
+    case = dumped(valid_case(packet))
+    own = case["challenges"][0]["comparison_ids"][0]
+    role = guard.role_case_guard(prosecution=True, held=held(case, "cls_b", "cls_c"))
+    stitched = {**case, "challenges": [challenge(case, comparison_ids=[own, "cls_b"])]}
+    split = {
+        **case,
+        "challenges": [
+            challenge(case, comparison_ids=[own]),
+            challenge(case, argument_id="p7arg_b", comparison_ids=["cls_b"]),
+        ],
+    }
+    assert facts_kept(role, stitched, split)
+    assert facts_kept(role, stitched, case)  # drop
+    added = {**case, "challenges": [challenge(case, comparison_ids=["cls_c"])]}
+    assert not facts_kept(role, stitched, added)
+    unstitched = guard.role_case_guard(prosecution=True, held=held(case, "cls_b"))
+    two = {**case, "challenges": [challenge(case, comparison_ids=[own])]}
+    assert not facts_kept(unstitched, two, split)  # no split without a stitch
+
+
+def test_judge_held_basis_and_nearest_comparison_are_fixed(packet):
+    from novelty_harness.adjudication.counterfactual import CounterfactualLocalization
+
+    _, finding, _ = judge_setup(packet)
+    basis_id = finding.phase6_basis_ids[0]
+    judged = guard.judge_guard(frozenset({"p7arg_valid"}), frozenset({basis_id, "cls_held"}))
+    first = dumped(finding)
+    assert not facts_kept(judged, first, first | {"phase6_basis_ids": [basis_id, "cls_held"]})
+    counterfactual = CounterfactualLocalization(
+        **scope(packet, finding.target_id),
+        localization_id="p7cf_step",
+        nearest_comparison_id=basis_id,
+        removed_element="the feedback loop",
+        substantial_equivalence_after_removal=True,
+        reason="Without the loop the reference matches",
+    )
+    with_cf = dumped(finding.model_copy(update={"counterfactual": counterfactual}))
+    moved = counterfactual.model_copy(update={"nearest_comparison_id": "cls_held"})
+    assert not facts_kept(
+        judged, with_cf, dumped(finding.model_copy(update={"counterfactual": moved}))
+    )
+
+
+def test_batch_retry_may_add_an_omitted_or_mistargeted_target(packet):
+    case = dumped(valid_case(packet))
+    target = case["target_id"]
+    other = "mcu_other_target"
+    batch = guard.batch_guard((target, other), prosecution=True, held=held(case))
+    second = {**case, "target_id": other, "challenges": []}
+    full = {"items": [case, second]}
+    # "Batch must cover each exact selected target once": omitted, or a wrong target ID.
+    assert facts_kept(batch, {"items": [case]}, full)
+    assert facts_kept(batch, {"items": [case, {**second, "target_id": other + " "}]}, full)
+    # A target the first answer gave correctly keeps exactly its facts.
+    assert not facts_kept(batch, full, {"items": [{**case, "challenges": []}, second]})
+    assert not facts_kept(batch, full, {"items": [second]})

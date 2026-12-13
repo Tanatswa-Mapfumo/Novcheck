@@ -34,7 +34,9 @@ async def two_attempts(world, tmp_path, second, *, log, first_case=None, first_o
     )
 
     def mutate(value, seen, count):
-        if count == 1:
+        if count == 1 and callable(first_case):
+            first_case(value)
+        elif count == 1:
             with_case(value["items"], first_case or fabricated(world))
         elif second is not None:
             with_case(value["items"], second)
@@ -124,3 +126,20 @@ async def test_unreadable_attempt_one_is_terminal(world, tmp_path):
     error, t = await two_attempts(world, tmp_path, None, log=log, first_case=case, first_only=True)
     assert isinstance(error.__cause__, reask.FactsUnreadable)
     assert [r.will_retry for r in log.records] == [False]
+
+
+@pytest.mark.asyncio
+async def test_batch_that_omits_a_selected_target_is_repaired(world, tmp_path):
+    """Third review: like families, a retry may add a selected target's case that the
+    first answer omitted ("Batch must cover each exact selected target once")."""
+    target = valid_case(world[2]).target_id
+
+    def omit(value):
+        value["items"] = [item for item in value["items"] if item["target_id"] != target]
+
+    fixed = valid_case(world[2]).model_dump(mode="json")
+    log = reask.StepReask()
+    result, t = await two_attempts(world, tmp_path, fixed, log=log, first_case=omit)
+    assert len(t.seen) == 2
+    assert result.outcome.status == "ACCEPTED"
+    assert [r.message for r in log.records] == ["Batch must cover each exact selected target once"]

@@ -30,6 +30,7 @@ from novelty_harness.application.phase7_reask_guard import (
     PHASE7_SCHEMA_CATEGORY,
     batch_guard,
     logged_message,
+    role_comparison_ids,
 )
 from novelty_harness.ports.adjudication_batch import (
     CompletedDefenseBatchV1,
@@ -180,7 +181,11 @@ class _BatchModelAdapter:
         task, version, instruction, response_model = batch_method(self.role)
         if attempt.attempt_number == 2:
             instruction += RECOVERY_INSTRUCTION
-        guard = batch_guard(target_ids, prosecution=self.role == "PROSECUTION")
+        guard = batch_guard(
+            target_ids,
+            prosecution=self.role == "PROSECUTION",
+            held=role_comparison_ids(packet),
+        )
         first_data = self._first_response(attempt)
         first = None if first_data is None else guard.facts(first_data)
         failure: RoleBatchAttemptOutcomeV1 | None = None
