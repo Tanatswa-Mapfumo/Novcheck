@@ -16,7 +16,14 @@ from novelty_harness.research.models import (
     SearchPlanIssue,
     SearchPlanReview,
 )
-from novelty_harness.research.plan_reask import PlanRecovery, reask_unit
+from novelty_harness.research.plan_reask import (
+    UNADDRESSED_CATEGORY,
+    UNADDRESSED_KEPT_CATEGORY,
+    UNADDRESSED_MESSAGE,
+    PlanRecovery,
+    reask_unit,
+    unaddressed_note,
+)
 from novelty_harness.research.planning import (
     check_unit,
     validate_strategy,
@@ -63,16 +70,36 @@ def plausible_mcus(plan: ResearchPlan) -> tuple[str, ...]:
     )
 
 
+def mcu_slice(
+    plan: ResearchPlan, mcu_id: str
+) -> tuple[tuple[SearchIntent, ...], tuple[QueryOmission, ...]]:
+    """One MCU's slice: its intents and omissions, in plan order."""
+    return (
+        tuple(q for q in plan.intents if q.mcu_id == mcu_id),
+        tuple(o for o in plan.omissions if o.mcu_id == mcu_id),
+    )
+
+
 def changed_mcus(before: ResearchPlan, after: ResearchPlan) -> tuple[str, ...]:
     """MCUs whose slice (intents and omissions, in order) differs between two plans."""
+    return tuple(m for m in after.mcu_ids if mcu_slice(before, m) != mcu_slice(after, m))
 
-    def piece(plan: ResearchPlan, mcu_id: str) -> tuple[object, ...]:
-        return (
-            tuple(q for q in plan.intents if q.mcu_id == mcu_id),
-            tuple(o for o in plan.omissions if o.mcu_id == mcu_id),
+
+def open_material_categories(
+    plan: ResearchPlan, review: SearchPlanReview, mcu_id: str
+) -> tuple[str, ...]:
+    """ADR-057 part A: categories of the review's MATERIAL issues (model, guard_ or
+    carried_) scoped to this MCU by mcu_id or query_ids. Plan-wide issues are not
+    counted: another slice may resolve them."""
+    return tuple(
+        sorted(
+            {
+                i.category.value
+                for i in review.issues
+                if i.severity == "MATERIAL" and mcu_id in issue_scope(plan, i)
+            }
         )
-
-    return tuple(m for m in after.mcu_ids if piece(before, m) != piece(after, m))
+    )
 
 
 def scoped_recritique(
@@ -209,6 +236,11 @@ class SearchPlanReviser:
                 if not issue_scope(plan, i) or mcu_id in issue_scope(plan, i)
             ]
             mcu = by_id.get(mcu_id)
+            # ADR-057 part A: an unchanged slice under an open MATERIAL issue is
+            # re-asked once (first attempt only; it shares ADR-055's two calls).
+            material = open_material_categories(plan, review, mcu_id)
+            before = mcu_slice(plan, mcu_id)
+            start = len(self.recoveries)
 
             def check(
                 proposal: SliceRevisionProposal,
@@ -216,8 +248,11 @@ class SearchPlanReviser:
                 index: int = index,
                 mcu: MCU | None = mcu,
                 allowed: list[str] = allowed,
+                material: tuple[str, ...] = material,
+                before: tuple[object, ...] = before,
+                start: int = start,
             ) -> tuple[tuple[SearchIntent, ...], tuple[QueryOmission, ...]]:
-                return check_unit(
+                result = check_unit(
                     proposal.intents,
                     proposal.omissions,
                     assessment_id=plan.assessment_id,
@@ -230,6 +265,10 @@ class SearchPlanReviser:
                     applicability=[a for a in plan.family_assessments if a.mcu_id == mcu_id],
                     keep_prefixed=True,
                 )
+                # A noted rejection means this is the last attempt: keep its result.
+                if material and result == before and len(self.recoveries) == start:
+                    raise ValueError(UNADDRESSED_MESSAGE)
+                return result
 
             # ADR-055: at most one fixed-note re-ask of this slice's call.
             _, replaced[mcu_id] = await reask_unit(
@@ -264,7 +303,23 @@ class SearchPlanReviser:
                 check=check,
                 mcu_id=mcu_id,
                 recoveries=self.recoveries,
+                extra_notes=(
+                    {UNADDRESSED_MESSAGE: (UNADDRESSED_CATEGORY, unaddressed_note(material))}
+                    if material
+                    else None
+                ),
             )
+            if material and replaced[mcu_id] == before and len(self.recoveries) > start:
+                # Still unchanged after the second call: kept; the critic carries it.
+                self.recoveries.append(
+                    PlanRecovery(
+                        task="revise_search",
+                        mcu_id=mcu_id,
+                        attempt=2,
+                        category=UNADDRESSED_KEPT_CATEGORY,
+                        will_retry=False,
+                    )
+                )
         intents: list[SearchIntent] = []
         omissions: list[QueryOmission] = []
         for mcu_id in plan.mcu_ids:
