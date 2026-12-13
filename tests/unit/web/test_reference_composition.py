@@ -269,6 +269,12 @@ async def test_explicit_profile_composes_native_inputs_without_claiming_a_report
     # route schema rejections into an unguarded native loop.
     for port in (call["research"].critic, call["research"].assessor, call["phase6"]):
         assert not isinstance(port.runner, NativeRejectionJournal)
+    # ADR-058: unit-round-robin-v1 initial screening on the reference profile only.
+    assert call["adaptive_research"].initial_scheduling == (
+        "unit-round-robin-v1" if reference else None
+    )
+    assert call["adaptive_research"].budget_limits.max_retrieved_documents == 12
+    assert call["adaptive_research"].budget_limits.max_provider_calls == 24
     if boundary == "understanding":
         # Positive control: the understanding runner is the native journal.
         assert isinstance(understanding[0].runner, NativeRejectionJournal)
