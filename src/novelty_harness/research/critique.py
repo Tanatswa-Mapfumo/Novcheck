@@ -38,18 +38,22 @@ from novelty_harness.runtime.semantic.reask import (
 from novelty_harness.runtime.semantic.structured import SemanticRunner, SemanticTaskSpec
 from novelty_harness.runtime.tracing.hashing import canonical_hash, canonical_json
 
-CRITIC_VERSION = "search-critic-v1"
+CRITIC_VERSION = "search-critic-v2"
 CRITIC = """Independently critique this persisted plan using every checklist category.
 Examine translation, concepts, synonyms/acronyms/spelling, functional/mechanistic coverage,
 relationships, historical terminology, adjacent disciplines, overly broad/narrow terms,
 Boolean/proximity assumptions and syntax, date/language/filter overrestriction, family omissions,
 and overreliance on user terminology (including renamed established concepts).
 Record structured issues and actionable corrections. Do not reason about novelty.
-You receive no strategist private context or call history."""
+You receive no strategist private context or call history.
+Status rule: return PASS when no MATERIAL issue remains, and still record every WARNING
+and INFO issue in full with faithful severity. Return REVISE when any MATERIAL issue exists.
+Return BLOCKED only when revising queries cannot correct the plan, for example because a
+required input or access is unavailable."""
 
 # ADR-055 part B: re-critique of only the MCUs a slice revision changed. The first
 # critique of every plan is always the full CRITIC call above.
-CRITIC_SCOPED_VERSION = "search-critic-changed-mcus-v1"
+CRITIC_SCOPED_VERSION = "search-critic-changed-mcus-v2"
 CRITIC_SCOPED = (
     CRITIC
     + """
@@ -65,14 +69,14 @@ MCUs."""
 
 
 class CriticProposal(ContractModel):
-    prompt_version: Literal["search-critic-v1"]
+    prompt_version: Literal["search-critic-v2"]
     status: Literal["PASS", "REVISE", "BLOCKED"]
     issues: tuple[SearchPlanIssue, ...]
     checked_categories: tuple[Category, ...]
 
 
 class ScopedCriticProposal(ContractModel):
-    prompt_version: Literal["search-critic-changed-mcus-v1"]
+    prompt_version: Literal["search-critic-changed-mcus-v2"]
     status: Literal["PASS", "REVISE", "BLOCKED"]
     issues: tuple[SearchPlanIssue, ...]
     checked_categories: tuple[Category, ...]
@@ -253,13 +257,18 @@ def _critic_facts(data: Any) -> CriticFacts | None:
 def _keep_critic(first: CriticFacts, retry: CriticFacts) -> None:
     """ADR-056 guard: status never moves toward PASS; no non-INFO issue is dropped or
     changes category, severity or scope (only IDs/query_ids may change). If the first
-    answer's status or issues could not be read, the retry may not be PASS."""
+    answer's status or issues could not be read, the retry may not be PASS. A first
+    REVISE whose readable issues hold no MATERIAL one counts as PASS (status rule)."""
     status, findings = first
     after_status, after = retry
     if after_status is None or after is None:
         raise StepVerdictChanged()
     if (status is None or findings is None) and after_status == "PASS":
         raise StepVerdictChanged()
+    # Status rule (option B): _review turns a REVISE without MATERIAL issues into PASS,
+    # so a retry PASS on such a first answer does not move toward PASS.
+    if status == "REVISE" and findings is not None and all(f[1] != "MATERIAL" for f in findings):
+        status = "PASS"
     if status is not None and _STATUS_RANK[after_status] < _STATUS_RANK[status]:
         raise StepVerdictChanged()
     remaining = list(after)
@@ -462,8 +471,13 @@ def _review(
     issues: tuple[SearchPlanIssue, ...],
     version: str,
 ) -> SearchPlanReview:
-    if status == "PASS" and any(i.severity == "MATERIAL" for i in issues):
+    # Status rule: MATERIAL issues (model, carried or guard) decide PASS versus REVISE;
+    # WARNING and INFO issues stay recorded. A model BLOCKED is kept.
+    material = any(i.severity == "MATERIAL" for i in issues)
+    if status == "PASS" and material:
         status = "REVISE"
+    elif status == "REVISE" and not material:
+        status = "PASS"
     return SearchPlanReview(
         review_id="review_"
         + canonical_hash(

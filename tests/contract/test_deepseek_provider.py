@@ -598,7 +598,9 @@ async def test_critic_grounding_guidance_preserves_context_and_native_rejection(
         "related words alone do not prove equivalent coverage",
         "each category exactly once in checked_categories",
         "every distinct MATERIAL, WARNING and INFO problem",
-        "Do not force PASS",
+        "Do not force PASS, suppress a real issue or lower its severity",
+        "Choose status only by the task's status rule; WARNING and INFO issues alone "
+        "do not require REVISE.",
         "all affected actual query IDs",
         "without repeating the full plan",
     ):
