@@ -8,7 +8,11 @@ from pydantic import JsonValue
 from novelty_harness.domain.enums import AssessmentStage, TraceStatus
 from novelty_harness.domain.ids import AssessmentId
 from novelty_harness.reporting.ir import CompiledAssessmentReport
-from novelty_harness.reporting.reader import render_reader_report, validate_reader_renditions
+from novelty_harness.reporting.reader import (
+    ReviewFailureNotice,
+    render_reader_report,
+    validate_reader_renditions,
+)
 from novelty_harness.reporting.rendering import ReportRenditions, render_compiled_report
 from novelty_harness.reporting.repository import ReportRepository
 from novelty_harness.runtime.artifacts.writer import RunArtifactWriter
@@ -62,6 +66,7 @@ def export_reader_report(
     artifact_writer: RunArtifactWriter,
     idea_text: str | None = None,
     sources_per_unit: int | None = None,
+    review_failure: ReviewFailureNotice | None = None,
 ) -> tuple[Path, Path]:
     """ADR-051: write the reader report and evidence appendix beside the full exports.
 
@@ -70,10 +75,17 @@ def export_reader_report(
     """
     report = repository.load_compiled_report(assessment_id, report_id=report_id)
     renditions = render_reader_report(
-        report, idea_text=idea_text, sources_per_unit=sources_per_unit
+        report,
+        idea_text=idea_text,
+        sources_per_unit=sources_per_unit,
+        review_failure=review_failure,
     )
     validate_reader_renditions(
-        report, renditions, idea_text=idea_text, sources_per_unit=sources_per_unit
+        report,
+        renditions,
+        idea_text=idea_text,
+        sources_per_unit=sources_per_unit,
+        review_failure=review_failure,
     )
     directory = f"reports/{report.report_id}"
     summary = artifact_writer.write_text(

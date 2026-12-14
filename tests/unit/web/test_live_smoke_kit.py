@@ -159,6 +159,7 @@ def namespace(tmp_path, **changes):
         "overall_cap": live_smoke.OVERALL_CALL_CAP,
         "native_guard_dir": None,
         "phase6_max_sources_per_mcu": None,
+        "search_review_failure_permission": None,
         "dry_run": False,
         "i_approve_paid_run": True,
     }

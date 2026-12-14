@@ -18,7 +18,12 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator
 # ADR-051: the reader report and evidence appendix are optional extras; the three
 # complete exports stay mandatory for every succeeded job.
 REQUIRED_FORMATS = frozenset({"md", "json", "yaml"})
-REPORT_FORMATS = REQUIRED_FORMATS | {"summary.md", "evidence.md"}
+# ADR-062: a run that continued past a failed search-plan review also exports its record.
+REPORT_FORMATS = REQUIRED_FORMATS | {
+    "summary.md",
+    "evidence.md",
+    "search-plan-review-failure.json",
+}
 
 
 class AlphaSubmission(BaseModel):

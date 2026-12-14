@@ -183,6 +183,35 @@ _FIELD_RECORD = re.compile(r"^([a-z_]+): ([\[{].*)$", re.S)
 
 
 @dataclass(frozen=True)
+class ReviewFailureIssue:
+    issue_id: str
+    category: str
+    explanation: str
+
+
+@dataclass(frozen=True)
+class ReviewFailureNotice:
+    """ADR-062: the recorded search-plan review failure, stated in the reader report.
+
+    Built by the caller from the run's SEARCH_PLAN_REVIEW_FAILURE record after it was
+    checked against the plan sealed into the Phase 7 context. Absent for every other
+    run, and then the reader bytes are unchanged."""
+
+    plan_hash: str
+    final_review_id: str
+    permission_id: str
+    open_material_issues: tuple[ReviewFailureIssue, ...]
+    unlisted_material_count: int = 0
+
+
+# ADR-062: the Gate B code "research_plan_unreviewed" read for a run that recorded a
+# failed review (the plan was reviewed and failed, so "not reviewed" would be wrong).
+FAILED_REVIEW_WORDS = (
+    "The search plan failed its review; the run continued only on the owner's permission."
+)
+
+
+@dataclass(frozen=True)
 class ReaderRenditions:
     report_id: str
     summary: str
@@ -271,8 +300,11 @@ class _Part:
 class _View:
     """Indexes over one accepted report; every value is read, none is inferred."""
 
-    def __init__(self, report: CompiledAssessmentReport) -> None:
+    def __init__(
+        self, report: CompiledAssessmentReport, review_failure: ReviewFailureNotice | None = None
+    ) -> None:
         self.report = report
+        self.review_failure = review_failure
         self.ir = report.ir
         self.as_of = self.ir.as_of.isoformat()
         self.parts = tuple(_Part(i, f) for i, f in enumerate(self.ir.target_findings, 1))
@@ -311,6 +343,11 @@ class _View:
             yield from citation.limitations
         yield from self.ir.coverage_summary.limitations
         yield from self.ir.report_limitations
+
+    def words(self, code: str) -> str | None:
+        if code == "research_plan_unreviewed" and self.review_failure is not None:
+            return FAILED_REVIEW_WORDS
+        return LIMITATION_WORDS.get(code)
 
     def scope_label(self, target_id: str) -> str:
         part = self.part_by_id.get(target_id)
@@ -381,8 +418,8 @@ def _source_line(citation: ReportCitation) -> str:
     return f'"{title}" ({_year(citation)}, {access}) [R{citation.display_number}]'
 
 
-def _limitation_sentence(code: str) -> str:
-    words = LIMITATION_WORDS.get(code)
+def _limitation_sentence(code: str, view: "_View | None" = None) -> str:
+    words = view.words(code) if view is not None else LIMITATION_WORDS.get(code)
     return words if words is not None else f"Other recorded limitation: {_text(code)}."
 
 
@@ -399,9 +436,9 @@ def _main_reason(view: _View, part: _Part) -> str:
             "provider_or_access_blocked",
             "material_external_gap",
         }:
-            return LIMITATION_WORDS[code].rstrip(".")
+            return (view.words(code) or LIMITATION_WORDS[code]).rstrip(".")
     if finding.limiting_factors:
-        return _limitation_sentence(finding.limiting_factors[0]).rstrip(".")
+        return _limitation_sentence(finding.limiting_factors[0], view).rstrip(".")
     return "No limitation recorded"
 
 
@@ -418,6 +455,8 @@ def _summary(view: _View, idea_text: str | None, sources_per_unit: int | None = 
         else "not recorded"
     )
     lines += [f"Checked against public sources up to {view.as_of}. Search providers: {searched}."]
+    if view.review_failure is not None:
+        lines += ["", *_review_failure_statement(view.review_failure)]
     codes = view.all_codes()
     caveats = [
         LIMITATION_WORDS[c] for c in ("budget_stopped", "provider_or_access_blocked") if c in codes
@@ -471,6 +510,63 @@ def _summary(view: _View, idea_text: str | None, sources_per_unit: int | None = 
         "",
     ]
     return "\n".join(lines)
+
+
+def _review_failure_statement(notice: ReviewFailureNotice) -> list[str]:
+    """ADR-062: a plain statement that the search plan failed its review."""
+    listed = len(notice.open_material_issues)
+    total = listed + notice.unlisted_material_count
+    lines = [
+        "**The search plan failed its review.** After the last allowed revision the "
+        "independent reviewer still found "
+        f"{_count(total, 'material problem', 'material problems')} "
+        "in the search plan, so the plan was never approved. The run was allowed to "
+        "continue only because the owner gave permission for this run "
+        f"(permission {_text(notice.permission_id)}). The searches below come from an "
+        "unreviewed plan, so no result here can be a strong finding that the idea is new. [F]",
+        "",
+        "Material problems still open in the search plan:",
+        "",
+    ]
+    for number, issue in enumerate(notice.open_material_issues, 1):
+        lines.append(
+            f"- {_text(issue.explanation)} ({_text(issue.category)}, "
+            f"{_text(issue.issue_id)}) [F{number}]"
+        )
+    if notice.unlisted_material_count:
+        lines.append(
+            "- "
+            + _count(
+                notice.unlisted_material_count,
+                "further material problem",
+                "further material problems",
+            )
+            + " the reviewer counted but did not list. [F]"
+        )
+    return lines
+
+
+def _review_failure_appendix(notice: ReviewFailureNotice) -> list[str]:
+    out = [
+        "## F. Search plan review failure",
+        "",
+        "Copied from the run's SEARCH_PLAN_REVIEW_FAILURE record (Phase 3, checked against "
+        "the plan sealed for adjudication), not from the accepted report: the plan failed "
+        "its review and stays unreviewed; the run continued only on the owner's per-run "
+        "permission. Full record: search-plan-review-failure.json.",
+        f"- Plan sha256: {_text(notice.plan_hash)}",
+        f"- Final review: {_text(notice.final_review_id)}",
+        f"- Permission: {_text(notice.permission_id)}",
+        f"- Unlisted material problems: {notice.unlisted_material_count}",
+        "",
+    ]
+    for number, issue in enumerate(notice.open_material_issues, 1):
+        out.append(
+            f"- F{number}. {_text(issue.issue_id)} ({_text(issue.category)}): "
+            f"{_text(issue.explanation)}"
+        )
+    out.append("")
+    return out
 
 
 def _questions(view: _View, sources_per_unit: int | None = None) -> list[str]:
@@ -711,6 +807,7 @@ def _evidence(view: _View) -> str:
         "Every entry below is copied from the accepted report. Long records are named "
         "with their size and digest; their full text is in report.json.",
         "",
+        *(_review_failure_appendix(view.review_failure) if view.review_failure is not None else ()),
         "## E. Findings by part",
         "",
         f"Overall: {ir.overall_finding.verdict.value} "
@@ -737,7 +834,7 @@ def _evidence(view: _View) -> str:
             + (", ".join(_text(i) for i in f.challenged_phase6_ids) or "none recorded"),
             "- Limitations:",
             *(
-                f"  - {_text(code)}: {_limitation_sentence(code)} "
+                f"  - {_text(code)}: {_limitation_sentence(code, view)} "
                 f"[L{view.limitation_numbers[code]}]"
                 for code in f.limiting_factors
             ),
@@ -863,13 +960,14 @@ def render_reader_report(
     *,
     idea_text: str | None = None,
     sources_per_unit: int | None = None,
+    review_failure: ReviewFailureNotice | None = None,
 ) -> ReaderRenditions:
     """Render the reader report and its evidence appendix from one accepted report.
 
     ``sources_per_unit`` (ADR-059) is set only for a run whose Phase 6 compared fewer
     sources per unit than the default; when absent the output bytes are unchanged.
     """
-    view = _View(report)
+    view = _View(report, review_failure)
     summary = _summary(view, idea_text, sources_per_unit)
     evidence = _evidence(view)
     return ReaderRenditions(
@@ -890,9 +988,15 @@ def validate_reader_renditions(
     *,
     idea_text: str | None = None,
     sources_per_unit: int | None = None,
+    review_failure: ReviewFailureNotice | None = None,
 ) -> None:
     """Re-render and require identical bytes, and that every summary reference resolves."""
-    expected = render_reader_report(report, idea_text=idea_text, sources_per_unit=sources_per_unit)
+    expected = render_reader_report(
+        report,
+        idea_text=idea_text,
+        sources_per_unit=sources_per_unit,
+        review_failure=review_failure,
+    )
     if expected != renditions:
         raise ReportProposalError("reader rendition differs from its deterministic re-render")
     sections = {m.group(1) for m in re.finditer(r"^## ([A-Z])\. ", renditions.evidence, re.M)}

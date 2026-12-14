@@ -1,7 +1,15 @@
 from datetime import date
-from typing import Literal, Self
+from typing import Any, Literal, Self
 
-from pydantic import ConfigDict, Field, JsonValue, field_validator, model_validator
+from pydantic import (
+    ConfigDict,
+    Field,
+    JsonValue,
+    SerializerFunctionWrapHandler,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 
 from novelty_harness.domain.base import ContractModel, UTCDateTime
 from novelty_harness.domain.enums import AssessmentStage, AssessmentStatus, ResearchMode
@@ -10,6 +18,7 @@ from novelty_harness.domain.lifecycle_policy import (
     REPORTABLE_STATUSES,
     can_advance_stage,
     can_change_status,
+    can_skip_failed_plan_review,
 )
 
 
@@ -56,6 +65,16 @@ class LifecycleEvent(ContractModel):
     actor: str
     reason: str
     occurred_at: UTCDateTime
+    # ADR-062: names the recorded failure that permits the single SEARCH_PLANNED ->
+    # SCREENING skip. Absent (None) otherwise, and then omitted when serialized.
+    skipped_for: Literal["SEARCH_PLAN_REVIEW_FAILURE"] | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_absent_skip(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        data: dict[str, Any] = handler(self)
+        if self.skipped_for is None:
+            data.pop("skipped_for", None)
+        return data
 
     @field_validator("actor", "reason")
     @classmethod
@@ -67,8 +86,11 @@ class LifecycleEvent(ContractModel):
     @model_validator(mode="after")
     def require_canonical_transition(self) -> Self:
         if self.event_type == "STAGE_TRANSITION":
-            allowed = can_advance_stage(
-                AssessmentStage(self.from_value), AssessmentStage(self.to_value)
+            current, target_stage = AssessmentStage(self.from_value), AssessmentStage(self.to_value)
+            allowed = (
+                can_skip_failed_plan_review(current, target_stage)
+                if self.skipped_for is not None
+                else can_advance_stage(current, target_stage)
             )
         else:
             current, target = AssessmentStatus(self.from_value), AssessmentStatus(self.to_value)

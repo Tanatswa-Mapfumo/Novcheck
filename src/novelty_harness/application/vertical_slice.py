@@ -51,6 +51,7 @@ from novelty_harness.domain.base import ContractModel, utc_now
 from novelty_harness.domain.enums import (
     AssessmentStage,
     AssessmentStatus,
+    FailureClass,
     SufficiencyState,
     SupportVerificationState,
     TraceStatus,
@@ -66,7 +67,12 @@ from novelty_harness.domain.ids import new_assessment_id, new_trace_event_id
 from novelty_harness.domain.mcu import MCU, MCUGraph
 from novelty_harness.domain.reporting import CompiledReport
 from novelty_harness.domain.research import SearchPlan, SearchPlanReview
-from novelty_harness.domain.state_machine import advance_stage, change_status, complete_assessment
+from novelty_harness.domain.state_machine import (
+    advance_past_failed_plan_review,
+    advance_stage,
+    change_status,
+    complete_assessment,
+)
 from novelty_harness.evidence.graph.assessment_view import Phase6AssessmentView
 from novelty_harness.evidence.graph.sqlalchemy_repository import SqlAlchemyEvidenceGraphRepository
 from novelty_harness.evidence.phase6_pipeline import Phase6EvidenceResult
@@ -213,14 +219,27 @@ class _Run:
         target: AssessmentStage,
         origin: ArtifactProvenance,
         output: BaseModel | JsonValue = None,
+        *,
+        past_failed_plan_review: bool = False,
     ) -> None:
-        updated, event = advance_stage(
-            self.record,
-            target,
-            actor=origin.component,
-            reason=origin.detail,
-            occurred_at=self.clock(),
-        )
+        if past_failed_plan_review:
+            # ADR-062: SEARCH_PLANNED -> SCREENING, never claiming SEARCH_PLAN_REVIEWED.
+            if target != AssessmentStage.SCREENING:
+                raise ValueError("only SCREENING may follow a recorded plan review failure")
+            updated, event = advance_past_failed_plan_review(
+                self.record,
+                actor=origin.component,
+                reason=origin.detail,
+                occurred_at=self.clock(),
+            )
+        else:
+            updated, event = advance_stage(
+                self.record,
+                target,
+                actor=origin.component,
+                reason=origin.detail,
+                occurred_at=self.clock(),
+            )
         self.record = updated
         self.emit(
             reason="STAGE_TRANSITION",
@@ -589,15 +608,51 @@ async def run_vertical_slice(
             )
         )
         artifact_writer.write_json(record.assessment_id, "search_plan_review.json", review)
-        if review.plan_hash != plan_hash or not review.approved:
-            raise ValueError("search plan review is unapproved or does not match the plan")
-        run.stage(AssessmentStage.SEARCH_PLAN_REVIEWED, review.provenance, review)
+        review_failure = preparation.review_failure if preparation else None
+        if review_failure is None:
+            if review.plan_hash != plan_hash or not review.approved:
+                raise ValueError("search plan review is unapproved or does not match the plan")
+            run.stage(AssessmentStage.SEARCH_PLAN_REVIEWED, review.provenance, review)
+        else:
+            # ADR-062: the review FAILED and the owner's per-run permission lets the run
+            # continue. Record the failure; never claim SEARCH_PLAN_REVIEWED.
+            assert preparation is not None
+            if (
+                review.plan_hash != plan_hash
+                or review.approved
+                or not review_failure.binds(preparation.plan)
+            ):
+                raise ValueError("search plan review failure does not bind the unreviewed plan")
+            run.emit(
+                reason=FailureClass.SEARCH_PLAN_REVIEW_FAILURE.value,
+                status=TraceStatus.FAILURE,
+                output=review_failure,
+                data={
+                    "failure_class": FailureClass.SEARCH_PLAN_REVIEW_FAILURE.value,
+                    "plan_hash": review_failure.plan_hash,
+                    "final_review_id": review_failure.final_review_id,
+                    "open_material_issue_ids": [
+                        i.issue_id for i in review_failure.open_material_issues
+                    ],
+                    "unlisted_material_count": review_failure.unlisted_material_count,
+                    "permission_id": review_failure.permission_id,
+                    "permission_source": review_failure.permission_source,
+                    "plan_reviewed": False,
+                    "execution": "implemented",
+                    "semantics_implemented": True,
+                },
+            )
         run.stage(
             AssessmentStage.SCREENING,
             _origin(
                 "implemented",
-                "Execute injected provider queries; no coverage or saturation inferred.",
+                "Execute injected provider queries; no coverage or saturation inferred."
+                if review_failure is None
+                else "Execute injected provider queries for a plan that FAILED its review "
+                "(recorded SEARCH_PLAN_REVIEW_FAILURE, owner per-run permission); "
+                "no coverage or saturation inferred.",
             ),
+            past_failed_plan_review=review_failure is not None,
         )
         evidence_origin: ArtifactProvenance | None = None
         adaptive_result: ResearchResult | None = None
@@ -611,6 +666,7 @@ async def run_vertical_slice(
                 trace_sink=_ResearchTraceSink(run),
                 writer=artifact_writer,
                 clock=clock,
+                review_failure=review_failure,
             )
             run.stage(
                 AssessmentStage.ADAPTIVE_RESEARCH,
@@ -652,6 +708,7 @@ async def run_vertical_slice(
                 trace_sink=_ResearchTraceSink(run),
                 writer=artifact_writer,
                 clock=clock,
+                review_failure=review_failure,
             )
             run.stage(
                 AssessmentStage.ADAPTIVE_RESEARCH,

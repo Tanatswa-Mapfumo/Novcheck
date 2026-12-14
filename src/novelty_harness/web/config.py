@@ -7,6 +7,8 @@ from typing import Literal
 from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, DotEnvSettingsSource, SettingsConfigDict
 
+from novelty_harness.research.review_failure import PERMISSION_ID_PATTERN
+
 ORDINARY_MAX_DEADLINE_SECONDS = 1800
 LIVE_SMOKE_MAX_DEADLINE_SECONDS = 5400
 LIVE_SMOKE_MAX_MODEL_CALLS = 45  # owner-approved 2026-12-12T23:54Z (ADR-054)
@@ -39,6 +41,24 @@ class AlphaSettings(BaseSettings):
     phase6_max_sources_per_mcu: int | None = Field(
         default=None, ge=1, le=PHASE6_DEFAULT_MAX_SOURCES_PER_MCU
     )
+    # ADR-062: the owner's per-run permission identity to record a failed search-plan
+    # review (BLOCKED at the revision limit with MATERIAL issues open) and continue.
+    # Absent (the default) keeps BLOCKED a hard stop. Only a marked reference-profile
+    # live smoke run may set it.
+    search_review_failure_permission: str | None = Field(
+        default=None, pattern=PERMISSION_ID_PATTERN
+    )
+
+    @model_validator(mode="after")
+    def bound_search_review_failure_permission(self) -> "AlphaSettings":
+        if self.search_review_failure_permission is not None and not (
+            self.live_smoke_run and self.execution_profile == "private-alpha-reference-batch-v1"
+        ):
+            raise ValueError(
+                "a search-plan review failure permission requires a marked reference-profile "
+                "live smoke run"
+            )
+        return self
 
     @model_validator(mode="after")
     def bound_phase6_source_limit(self) -> "AlphaSettings":
@@ -99,6 +119,7 @@ _OVERLAY_FIELDS = frozenset(
         "deadline_seconds",
         "live_smoke_run",
         "phase6_max_sources_per_mcu",
+        "search_review_failure_permission",
     }
 )
 

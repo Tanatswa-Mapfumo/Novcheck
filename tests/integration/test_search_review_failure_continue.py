@@ -10,6 +10,7 @@ import json
 from dataclasses import replace
 
 import httpx
+import pytest
 
 from novelty_harness.adjudication.frozen import LanguagePermissionClass
 from novelty_harness.application.evidence_phase6 import Phase6EvidenceComponents
@@ -90,7 +91,9 @@ def _phase7_ports():
                 return ProsecutionCase(
                     **scope(packet, target_id), case_id=f"p7pro_rac_{target_id}", challenges=()
                 )
-            return DefenseCase(**scope(packet, target_id), case_id=f"p7def_rac_{target_id}", points=())
+            return DefenseCase(
+                **scope(packet, target_id), case_id=f"p7def_rac_{target_id}", points=()
+            )
 
     class Unused:
         model_config_id = "unused"
@@ -197,7 +200,9 @@ async def test_failed_review_with_permission_continues_and_strong_novelty_is_ref
 
     # The failure is recorded beside the reviews and bound to the final plan.
     phase3 = result.run_dir / "phase3"
-    reviews = [json.loads(line) for line in (phase3 / "search_plan_reviews.jsonl").read_text().splitlines()]
+    reviews = [
+        json.loads(line) for line in (phase3 / "search_plan_reviews.jsonl").read_text().splitlines()
+    ]
     assert len(reviews) == 3  # max_revisions=2: three critic rounds, unchanged
     assert reviews[-1]["status"] == "BLOCKED"
     record = json.loads((phase3 / "search_plan_review_failure.json").read_text())
@@ -267,3 +272,12 @@ async def test_failed_review_with_permission_continues_and_strong_novelty_is_ref
         LanguagePermissionClass.QUALIFIED_STRONG_POSITIVE
         not in result.adjudication.permitted_language
     )
+
+
+async def test_without_permission_a_blocked_review_still_stops_the_run(tmp_path) -> None:
+    with pytest.raises(ValueError, match="review blocked"):
+        await _run(tmp_path, permission=None)
+    assert not list(tmp_path.rglob("search_plan_review_failure.json"))
+    assert not list(tmp_path.rglob("phase4"))
+    [reviews] = tmp_path.rglob("search_plan_reviews.jsonl")
+    assert len(reviews.read_text().splitlines()) == 3

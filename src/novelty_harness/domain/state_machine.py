@@ -9,6 +9,9 @@ from novelty_harness.domain.ids import new_lifecycle_event_id
 from novelty_harness.domain.lifecycle_policy import REPORTABLE_STATUSES
 from novelty_harness.domain.lifecycle_policy import can_advance_stage as can_advance_stage
 from novelty_harness.domain.lifecycle_policy import can_change_status as can_change_status
+from novelty_harness.domain.lifecycle_policy import (
+    can_skip_failed_plan_review as can_skip_failed_plan_review,
+)
 
 
 class InvalidLifecycleTransition(ValueError):
@@ -54,6 +57,40 @@ def advance_stage(
             f"{record.stage.value}/{record.status.value}", target.value
         )
     return _transition(record, "stage", target, actor=actor, reason=reason, occurred_at=occurred_at)
+
+
+def advance_past_failed_plan_review(
+    record: AssessmentRecord,
+    *,
+    actor: str,
+    reason: str,
+    occurred_at: datetime | None = None,
+) -> tuple[AssessmentRecord, LifecycleEvent]:
+    """ADR-062: SEARCH_PLANNED -> SCREENING after a recorded SEARCH_PLAN_REVIEW_FAILURE.
+
+    SEARCH_PLAN_REVIEWED is never claimed; the event names the failure it relies on."""
+    target = AssessmentStage.SCREENING
+    if record.status not in REPORTABLE_STATUSES or not can_skip_failed_plan_review(
+        record.stage, target
+    ):
+        raise InvalidLifecycleTransition(
+            f"{record.stage.value}/{record.status.value}", target.value
+        )
+    event = LifecycleEvent(
+        event_id=new_lifecycle_event_id(),
+        assessment_id=record.assessment_id,
+        event_type="STAGE_TRANSITION",
+        from_value=record.stage.value,
+        to_value=target.value,
+        actor=actor,
+        reason=reason,
+        occurred_at=occurred_at if occurred_at is not None else utc_now(),
+        skipped_for="SEARCH_PLAN_REVIEW_FAILURE",
+    )
+    updated = record.model_copy(
+        update={"stage": target, "updated_at": event.occurred_at}, deep=True
+    )
+    return updated, event
 
 
 def change_status(
