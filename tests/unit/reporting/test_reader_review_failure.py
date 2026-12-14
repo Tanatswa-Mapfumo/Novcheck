@@ -59,6 +59,12 @@ def test_summary_says_the_plan_failed_lists_material_issues_and_the_permission(r
         report_shape, idea_text="A recorded idea.", review_failure=NOTICE
     )
     summary = renditions.summary
+    # F5: the statement opens the report, before the idea and "Checked against".
+    lines = summary.splitlines()
+    assert lines[0] == "# Novelty report"
+    assert lines[2].startswith("**The search plan failed its review.**")
+    assert summary.index("failed its review") < summary.index("> A recorded idea.")
+    assert summary.index("failed its review") < summary.index("Checked against")
     head = summary.split("## The answer")[0]
     assert "**The search plan failed its review.**" in head
     assert "3 material problems" in head

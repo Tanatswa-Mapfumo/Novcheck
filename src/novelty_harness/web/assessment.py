@@ -981,16 +981,9 @@ async def _run_with_clients(
         progress("Validating and exporting the accepted report")
         repository = SqlAlchemyEvidenceGraphRepository(result.run_dir / GRAPH_REF)
         try:
-            json_path, yaml_path, md_path = export_compiled_report(
-                result.record.assessment_id,
-                report_id=result.report.report_id,
-                repository=repository,
-                artifact_writer=writer,
-                trace_sink=sink,
-            )
-            outputs = {"md": md_path, "json": json_path, "yaml": yaml_path}
             # ADR-062: a run that continued past a failed search-plan review carries the
-            # failure record in its exports, checked against the sealed Phase 7 plan.
+            # failure record in its exports, checked against the sealed Phase 7 plan,
+            # and every report it produces states the failure in plain words.
             failure_path = result.run_dir / REVIEW_FAILURE_PATH
             review_failure = (
                 bound_review_failure(
@@ -1003,6 +996,16 @@ async def _run_with_clients(
                 if failure_path.exists() or failure_path.is_symlink()
                 else None
             )
+            notice = None if review_failure is None else review_failure_notice(review_failure)
+            json_path, yaml_path, md_path = export_compiled_report(
+                result.record.assessment_id,
+                report_id=result.report.report_id,
+                repository=repository,
+                artifact_writer=writer,
+                trace_sink=sink,
+                review_failure=notice,
+            )
+            outputs = {"md": md_path, "json": json_path, "yaml": yaml_path}
             if review_failure is not None:
                 outputs[REVIEW_FAILURE_FORMAT] = writer.write_json(
                     result.record.assessment_id,
@@ -1021,11 +1024,16 @@ async def _run_with_clients(
                         artifact_writer=writer,
                         idea_text=request.input_text,
                         sources_per_unit=per_run_sources,
-                        review_failure=None
-                        if review_failure is None
-                        else review_failure_notice(review_failure),
+                        review_failure=notice,
                     )
                 except Exception as error:
+                    if notice is not None:
+                        # ADR-062: no job may finish on this path without the reader
+                        # statement. Only the type is named, as below.
+                        raise RuntimeError(
+                            "reader report with the review failure statement could not "
+                            f"be exported ({type(error).__name__})"
+                        ) from None
                     # Only the exception type is logged: its message or traceback
                     # could quote the submitted idea text.
                     logging.getLogger(__name__).error(

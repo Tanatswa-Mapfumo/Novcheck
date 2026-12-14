@@ -21,6 +21,13 @@ from novelty_harness.domain.enums import EvidenceFamily, ValueMaturity, VerdictS
 from novelty_harness.reporting.citations import ReportCitation
 from novelty_harness.reporting.ir import CompiledAssessmentReport
 from novelty_harness.reporting.models import ReportProposalError
+from novelty_harness.reporting.review_failure_notice import (
+    ReviewFailureIssue as ReviewFailureIssue,
+)
+from novelty_harness.reporting.review_failure_notice import (
+    ReviewFailureNotice,
+    statement_lines,
+)
 from novelty_harness.reporting.uncertainty import UncertaintyItem
 
 READER_RENDERER_VERSION = "p8-render-reader-v1"
@@ -180,28 +187,6 @@ _EXAMPLE = ("recorded example", "recorded examples")
 _UNCERTAINTY = ("recorded uncertainty item", "recorded uncertainty items")
 _UNSUPPORTED_PREFIX = "Unsupported example to avoid:"
 _FIELD_RECORD = re.compile(r"^([a-z_]+): ([\[{].*)$", re.S)
-
-
-@dataclass(frozen=True)
-class ReviewFailureIssue:
-    issue_id: str
-    category: str
-    explanation: str
-
-
-@dataclass(frozen=True)
-class ReviewFailureNotice:
-    """ADR-062: the recorded search-plan review failure, stated in the reader report.
-
-    Built by the caller from the run's SEARCH_PLAN_REVIEW_FAILURE record after it was
-    checked against the plan sealed into the Phase 7 context. Absent for every other
-    run, and then the reader bytes are unchanged."""
-
-    plan_hash: str
-    final_review_id: str
-    permission_id: str
-    open_material_issues: tuple[ReviewFailureIssue, ...]
-    unlisted_material_count: int = 0
 
 
 # ADR-062: the Gate B code "research_plan_unreviewed" read for a run that recorded a
@@ -446,6 +431,9 @@ def _summary(view: _View, idea_text: str | None, sources_per_unit: int | None = 
     ir = view.ir
     overall = ir.overall_finding.verdict
     lines: list[str] = ["# Novelty report", ""]
+    if view.review_failure is not None:
+        # ADR-062: the failed review is the first thing the reader sees.
+        lines += [*_review_failure_statement(view.review_failure), ""]
     if idea_text is not None and idea_text.strip():
         lines += [f"> {_text(idea_text)}", ""]
     providers = view.recorded("PROVIDERS_ATTEMPTED")
@@ -455,8 +443,6 @@ def _summary(view: _View, idea_text: str | None, sources_per_unit: int | None = 
         else "not recorded"
     )
     lines += [f"Checked against public sources up to {view.as_of}. Search providers: {searched}."]
-    if view.review_failure is not None:
-        lines += ["", *_review_failure_statement(view.review_failure)]
     codes = view.all_codes()
     caveats = [
         LIMITATION_WORDS[c] for c in ("budget_stopped", "provider_or_access_blocked") if c in codes
@@ -514,36 +500,7 @@ def _summary(view: _View, idea_text: str | None, sources_per_unit: int | None = 
 
 def _review_failure_statement(notice: ReviewFailureNotice) -> list[str]:
     """ADR-062: a plain statement that the search plan failed its review."""
-    listed = len(notice.open_material_issues)
-    total = listed + notice.unlisted_material_count
-    lines = [
-        "**The search plan failed its review.** After the last allowed revision the "
-        "independent reviewer still found "
-        f"{_count(total, 'material problem', 'material problems')} "
-        "in the search plan, so the plan was never approved. The run was allowed to "
-        "continue only because the owner gave permission for this run "
-        f"(permission {_text(notice.permission_id)}). The searches below come from an "
-        "unreviewed plan, so no result here can be a strong finding that the idea is new. [F]",
-        "",
-        "Material problems still open in the search plan:",
-        "",
-    ]
-    for number, issue in enumerate(notice.open_material_issues, 1):
-        lines.append(
-            f"- {_text(issue.explanation)} ({_text(issue.category)}, "
-            f"{_text(issue.issue_id)}) [F{number}]"
-        )
-    if notice.unlisted_material_count:
-        lines.append(
-            "- "
-            + _count(
-                notice.unlisted_material_count,
-                "further material problem",
-                "further material problems",
-            )
-            + " the reviewer counted but did not list. [F]"
-        )
-    return lines
+    return statement_lines(notice, anchors=True)
 
 
 def _review_failure_appendix(notice: ReviewFailureNotice) -> list[str]:

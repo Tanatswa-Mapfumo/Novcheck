@@ -13,7 +13,11 @@ from novelty_harness.reporting.reader import (
     render_reader_report,
     validate_reader_renditions,
 )
-from novelty_harness.reporting.rendering import ReportRenditions, render_compiled_report
+from novelty_harness.reporting.rendering import (
+    ReportRenditions,
+    render_compiled_report,
+    with_review_failure,
+)
 from novelty_harness.reporting.repository import ReportRepository
 from novelty_harness.runtime.artifacts.writer import RunArtifactWriter
 from novelty_harness.runtime.tracing.hashing import canonical_hash
@@ -32,6 +36,7 @@ def export_compiled_report(
     repository: ReportRepository,
     artifact_writer: RunArtifactWriter,
     trace_sink: TraceSink | None = None,
+    review_failure: ReviewFailureNotice | None = None,
 ) -> tuple[Path, Path, Path]:
     report = repository.load_compiled_report(assessment_id, report_id=report_id)
     renditions: ReportRenditions | None = None
@@ -40,6 +45,9 @@ def export_compiled_report(
     completed: list[JsonValue] = []
     try:
         renditions = render_compiled_report(report)
+        if review_failure is not None:
+            # ADR-062: the full report states the failed search-plan review too.
+            renditions = with_review_failure(report, renditions, review_failure)
         for format_name, filename, content in (
             ("json", "report.json", renditions.json),
             ("yaml", "report.yaml", renditions.yaml),
