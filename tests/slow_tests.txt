@@ -449,4 +449,5 @@ tests/unit/web/test_wire_dispatch_identity.py::test_native_intent_and_exact_mirr
 tests/unit/web/test_wire_dispatch_identity.py::test_two_role_contexts_bind_distinct_exact_reservations
 tests/unit/web/test_wire_dispatch_identity.py::test_wire_journal_and_native_mirror_exclude_body_and_authorization_text
 tests/contract/test_phase7_batch_step_reask.py
+tests/contract/test_phase7_batch_named_retry.py
 tests/unit/reporting/test_reader.py
