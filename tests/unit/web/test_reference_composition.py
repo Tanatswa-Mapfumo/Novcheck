@@ -502,3 +502,71 @@ async def test_per_run_phase6_source_limit_reaches_the_pipeline_and_the_job_reco
     # Every other safety limit is unchanged.
     assert call["adaptive_research"].budget_limits.max_retrieved_documents == 12
     assert call["adaptive_research"].budget_limits.max_provider_calls == 24
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "profile,kept", [("legacy-v1", False), ("private-alpha-reference-batch-v1", True)]
+)
+async def test_unreadable_answers_are_journaled_on_the_reference_profile_only(
+    tmp_path, monkeypatch, profile, kept
+):
+    """ADR-060: only the reference profile keeps an unreadable answer's text."""
+    settings = AlphaSettings.model_validate(
+        {
+            "DEEPSEEK_API_KEY": "recorded-only",
+            "password": "recorded-owner-password",
+            "execution_profile": profile,
+            "max_model_calls": 33,
+            "max_report_calls": 0,
+        }
+    )
+    constructed = []
+    from tests.unit.mcu.test_reference_understanding import ReferenceLLM
+
+    class RecordedProvider(ReferenceLLM):
+        observations = ()
+        diagnostics = ()
+
+    def capture_kwargs(*args, **kwargs):
+        constructed.append(kwargs)
+        return RecordedProvider()
+
+    observed = []
+
+    class CompositionObserved(Exception):
+        pass
+
+    async def capture(**kwargs):
+        observed.append(kwargs)
+        raise CompositionObserved
+
+    monkeypatch.setattr(assessment, "DeepSeekProvider", capture_kwargs)
+    monkeypatch.setattr(assessment, "run_vertical_slice", capture)
+    budget = assessment.WireBudget(
+        tmp_path / "model-attempts.jsonl", limit=settings.max_model_calls, category="model"
+    )
+    from tests.fixtures.phase1 import make_fixture
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _: pytest.fail("unexpected HTTP dispatch")),
+        event_hooks={"request": [budget.before_request]},
+    ) as client:
+        with pytest.raises(CompositionObserved):
+            await assessment._run_with_clients(
+                make_fixture().request,
+                settings=settings,
+                data_dir=tmp_path,
+                progress=lambda _: None,
+                model_client=client,
+                research_client=client,
+                model_budget=budget,
+            )
+    (kwargs,) = constructed
+    journal = kwargs["on_unreadable"]
+    if kept:
+        assert isinstance(journal, assessment.UnreadableAnswerJournal)
+        assert journal.path == tmp_path / "model-unreadable.jsonl"
+    else:
+        assert journal is None
+    assert not (tmp_path / "model-unreadable.jsonl").exists()

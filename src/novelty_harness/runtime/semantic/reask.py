@@ -65,10 +65,140 @@ class StepGuard[F]:
     (no model validation). It returns ``None`` only for a wrong top-level shape
     (nothing to read) and raises ``FactsUnreadable`` when the shape is right but a
     guarded fact is unclear. ``keep(first, retry)`` raises ``StepVerdictChanged``.
+
+    ADR-060: ``prefix`` (optional) reads the same facts from what
+    ``read_json_prefix_cut`` could read of a cut-off answer and the key that was cut;
+    ``keep`` then guards the retry against them.
     """
 
     facts: Callable[[Any], F | None]
     keep: Callable[[F, F], None]
+    prefix: Callable[[Any, str | None], F | None] | None = None
+
+
+# ADR-060: one retry of a cut-off or unparsable answer (opt-in per step).
+UNREADABLE_MESSAGE = "model answer was cut off or unreadable"
+UNREADABLE_CATEGORY = "STEP_ANSWER_UNREADABLE"
+UNREADABLE_NOTE = (
+    "The preceding answer was cut off at the output limit or was not one complete JSON "
+    "object, so it could not be read; it is not shown. Return one complete JSON object "
+    "that satisfies the schema and the task's stated limits. Keep every required item; "
+    "make free-text fields shorter rather than leaving anything required out."
+)
+_RETRIED_KINDS = frozenset({"OUTPUT_LIMIT", "UNPARSABLE"})
+
+
+@dataclass(frozen=True, slots=True)
+class TruncationRetry[R]:
+    """ADR-060: a step's one retry of an unreadable answer (cut off or unparsable).
+
+    ``favourable`` (verdict-bearing steps) says whether the step's checked result is
+    its favourable outcome. After an unreadable first answer that outcome is refused
+    (``StepVerdictChanged``, terminal) unless facts read from the answer's prefix show
+    it was already favourable (``prefix_favourable``). Readable prefix facts are also
+    pinned by the step's ``StepGuard``. ``favourable=None`` marks a step without a
+    verdict: a plain retry.
+    """
+
+    favourable: Callable[[R], bool] | None = None
+    prefix_favourable: Callable[[Any], bool] | None = None
+
+
+PLAIN_RETRY: TruncationRetry[Any] = TruncationRetry()
+
+
+def _unique_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON field")
+        result[key] = value
+    return result
+
+
+def read_json_prefix(text: str) -> dict[str, Any] | None:
+    """ADR-060: the members of a cut-off JSON object that are completely present
+    (see ``read_json_prefix_cut``)."""
+    return read_json_prefix_cut(text)[0]
+
+
+def read_json_prefix_cut(text: str) -> tuple[dict[str, Any] | None, str | None]:
+    """ADR-060: the members of a cut-off JSON object that are completely present.
+
+    Conservative: only complete top-level values are read, in order, and reading stops
+    at the first value that is not complete; a value is complete only once the ``,`` or
+    ``}`` after it is present. An array cut off part way keeps its complete elements
+    (so a reader must treat that list as possibly partial). Also returns the key whose
+    value was being read when reading stopped (review F2: such a member, e.g. a cut
+    ``issues`` list, is never complete), or ``None``. Returns ``(None, None)`` when the
+    text does not start a JSON object or repeats a top-level key.
+    """
+    decoder = json.JSONDecoder(object_pairs_hook=_unique_pairs)
+    length = len(text)
+
+    def skip(index: int) -> int:
+        while index < length and text[index] in " \t\n\r":
+            index += 1
+        return index
+
+    index = skip(0)
+    if index >= length or text[index] != "{":
+        return None, None
+    result: dict[str, Any] = {}
+    index += 1
+    while True:
+        index = skip(index)
+        if index < length and text[index] == "," and result:
+            index = skip(index + 1)
+        if index >= length or text[index] != '"':
+            return result, None
+        try:
+            key, index = decoder.raw_decode(text, index)
+        except ValueError:
+            return result, None
+        if not isinstance(key, str):
+            return None, None
+        if key in result:
+            return None, None
+        index = skip(index)
+        if index >= length or text[index] != ":":
+            return result, key
+        index = skip(index + 1)
+        value: Any = None
+        end: int | None = None
+        try:
+            value, end = decoder.raw_decode(text, index)
+        except ValueError:
+            pass
+        # A value counts only once the separator after it shows it ended (a number
+        # at the cut could still continue).
+        after = skip(end) if end is not None else length
+        if end is None or after >= length or text[after] not in ",}":
+            if index < length and text[index] == "[":
+                result[key] = _complete_elements(decoder, text, index + 1)
+            return result, key
+        result[key] = value
+        index = after
+
+
+def _complete_elements(decoder: json.JSONDecoder, text: str, index: int) -> list[Any]:
+    items: list[Any] = []
+    length = len(text)
+    while True:
+        while index < length and text[index] in " \t\n\r,":
+            index += 1
+        try:
+            item, index = decoder.raw_decode(text, index)
+        except ValueError:
+            return items
+        # An element counts only once the separator after it shows it ended.
+        rest = index
+        while rest < length and text[rest] in " \t\n\r":
+            rest += 1
+        if rest >= length or text[rest] not in ",]":
+            return items
+        items.append(item)
+        index = rest
 
 
 def json_rows(data: Any, key: str) -> list[dict[str, Any]] | None:
@@ -220,6 +350,7 @@ async def run_with_reask[T: BaseModel, R](
     error_types: tuple[type[Exception], ...] = (ValueError,),
     schema_reask: bool = False,
     step_guard: StepGuard[Any] | None = None,
+    truncation: TruncationRetry[R] | None = None,
 ) -> tuple[T, R]:
     """Return the proposal and ``check``'s result; at most one fixed-note re-ask.
 
@@ -240,6 +371,11 @@ async def run_with_reask[T: BaseModel, R](
       first answer read as plain JSON, including an answer that failed model
       validation. A noted validator message whose facts cannot be read is terminal;
       only an answer with a wrong top-level shape is re-asked unguarded.
+    - ``truncation`` (ADR-060, opt-in): a provider failure whose answer the provider
+      kept as cut off or unparsable shares the same two calls, with the fixed
+      ``UNREADABLE_NOTE`` and without the answer. Facts read from its prefix are
+      pinned by ``step_guard``; a verdict-bearing step's favourable outcome is refused
+      unless the prefix shows it. Every other provider failure stays terminal.
     """
     feedback = ""
     rejected: tuple[ContextBlock, ...] = ()
@@ -247,6 +383,7 @@ async def run_with_reask[T: BaseModel, R](
     first_category = ""
     pending: Callable[[Any], None] | None = None
     plain = not isinstance(runner, NativeRejectionJournal)
+    refuse_favourable = False
 
     def observe(category: str, message: str, attempt: int, will_retry: bool) -> None:
         if on_rejection is not None:
@@ -275,6 +412,33 @@ async def run_with_reask[T: BaseModel, R](
         try:
             proposal = await runner.run(spec, instruction + feedback, (*context, *rejected))
         except SemanticOutputValidationError as error:
+            kept = error.unreadable
+            if (
+                truncation is not None
+                and not final
+                and error.audit.validation_state == "PROVIDER_FAILURE"
+                and kept is not None
+                and kept.kind in _RETRIED_KINDS
+            ):
+                prefix_facts = _prefix_facts(step_guard, kept.text)
+                pending = (
+                    _fact_guard(step_guard, prefix_facts)
+                    if step_guard is not None and prefix_facts is not None
+                    else None
+                )
+                refuse_favourable = truncation.favourable is not None and not (
+                    prefix_facts is not None
+                    and truncation.prefix_favourable is not None
+                    and truncation.prefix_favourable(prefix_facts)
+                )
+                observe(UNREADABLE_CATEGORY, UNREADABLE_MESSAGE, attempt, True)
+                first, first_category, rejected = None, UNREADABLE_CATEGORY, ()
+                feedback = (
+                    f"\nRecovery policy {policy}: the preceding answer could not be read. "
+                    "This is the only retry. Generate one complete new proposal, not an "
+                    f"explanation. Rejection category {UNREADABLE_CATEGORY}: {UNREADABLE_NOTE}"
+                )
+                continue
             if not (schema_reask and plain and error.audit.validation_state == "INVALID"):
                 raise
             cause = error.__cause__
@@ -357,10 +521,33 @@ async def run_with_reask[T: BaseModel, R](
             )
             feedback = _feedback(policy, judge, rejected_label, category, note, rejected=True)
             continue
+        if refuse_favourable and truncation is not None and truncation.favourable is not None:
+            if truncation.favourable(checked):
+                # ADR-060: the unreadable first answer's verdict may exist but could not
+                # be read, so the retry may not return the favourable outcome.
+                if on_proposal is not None:
+                    on_proposal(proposal, True)
+                changed = StepVerdictChanged()
+                journal(verdict_category, changed)
+                observe(verdict_category, STEP_VERDICT_CHANGED, attempt, False)
+                raise changed
         if on_proposal is not None:
             on_proposal(proposal, True)
         return proposal, checked
     raise AssertionError("finite re-ask loop must return or fail")
+
+
+def _prefix_facts(step_guard: StepGuard[Any] | None, text: str) -> Any:
+    """ADR-060: the guarded facts of a cut-off answer's readable prefix, if any."""
+    if step_guard is None or step_guard.prefix is None:
+        return None
+    data, cut = read_json_prefix_cut(text)
+    if data is None:
+        return None
+    try:
+        return step_guard.prefix(data, cut)
+    except FactsUnreadable:
+        return None
 
 
 def _readable(step_guard: StepGuard[Any], data: Any) -> Any:
@@ -409,8 +596,11 @@ async def run_step_reask[T: BaseModel, R](
     scope: str,
     guard: StepGuard[Any] | None = None,
     error_types: tuple[type[Exception], ...] = (ValueError,),
+    truncation: TruncationRetry[R] | None = None,
 ) -> tuple[T, R]:
-    """ADR-056: one guarded fixed-note re-ask of a step, journaled in ``reask``."""
+    """ADR-056: one guarded fixed-note re-ask of a step, journaled in ``reask``.
+
+    ADR-060: ``truncation`` opts the step into one retry of an unreadable answer."""
 
     def record(category: str, message: str, attempt: int, will_retry: bool) -> None:
         reask.record(
@@ -439,4 +629,5 @@ async def run_step_reask[T: BaseModel, R](
         on_rejected=record,
         error_types=error_types,
         schema_reask=True,
+        truncation=truncation,
     )

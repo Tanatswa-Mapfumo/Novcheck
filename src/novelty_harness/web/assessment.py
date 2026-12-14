@@ -72,6 +72,7 @@ from novelty_harness.ports.execution_budget import (
     WireCallSnapshotV1,
     WorkStage,
 )
+from novelty_harness.ports.llm import UnreadableAnswer
 from novelty_harness.ports.models import (
     ContextBlock,
     LLMCallConfig,
@@ -395,6 +396,33 @@ class LiveUsageJournal:
             os.fsync(stream.fileno())
 
 
+class UnreadableAnswerJournal:
+    """ADR-060 (reference profile): append each unreadable model answer at once.
+
+    One JSON line per answer (request hash, finish reason, kind, length and the exact
+    text) in a 0o600 file, so a cut-off or unparsable answer can be inspected without
+    repeating the paid call. The adapter never passes text containing the credential.
+    """
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+    def __call__(self, answer: UnreadableAnswer) -> None:
+        record = {
+            "schema_version": 1,
+            "request_hash": answer.request_hash,
+            "finish_reason": answer.finish_reason,
+            "kind": answer.kind,
+            "characters": len(answer.text),
+            "text": answer.text,
+        }
+        fd = os.open(self.path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "a") as stream:
+            stream.write(json.dumps(record) + "\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+
+
 class ExecutionBudgetPlanRecorder:
     """Preserve each canonical plan once without replacing earlier evidence."""
 
@@ -490,6 +518,10 @@ class _AuditedModelProvider:
     @property
     def name(self) -> str:
         return self.provider.name
+
+    def unreadable_answer(self, request_hash: str) -> UnreadableAnswer | None:
+        """ADR-060: the adapter's kept unreadable answer (reference profile only)."""
+        return self.provider.unreadable_answer(request_hash)
 
     async def generate_structured(
         self,
@@ -683,6 +715,10 @@ async def _run_with_clients(
         max_calls=settings.max_model_calls,
         max_output_tokens=settings.max_output_tokens,
         on_observation=LiveUsageJournal(data_dir / "model-usage-live.jsonl"),
+        # ADR-060: keep the text of an unreadable answer, reference profile only.
+        on_unreadable=UnreadableAnswerJournal(data_dir / "model-unreadable.jsonl")
+        if reference_profile
+        else None,
     )
     runners: list[SemanticRunner] = []
     audited_provider = _AuditedModelProvider(provider, data_dir / "model-results.jsonl")
@@ -814,11 +850,12 @@ async def _run_with_clients(
                 EvidenceFamilyApplicabilityAssessor(runner(), reask=step_reask),
                 # ADR-054: only the explicit reference profile plans and revises per MCU.
                 SearchStrategist(runner(thinking=True), per_mcu_batches=per_mcu_planning),
-                # ADR-058: only the reference profile uses critic v3 and its set-aside.
+                # ADR-058/ADR-060: only the reference profile uses the critic's design
+                # rules and set-aside (v3) with the bounded answer (v4).
                 SearchPlanCritic(
                     runner(),
                     reask=step_reask,
-                    critic_version="search-critic-v3" if reference_profile else "search-critic-v2",
+                    critic_version="search-critic-v4" if reference_profile else "search-critic-v2",
                 ),
                 SearchPlanReviser(runner(), per_mcu_batches=per_mcu_planning),
                 ScreeningExecutor(registry, policy),

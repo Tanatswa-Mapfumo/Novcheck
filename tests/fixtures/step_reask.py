@@ -93,3 +93,57 @@ def raised_messages(path: Path, *names: str, types: Sequence[str] = ("ValueError
                     else:
                         found.add("<dynamic>")
     return found
+
+
+class Cut:
+    """ADR-060 test reply: the provider failed and kept this unreadable answer."""
+
+    def __init__(self, text: str, kind: str = "OUTPUT_LIMIT") -> None:
+        self.text, self.kind = text, kind
+
+
+class TruncatingLLM(QueuedLLM):
+    """``QueuedLLM`` whose queued ``Cut`` replies fail as unreadable answers, kept
+    by request hash like the reference profile's DeepSeek adapter."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.kept: dict[str, Any] = {}
+
+    def unreadable_answer(self, request_hash: str) -> Any:
+        return self.kept.pop(request_hash, None)  # consumed like the adapter (F3)
+
+    async def generate_structured(
+        self,
+        *,
+        task: str,
+        schema: dict[str, Any],
+        context: Sequence[ContextBlock],
+        config: LLMCallConfig,
+    ) -> StructuredResult:
+        pending = self.queued.get(task)
+        if not (pending and isinstance(pending[0], Cut)):
+            return await super().generate_structured(
+                task=task, schema=schema, context=context, config=config
+            )
+        from novelty_harness.domain.enums import TraceStatus
+        from novelty_harness.ports.llm import UnreadableAnswer
+
+        cut = pending.pop(0)
+        self.requests.append((task, schema, tuple(context), config))
+        request_hash = f"cut-{len(self.requests)}"
+        self.kept[request_hash] = UnreadableAnswer(
+            request_hash, "length" if cut.kind == "OUTPUT_LIMIT" else "stop", cut.kind, cut.text
+        )
+        result = self.result({})
+        return result.model_copy(
+            update={
+                "call": result.call.model_copy(
+                    update={
+                        "status": TraceStatus.FAILURE,
+                        "failure_code": "DEEPSEEK_INVALID_RESPONSE",
+                        "request_hash": request_hash,
+                    }
+                )
+            }
+        )

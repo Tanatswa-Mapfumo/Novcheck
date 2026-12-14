@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, JsonValue, ValidationError
 
 from novelty_harness.domain.base import ContractModel
 from novelty_harness.domain.idea import NonBlankText
-from novelty_harness.ports.llm import LLMProvider
+from novelty_harness.ports.llm import LLMProvider, UnreadableAnswer, UnreadableAnswerSource
 from novelty_harness.ports.models import ContextBlock, LLMCallConfig, ProviderCallMetadata
 from novelty_harness.runtime.tracing.hashing import canonical_hash, canonical_json
 
@@ -31,13 +31,21 @@ class SemanticCallAudit(ContractModel):
 
 class SemanticOutputValidationError(ValueError):
     def __init__(
-        self, message: str, audit: SemanticCallAudit, *, data: JsonValue | None = None
+        self,
+        message: str,
+        audit: SemanticCallAudit,
+        *,
+        data: JsonValue | None = None,
+        unreadable: UnreadableAnswer | None = None,
     ) -> None:
         super().__init__(message)
         self.audit = audit
         # ADR-056: the rejected answer as plain JSON (INVALID only), so a step re-ask
         # can read the facts it must keep without trusting model validation.
         self.data = data
+        # ADR-060: a provider failure's unreadable answer, when the provider kept it
+        # (reference profile only), so an opted-in step can retry it once.
+        self.unreadable = unreadable
 
 
 async def run_structured_semantic_task[T: BaseModel](
@@ -100,8 +108,17 @@ async def run_structured_semantic_task[T: BaseModel](
         return entry
 
     if result.call.provider_name != provider.name or result.call.status.value != "SUCCESS":
+        # ADR-060 review F3: read (and so consume) only this failing call's answer.
+        unreadable = (
+            provider.unreadable_answer(result.call.request_hash)
+            if isinstance(provider, UnreadableAnswerSource)
+            and result.call.provider_name == provider.name
+            else None
+        )
+        if unreadable is not None and unreadable.request_hash != result.call.request_hash:
+            unreadable = None
         raise SemanticOutputValidationError(
-            "semantic provider call failed", audit("PROVIDER_FAILURE")
+            "semantic provider call failed", audit("PROVIDER_FAILURE"), unreadable=unreadable
         )
     try:
         # JSON strict mode admits JSON enums/tuples but never bool/string/number coercion.

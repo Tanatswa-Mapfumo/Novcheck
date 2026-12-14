@@ -137,10 +137,13 @@ def test_every_critic_message_is_classified_exactly_once():
         raised_messages(SRC / "research" / "models.py", "SearchPlanReview")
     )
     assert {CHECKLIST, REFERENCES, DUPLICATE} <= messages
-    assert messages == set(module.CRITIC_NOTES) | module.CRITIC_TERMINAL
-    assert not set(module.CRITIC_NOTES) & module.CRITIC_TERMINAL
-    for message, (category, note) in module.CRITIC_NOTES.items():
-        assert message not in note and category.startswith("CRITIC_")
+    # ADR-060: the v4 notes extend the v2/v3 notes with the answer-bound messages.
+    assert messages == set(module.CRITIC_NOTES_V4) | module.CRITIC_TERMINAL
+    assert set(module.CRITIC_NOTES) <= set(module.CRITIC_NOTES_V4)
+    assert not set(module.CRITIC_NOTES_V4) & module.CRITIC_TERMINAL
+    for notes in (module.CRITIC_NOTES, module.CRITIC_NOTES_V4):
+        for message, (category, note) in notes.items():
+            assert message not in note and category.startswith("CRITIC_")
 
 
 # --- review B1: a schema-rejected first answer still has a status and findings ---

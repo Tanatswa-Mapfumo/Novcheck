@@ -10,6 +10,7 @@ from pydantic import JsonValue
 
 from novelty_harness.domain.base import utc_now
 from novelty_harness.domain.enums import TraceStatus
+from novelty_harness.ports.llm import UnreadableAnswer, UnreadableKind
 from novelty_harness.ports.models import (
     ContextBlock,
     LLMCallConfig,
@@ -185,6 +186,7 @@ class DeepSeekProvider:
         max_calls: int = 60,
         max_output_tokens: int = 8192,
         on_observation: Callable[[DeepSeekObservation], None] | None = None,
+        on_unreadable: Callable[[UnreadableAnswer], None] | None = None,
     ) -> None:
         if not api_key.strip() or "\n" in api_key or "\r" in api_key:
             raise ValueError("DEEPSEEK_API_KEY is required and must be a single line")
@@ -201,6 +203,11 @@ class DeepSeekProvider:
         # Observer only: publishes per-call usage (no request/response content or key)
         # as each call finishes, so a caller can watch real spend during a run.
         self._on_observation = on_observation
+        # ADR-060 (opt-in, reference profile): the text of a completed answer that
+        # could not be read is published and kept for this run, never if it contains
+        # the credential. Without the observer nothing is kept (unchanged behaviour).
+        self._on_unreadable = on_unreadable
+        self._unreadable: dict[str, UnreadableAnswer] = {}
 
     @property
     def observations(self) -> tuple[DeepSeekObservation, ...]:
@@ -209,6 +216,14 @@ class DeepSeekProvider:
     @property
     def diagnostics(self) -> tuple[DeepSeekDiagnostic, ...]:
         return tuple(self._diagnostics)
+
+    def unreadable_answer(self, request_hash: str) -> UnreadableAnswer | None:
+        """The kept unreadable answer of this request (ADR-060; opt-in only).
+
+        Consumed on read (review F3): the semantic runner reads it right after the
+        failing call, so a later failure of an identical payload (for example a
+        timeout) never finds an earlier call's text."""
+        return self._unreadable.pop(request_hash, None)
 
     async def generate_structured(
         self,
@@ -281,6 +296,14 @@ class DeepSeekProvider:
                 "or omitting substantive problems, qualifiers or references. Preserve "
                 "independent critical review; do not reason about novelty."
             )
+            if "unlisted_material_count" in trusted:
+                # ADR-060: only a task that states an issue cap (search-critic-v4).
+                trusted += (
+                    "\nWhere the task states an issue cap, the cap, the severity order "
+                    "and the unlisted counts govern how problems are retained: a problem "
+                    "counted in an unlisted count is retained, not suppressed, and still "
+                    "decides the status."
+                )
         if "verbatim" in trusted.casefold():
             trusted += (
                 "\nFor any extraction this task requires to be verbatim, copy the material "
@@ -347,6 +370,8 @@ class DeepSeekProvider:
         finish_reason: str | None = None
         content_characters: int | None = None
         nonwhitespace_characters: int | None = None
+        candidate: str | None = None
+        unparsable = False
 
         def result(
             *,
@@ -443,6 +468,7 @@ class DeepSeekProvider:
             if isinstance(message_value, dict):
                 candidate_text = cast(dict[str, object], message_value).get("content")
                 if isinstance(candidate_text, str):
+                    candidate = candidate_text
                     content_characters = len(candidate_text)
                     nonwhitespace_characters = len("".join(candidate_text.split()))
             if choice.get("finish_reason") != "stop" or not isinstance(message_value, dict):
@@ -451,6 +477,7 @@ class DeepSeekProvider:
             if message.get("tool_calls") or message.get("refusal"):
                 raise ValueError("tools and refusals are not structured results")
             text = message.get("content")
+            unparsable = True  # until the finished text parses as one JSON object
             if not isinstance(text, str) or not text.strip():
                 raise ValueError("missing completion text")
             parsed: object = json.loads(text, object_pairs_hook=_unique_object)
@@ -460,6 +487,7 @@ class DeepSeekProvider:
                 return result(failure="DEEPSEEK_CREDENTIAL_REFLECTION")
             if not isinstance(parsed, dict):
                 raise ValueError("completion must be a JSON object")
+            unparsable = False
             # The transport contract rejects non-finite/non-JSON values. Native
             # SemanticRunner independently validates the exact requested schema.
             checked = StructuredResult(
@@ -475,5 +503,23 @@ class DeepSeekProvider:
         except _CredentialReflection:
             return result(failure="DEEPSEEK_CREDENTIAL_REFLECTION")
         except (ValueError, TypeError, KeyError, UnicodeError):
+            self._keep_unreadable(request_hash, finish_reason, candidate, unparsable)
             return result(failure="DEEPSEEK_INVALID_RESPONSE")
         return result(content=checked.data, raw=text)
+
+    def _keep_unreadable(
+        self, request_hash: str, finish_reason: str | None, text: str | None, unparsable: bool
+    ) -> None:
+        """ADR-060: publish and keep an unreadable completion's exact text (opt-in)."""
+        if self._on_unreadable is None or text is None or self._key in text:
+            return
+        kind: UnreadableKind = (
+            "OUTPUT_LIMIT"
+            if finish_reason == "length"
+            else "UNPARSABLE"
+            if finish_reason == "stop" and unparsable
+            else "OTHER"
+        )
+        answer = UnreadableAnswer(request_hash, finish_reason, kind, text)
+        self._unreadable[request_hash] = answer  # replaces any unread earlier entry
+        self._on_unreadable(answer)

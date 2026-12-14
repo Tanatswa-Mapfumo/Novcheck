@@ -103,11 +103,37 @@ class SearchPlanReview(ContractModel):
     status: Literal["PASS", "REVISE", "BLOCKED"]
     issues: tuple[SearchPlanIssue, ...]
     critic_prompt_version: NonBlankText
+    # ADR-060 (search-critic-v4, reference profile only): problems the critic found but
+    # did not list under its issue cap. They have no scope. Absent (None) for v1-v3
+    # reviews, which serialize exactly as before.
+    unlisted_material_count: int | None = Field(default=None, ge=0)
+    unlisted_warning_count: int | None = Field(default=None, ge=0)
+
+    @model_serializer(mode="wrap")
+    def _omit_absent_unlisted(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        data: dict[str, Any] = handler(self)
+        if self.unlisted_material_count is None:
+            data.pop("unlisted_material_count", None)
+            data.pop("unlisted_warning_count", None)
+        return data
+
+    @property
+    def unlisted_material(self) -> int:
+        return self.unlisted_material_count or 0
+
+    @property
+    def has_unlisted(self) -> bool:
+        """Any unlisted MATERIAL or WARNING problem: an issue without scope."""
+        return bool(self.unlisted_material_count or self.unlisted_warning_count)
 
     @model_validator(mode="after")
     def no_false_pass(self) -> Self:
         if self.status == "PASS" and any(i.severity == "MATERIAL" for i in self.issues):
             raise ValueError("material issues prohibit PASS")
+        if (self.unlisted_material_count is None) != (self.unlisted_warning_count is None):
+            raise ValueError("unlisted counts are recorded together")
+        if self.status == "PASS" and self.unlisted_material:
+            raise ValueError("unlisted material problems prohibit PASS")
         if len({i.issue_id for i in self.issues}) != len(self.issues):
             raise ValueError("duplicate review issue IDs")
         return self

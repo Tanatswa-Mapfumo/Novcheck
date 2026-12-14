@@ -1,12 +1,13 @@
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import date
 from typing import Any, Literal, cast
 
-from pydantic import JsonValue, ValidationError
+from pydantic import Field, JsonValue, ValidationError
 
 from novelty_harness.domain.base import ContractModel
 from novelty_harness.domain.enums import EvidenceFamily
-from novelty_harness.domain.idea import CanonicalIdeaRepresentation
+from novelty_harness.domain.idea import CanonicalIdeaRepresentation, NonBlankText
 from novelty_harness.domain.mcu import MCU
 from novelty_harness.ports.models import ContextBlock
 from novelty_harness.research.models import (
@@ -36,6 +37,7 @@ from novelty_harness.runtime.semantic.reask import (
     StepGuard,
     StepReask,
     StepVerdictChanged,
+    TruncationRetry,
     json_rows,
     json_text,
     native_value_error,
@@ -92,7 +94,32 @@ _SCOPED_SUFFIX = CRITIC_SCOPED.removeprefix(CRITIC)
 CRITIC_SCOPED_V3_VERSION = "search-critic-changed-mcus-v3"
 CRITIC_SCOPED_V3 = CRITIC_V3 + _SCOPED_SUFFIX
 
-CriticVersion = Literal["search-critic-v2", "search-critic-v3"]
+# ADR-060 (reference profile only): v3 plus a bounded answer. At most MAX_ISSUES issues
+# are listed, MATERIAL first; each free-text field is at most MAX_ISSUE_TEXT characters;
+# further problems are counted by severity and the status reflects them.
+CRITIC_V4_VERSION = "search-critic-v4"
+MAX_ISSUES = 12
+MAX_ISSUE_TEXT = 600
+_V4_RULES = f"""
+Answer bounds. List at most {MAX_ISSUES} issues. List every MATERIAL issue before any
+WARNING issue and every WARNING issue before any INFO issue, so the list holds the most
+severe problems found. Each issue's explanation and required_correction is at most
+{MAX_ISSUE_TEXT} characters: state the problem and the correction once, without restating
+the plan or its queries. Group genuinely identical problems into one issue that cites
+every affected query instead of repeating it per query, branch or category. When more
+problems are found than can be listed, count the rest: unlisted_material_count is the
+number of MATERIAL problems found but not listed, unlisted_warning_count the number of
+WARNING problems found but not listed; INFO problems that do not fit are left out. Both
+counts are 0 when every MATERIAL and WARNING problem found is listed. The status must
+reflect every problem found, listed or not: a MATERIAL problem counted in
+unlisted_material_count is a MATERIAL issue for the status rule, so the status cannot be
+PASS. These bounds replace the instruction to record every WARNING and INFO issue in
+full; a counted problem is reported, not suppressed."""
+CRITIC_V4 = CRITIC_V3 + _V4_RULES
+CRITIC_SCOPED_V4_VERSION = "search-critic-changed-mcus-v4"
+CRITIC_SCOPED_V4 = CRITIC_V4 + _SCOPED_SUFFIX
+
+CriticVersion = Literal["search-critic-v2", "search-critic-v3", "search-critic-v4"]
 
 
 class CriticProposal(ContractModel):
@@ -124,9 +151,58 @@ class ScopedCriticProposalV3(ContractModel):
     checked_categories: tuple[Category, ...]
 
 
+class SearchPlanIssueV4(SearchPlanIssue):
+    """The v4 answer's issue: v2 fields; the schema states the text bounds, which
+    ``_check_proposal`` enforces with exact messages (ADR-060)."""
+
+    explanation: NonBlankText = Field(json_schema_extra={"maxLength": MAX_ISSUE_TEXT})
+    required_correction: NonBlankText | None = Field(
+        default=None, json_schema_extra={"maxLength": MAX_ISSUE_TEXT}
+    )
+
+
+class CriticProposalV4(ContractModel):
+    prompt_version: Literal["search-critic-v4"]
+    status: Literal["PASS", "REVISE", "BLOCKED"]
+    issues: tuple[SearchPlanIssueV4, ...] = Field(json_schema_extra={"maxItems": MAX_ISSUES})
+    unlisted_material_count: int = Field(ge=0)
+    unlisted_warning_count: int = Field(ge=0)
+    checked_categories: tuple[Category, ...]
+
+
+class ScopedCriticProposalV4(ContractModel):
+    prompt_version: Literal["search-critic-changed-mcus-v4"]
+    status: Literal["PASS", "REVISE", "BLOCKED"]
+    issues: tuple[SearchPlanIssueV4, ...] = Field(json_schema_extra={"maxItems": MAX_ISSUES})
+    unlisted_material_count: int = Field(ge=0)
+    unlisted_warning_count: int = Field(ge=0)
+    checked_categories: tuple[Category, ...]
+
+
 AnyCriticProposal = (
-    CriticProposal | ScopedCriticProposal | CriticProposalV3 | ScopedCriticProposalV3
+    CriticProposal
+    | ScopedCriticProposal
+    | CriticProposalV3
+    | ScopedCriticProposalV3
+    | CriticProposalV4
+    | ScopedCriticProposalV4
 )
+
+
+def _base_issues(issues: Sequence[SearchPlanIssue]) -> tuple[SearchPlanIssue, ...]:
+    """Recorded issues are plain ``SearchPlanIssue`` values (v4 answers included)."""
+    return tuple(
+        i
+        if type(i) is SearchPlanIssue
+        else SearchPlanIssue.model_validate(i.model_dump(mode="json"))
+        for i in issues
+    )
+
+
+def _unlisted(proposal: AnyCriticProposal) -> tuple[int, int] | None:
+    if isinstance(proposal, CriticProposalV4 | ScopedCriticProposalV4):
+        return proposal.unlisted_material_count, proposal.unlisted_warning_count
+    return None
 
 
 def deterministic_issues(
@@ -271,9 +347,50 @@ CRITIC_NOTES: Mapping[str, tuple[str, str]] = {
         "issue_id." + _KEEP,
     ),
 }
-# Unreachable here: _review downgrades PASS with a MATERIAL issue before validation.
-CRITIC_TERMINAL = frozenset({"material issues prohibit PASS"})
+# ADR-060 (v4 only): the answer bounds. Each exact message has a fixed note.
+TOO_MANY_ISSUES = "critic listed more issues than the cap"
+ISSUE_TEXT_TOO_LONG = "critic issue text exceeds the length limit"
+SEVERITY_ORDER = "critic listed a MATERIAL issue after a lesser one"
+_KEEP_V4 = (
+    _KEEP + " Never lower unlisted_material_count or unlisted_warning_count; an issue "
+    "removed from the list is added to the unlisted count of its severity."
+)
+CRITIC_NOTES_V4: Mapping[str, tuple[str, str]] = {
+    **{
+        message: (category, note.removesuffix(_KEEP) + _KEEP_V4)
+        for message, (category, note) in CRITIC_NOTES.items()
+    },
+    TOO_MANY_ISSUES: (
+        "CRITIC_ISSUE_CAP",
+        f"List at most {MAX_ISSUES} issues: every MATERIAL issue first, then WARNING, then "
+        "INFO. Remove the issues that do not fit and add each removed MATERIAL or WARNING "
+        "issue to unlisted_material_count or unlisted_warning_count by its severity; INFO "
+        "issues that do not fit are left out. Keep status; the status must still reflect "
+        "every listed and unlisted problem." + _KEEP_V4,
+    ),
+    ISSUE_TEXT_TOO_LONG: (
+        "CRITIC_ISSUE_TEXT",
+        f"Shorten every explanation and required_correction to at most {MAX_ISSUE_TEXT} "
+        "characters, stating the problem and the correction once. Change only that text."
+        + _KEEP_V4,
+    ),
+    SEVERITY_ORDER: (
+        "CRITIC_SEVERITY_ORDER",
+        "List every MATERIAL issue before any WARNING or INFO issue, and every WARNING "
+        "issue before any INFO issue. Change only the order." + _KEEP_V4,
+    ),
+}
+# Unreachable here: _review downgrades PASS with a MATERIAL issue (listed or unlisted)
+# before validation, and always records both unlisted counts together.
+CRITIC_TERMINAL = frozenset(
+    {
+        "material issues prohibit PASS",
+        "unlisted material problems prohibit PASS",
+        "unlisted counts are recorded together",
+    }
+)
 _STATUS_RANK = {"PASS": 0, "REVISE": 1, "BLOCKED": 2}
+_SEVERITY_RANK = {"MATERIAL": 0, "WARNING": 1, "INFO": 2}
 
 
 # (category, severity, mcu_id, evidence_family). ADR-058: these pinned facts and the
@@ -322,6 +439,12 @@ def _keep_critic(first: CriticFacts, retry: CriticFacts) -> None:
         raise StepVerdictChanged()
     if (status is None or findings is None) and after_status == "PASS":
         raise StepVerdictChanged()
+    # v2 has no set-aside, so every MATERIAL issue counts here (cites all True).
+    if (status is None or findings is None) and _derives_pass(
+        after_status, after, [True] * len(after), 0
+    ):
+        # ADR-060 review F1: nor may it reach PASS through the status rule.
+        raise StepVerdictChanged()
     # Status rule (option B): _review turns a REVISE without MATERIAL issues into PASS,
     # so a retry PASS on such a first answer does not move toward PASS.
     if status == "REVISE" and findings is not None and all(f[1] != "MATERIAL" for f in findings):
@@ -335,6 +458,23 @@ def _keep_critic(first: CriticFacts, retry: CriticFacts) -> None:
         if key not in remaining:
             raise StepVerdictChanged()
         remaining.remove(key)
+
+
+def _derives_pass(
+    status: str, findings: Sequence[Finding], cites: Sequence[bool] | None, unlisted: int
+) -> bool:
+    """ADR-060 review F1: whether an answer may derive a PASS review in ``_review``.
+
+    True unless it is BLOCKED, counts an unlisted MATERIAL problem, or lists a MATERIAL
+    issue the ADR-058 set-aside can never touch (one that cites a query or names no
+    evidence family). Without citations, only a MATERIAL issue naming no family counts.
+    """
+    if status == "BLOCKED" or unlisted > 0:
+        return False
+    return not any(
+        f[1] == "MATERIAL" and (f[3] is None or (cites is not None and cites[i]))
+        for i, f in enumerate(findings)
+    )
 
 
 _keep_findings: StepGuard[CriticFacts] = StepGuard(_critic_facts, _keep_critic)
@@ -378,7 +518,13 @@ def _keep_cited(first: CitedFacts, retry: CitedFacts) -> None:
     (status, findings), cites = first
     (after_status, after), after_cites = retry
     _keep_critic((status, findings), (after_status, after))
-    assert after is not None
+    assert after is not None and after_status is not None
+    if (status is None or findings is None or cites is None) and _derives_pass(
+        after_status, after, after_cites, 0
+    ):
+        # ADR-060 review F1: an unread first verdict may not reach PASS after the
+        # status rule or the set-aside either.
+        raise StepVerdictChanged()
     if findings is None:
         return
     if cites is None:
@@ -403,6 +549,125 @@ def _keep_cited(first: CitedFacts, retry: CitedFacts) -> None:
 
 
 _keep_findings_v3: StepGuard[CitedFacts] = StepGuard(_cited_facts, _keep_cited)
+
+
+@dataclass(frozen=True, slots=True)
+class V4Facts:
+    """ADR-060: the v3 facts plus the unlisted counts (``None`` when unreadable).
+
+    ``complete`` is False for facts read from the prefix of a cut-off answer whose
+    issue list was not read whole: its issues are only those completely present, so a
+    REVISE never counts as PASS and the prefix never shows PASS."""
+
+    cited: CitedFacts
+    unlisted: tuple[int, int] | None
+    complete: bool = True
+
+
+def _count(record: Mapping[str, Any], key: str) -> int | None:
+    value = record.get(key)
+    if value is None:
+        return None
+    if type(value) is not int or value < 0:
+        raise FactsUnreadable()
+    return value
+
+
+def _v4_facts(data: Any, *, complete: bool = True) -> V4Facts | None:
+    cited = _cited_facts(data)
+    if cited is None:
+        return None
+    record = cast(dict[str, Any], data)
+    material = _count(record, "unlisted_material_count")
+    warning = _count(record, "unlisted_warning_count")
+    unlisted = None if material is None or warning is None else (material, warning)
+    return V4Facts(cited, unlisted, complete)
+
+
+def _keep_v4(first: V4Facts, retry: V4Facts) -> None:
+    """The v3 guard with unlisted counts: status never moves toward PASS; a first
+    non-INFO issue is kept (category, severity, scope, citing) or moved into the
+    unlisted count of its severity; an unlisted count never falls. A first REVISE counts
+    as PASS only if complete with no MATERIAL issue, listed or unlisted. If the first
+    status, issues, citations or counts cannot be read, the retry may not be PASS."""
+    (status, findings), cites = first.cited
+    (after_status, after), after_cites = retry.cited
+    if after_status is None or after is None or after_cites is None or retry.unlisted is None:
+        raise StepVerdictChanged()
+    unknown = status is None or findings is None or cites is None or first.unlisted is None
+    if unknown and (
+        after_status == "PASS" or _derives_pass(after_status, after, after_cites, retry.unlisted[0])
+    ):
+        # Review F1: judged by the outcome _review and the set-aside could derive, not
+        # by the model's raw status.
+        raise StepVerdictChanged()
+    before_unlisted = first.unlisted or (0, 0)
+    if (
+        first.complete
+        and status == "REVISE"
+        and findings is not None
+        and all(f[1] != "MATERIAL" for f in findings)
+        and first.unlisted is not None
+        and first.unlisted[0] == 0
+    ):
+        status = "PASS"
+    if status is not None and _STATUS_RANK[after_status] < _STATUS_RANK[status]:
+        raise StepVerdictChanged()
+    if findings is None:
+        return
+    remaining = list(zip(after, after_cites, strict=True))
+    marks = cites if cites is not None else [False] * len(findings)
+    dropped = {"MATERIAL": 0, "WARNING": 0}
+    order = sorted(range(len(findings)), key=lambda i: not marks[i])
+    for index in order:
+        key, cited = findings[index], marks[index]
+        if key[1] == "INFO":
+            continue
+        candidates = [r for r in remaining if r[0] == key and (r[1] or not cited)]
+        if not candidates:
+            dropped[key[1]] += 1
+            continue
+        pick = next((r for r in candidates if r[1] == cited), candidates[0])
+        remaining.remove(pick)
+    after_material, after_warning = retry.unlisted
+    if (
+        after_material < before_unlisted[0] + dropped["MATERIAL"]
+        or after_warning < before_unlisted[1] + dropped["WARNING"]
+    ):
+        raise StepVerdictChanged()
+
+
+def _v4_prefix_facts(data: Any, cut: str | None) -> V4Facts | None:
+    """Facts of a cut-off v4 answer. Review F2: complete only if the whole issues list
+    was read (present and not the member that was cut)."""
+    return _v4_facts(data, complete=isinstance(data, dict) and "issues" in data and cut != "issues")
+
+
+_keep_findings_v4: StepGuard[V4Facts] = StepGuard(_v4_facts, _keep_v4, prefix=_v4_prefix_facts)
+
+
+def _prefix_shows_pass(facts: Any) -> bool:
+    """ADR-060: a cut-off v4 answer's prefix shows PASS only if its status is PASS, no
+    complete listed issue is MATERIAL and both counts were read with none MATERIAL."""
+    if not isinstance(facts, V4Facts) or not facts.complete:
+        return False  # review F2: a cut issue list never shows PASS
+    (status, findings), _ = facts.cited
+    return (
+        status == "PASS"
+        and findings is not None
+        and all(f[1] != "MATERIAL" for f in findings)
+        and facts.unlisted is not None
+        and facts.unlisted[0] == 0
+    )
+
+
+# ADR-060: the critic's favourable outcome is a PASS review (the code-derived status,
+# after the status rule and the set-aside). After an unreadable first answer it is
+# refused unless the answer's readable prefix already showed PASS.
+CRITIC_TRUNCATION: TruncationRetry[SearchPlanReview] = TruncationRetry(
+    favourable=lambda review: review.status == "PASS",
+    prefix_favourable=_prefix_shows_pass,
+)
 
 
 def _unwrapped[T](build: Callable[[], T]) -> T:
@@ -431,7 +696,13 @@ class SearchPlanCritic:
 
     @property
     def v3(self) -> bool:
-        return self.critic_version == "search-critic-v3"
+        """v3 or later: design rules, reserved IDs and the set-aside (ADR-058)."""
+        return self.critic_version in ("search-critic-v3", "search-critic-v4")
+
+    @property
+    def v4(self) -> bool:
+        """ADR-060: the bounded answer with unlisted counts."""
+        return self.critic_version == "search-critic-v4"
 
     def _model_issues(
         self,
@@ -465,10 +736,15 @@ class SearchPlanCritic:
             instruction,
             context,
             check=lambda proposal: _unwrapped(lambda: finish(proposal)),
-            notes=CRITIC_NOTES,
+            notes=CRITIC_NOTES_V4 if self.v4 else CRITIC_NOTES,
             judge="search-plan review check",
             scope="plan",
-            guard=_keep_findings_v3 if self.v3 else _keep_findings,
+            guard=_keep_findings_v4
+            if self.v4
+            else _keep_findings_v3
+            if self.v3
+            else _keep_findings,
+            truncation=CRITIC_TRUNCATION,
         )
         self._rounds += 1
         return review
@@ -482,25 +758,38 @@ class SearchPlanCritic:
         plan: ResearchPlan,
     ) -> SearchPlanReview:
         validate_mcu_context(plan, mcus)
-        version = CRITIC_V3_VERSION if self.v3 else CRITIC_VERSION
+        version = CRITIC_V4_VERSION if self.v4 else CRITIC_V3_VERSION if self.v3 else CRITIC_VERSION
         accepted: list[ScopeSetAside] = []
 
-        def finish(proposal: CriticProposal | CriticProposalV3) -> SearchPlanReview:
-            _check_proposal(plan, proposal.checked_categories, proposal.issues, v3=self.v3)
+        def finish(
+            proposal: CriticProposal | CriticProposalV3 | CriticProposalV4,
+        ) -> SearchPlanReview:
+            _check_proposal(
+                plan, proposal.checked_categories, proposal.issues, v3=self.v3, v4=self.v4
+            )
             rows: list[ScopeSetAside] = []
             issues = (
-                *self._model_issues(plan, proposal.issues, version, rows),
+                *self._model_issues(plan, _base_issues(proposal.issues), version, rows),
                 *deterministic_issues(plan, idea, mcus, applicability),
             )
-            review = _review(plan, proposal.status, issues, version)
+            review = _review(plan, proposal.status, issues, version, _unlisted(proposal))
             accepted[:] = [r.model_copy(update={"review_id": review.review_id}) for r in rows]
             return review
 
-        review = await self._run(
-            SemanticTaskSpec("criticize_search", CRITIC_V3_VERSION, CriticProposalV3)
+        spec: (
+            SemanticTaskSpec[CriticProposal]
+            | SemanticTaskSpec[CriticProposalV3]
+            | SemanticTaskSpec[CriticProposalV4]
+        ) = (
+            SemanticTaskSpec("criticize_search", CRITIC_V4_VERSION, CriticProposalV4)
+            if self.v4
+            else SemanticTaskSpec("criticize_search", CRITIC_V3_VERSION, CriticProposalV3)
             if self.v3
-            else SemanticTaskSpec("criticize_search", CRITIC_VERSION, CriticProposal),
-            CRITIC_V3 if self.v3 else CRITIC,
+            else SemanticTaskSpec("criticize_search", CRITIC_VERSION, CriticProposal)
+        )
+        review = await self._run(
+            spec,
+            CRITIC_V4 if self.v4 else CRITIC_V3 if self.v3 else CRITIC,
             [
                 ContextBlock(label="idea", text=idea.model_dump_json()),
                 ContextBlock(
@@ -542,6 +831,9 @@ class SearchPlanCritic:
         scope = set(changed)
         if not scope or not scope <= set(plan.mcu_ids) or prior_plan.mcu_ids != plan.mcu_ids:
             raise ValueError("scoped re-critique requires changed MCUs of the same plan")
+        if prior_review.has_unlisted:
+            # ADR-060: unlisted problems have no scope; only a full critique judges them.
+            raise ValueError("scoped re-critique cannot carry unlisted problems")
         piece = plan.model_dump(
             mode="json", exclude={"reviewed", "review_id", "review", "unsearchable_branches"}
         )
@@ -566,13 +858,23 @@ class SearchPlanCritic:
             if q.mcu_id not in scope
         ]
 
-        version = CRITIC_SCOPED_V3_VERSION if self.v3 else CRITIC_SCOPED_VERSION
+        version = (
+            CRITIC_SCOPED_V4_VERSION
+            if self.v4
+            else CRITIC_SCOPED_V3_VERSION
+            if self.v3
+            else CRITIC_SCOPED_VERSION
+        )
         accepted: list[ScopeSetAside] = []
 
-        def finish(proposal: ScopedCriticProposal | ScopedCriticProposalV3) -> SearchPlanReview:
-            _check_proposal(plan, proposal.checked_categories, proposal.issues, v3=self.v3)
+        def finish(
+            proposal: ScopedCriticProposal | ScopedCriticProposalV3 | ScopedCriticProposalV4,
+        ) -> SearchPlanReview:
+            _check_proposal(
+                plan, proposal.checked_categories, proposal.issues, v3=self.v3, v4=self.v4
+            )
             rows: list[ScopeSetAside] = []
-            model_issues = self._model_issues(plan, proposal.issues, version, rows)
+            model_issues = self._model_issues(plan, _base_issues(proposal.issues), version, rows)
             prior_guards = deterministic_issues(prior_plan, idea, mcus, applicability)
             owner = {q.query_id: q.mcu_id for q in prior_plan.intents}
             carried: list[SearchPlanIssue] = []
@@ -591,15 +893,26 @@ class SearchPlanCritic:
                 *carried,
                 *deterministic_issues(plan, idea, mcus, applicability),
             )
-            review = _review(plan, proposal.status, issues, version)
+            review = _review(plan, proposal.status, issues, version, _unlisted(proposal))
             accepted[:] = [r.model_copy(update={"review_id": review.review_id}) for r in rows]
             return review
 
-        review = await self._run(
-            SemanticTaskSpec("criticize_search", CRITIC_SCOPED_V3_VERSION, ScopedCriticProposalV3)
+        spec: (
+            SemanticTaskSpec[ScopedCriticProposal]
+            | SemanticTaskSpec[ScopedCriticProposalV3]
+            | SemanticTaskSpec[ScopedCriticProposalV4]
+        ) = (
+            SemanticTaskSpec("criticize_search", CRITIC_SCOPED_V4_VERSION, ScopedCriticProposalV4)
+            if self.v4
+            else SemanticTaskSpec(
+                "criticize_search", CRITIC_SCOPED_V3_VERSION, ScopedCriticProposalV3
+            )
             if self.v3
-            else SemanticTaskSpec("criticize_search", CRITIC_SCOPED_VERSION, ScopedCriticProposal),
-            CRITIC_SCOPED_V3 if self.v3 else CRITIC_SCOPED,
+            else SemanticTaskSpec("criticize_search", CRITIC_SCOPED_VERSION, ScopedCriticProposal)
+        )
+        review = await self._run(
+            spec,
+            CRITIC_SCOPED_V4 if self.v4 else CRITIC_SCOPED_V3 if self.v3 else CRITIC_SCOPED,
             [
                 ContextBlock(label="idea", text=idea.model_dump_json()),
                 ContextBlock(
@@ -661,9 +974,22 @@ def _check_proposal(
     issues: Sequence[SearchPlanIssue],
     *,
     v3: bool = False,
+    v4: bool = False,
 ) -> None:
     if set(checked_categories) != set(Category) or len(checked_categories) != len(Category):
         raise ValueError("critic must examine the complete checklist")
+    if v4:
+        # ADR-060: the answer bounds stated in the v4 prompt.
+        if len(issues) > MAX_ISSUES:
+            raise ValueError("critic listed more issues than the cap")
+        if any(
+            len(i.explanation) > MAX_ISSUE_TEXT or len(i.required_correction or "") > MAX_ISSUE_TEXT
+            for i in issues
+        ):
+            raise ValueError("critic issue text exceeds the length limit")
+        ranks = [_SEVERITY_RANK[i.severity] for i in issues]
+        if ranks != sorted(ranks):
+            raise ValueError("critic listed a MATERIAL issue after a lesser one")
     if v3 and any(i.issue_id.startswith(RESERVED_PREFIXES) for i in issues):
         raise ValueError("critic issue ID uses a reserved prefix")
     known_queries = {q.query_id for q in plan.intents}
@@ -683,23 +1009,28 @@ def _review(
     status: Literal["PASS", "REVISE", "BLOCKED"],
     issues: tuple[SearchPlanIssue, ...],
     version: str,
+    unlisted: tuple[int, int] | None = None,
 ) -> SearchPlanReview:
     # Status rule: MATERIAL issues (model, carried or guard) decide PASS versus REVISE;
-    # WARNING and INFO issues stay recorded. A model BLOCKED is kept.
-    material = any(i.severity == "MATERIAL" for i in issues)
+    # WARNING and INFO issues stay recorded. A model BLOCKED is kept. ADR-060 (v4): a
+    # MATERIAL problem the critic counted but did not list is a MATERIAL issue here; it
+    # has no scope, so the set-aside never applies to it.
+    material = any(i.severity == "MATERIAL" for i in issues) or bool(unlisted and unlisted[0])
     if status == "PASS" and material:
         status = "REVISE"
     elif status == "REVISE" and not material:
         status = "PASS"
+    identity: list[Any] = [plan.content_hash(), [i.model_dump(mode="json") for i in issues], status]
+    if unlisted is not None:
+        identity.append(list(unlisted))  # v1-v3 review IDs are unchanged
     return SearchPlanReview(
-        review_id="review_"
-        + canonical_hash(
-            [plan.content_hash(), [i.model_dump(mode="json") for i in issues], status]
-        ),
+        review_id="review_" + canonical_hash(identity),
         plan_hash=plan.content_hash(),
         status=status,
         issues=issues,
         critic_prompt_version=version,
+        unlisted_material_count=unlisted[0] if unlisted else None,
+        unlisted_warning_count=unlisted[1] if unlisted else None,
     )
 
 
