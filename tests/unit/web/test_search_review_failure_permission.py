@@ -132,36 +132,93 @@ def test_parse_defaults_to_no_permission():
     assert parsed.search_review_failure_permission == PERMISSION
 
 
-def test_summary_records_the_permission_and_a_failed_review(tmp_path):
+async def _failed_review_job(tmp_path):
+    from novelty_harness.research.models import SearchPlanIssue, SearchPlanReview
+    from novelty_harness.research.review_failure import record_review_failure
+    from tests.unit.research.test_strategist import build
+
+    plan, _ = await build()
+    issues = tuple(
+        SearchPlanIssue(
+            issue_id=issue_id,
+            category="TERMINOLOGY_GAP",
+            severity="MATERIAL",
+            explanation="Synonyms are missing",
+        )
+        for issue_id in ("m1", "m2")
+    )
+    reviews = tuple(
+        SearchPlanReview(
+            review_id=f"r{i}",
+            plan_hash=plan.content_hash(),
+            status="BLOCKED" if i == 2 else "REVISE",
+            issues=issues,
+            critic_prompt_version="search-critic-v4",
+        )
+        for i in range(3)
+    )
+    failure = record_review_failure(plan, reviews, max_revisions=2, permission_id=PERMISSION)
+    assert failure is not None
+    job = tmp_path / "job"
+    phase3 = job / "runs" / plan.assessment_id / "phase3"
+    phase3.mkdir(parents=True)
+    (job / "status.json").write_text(json.dumps({"state": "succeeded", "stage": "done"}))
+    (job / "run-settings.json").write_text(
+        json.dumps({"search_review_failure_permission": PERMISSION})
+    )
+    (phase3 / "search_plan.json").write_text(plan.model_dump_json())
+    (phase3 / "search_plan_review_failure.json").write_text(failure.model_dump_json())
+    return job, plan, failure
+
+
+def test_summary_without_a_failure_says_nothing(tmp_path):
     job = tmp_path / "job"
     job.mkdir()
     (job / "status.json").write_text(json.dumps({"state": "succeeded", "stage": "done"}))
     plain = live_smoke.summarize_job(job)
     assert "search_review_failure_permission" not in plain
     assert "search_plan_review_failed" not in plain
-    (job / "run-settings.json").write_text(
-        json.dumps({"search_review_failure_permission": PERMISSION})
-    )
-    phase3 = job / "runs" / "asm_x" / "phase3"
-    phase3.mkdir(parents=True)
-    (phase3 / "search_plan_review_failure.json").write_text(
-        json.dumps(
-            {
-                "failure_class": "SEARCH_PLAN_REVIEW_FAILURE",
-                "plan_hash": "a" * 64,
-                "final_review_id": "r2",
-                "permission_id": PERMISSION,
-                "open_material_issues": [{"issue_id": "m1"}, {"issue_id": "m2"}],
-                "unlisted_material_count": 0,
-            }
-        )
-    )
+
+
+@pytest.mark.asyncio
+async def test_summary_records_the_permission_and_a_bound_failed_review(tmp_path):
+    job, plan, failure = await _failed_review_job(tmp_path)
     summary = live_smoke.summarize_job(job)
     assert summary["search_review_failure_permission"] == PERMISSION
     assert "phase6_max_sources_per_mcu" not in summary
     assert summary["search_plan_review_failed"] is True
-    assert summary["search_plan_review_failure"]["open_material_issue_ids"] == ["m1", "m2"]
-    assert summary["search_plan_review_failure"]["permission_id"] == PERMISSION
+    recorded = summary["search_plan_review_failure"]
+    assert recorded["open_material_issue_ids"] == ["m1", "m2"]
+    assert recorded["permission_id"] == PERMISSION
+    assert recorded["plan_hash"] == plan.content_hash() == failure.plan_hash
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("damage", ["schema", "plan", "permission", "missing_plan", "two"])
+async def test_summary_fails_loudly_on_an_unbound_failure_record(tmp_path, damage):
+    """F4: the kit never summarizes a record it has not checked."""
+    job, plan, failure = await _failed_review_job(tmp_path)
+    phase3 = job / "runs" / plan.assessment_id / "phase3"
+    record = phase3 / "search_plan_review_failure.json"
+    if damage == "schema":
+        data = json.loads(record.read_text())
+        data["plan_reviewed"] = True
+        record.write_text(json.dumps(data))
+    elif damage == "plan":
+        changed = plan.model_copy(update={"assessment_id": "asm_other"})
+        (phase3 / "search_plan.json").write_text(changed.model_dump_json())
+    elif damage == "permission":
+        (job / "run-settings.json").write_text(
+            json.dumps({"search_review_failure_permission": "another-run"})
+        )
+    elif damage == "missing_plan":
+        (phase3 / "search_plan.json").rename(phase3 / "search_plan.moved")
+    else:
+        other = job / "runs" / "asm_second" / "phase3"
+        other.mkdir(parents=True)
+        (other / "search_plan_review_failure.json").write_text(record.read_text())
+    with pytest.raises(live_smoke.SummaryError, match="search-plan review failure"):
+        live_smoke.summarize_job(job)
 
 
 @pytest.mark.asyncio

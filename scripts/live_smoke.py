@@ -516,6 +516,35 @@ def dump(path: Path, value: Any) -> None:
     path.write_text(json.dumps(value, indent=2, default=str) + "\n")
 
 
+class SummaryError(RuntimeError):
+    """The job's evidence cannot be summarized as it stands."""
+
+
+def checked_review_failure(failures: list[Path], *, permission_id: object) -> Any:
+    """ADR-062: validate the one failure record against its contract, the plan the run
+    wrote beside it, and the run's recorded permission. Any mismatch fails loudly."""
+    from pydantic import ValidationError
+
+    from novelty_harness.research.models import ResearchPlan
+    from novelty_harness.research.review_failure import SearchPlanReviewFailure
+
+    if len(failures) != 1:
+        raise SummaryError(f"expected one search-plan review failure record, found {len(failures)}")
+    plan_path = failures[0].parent / "search_plan.json"
+    try:
+        failure = SearchPlanReviewFailure.model_validate_json(failures[0].read_text())
+        plan = ResearchPlan.model_validate_json(plan_path.read_text())
+    except (OSError, ValidationError) as error:
+        raise SummaryError(
+            f"search-plan review failure record or plan is invalid ({type(error).__name__})"
+        ) from None
+    if not failure.binds(plan) or failure.permission_id != permission_id:
+        raise SummaryError(
+            "search-plan review failure record does not bind the run's plan and permission"
+        )
+    return failure
+
+
 def summarize_job(job: Path) -> dict[str, Any]:
     def rows(name: str) -> list[dict[str, Any]]:
         path = job / name
@@ -549,17 +578,17 @@ def summarize_job(job: Path) -> dict[str, Any]:
     # ADR-062: a run that continued past a failed search-plan review says so plainly.
     failures = sorted(job.glob("runs/*/phase3/search_plan_review_failure.json"))
     if failures:
-        record = json.loads(failures[0].read_text())
+        failure = checked_review_failure(
+            failures, permission_id=summary.get("search_review_failure_permission")
+        )
         summary["search_plan_review_failed"] = True
         summary["search_plan_review_failure"] = {
-            "failure_class": record.get("failure_class"),
-            "plan_hash": record.get("plan_hash"),
-            "final_review_id": record.get("final_review_id"),
-            "permission_id": record.get("permission_id"),
-            "open_material_issue_ids": [
-                issue.get("issue_id") for issue in record.get("open_material_issues", [])
-            ],
-            "unlisted_material_count": record.get("unlisted_material_count"),
+            "failure_class": failure.failure_class.value,
+            "plan_hash": failure.plan_hash,
+            "final_review_id": failure.final_review_id,
+            "permission_id": failure.permission_id,
+            "open_material_issue_ids": [i.issue_id for i in failure.open_material_issues],
+            "unlisted_material_count": failure.unlisted_material_count,
         }
     return summary
 
