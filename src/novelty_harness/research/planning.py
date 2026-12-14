@@ -160,7 +160,6 @@ def check_unit(
     the re-keyed intents and the omissions.
     """
     require_single_mcu_output(intents, omissions, mcu_id, combination_ids)
-    require_provider_contract(intents, query_contract)
     rekeyed = tuple(rekey_query(q, index, keep_prefixed=keep_prefixed) for q in intents)
     try:
         unit = ResearchPlan(
@@ -183,6 +182,9 @@ def check_unit(
             raise
         raise native from error
     validate_strategy(unit, idea, mcus=None if mcu is None else (mcu,))
+    # ADR-061: last, so a contract error appears only when every other check passes
+    # (it never masks another error, and the reviser's keep path sees pure breaks only).
+    require_provider_contract(intents, query_contract)
     return rekeyed, tuple(omissions)
 
 

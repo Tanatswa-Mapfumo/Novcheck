@@ -32,7 +32,7 @@ from novelty_harness.runtime.semantic.structured import SemanticRunner
 from tests.fixtures.phase1 import make_fixture
 from tests.fixtures.phase2 import RecordedLLM
 from tests.unit.research.test_per_mcu_planning import applicability, blocks, review_for
-from tests.unit.research.test_plan_reask import instruction
+from tests.unit.research.test_plan_reask import drop_relation, instruction
 from tests.unit.research.test_searchable_scope import SCHOLARLY, SearchablePlanner
 
 CONTRACT_MESSAGE = "query text or filters break the provider query contract"
@@ -70,6 +70,19 @@ CORPUS = [
     ('"timer relay" ~ 5', None),
     ("timer relay", {"language": "en"}),
     ("timer relay", {"from_publication_date": "2000-01-01"}),
+    # Review finding B: a logic NOT gate is refused like any capital NOT.
+    ("NOT gate timer circuit", None),
+    ("CMOS NOT-gate oscillator", None),
+    ("not gate timer circuit", None),
+    # Unicode quotes are not the ASCII quote of the proximity form.
+    ("\u201cfixed timer\u201d thermostat", None),
+    ("\u201ctimer relay\u201d~5", None),
+    ("\u201etimer relay\u201c ~ 5", None),
+    # Mixed case is an ordinary word to every compiler.
+    ("timer Or relay", None),
+    ("timer And relay Not switch", None),
+    ("timer Near/3 relay", None),
+    ("timer near/3 relay", None),
 ]
 
 
@@ -231,7 +244,7 @@ async def test_v3_planner_states_the_contract_and_a_clean_plan_passes():
     assert all(PROVIDER_QUERY_CONTRACT.violation(q) is None for q in plan.intents)
 
 
-@pytest.mark.parametrize("defect", [boolean, language_filter, constraint_filter])
+@pytest.mark.parametrize("defect", [boolean, constraint_filter])
 async def test_a_planned_contract_break_is_reasked_once_with_the_named_note(defect):
     provider = BreakingPlanner("mcu_control", defect)
     plan, strategist = await plan_v3(provider)
@@ -241,6 +254,14 @@ async def test_a_planned_contract_break_is_reasked_once_with_the_named_note(defe
     assert text.startswith(prompts.STRATEGIST_BATCH_V3)
     assert SYNTAX in text and plan_reask.PLAN_CHECK_NOTES[CONTRACT_MESSAGE][1] in text
     assert log(strategist) == [("plan_research", "mcu_control", 1, SYNTAX, True)]
+    assert all(PROVIDER_QUERY_CONTRACT.violation(q) is None for q in plan.intents)
+
+
+async def test_a_non_constraint_filter_meets_the_existing_filter_rule_first():
+    # Contract check last (review finding A): validate_strategy's rule names it.
+    provider = BreakingPlanner("mcu_control", language_filter)
+    plan, strategist = await plan_v3(provider)
+    assert log(strategist) == [("plan_research", "mcu_control", 1, "RESEARCH_FILTERS", True)]
     assert all(PROVIDER_QUERY_CONTRACT.violation(q) is None for q in plan.intents)
 
 
@@ -296,8 +317,15 @@ class ContractReviser(RecordedLLM):
             intents[1] = {**intents[1], "text": intents[1]["text"] + " revised"}
         elif step == "boolean":
             intents[0] = {**intents[0], "text": BOOLEAN}
+        elif step == "boolean_and_no_relation":
+            intents[0] = {**intents[0], "text": BOOLEAN}
+            intents = [
+                {**q, "relationship_terms": []} if q["query_family"] == "RELATIONSHIP" else q
+                for q in intents
+            ]
         elif step == "filter":
-            intents[0] = {**intents[0], "filters": {"language": "en"}}
+            # A CIR constraint: passes validate_strategy, breaks only the contract.
+            intents[0] = {**intents[0], "filters": {"constraint": CONSTRAINT}}
         self.responses[task] = {
             "prompt_version": self.version,
             "intents": intents,
@@ -325,7 +353,10 @@ async def revise_v3(plan, review, provider):
         SemanticRunner(provider), per_mcu_batches=True, query_contract=PROVIDER_QUERY_CONTRACT
     )
     revised = await reviser.revise(
-        idea=fixture.idea, plan=plan, review=review, mcus=fixture.graph.mcus
+        idea=fixture.idea.model_copy(update={"constraints": (CONSTRAINT,)}),
+        plan=plan,
+        review=review,
+        mcus=fixture.graph.mcus,
     )
     return revised, reviser
 
@@ -434,3 +465,44 @@ def test_only_the_reference_profile_uses_the_contract():
 
     assert provider_query_contract("private-alpha-reference-batch-v1") is PROVIDER_QUERY_CONTRACT
     assert provider_query_contract("legacy-v1") is None
+
+
+# --- review finding A: the contract check runs last ---
+
+
+def boolean_and_no_relation(data):
+    boolean(data)
+    drop_relation(data)
+
+
+async def test_a_contract_break_never_masks_another_noted_error():
+    provider = BreakingPlanner("mcu_control", boolean_and_no_relation)
+    _, strategist = await plan_v3(provider)
+    assert log(strategist) == [
+        ("plan_research", "mcu_control", 1, "RESEARCH_RELATIONSHIP_TERMS", True)
+    ]
+
+
+async def test_a_contract_break_never_masks_a_terminal_error(monkeypatch):
+    from novelty_harness.research import planning
+
+    terminal = "duplicate MCU IDs"
+    assert terminal in plan_reask.PLAN_CHECK_TERMINAL
+
+    def refuse(*args, **kwargs):
+        raise ValueError(terminal)
+
+    monkeypatch.setattr(planning, "validate_strategy", refuse)
+    provider = BreakingPlanner("mcu_control", boolean)
+    with pytest.raises(ValueError, match=terminal):
+        await plan_v3(provider)
+    assert len(provider.requests) == 1  # no re-ask bought by the contract error
+
+
+async def test_a_final_reviser_answer_breaking_another_check_too_stays_terminal():
+    plan = await clean_plan()
+    review = review_for(plan, [material("BOOLEAN_OR_PROXIMITY")])
+    provider = ContractReviser("filter", "boolean_and_no_relation")
+    with pytest.raises(ValueError, match="relationship search"):
+        await revise_v3(plan, review, provider)
+    assert len(provider.requests) == 2
