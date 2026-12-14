@@ -867,17 +867,20 @@ async def _run_with_clients(
                     per_mcu_batches=per_mcu_planning,
                     query_contract=provider_query_contract(settings.execution_profile),
                 ),
-                # ADR-058/ADR-060: only the reference profile uses the critic's design
-                # rules and set-aside (v3) with the bounded answer (v4).
+                # ADR-058/ADR-060/ADR-063: only the reference profile uses the critic's
+                # design rules and set-aside (v3), the bounded answer (v4) and the
+                # provider query contract with its demand set-aside (v5).
                 SearchPlanCritic(
                     runner(),
                     reask=step_reask,
-                    critic_version="search-critic-v4" if reference_profile else "search-critic-v2",
+                    critic_version="search-critic-v5" if reference_profile else "search-critic-v2",
                 ),
+                # ADR-063 fix 3: plan-wide issues are revised in one call (reference).
                 SearchPlanReviser(
                     runner(),
                     per_mcu_batches=per_mcu_planning,
                     query_contract=provider_query_contract(settings.execution_profile),
+                    plan_wide=reference_profile,
                 ),
                 ScreeningExecutor(registry, policy),
                 # ADR-058 part 2: only the reference profile plans searchable branches.

@@ -337,12 +337,12 @@ class ReferenceHTTPRecording:
         elif task == "plan_research":
             response = research_plan(blocks)
         elif task == "criticize_search":
-            # ADR-060: the reference profile uses critic v4 (always PASS here).
+            # ADR-060/ADR-063: the reference profile uses critic v5 (always PASS here).
             response = {
                 **critic_response(),
-                "prompt_version": "search-critic-changed-mcus-v4"
+                "prompt_version": "search-critic-changed-mcus-v5"
                 if "critique_scope" in blocks
-                else "search-critic-v4",
+                else "search-critic-v5",
                 "unlisted_material_count": 0,
                 "unlisted_warning_count": 0,
             }
