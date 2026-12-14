@@ -1,3 +1,5 @@
+import re
+from dataclasses import dataclass
 from datetime import date
 from typing import Literal, Protocol, Self
 from urllib.parse import urlsplit
@@ -68,3 +70,51 @@ def compile_intent(
     if compiled.query_id != intent.query_id or compiled.evidence_family != intent.evidence_family:
         raise ValueError("compiled query must preserve intent identity and family")
     return compiled
+
+
+# ADR-061: the provider query contract. One source of truth, kept here because both the
+# provider compilers and research/ may import this module (research/ may not import
+# novelty_harness.providers). The Crossref compiler refuses text matching this pattern
+# (and Semantic Scholar a subset of it); OpenAlex and Crossref refuse any filters.
+BOOLEAN_OR_PROXIMITY = re.compile(r'\b(?:AND|OR|NOT)\b|\bNEAR/|"\s*~\s*\d+')
+
+
+@dataclass(frozen=True, slots=True)
+class ProviderQueryContract:
+    """What every wired keyword-search compiler accepts (reference profile).
+
+    ``violation`` refuses exactly what the OpenAlex or Crossref compiler refuses for a
+    scholarly intent (tests/unit/research/test_provider_query_contract.py checks this
+    against the compilers). ``statement`` is the plain text given to the model.
+    """
+
+    version: str
+    statement: str
+
+    def violation(self, intent: SearchIntent) -> str | None:
+        if intent.filters:
+            return "filters"
+        if BOOLEAN_OR_PROXIMITY.search(intent.text):
+            return "boolean_or_proximity"
+        return None
+
+
+PROVIDER_QUERY_CONTRACT = ProviderQueryContract(
+    version="provider-query-contract-v1",
+    statement="""Provider query contract (provider-query-contract-v1). Each query text is
+sent unchanged to keyword relevance search (OpenAlex works search and Crossref
+bibliographic search). Write plain keyword text: words and short phrases only.
+- No Boolean operators: never write AND, OR or NOT in capitals; the providers refuse
+such a query. To search alternatives, write separate queries, not one joined with OR.
+- No proximity operators: no NEAR/n and no ~n after a quoted phrase. No grouping
+parentheses, field tags or wildcards either; no provider gives them a meaning.
+- No filters: every intent's filters object is empty. The providers accept no filters,
+so date, language, document-type or venue restrictions cannot be expressed. The system
+itself applies the assessment's date cutoff to every query. This overrides any other
+instruction about filters.
+- A double-quoted phrase is passed through unchanged: OpenAlex matches it as an exact
+phrase and Crossref ignores the quote marks. Quote only a fixed multi-word term.
+A review issue that asks for Boolean or proximity operators, filters, or date,
+language or type restrictions cannot be met under this contract: keep every query
+within the contract and leave that part of the issue unaddressed.""",
+)

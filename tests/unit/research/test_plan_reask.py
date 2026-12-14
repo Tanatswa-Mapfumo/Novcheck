@@ -339,7 +339,12 @@ def _function_messages(path, *names):
 def test_every_plan_check_message_is_classified_exactly_once():
     module = reask()
     messages = (
-        _function_messages(SRC / "planning.py", "validate_strategy", "require_single_mcu_output")
+        _function_messages(
+            SRC / "planning.py",
+            "validate_strategy",
+            "require_single_mcu_output",
+            "require_provider_contract",  # ADR-061
+        )
         | _function_messages(SRC / "query_validation.py", "validate_mcu_context")
         | _function_messages(SRC / "models.py", "ResearchPlan")
     )

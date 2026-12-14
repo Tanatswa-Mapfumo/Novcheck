@@ -1,3 +1,5 @@
+from novelty_harness.research.provider_queries import PROVIDER_QUERY_CONTRACT
+
 APPLICABILITY_VERSION = "family-applicability-v1"
 APPLICABILITY = """Assess every evidence family for every MCU, independently of provider
 availability. Exclude only with a semantic incompatibility and supporting input quotes.
@@ -66,3 +68,10 @@ STRATEGIST_BATCH_V2_VERSION = "search-strategist-mcu-batch-v2"
 STRATEGIST_BATCH_V2 = STRATEGIST_BATCH + _SEARCHABLE_SCOPE
 REVISER_SLICE_V2_VERSION = "search-reviser-mcu-slice-v2"
 REVISER_SLICE_V2 = REVISER_SLICE + _SEARCHABLE_SCOPE
+
+# ADR-061 (reference profile only): v2 plus the provider query contract, stated from the
+# single source of truth in research/provider_queries.py. v1/v2 texts are unchanged.
+STRATEGIST_BATCH_V3_VERSION = "search-strategist-mcu-batch-v3"
+STRATEGIST_BATCH_V3 = STRATEGIST_BATCH_V2 + "\n" + PROVIDER_QUERY_CONTRACT.statement
+REVISER_SLICE_V3_VERSION = "search-reviser-mcu-slice-v3"
+REVISER_SLICE_V3 = REVISER_SLICE_V2 + "\n" + PROVIDER_QUERY_CONTRACT.statement
