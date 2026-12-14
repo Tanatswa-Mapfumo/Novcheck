@@ -257,6 +257,8 @@ async def test_explicit_profile_composes_native_inputs_without_claiming_a_report
     assert call["research"].critic.critic_version == (
         "search-critic-v5" if reference else "search-critic-v2"
     )
+    # ADR-063 fix 3: plan-wide issues are revised in one call on the reference profile.
+    assert call["research"].reviser.plan_wide == reference
     assert call["phase6"].reask is step
     assert call["phase6"].verifier_prompt_version == (
         "support-verifier-v2" if reference else "support-verifier-v1"

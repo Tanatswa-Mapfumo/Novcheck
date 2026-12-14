@@ -5,6 +5,7 @@ from pydantic import JsonValue
 
 from novelty_harness.domain.base import ContractModel
 from novelty_harness.domain.idea import CanonicalIdeaRepresentation
+from novelty_harness.domain.ids import MCUId
 from novelty_harness.domain.mcu import MCU, MCUCombination
 from novelty_harness.ports.models import ContextBlock
 from novelty_harness.research.critique import SearchPlanCritic, bind_review
@@ -17,6 +18,12 @@ from novelty_harness.research.models import (
     SearchPlanReview,
 )
 from novelty_harness.research.plan_reask import (
+    PLAN_CHECK_NOTES,
+    PLAN_WIDE_FOREIGN_MCU_NOTE,
+    PLAN_WIDE_SLICES_CATEGORY,
+    PLAN_WIDE_SLICES_MESSAGE,
+    PLAN_WIDE_SLICES_NOTE,
+    PLAN_WIDE_UNIT,
     PROVIDER_SYNTAX_MESSAGE,
     UNADDRESSED_CATEGORY,
     UNADDRESSED_MESSAGE,
@@ -26,6 +33,7 @@ from novelty_harness.research.plan_reask import (
     PlanRecovery,
     reask_unit,
     unaddressed_note,
+    unaddressed_note_plan_wide,
 )
 from novelty_harness.research.planning import (
     check_unit,
@@ -33,6 +41,8 @@ from novelty_harness.research.planning import (
 )
 from novelty_harness.research.prompts import (
     REVISER,
+    REVISER_PLAN_WIDE,
+    REVISER_PLAN_WIDE_VERSION,
     REVISER_SLICE,
     REVISER_SLICE_V2,
     REVISER_SLICE_V2_VERSION,
@@ -72,6 +82,22 @@ class SliceRevisionProposalV3(ContractModel):
     prompt_version: Literal["search-reviser-mcu-slice-v3"]
     intents: tuple[SearchIntent, ...]
     omissions: tuple[QueryOmission, ...]
+
+
+class RevisedSlice(ContractModel):
+    mcu_id: MCUId
+    intents: tuple[SearchIntent, ...]
+    omissions: tuple[QueryOmission, ...]
+
+
+class PlanWideRevisionProposal(ContractModel):
+    """ADR-063 fix 3: the slices a plan-wide revision changes (others are kept)."""
+
+    prompt_version: Literal["search-reviser-plan-wide-v1"]
+    slices: tuple[RevisedSlice, ...]
+
+
+Slice = tuple[tuple[SearchIntent, ...], tuple[QueryOmission, ...]]
 
 
 def issue_scope(plan: ResearchPlan, issue: SearchPlanIssue) -> set[str]:
@@ -171,6 +197,86 @@ def affected_mcus(plan: ResearchPlan, review: SearchPlanReview) -> tuple[str, ..
     return tuple(m for m in plausible if m in affected) or plausible
 
 
+def plan_wide_mcus(plan: ResearchPlan, review: SearchPlanReview) -> tuple[str, ...]:
+    """ADR-063 fix 3: the plausible MCUs revised together in one plan-wide call.
+
+    A plan-wide issue is a MATERIAL issue (model, guard_ or carried_) that names no
+    mcu_id and either cites no query of the plan (it covers every plausible MCU) or
+    cites queries of at least two plausible MCUs and of at least half of them (it covers
+    those MCUs). An unlisted MATERIAL problem (ADR-060) has no scope and covers every
+    plausible MCU. The result is the union of the covered MCUs, in plan order, or empty
+    when it holds fewer than two MCUs (then nothing is saved and every MCU is revised on
+    its own as before). Issues with an mcu_id, WARNING and INFO issues never make a
+    call plan-wide.
+    """
+    plausible = plausible_mcus(plan)
+    covered: set[str] = set(plausible) if review.unlisted_material else set()
+    for issue in review.issues:
+        if issue.severity != "MATERIAL" or issue.mcu_id is not None:
+            continue
+        scope = issue_scope(plan, issue)
+        if not scope:
+            covered |= set(plausible)
+            continue
+        scope &= set(plausible)
+        if len(scope) >= 2 and 2 * len(scope) >= len(plausible):
+            covered |= scope
+    if len(covered) < 2:
+        return ()
+    return tuple(m for m in plausible if m in covered)
+
+
+def _allowed_combinations(
+    plan: ResearchPlan, mcu_id: str, combinations: Sequence[MCUCombination] | None
+) -> list[str]:
+    # Only the combinations this MCU belongs to; without the graph, only those the
+    # slice already references (a slice can never gain a foreign one).
+    if combinations is not None:
+        return [c.combination_id for c in combinations if mcu_id in c.member_ids]
+    return sorted(
+        {
+            q.combination_id
+            for q in plan.intents
+            if q.mcu_id == mcu_id and q.combination_id is not None
+        }
+    )
+
+
+def _slice_piece(plan: ResearchPlan, mcu_id: str, allowed: Sequence[str]) -> dict[str, JsonValue]:
+    # ADR-058 part 2: a research-plan-v2 slice shows only searchable families.
+    searchable = plan.searchable_families
+    return {
+        "mcu_id": mcu_id,
+        "combination_ids": list(allowed),
+        "family_assessments": [
+            a.model_dump(mode="json")
+            for a in plan.family_assessments
+            if a.mcu_id == mcu_id and (searchable is None or a.evidence_family in searchable)
+        ],
+        "intents": [q.model_dump(mode="json") for q in plan.intents if q.mcu_id == mcu_id],
+        "omissions": [o.model_dump(mode="json") for o in plan.omissions if o.mcu_id == mcu_id],
+    }
+
+
+def _review_view(review: SearchPlanReview, issues: list[JsonValue]) -> str:
+    return canonical_json(
+        {
+            "review_id": review.review_id,
+            "status": review.status,
+            "issues": issues,
+            # ADR-060: v4 reviews only; earlier bytes unchanged.
+            **(
+                {
+                    "unlisted_material_count": review.unlisted_material_count,
+                    "unlisted_warning_count": review.unlisted_warning_count,
+                }
+                if review.unlisted_material_count is not None
+                else {}
+            ),
+        }
+    )
+
+
 class SearchPlanReviser:
     def __init__(
         self,
@@ -178,10 +284,15 @@ class SearchPlanReviser:
         *,
         per_mcu_batches: bool = False,
         query_contract: ProviderQueryContract | None = None,
+        plan_wide: bool = False,
     ) -> None:
         # ADR-054: per_mcu_batches is opt-in; the default whole-plan call is unchanged.
         if query_contract is not None and not per_mcu_batches:
             raise ValueError("the provider query contract requires per-MCU revision")
+        # ADR-063 fix 3 (reference profile): one call for plan-wide issues.
+        if plan_wide and query_contract is None:
+            raise ValueError("plan-wide revision requires the provider query contract")
+        self.plan_wide = plan_wide
         self.runner = runner
         self.per_mcu_batches = per_mcu_batches
         # ADR-061 (reference profile): slice v3 prompt and the contract check.
@@ -251,36 +362,26 @@ class SearchPlanReviser:
         contract = self.query_contract
         if contract is not None and searchable is None:
             raise ValueError("the provider query contract requires a research-plan-v2")
-        replaced: dict[str, tuple[tuple[SearchIntent, ...], tuple[QueryOmission, ...]]] = {}
-        for mcu_id in affected_mcus(plan, review):
-            index = plan.mcu_ids.index(mcu_id)
-            # Only the combinations this MCU belongs to; without the graph, only those
-            # the slice already references (a slice can never gain a foreign one).
-            allowed: list[str] = (
-                [c.combination_id for c in combinations if mcu_id in c.member_ids]
-                if combinations is not None
-                else sorted(
-                    {
-                        q.combination_id
-                        for q in plan.intents
-                        if q.mcu_id == mcu_id and q.combination_id is not None
-                    }
+        replaced: dict[str, Slice] = {}
+        # ADR-063 fix 3: MCUs under a plan-wide issue are revised in one call first.
+        together = plan_wide_mcus(plan, review) if self.plan_wide else ()
+        if together:
+            replaced.update(
+                await self._revise_plan_wide(
+                    idea=idea,
+                    plan=plan,
+                    review=review,
+                    together=together,
+                    by_id=by_id,
+                    combinations=combinations,
                 )
             )
-            piece: dict[str, JsonValue] = {
-                "mcu_id": mcu_id,
-                "combination_ids": list(allowed),
-                "family_assessments": [
-                    a.model_dump(mode="json")
-                    for a in plan.family_assessments
-                    if a.mcu_id == mcu_id
-                    and (searchable is None or a.evidence_family in searchable)
-                ],
-                "intents": [q.model_dump(mode="json") for q in plan.intents if q.mcu_id == mcu_id],
-                "omissions": [
-                    o.model_dump(mode="json") for o in plan.omissions if o.mcu_id == mcu_id
-                ],
-            }
+        for mcu_id in affected_mcus(plan, review):
+            if mcu_id in together:
+                continue
+            index = plan.mcu_ids.index(mcu_id)
+            allowed = _allowed_combinations(plan, mcu_id, combinations)
+            piece = _slice_piece(plan, mcu_id, allowed)
             issues: list[JsonValue] = [
                 i.model_dump(mode="json")
                 for i in review.issues
@@ -374,29 +475,7 @@ class SearchPlanReviser:
                             ),
                         ),
                         ContextBlock(label="plan", text=canonical_json(piece)),
-                        ContextBlock(
-                            label="review",
-                            text=canonical_json(
-                                {
-                                    "review_id": review.review_id,
-                                    "status": review.status,
-                                    "issues": issues,
-                                    # ADR-060: v4 reviews only; earlier bytes unchanged.
-                                    **(
-                                        {
-                                            "unlisted_material_count": (
-                                                review.unlisted_material_count
-                                            ),
-                                            "unlisted_warning_count": (
-                                                review.unlisted_warning_count
-                                            ),
-                                        }
-                                        if review.unlisted_material_count is not None
-                                        else {}
-                                    ),
-                                }
-                            ),
-                        ),
+                        ContextBlock(label="review", text=_review_view(review, issues)),
                         *(
                             [ContextBlock(label="mcus", text="[" + mcu.model_dump_json() + "]")]
                             if mcu is not None
@@ -470,6 +549,172 @@ class SearchPlanReviser:
         )
         validate_strategy(revised, idea, mcus=mcus)
         return revised
+
+    async def _revise_plan_wide(
+        self,
+        *,
+        idea: CanonicalIdeaRepresentation,
+        plan: ResearchPlan,
+        review: SearchPlanReview,
+        together: Sequence[str],
+        by_id: dict[str, MCU],
+        combinations: Sequence[MCUCombination] | None,
+    ) -> dict[str, Slice]:
+        """ADR-063 fix 3: one revise_search call for the MCUs of plan-wide issues.
+
+        It shares ADR-055's two attempts (schema, plan-check, provider-contract,
+        ADR-060 truncation and ADR-057 must-act rejections), so it makes at most 2 calls
+        where the per-MCU path makes between len(together) >= 2 and 2 * len(together).
+        Each returned slice is checked exactly as a slice revision (check_unit with its
+        own MCU index, applicability rows and combinations); an MCU left out keeps its
+        slice. ADR-057 must-act is applied once for the call: if any slice with an open
+        MATERIAL issue is unchanged, the call is re-asked once with one note.
+        """
+        searchable = plan.searchable_families
+        contract = self.query_contract
+        if searchable is None or contract is None:
+            raise ValueError("plan-wide revision requires a research-plan-v2 and the contract")
+        members = set(together)
+        allowed = {m: _allowed_combinations(plan, m, combinations) for m in together}
+        before: dict[str, Slice] = {m: mcu_slice(plan, m) for m in together}
+        material = {m: open_material_categories(plan, review, m) for m in together}
+        start = len(self.recoveries)
+        reasked: list[bool] = []
+        first: list[dict[str, Slice]] = []
+
+        def stuck(result: dict[str, Slice]) -> list[str]:
+            return [m for m in together if material[m] and result[m] == before[m]]
+
+        def check(proposal: PlanWideRevisionProposal) -> dict[str, Slice]:
+            try:
+                ids = [s.mcu_id for s in proposal.slices]
+                if len(set(ids)) != len(ids) or not set(ids) <= members:
+                    raise ValueError(PLAN_WIDE_SLICES_MESSAGE)
+                result = dict(before)
+                for piece in proposal.slices:
+                    m = piece.mcu_id
+                    result[m] = check_unit(
+                        piece.intents,
+                        piece.omissions,
+                        assessment_id=plan.assessment_id,
+                        as_of=plan.as_of,
+                        idea=idea,
+                        index=plan.mcu_ids.index(m),
+                        mcu_id=m,
+                        mcu=by_id.get(m),
+                        combination_ids=allowed[m],
+                        applicability=[a for a in plan.family_assessments if a.mcu_id == m],
+                        keep_prefixed=True,
+                        searchable_families=searchable,
+                        query_contract=contract,
+                    )
+            except ValueError:
+                if reasked:
+                    reasked.append(False)  # the must-act re-ask failed the check
+                raise
+            # A noted rejection means this is the last attempt: keep its result.
+            if stuck(result) and len(self.recoveries) == start:
+                first[:] = [result]
+                reasked.append(True)
+                raise ValueError(UNADDRESSED_MESSAGE)
+            return result
+
+        categories = sorted({c for m in together for c in material[m]})
+        notes: dict[str, tuple[str, str]] = {
+            PLAN_WIDE_SLICES_MESSAGE: (PLAN_WIDE_SLICES_CATEGORY, PLAN_WIDE_SLICES_NOTE),
+            "an MCU batch may plan only for its supplied MCU": (
+                PLAN_CHECK_NOTES["an MCU batch may plan only for its supplied MCU"][0],
+                PLAN_WIDE_FOREIGN_MCU_NOTE,
+            ),
+        }
+        if categories:
+            notes[UNADDRESSED_MESSAGE] = (
+                UNADDRESSED_CATEGORY,
+                unaddressed_note_plan_wide(categories, contract=True),
+            )
+        issues: list[JsonValue] = [
+            i.model_dump(mode="json")
+            for i in review.issues
+            if not issue_scope(plan, i) or issue_scope(plan, i) & members
+        ]
+        mcus = [by_id[m] for m in together if m in by_id]
+        reason: KeptReason | None = None
+        contract_kept = False
+        result: dict[str, Slice]
+        try:
+            _, result = await reask_unit(
+                self.runner,
+                SemanticTaskSpec(
+                    "revise_search", REVISER_PLAN_WIDE_VERSION, PlanWideRevisionProposal
+                ),
+                REVISER_PLAN_WIDE,
+                [
+                    ContextBlock(label="idea", text=idea.model_dump_json()),
+                    ContextBlock(
+                        label="planning_scope",
+                        text=canonical_json(
+                            {
+                                "mcu_count": len(plan.mcu_ids),
+                                "slices": [
+                                    {"mcu_index": plan.mcu_ids.index(m), "mcu_id": m}
+                                    for m in together
+                                ],
+                            }
+                        ),
+                    ),
+                    ContextBlock(
+                        label="plan",
+                        text=canonical_json(
+                            {"slices": [_slice_piece(plan, m, allowed[m]) for m in together]}
+                        ),
+                    ),
+                    ContextBlock(label="review", text=_review_view(review, issues)),
+                    *(
+                        [
+                            ContextBlock(
+                                label="mcus",
+                                text="[" + ",".join(m.model_dump_json() for m in mcus) + "]",
+                            )
+                        ]
+                        if mcus
+                        else []
+                    ),
+                ],
+                check=check,
+                mcu_id=PLAN_WIDE_UNIT,
+                recoveries=self.recoveries,
+                extra_notes=notes,
+            )
+        except SemanticOutputValidationError as error:
+            # The must-act re-ask's answer failed the schema: keep the valid first answer.
+            if not reasked or error.audit.validation_state != "INVALID":
+                raise
+            result, reason = first[0], "reask_rejected"
+        except ValueError as error:
+            if reasked[-1:] == [False]:
+                result, reason = first[0], "reask_rejected"
+            # ADR-061: the last answer still broke the contract; every slice under review
+            # passed it, so all are kept and the open issues stay open for the critic.
+            elif (
+                type(error) is ValueError
+                and str(error) == PROVIDER_SYNTAX_MESSAGE
+                and all(contract.violation(q) is None for m in together for q in before[m][0])
+            ):
+                result, contract_kept = dict(before), True
+            else:
+                raise
+        else:
+            if stuck(result) and len(self.recoveries) > start:
+                reason = "unchanged_after_reask" if reasked else "note_not_sent"
+        if contract_kept:
+            self.recoveries.extend(
+                ContractKeptRecovery(task="revise_search", mcu_id=m) for m in together
+            )
+        if reason is not None:
+            self.recoveries.extend(
+                KeptRecovery(task="revise_search", mcu_id=m, reason=reason) for m in stuck(result)
+            )
+        return result
 
 
 async def review_and_revise(

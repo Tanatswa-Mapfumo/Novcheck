@@ -75,3 +75,24 @@ STRATEGIST_BATCH_V3_VERSION = "search-strategist-mcu-batch-v3"
 STRATEGIST_BATCH_V3 = STRATEGIST_BATCH_V2 + "\n" + PROVIDER_QUERY_CONTRACT.statement
 REVISER_SLICE_V3_VERSION = "search-reviser-mcu-slice-v3"
 REVISER_SLICE_V3 = REVISER_SLICE_V2 + "\n" + PROVIDER_QUERY_CONTRACT.statement
+
+# ADR-063 fix 3 (reference profile only): one revision call for issues that span several
+# MCUs. The slices keep their per-MCU identity and are each checked as a slice revision.
+REVISER_PLAN_WIDE_VERSION = "search-reviser-plan-wide-v1"
+REVISER_PLAN_WIDE = (
+    """Apply the structured corrections to the supplied MCU slices of the plan. The review
+block holds issues that span several MCUs: correct each of them once, consistently,
+across the slices it concerns. Preserve neutral intent and applicability. Return
+corrected intents and explicit omissions, not an approval. The plan block lists one
+slice per MCU (its mcu_id, combination_ids, applicability rows, intents and omissions);
+planning_scope gives each slice's mcu_index. Return a slice only for an MCU in the plan
+block, at most one slice per MCU. A returned slice replaces that MCU's slice entirely,
+so include every unchanged intent and omission of that slice as well as the corrected
+ones; every intent and omission in it uses that slice's mcu_id, one of that slice's
+applicability rows and only that slice's combination_ids. A slice you do not return is
+kept exactly as supplied. Keep existing query_id values for unchanged intents. Each
+returned slice is checked on its own by the same rules as a single-MCU slice revision."""
+    + _SEARCHABLE_SCOPE
+    + "\n"
+    + PROVIDER_QUERY_CONTRACT.statement
+)

@@ -875,10 +875,12 @@ async def _run_with_clients(
                     reask=step_reask,
                     critic_version="search-critic-v5" if reference_profile else "search-critic-v2",
                 ),
+                # ADR-063 fix 3: plan-wide issues are revised in one call (reference).
                 SearchPlanReviser(
                     runner(),
                     per_mcu_batches=per_mcu_planning,
                     query_contract=provider_query_contract(settings.execution_profile),
+                    plan_wide=reference_profile,
                 ),
                 ScreeningExecutor(registry, policy),
                 # ADR-058 part 2: only the reference profile plans searchable branches.
