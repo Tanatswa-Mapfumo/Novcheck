@@ -37,9 +37,11 @@ from novelty_harness.research.provider_queries import PROVIDER_QUERY_CONTRACT
 from novelty_harness.research.query_taxonomy import QueryFamily
 from novelty_harness.research.revision import (
     SearchPlanReviser,
+    affected_mcus,
     changed_mcus,
     plan_wide_mcus,
     review_and_revise,
+    scoped_recritique,
 )
 from novelty_harness.runtime.semantic import reask
 from novelty_harness.runtime.semantic.structured import SemanticRunner
@@ -66,13 +68,13 @@ def issue(issue_id="p1", severity="MATERIAL", category="TERMINOLOGY_GAP", **scop
     )
 
 
-def review_for(plan, issues, unlisted=None):
+def review_for(plan, issues, unlisted=None, version="search-critic-v5"):
     return SearchPlanReview(
         review_id="review_pw",
         plan_hash=plan.content_hash(),
         status="REVISE",
         issues=tuple(issues),
-        critic_prompt_version="search-critic-v5",
+        critic_prompt_version=version,
         unlisted_material_count=None if unlisted is None else unlisted[0],
         unlisted_warning_count=None if unlisted is None else unlisted[1],
     )
@@ -579,16 +581,39 @@ async def test_run10_shapes_calls_before_and_after():
     assert {r[3].metadata["prompt_version"] for r in after_reviser.requests} == {
         REVISER_PLAN_WIDE_VERSION
     }
-    # Round 1: the filter demand and the family-less FAMILY_OMISSION are set aside; the
-    # Boolean issue stands because three cited queries join alternatives with "or".
+    # Round 1 (review findings 1-3): nothing is set aside. BOOLEAN stands (cited queries
+    # join alternatives with "or"), LIMIT_OR_FILTER is never set aside, and the
+    # family-less FAMILY_OMISSION stands because every slice omits query families.
     first = {i.issue_id: i.severity for i in after_reviews[0].issues}
-    assert first["contract_issue_2"] == "WARNING" and first["contract_issue_3"] == "WARNING"
-    assert first["issue_1"] == "MATERIAL"
-    assert [(r.issue_id, r.reason) for r in critic.set_asides][:2] == [
-        ("issue_2", "filters_or_limits"),
-        ("issue_3", "unsearchable_family"),
-    ]
+    assert first["issue_1"] == first["issue_2"] == first["issue_3"] == "MATERIAL"
+    assert critic.set_asides == []
     # Round 2 shapes: quoting and "indoor" are fixable under the contract and stand.
     second = {i.issue_id: i.severity for i in after_reviews[1].issues}
     assert second["mat_quotes"] == "MATERIAL" and second["mat_indoor"] == "MATERIAL"
     assert before_reviews[-1].status == after_reviews[-1].status == "BLOCKED"
+
+
+# --- review finding 4: a contract_ WARNING never widens revision or re-critique ---
+
+
+def contract_warning():
+    return issue("contract_i9", severity="WARNING", category="BOOLEAN_OR_PROXIMITY")
+
+
+async def test_a_contract_warning_does_not_widen_the_units_revised():
+    plan = await v2_plan()
+    issues = [issue("s1", mcu_id="mcu_status"), contract_warning()]
+    assert affected_mcus(plan, review_for(plan, issues)) == ("mcu_status",)
+    # v4 has no such policy: an issue named contract_* there is an ordinary WARNING.
+    assert affected_mcus(plan, review_for(plan, issues, version="search-critic-v4")) == MCUS2
+    _, _, provider = await revise(plan, review_for(plan, issues))
+    assert [unit_of(r) for r in provider.requests] == ["mcu_status"]
+
+
+async def test_a_contract_warning_does_not_force_a_full_recritique():
+    plan = await v2_plan()
+    issues = [issue("s1", mcu_id="mcu_status"), contract_warning()]
+    revised, _, _ = await revise(plan, review_for(plan, issues))
+    assert scoped_recritique(plan, review_for(plan, issues), revised) == ("mcu_status",)
+    v4 = review_for(plan, issues, version="search-critic-v4")
+    assert scoped_recritique(plan, v4, revised) is None

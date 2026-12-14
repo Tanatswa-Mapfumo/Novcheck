@@ -8,7 +8,13 @@ from novelty_harness.domain.idea import CanonicalIdeaRepresentation
 from novelty_harness.domain.ids import MCUId
 from novelty_harness.domain.mcu import MCU, MCUCombination
 from novelty_harness.ports.models import ContextBlock
-from novelty_harness.research.critique import SearchPlanCritic, bind_review
+from novelty_harness.research.contract_demands import CONTRACT_PREFIX
+from novelty_harness.research.critique import (
+    CRITIC_SCOPED_V5_VERSION,
+    CRITIC_V5_VERSION,
+    SearchPlanCritic,
+    bind_review,
+)
 from novelty_harness.research.models import (
     FamilyApplicability,
     QueryOmission,
@@ -109,6 +115,16 @@ def issue_scope(plan: ResearchPlan, issue: SearchPlanIssue) -> set[str]:
     return scope
 
 
+def routes_revision(review: SearchPlanReview, issue: SearchPlanIssue) -> bool:
+    """Whether a non-INFO issue widens what is revised and re-critiqued. ADR-063 review
+    finding 4: a v5 ``contract_`` WARNING asks only for what the services cannot take,
+    so no revision can act on it; it is recorded but routes nothing."""
+    return issue.severity != "INFO" and not (
+        review.critic_prompt_version in (CRITIC_V5_VERSION, CRITIC_SCOPED_V5_VERSION)
+        and issue.issue_id.startswith(CONTRACT_PREFIX)
+    )
+
+
 def plausible_mcus(plan: ResearchPlan) -> tuple[str, ...]:
     """MCUs with a plausible branch to search (ADR-058 part 2: a searchable one)."""
     unsearchable = plan.unsearchable
@@ -172,7 +188,7 @@ def scoped_recritique(
         or before.mcu_ids != after.mcu_ids
         or before.family_assessments != after.family_assessments
         or set(plausible_mcus(after)) <= set(changed)
-        or any(i.severity != "INFO" and not issue_scope(before, i) for i in review.issues)
+        or any(routes_revision(review, i) and not issue_scope(before, i) for i in review.issues)
     ):
         return None
     return changed
@@ -188,7 +204,7 @@ def affected_mcus(plan: ResearchPlan, review: SearchPlanReview) -> tuple[str, ..
         return plausible
     affected: set[str] = set()
     for issue in review.issues:
-        if issue.severity == "INFO":
+        if not routes_revision(review, issue):
             continue
         scope = issue_scope(plan, issue)
         if not scope:

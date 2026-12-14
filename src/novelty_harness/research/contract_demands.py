@@ -1,34 +1,33 @@
-"""ADR-063 fix 2: a critic MATERIAL issue that only demands what the provider query
+"""ADR-063 fix 2: a critic MATERIAL issue that can only demand what the provider query
 contract forbids is recorded as a WARNING (``search-critic-v5``, reference profile only).
 
 Policy ``provider-contract-demand-set-aside-v1``. It runs after ADR-058's
 unsearchable-scope set-aside, on the model's own MATERIAL issues only (never ``guard_``,
 ``carried_`` or ``unsearchable_`` issues), and only for a research-plan-v2 plan. An issue
-is set aside exactly when one row of this table says so; every other issue stands:
+is set aside exactly when one of these two rules says so; every other issue stands
+(LIMIT_OR_FILTER included: whether it asks to add a filter or complains about
+restricting words cannot be told without its prose, so it is never set aside):
 
-=====================  ==========================================================
-category               set aside (recorded ``contract_<id>``, WARNING) only when
-=====================  ==========================================================
-BOOLEAN_OR_PROXIMITY   every query in its scope is plain keyword text: passes the
-                       contract and has no parenthesis, no ``~``, no ``near/`` and
-                       no word ``or``/``not`` in any case. Nothing Boolean-looking is
-                       left to correct, so the issue can only ask to add operators.
-LIMIT_OR_FILTER        every query in its scope has empty filters. Nothing is
-                       restricted by a filter, so the issue can only ask to add
-                       filters or date/language/type limits (the cutoff is applied
-                       by the system).
-FAMILY_OMISSION        it names no evidence family and cites no query, the plan has
-                       unsearchable branches, and every searchable plausible branch
-                       in its scope already has a query: the only families it can
-                       be about are ones with no search provider.
-=====================  ==========================================================
+BOOLEAN_OR_PROXIMITY
+    every query in its scope is plain keyword text (``plain_keywords``): words of
+    letters and digits, joined inside a word only by a hyphen or apostrophe, separated
+    by whitespace, with no word ``and``/``or``/``not``/``near`` in any case. So no
+    quote, parenthesis, ``*``, ``?``, ``:``, ``/``, ``~``, ``|``, ``+``, leading ``-``
+    or other symbol, whether or not a compiler refuses it. Nothing operator-like is left
+    to correct, so the issue can only ask to add operators.
+FAMILY_OMISSION
+    it names no evidence family and cites no query, and within its scope (its MCU, or
+    every MCU): at least one plausible branch is unsearchable, every searchable family's
+    branch is plausible (none NOT_APPLICABLE: that may be the planner's defect), every
+    searchable branch has a query, and no query family is omitted (so it cannot be about
+    a query-family omission). The only families it can mean have no provider.
 
 The scope of the queries is the issue's cited queries, else its MCU's queries, else
 every query of the plan; an empty scope never sets an issue aside. The decision reads
 only the issue's ``category``, ``severity``, ``mcu_id``, ``evidence_family`` and
-``query_ids`` and the plan (its query texts, filters and searchable branches); the
-issue's prose is never read. The critic's v5 retry guard pins the decision itself, so a
-retry can never turn a standing MATERIAL issue into a set-aside one.
+``query_ids`` and the plan; the issue's prose is never read. The critic's v5 retry
+guard pins the decision itself, so a retry can never turn a standing MATERIAL issue
+into a set-aside one.
 """
 
 import re
@@ -58,12 +57,15 @@ CONTRACT_PREFIX = "contract_"
 # search-critic-v5: the critic may not use this prefix either.
 RESERVED_PREFIXES_V5 = (*RESERVED_PREFIXES, CONTRACT_PREFIX)
 
-DemandReason = Literal["operators_or_proximity", "filters_or_limits", "unsearchable_family"]
+DemandReason = Literal["operators_or_proximity", "unsearchable_family"]
 
-# Plain-word structure the contract allows but a critic could fairly call Boolean or
-# proximity syntax: a BOOLEAN_OR_PROXIMITY issue over such a query may name a real,
-# fixable defect (for example split "a or b" into two queries), so it stands.
-_BOOLEAN_LOOKING = re.compile(r"[()~]|\bnear/|\b(?:or|not)\b", re.IGNORECASE)
+# Review finding 1: plain keyword text only. A word is letters/digits (no underscore),
+# optionally joined by single internal hyphens or apostrophes; words are separated by
+# whitespace. Anything else (quotes, parentheses, wildcards, field tags, |, +, leading
+# -, ~, /) is operator-like syntax a critic could fairly ask to correct.
+_WORD = r"[^\W_]+(?:['\u2019-][^\W_]+)*"
+_PLAIN = re.compile(rf"\s*{_WORD}(?:\s+{_WORD})*\s*")
+_OPERATOR_WORDS = frozenset({"and", "or", "not", "near"})
 
 
 class ContractDemandSetAside(ContractModel):
@@ -86,8 +88,15 @@ class ContractDemandSetAside(ContractModel):
     review_id: str | None = None
 
 
+def plain_keywords(text: str) -> bool:
+    """Plain keyword text with no operator-like syntax of any kind (any case)."""
+    return _PLAIN.fullmatch(text) is not None and not (
+        {w.casefold() for w in text.split()} & _OPERATOR_WORDS
+    )
+
+
 def _plain(intent: SearchIntent, contract: ProviderQueryContract) -> bool:
-    return contract.violation(intent) is None and not _BOOLEAN_LOOKING.search(intent.text)
+    return contract.violation(intent) is None and plain_keywords(intent.text)
 
 
 def _scope_queries(plan: ResearchPlan, issue: SearchPlanIssue) -> list[SearchIntent]:
@@ -116,26 +125,25 @@ def contract_demand(
         if queries and all(_plain(q, contract) for q in queries):
             return "operators_or_proximity"
         return None
-    if issue.category == Category.LIMIT_OR_FILTER:
-        queries = _scope_queries(plan, issue)
-        if queries and all(not q.filters for q in queries):
-            return "filters_or_limits"
-        return None
     if (
         issue.category == Category.FAMILY_OMISSION
         and issue.evidence_family is None
         and not issue.query_ids
-        and plan.unsearchable
     ):
-        branches = [
-            (a.mcu_id, a.evidence_family)
-            for a in plan.family_assessments
-            if a.applicability != FamilyApplicability.NOT_APPLICABLE
-            and (a.mcu_id, a.evidence_family) not in plan.unsearchable
-            and (issue.mcu_id is None or a.mcu_id == issue.mcu_id)
+        searchable = set(plan.searchable_families)
+        rows = [
+            a for a in plan.family_assessments if issue.mcu_id is None or a.mcu_id == issue.mcu_id
         ]
+        plausible = [a for a in rows if a.applicability != FamilyApplicability.NOT_APPLICABLE]
+        searchable_rows = [a for a in rows if a.evidence_family in searchable]
         queried = {(q.mcu_id, q.evidence_family) for q in plan.intents}
-        if branches and all(b in queried for b in branches):
+        if (
+            any((a.mcu_id, a.evidence_family) in plan.unsearchable for a in plausible)
+            and searchable_rows
+            and all(a.applicability != FamilyApplicability.NOT_APPLICABLE for a in searchable_rows)
+            and all((a.mcu_id, a.evidence_family) in queried for a in searchable_rows)
+            and not any(issue.mcu_id is None or o.mcu_id == issue.mcu_id for o in plan.omissions)
+        ):
             return "unsearchable_family"
     return None
 

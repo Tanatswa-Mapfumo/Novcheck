@@ -152,8 +152,9 @@ text is OVERCONSTRAINT. A FAMILY_OMISSION issue about a family in searchable_fam
 names that evidence_family. Problems the contract allows fixing keep their faithful
 severity: wording, spelling, quoting a fixed multi-word term, alternatives joined in one
 query that should be separate queries, missing concepts, terminology, relationships or
-query families. The application records a MATERIAL issue of kinds (1) to (3) as a
-WARNING. Issue IDs must not start with contract_ either."""
+query families. The application records a MATERIAL issue of kind (1) or (3) as a
+WARNING only when the plan shows it can mean nothing else. Issue IDs must not start
+with contract_ either."""
 )
 CRITIC_V5 = CRITIC_V4 + _V5_RULES
 CRITIC_SCOPED_V5_VERSION = "search-critic-changed-mcus-v5"

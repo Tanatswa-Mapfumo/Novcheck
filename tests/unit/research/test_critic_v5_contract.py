@@ -27,7 +27,12 @@ from novelty_harness.research.critique import (
     CRITIC_V5_VERSION,
     SearchPlanCritic,
 )
-from novelty_harness.research.models import ResearchPlan, SearchPlanIssue, SearchPlanIssueCategory
+from novelty_harness.research.models import (
+    FamilyApplicability,
+    ResearchPlan,
+    SearchPlanIssue,
+    SearchPlanIssueCategory,
+)
 from novelty_harness.research.provider_queries import PROVIDER_QUERY_CONTRACT
 from novelty_harness.research.scope_set_aside import RESERVED_ID
 from novelty_harness.runtime.semantic import reask
@@ -162,12 +167,40 @@ STANDS = "stands"
             ("qry_m1_1", "operating state or display annunciator"),
             "operators_or_proximity",
         ),
-        # LIMIT_OR_FILTER: no query has a filter -> only a demand for filters/limits.
-        (issue(category="LIMIT_OR_FILTER", query_ids=list(PLAIN)), None, "filters_or_limits"),
-        (issue(category="LIMIT_OR_FILTER"), None, "filters_or_limits"),
-        # FAMILY_OMISSION naming no family and no query, every searchable branch queried.
-        (issue(category="FAMILY_OMISSION"), None, "unsearchable_family"),
-        (issue(category="FAMILY_OMISSION", mcu_id="mcu_control"), None, "unsearchable_family"),
+        # Review finding 1: any operator-like syntax in a cited query keeps the issue,
+        # whether or not a compiler refuses it.
+        *[
+            (
+                issue(category="BOOLEAN_OR_PROXIMITY", query_ids=list(PLAIN)),
+                ("qry_m0_1", text),
+                STANDS,
+            )
+            for text in (
+                "autonom* robot",
+                "title:robot gripper",
+                "robot || gripper",
+                "robot -toy gripper",
+                "robot +gripper",
+                '"robot gripper" relay',
+                "robot and gripper",
+                "robot near gripper",
+                "robot/gripper",
+            )
+        ],
+        # Hyphenated and apostrophe words are plain.
+        (
+            issue(category="BOOLEAN_OR_PROXIMITY", query_ids=list(PLAIN)),
+            ("qry_m0_1", "state-of-the-art operator's relay"),
+            "operators_or_proximity",
+        ),
+        # Review finding 2: LIMIT_OR_FILTER is never set aside (an "add a filter" demand
+        # cannot be told from a complaint about restricting words without its prose).
+        (issue(category="LIMIT_OR_FILTER", query_ids=list(PLAIN)), None, STANDS),
+        (issue(category="LIMIT_OR_FILTER"), None, STANDS),
+        # Review finding 3: the fixture's slices omit query families, so a family-less
+        # FAMILY_OMISSION could be about a query-family omission: it stands.
+        (issue(category="FAMILY_OMISSION"), None, STANDS),
+        (issue(category="FAMILY_OMISSION", mcu_id="mcu_control"), None, STANDS),
         # FAMILY_OMISSION naming a searchable family, or citing a query, stands.
         (issue(category="FAMILY_OMISSION", evidence_family="SCHOLARLY"), None, STANDS),
         (issue(category="FAMILY_OMISSION", query_ids=["qry_m0_0"]), None, STANDS),
@@ -202,19 +235,89 @@ async def test_category_condition_table(filed, text_change, outcome):
     assert row.review_id == review.review_id and row.critic_prompt_version == CRITIC_V5_VERSION
 
 
-async def test_family_omission_stands_when_a_searchable_branch_has_no_query():
-    plan = await v2_plan()
-    plan = ResearchPlan.model_validate(
+def reshaped(plan, *, omissions=None, rows=None, drop_intents=()):
+    """The plan with its omissions and applicability rows replaced (scope recomputed)."""
+    from novelty_harness.research.models import searchable_scope
+
+    rows = list(plan.family_assessments) if rows is None else rows
+    return ResearchPlan.model_validate(
         {
-            **plan.model_dump(),
-            "intents": [q for q in plan.intents if q.mcu_id != "mcu_status"],
-            "omissions": [o for o in plan.omissions if o.mcu_id != "mcu_status"],
+            **plan.model_dump(exclude={"searchable_families", "unsearchable_branches"}),
+            "family_assessments": rows,
+            "intents": [q for q in plan.intents if q.mcu_id not in drop_intents],
+            "omissions": [] if omissions is None else omissions,
+            **searchable_scope(rows, plan.searchable_families or ()),
         }
     )
-    filed = SearchPlanIssue.model_validate(issue(category="FAMILY_OMISSION"))
-    assert contract_demand(plan, filed) is None
-    unit = SearchPlanIssue.model_validate(issue(category="FAMILY_OMISSION", mcu_id="mcu_control"))
-    assert contract_demand(plan, unit) == "unsearchable_family"
+
+
+def family_issue(**scope):
+    return SearchPlanIssue.model_validate(issue(category="FAMILY_OMISSION", **scope))
+
+
+async def test_family_omission_set_aside_only_without_query_family_omissions_in_scope():
+    plan = await v2_plan()
+    assert contract_demand(plan, family_issue()) is None  # the fixture omits families
+    clean = reshaped(plan)  # no query-family omission anywhere
+    assert contract_demand(clean, family_issue()) == "unsearchable_family"
+    assert contract_demand(clean, family_issue(mcu_id="mcu_status")) == "unsearchable_family"
+    # An omission of mcu_status keeps a plan-wide or mcu_status issue, not an mcu_control one.
+    status_omits = reshaped(plan, omissions=[o for o in plan.omissions if o.mcu_id == "mcu_status"])
+    assert contract_demand(status_omits, family_issue()) is None
+    assert contract_demand(status_omits, family_issue(mcu_id="mcu_status")) is None
+    assert contract_demand(status_omits, family_issue(mcu_id="mcu_control")) == (
+        "unsearchable_family"
+    )
+    # Naming a family or citing a query always stands.
+    assert contract_demand(clean, family_issue(evidence_family="SCHOLARLY")) is None
+    assert contract_demand(clean, family_issue(query_ids=["qry_m0_0"])) is None
+
+
+async def test_family_omission_needs_an_unsearchable_branch_in_its_own_scope():
+    plan = reshaped(await v2_plan())
+    rows = [
+        a.model_copy(
+            update={
+                "applicability": FamilyApplicability.NOT_APPLICABLE,
+                "exclusion_reason": "excluded",
+            }
+        )
+        if a.mcu_id == "mcu_status" and a.evidence_family.value != "SCHOLARLY"
+        else a
+        for a in plan.family_assessments
+    ]
+    only_control = reshaped(plan, rows=rows)
+    assert not any(m == "mcu_status" for m, _ in only_control.unsearchable)
+    assert contract_demand(only_control, family_issue(mcu_id="mcu_status")) is None
+    assert contract_demand(only_control, family_issue(mcu_id="mcu_control")) == (
+        "unsearchable_family"
+    )
+
+
+async def test_family_omission_stands_when_a_searchable_family_in_scope_is_excluded():
+    plan = reshaped(await v2_plan())
+    rows = [
+        a.model_copy(
+            update={
+                "applicability": FamilyApplicability.NOT_APPLICABLE,
+                "exclusion_reason": "excluded",
+            }
+        )
+        if a.mcu_id == "mcu_status" and a.evidence_family.value == "SCHOLARLY"
+        else a
+        for a in plan.family_assessments
+    ]
+    excluded = reshaped(plan, rows=rows, drop_intents=("mcu_status",))
+    # The excluded searchable branch may be the planner's mistake: a real defect.
+    assert contract_demand(excluded, family_issue()) is None
+    assert contract_demand(excluded, family_issue(mcu_id="mcu_status")) is None
+    assert contract_demand(excluded, family_issue(mcu_id="mcu_control")) == ("unsearchable_family")
+
+
+async def test_family_omission_stands_when_a_searchable_branch_has_no_query():
+    plan = reshaped(await v2_plan(), drop_intents=("mcu_status",))
+    assert contract_demand(plan, family_issue()) is None
+    assert contract_demand(plan, family_issue(mcu_id="mcu_control")) == "unsearchable_family"
 
 
 async def test_warning_info_and_reserved_issues_are_never_touched():
@@ -250,7 +353,7 @@ async def test_the_unsearchable_set_aside_runs_first_and_is_unchanged():
 
 
 async def test_an_unlisted_material_count_keeps_the_review_blocking():
-    filed = issue(category="LIMIT_OR_FILTER")
+    filed = issue(category="BOOLEAN_OR_PROXIMITY")
     review, critic, _ = await critique(response(issues=[filed], unlisted=(1, 0)))
     assert model_issues(review)["contract_i1"].severity == "WARNING"
     assert review.status == "REVISE" and review.unlisted_material_count == 1
@@ -310,9 +413,9 @@ async def test_a_retry_may_not_turn_a_standing_issue_into_a_demand_by_category_o
 
 
 async def test_unreadable_first_answer_forbids_a_retry_that_derives_pass_by_demotion():
-    first = response(issues=[issue(category="LIMIT_OR_FILTER")], checked=[])
+    first = response(issues=[issue(category="BOOLEAN_OR_PROXIMITY")], checked=[])
     del first["issues"]  # status readable, issues not: the first verdict is unknown
-    retry = response(status="REVISE", issues=[issue(category="LIMIT_OR_FILTER")])
+    retry = response(status="REVISE", issues=[issue(category="BOOLEAN_OR_PROXIMITY")])
     with pytest.raises(reask.StepVerdictChanged):
         await critique(first, retry)
 
@@ -337,7 +440,7 @@ async def test_scoped_v5_recritique_applies_the_same_rule():
         {
             "criticize_search": response(
                 version=CRITIC_SCOPED_V5_VERSION,
-                issues=[issue(category="LIMIT_OR_FILTER", mcu_id="mcu_status")],
+                issues=[issue(category="BOOLEAN_OR_PROXIMITY", mcu_id="mcu_status")],
             )
         }
     )
@@ -356,7 +459,7 @@ async def test_scoped_v5_recritique_applies_the_same_rule():
     assert instruction(provider.requests[0]) == CRITIC_SCOPED_V5
     assert "search_scope" in blocks(provider.requests[0])
     assert model_issues(review)["contract_i1"].severity == "WARNING"
-    assert [r.reason for r in critic.set_asides] == ["filters_or_limits"]
+    assert [r.reason for r in critic.set_asides] == ["operators_or_proximity"]
 
 
 async def test_v5_requires_a_research_plan_v2():
