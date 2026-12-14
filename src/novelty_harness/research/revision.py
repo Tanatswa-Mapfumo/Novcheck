@@ -17,8 +17,10 @@ from novelty_harness.research.models import (
     SearchPlanReview,
 )
 from novelty_harness.research.plan_reask import (
+    PROVIDER_SYNTAX_MESSAGE,
     UNADDRESSED_CATEGORY,
     UNADDRESSED_MESSAGE,
+    ContractKeptRecovery,
     KeptReason,
     KeptRecovery,
     PlanRecovery,
@@ -34,9 +36,12 @@ from novelty_harness.research.prompts import (
     REVISER_SLICE,
     REVISER_SLICE_V2,
     REVISER_SLICE_V2_VERSION,
+    REVISER_SLICE_V3,
+    REVISER_SLICE_V3_VERSION,
     REVISER_SLICE_VERSION,
     REVISER_VERSION,
 )
+from novelty_harness.research.provider_queries import ProviderQueryContract
 from novelty_harness.runtime.semantic.structured import (
     SemanticOutputValidationError,
     SemanticRunner,
@@ -59,6 +64,12 @@ class SliceRevisionProposal(ContractModel):
 
 class SliceRevisionProposalV2(ContractModel):
     prompt_version: Literal["search-reviser-mcu-slice-v2"]
+    intents: tuple[SearchIntent, ...]
+    omissions: tuple[QueryOmission, ...]
+
+
+class SliceRevisionProposalV3(ContractModel):
+    prompt_version: Literal["search-reviser-mcu-slice-v3"]
     intents: tuple[SearchIntent, ...]
     omissions: tuple[QueryOmission, ...]
 
@@ -161,10 +172,20 @@ def affected_mcus(plan: ResearchPlan, review: SearchPlanReview) -> tuple[str, ..
 
 
 class SearchPlanReviser:
-    def __init__(self, runner: SemanticRunner, *, per_mcu_batches: bool = False) -> None:
+    def __init__(
+        self,
+        runner: SemanticRunner,
+        *,
+        per_mcu_batches: bool = False,
+        query_contract: ProviderQueryContract | None = None,
+    ) -> None:
         # ADR-054: per_mcu_batches is opt-in; the default whole-plan call is unchanged.
+        if query_contract is not None and not per_mcu_batches:
+            raise ValueError("the provider query contract requires per-MCU revision")
         self.runner = runner
         self.per_mcu_batches = per_mcu_batches
+        # ADR-061 (reference profile): slice v3 prompt and the contract check.
+        self.query_contract = query_contract
         # ADR-055: noted rejections of slice calls (each re-ask is a real call).
         self.recoveries: list[PlanRecovery] = []
 
@@ -227,6 +248,9 @@ class SearchPlanReviser:
         by_id = {m.mcu_id: m for m in mcus} if mcus is not None else {}
         # ADR-058 part 2: a research-plan-v2 slice shows only searchable families.
         searchable = plan.searchable_families
+        contract = self.query_contract
+        if contract is not None and searchable is None:
+            raise ValueError("the provider query contract requires a research-plan-v2")
         replaced: dict[str, tuple[tuple[SearchIntent, ...], tuple[QueryOmission, ...]]] = {}
         for mcu_id in affected_mcus(plan, review):
             index = plan.mcu_ids.index(mcu_id)
@@ -273,7 +297,7 @@ class SearchPlanReviser:
             reasked: list[bool] = []
 
             def check(
-                proposal: SliceRevisionProposal | SliceRevisionProposalV2,
+                proposal: SliceRevisionProposal | SliceRevisionProposalV2 | SliceRevisionProposalV3,
                 mcu_id: str = mcu_id,
                 index: int = index,
                 mcu: MCU | None = mcu,
@@ -297,6 +321,7 @@ class SearchPlanReviser:
                         applicability=[a for a in plan.family_assessments if a.mcu_id == mcu_id],
                         keep_prefixed=True,
                         searchable_families=searchable,
+                        query_contract=contract,
                     )
                 except ValueError:
                     if reasked:
@@ -310,21 +335,32 @@ class SearchPlanReviser:
 
             # ADR-055: at most one fixed-note re-ask of this slice's call.
             reason: KeptReason | None = None
-            try:
-                spec: (
-                    SemanticTaskSpec[SliceRevisionProposal]
-                    | SemanticTaskSpec[SliceRevisionProposalV2]
-                ) = (
-                    SemanticTaskSpec("revise_search", REVISER_SLICE_VERSION, SliceRevisionProposal)
-                    if searchable is None
-                    else SemanticTaskSpec(
-                        "revise_search", REVISER_SLICE_V2_VERSION, SliceRevisionProposalV2
-                    )
+            contract_kept = False
+            spec: (
+                SemanticTaskSpec[SliceRevisionProposal]
+                | SemanticTaskSpec[SliceRevisionProposalV2]
+                | SemanticTaskSpec[SliceRevisionProposalV3]
+            )
+            if searchable is None:
+                spec = SemanticTaskSpec(
+                    "revise_search", REVISER_SLICE_VERSION, SliceRevisionProposal
                 )
+                prompt = REVISER_SLICE
+            elif contract is None:
+                spec = SemanticTaskSpec(
+                    "revise_search", REVISER_SLICE_V2_VERSION, SliceRevisionProposalV2
+                )
+                prompt = REVISER_SLICE_V2
+            else:
+                spec = SemanticTaskSpec(
+                    "revise_search", REVISER_SLICE_V3_VERSION, SliceRevisionProposalV3
+                )
+                prompt = REVISER_SLICE_V3
+            try:
                 _, replaced[mcu_id] = await reask_unit(
                     self.runner,
                     spec,
-                    REVISER_SLICE if searchable is None else REVISER_SLICE_V2,
+                    prompt,
                     [
                         ContextBlock(label="idea", text=idea.model_dump_json()),
                         ContextBlock(
@@ -371,7 +407,12 @@ class SearchPlanReviser:
                     mcu_id=mcu_id,
                     recoveries=self.recoveries,
                     extra_notes=(
-                        {UNADDRESSED_MESSAGE: (UNADDRESSED_CATEGORY, unaddressed_note(material))}
+                        {
+                            UNADDRESSED_MESSAGE: (
+                                UNADDRESSED_CATEGORY,
+                                unaddressed_note(material, contract=contract is not None),
+                            )
+                        }
                         if material
                         else None
                     ),
@@ -382,14 +423,27 @@ class SearchPlanReviser:
                 if not reasked or error.audit.validation_state != "INVALID":
                     raise
                 replaced[mcu_id], reason = before, "reask_rejected"
-            except ValueError:
+            except ValueError as error:
                 # The must-act re-ask's answer failed the plan check: same fallback.
-                if reasked[-1:] != [False]:
+                if reasked[-1:] == [False]:
+                    replaced[mcu_id], reason = before, "reask_rejected"
+                # ADR-061: the last answer still broke the provider query contract. The
+                # slice under review passed the contract, so it is kept (the contract
+                # wins over any open issue, which stays open for the critic).
+                elif (
+                    contract is not None
+                    and type(error) is ValueError
+                    and str(error) == PROVIDER_SYNTAX_MESSAGE
+                    and all(contract.violation(q) is None for q in before[0])
+                ):
+                    replaced[mcu_id], contract_kept = before, True
+                else:
                     raise
-                replaced[mcu_id], reason = before, "reask_rejected"
             else:
                 if material and replaced[mcu_id] == before and len(self.recoveries) > start:
                     reason = "unchanged_after_reask" if reasked else "note_not_sent"
+            if contract_kept:
+                self.recoveries.append(ContractKeptRecovery(task="revise_search", mcu_id=mcu_id))
             if reason is not None:
                 # Kept unchanged under an open MATERIAL issue; the critic carries it.
                 self.recoveries.append(

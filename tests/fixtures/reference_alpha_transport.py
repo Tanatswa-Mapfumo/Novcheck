@@ -247,10 +247,10 @@ def research_plan(blocks):
                     }
                 )
     # ADR-054: the reference profile sends one batch per MCU with a planning_scope.
-    # ADR-058 part 2: it plans only searchable families (batch v2); the applicability
+    # ADR-058 part 2: it plans only searchable families (ADR-061: batch v3); the applicability
     # block then holds only those rows, so this answer covers exactly them.
     version = (
-        "search-strategist-mcu-batch-v2" if "planning_scope" in blocks else "search-strategist-v1"
+        "search-strategist-mcu-batch-v3" if "planning_scope" in blocks else "search-strategist-v1"
     )
     return {"prompt_version": version, "intents": intents, "omissions": omissions}
 

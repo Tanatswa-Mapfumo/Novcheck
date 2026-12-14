@@ -25,9 +25,12 @@ from novelty_harness.research.prompts import (
     STRATEGIST_BATCH,
     STRATEGIST_BATCH_V2,
     STRATEGIST_BATCH_V2_VERSION,
+    STRATEGIST_BATCH_V3,
+    STRATEGIST_BATCH_V3_VERSION,
     STRATEGIST_BATCH_VERSION,
     STRATEGIST_VERSION,
 )
+from novelty_harness.research.provider_queries import ProviderQueryContract
 from novelty_harness.research.query_taxonomy import QueryFamily
 from novelty_harness.research.query_validation import (
     distinct_query_texts,
@@ -52,6 +55,12 @@ class BatchPlanProposal(ContractModel):
 
 class BatchPlanProposalV2(ContractModel):
     prompt_version: Literal["search-strategist-mcu-batch-v2"]
+    intents: tuple[SearchIntent, ...]
+    omissions: tuple[QueryOmission, ...]
+
+
+class BatchPlanProposalV3(ContractModel):
+    prompt_version: Literal["search-strategist-mcu-batch-v3"]
     intents: tuple[SearchIntent, ...]
     omissions: tuple[QueryOmission, ...]
 
@@ -119,6 +128,14 @@ def require_single_mcu_output(
         raise ValueError("an MCU batch may reference only its supplied combinations")
 
 
+def require_provider_contract(
+    intents: Sequence[SearchIntent], contract: ProviderQueryContract | None
+) -> None:
+    """ADR-061 (reference profile): every intent obeys the provider query contract."""
+    if contract is not None and any(contract.violation(q) is not None for q in intents):
+        raise ValueError("query text or filters break the provider query contract")
+
+
 def check_unit(
     intents: Sequence[SearchIntent],
     omissions: Sequence[QueryOmission],
@@ -133,6 +150,7 @@ def check_unit(
     applicability: Sequence[EvidenceFamilyAssessment],
     keep_prefixed: bool,
     searchable_families: Sequence[EvidenceFamily] | None = None,
+    query_contract: ProviderQueryContract | None = None,
 ) -> tuple[tuple[SearchIntent, ...], tuple[QueryOmission, ...]]:
     """ADR-055: run the unchanged checks on one MCU's output alone.
 
@@ -142,6 +160,7 @@ def check_unit(
     the re-keyed intents and the omissions.
     """
     require_single_mcu_output(intents, omissions, mcu_id, combination_ids)
+    require_provider_contract(intents, query_contract)
     rekeyed = tuple(rekey_query(q, index, keep_prefixed=keep_prefixed) for q in intents)
     try:
         unit = ResearchPlan(
@@ -220,10 +239,18 @@ def validate_strategy(
 
 
 class SearchStrategist:
-    def __init__(self, runner: SemanticRunner, *, per_mcu_batches: bool = False) -> None:
+    def __init__(
+        self,
+        runner: SemanticRunner,
+        *,
+        per_mcu_batches: bool = False,
+        query_contract: ProviderQueryContract | None = None,
+    ) -> None:
         # ADR-054: per_mcu_batches is opt-in; the default single call is unchanged.
         self.runner = runner
         self.per_mcu_batches = per_mcu_batches
+        # ADR-061 (reference profile): batch v3 prompt and the contract check.
+        self.query_contract = query_contract
         # ADR-055: noted rejections of per-MCU calls (each re-ask is a real call).
         self.recoveries: list[PlanRecovery] = []
 
@@ -242,6 +269,8 @@ class SearchStrategist:
         # makes a research-plan-v2 that plans only branches with a wired provider.
         if searchable_families is not None and not self.per_mcu_batches:
             raise ValueError("searchable-branch planning requires per-MCU batches")
+        if self.query_contract is not None and searchable_families is None:
+            raise ValueError("the provider query contract requires searchable-branch planning")
         if self.per_mcu_batches:
             intents, omissions = await self._plan_batches(
                 assessment_id,
@@ -315,7 +344,8 @@ class SearchStrategist:
             ]
 
             def check(
-                proposal: BatchPlanProposal | BatchPlanProposalV2, batch: PlanningBatch = batch
+                proposal: BatchPlanProposal | BatchPlanProposalV2 | BatchPlanProposalV3,
+                batch: PlanningBatch = batch,
             ) -> tuple[tuple[SearchIntent, ...], tuple[QueryOmission, ...]]:
                 return check_unit(
                     proposal.intents,
@@ -330,20 +360,34 @@ class SearchStrategist:
                     applicability=batch.applicability,
                     keep_prefixed=False,
                     searchable_families=searchable_families,
+                    query_contract=self.query_contract,
                 )
 
             # ADR-055: at most one fixed-note re-ask of this MCU's call.
-            spec: SemanticTaskSpec[BatchPlanProposal] | SemanticTaskSpec[BatchPlanProposalV2] = (
-                SemanticTaskSpec("plan_research", STRATEGIST_BATCH_VERSION, BatchPlanProposal)
-                if searchable_families is None
-                else SemanticTaskSpec(
+            spec: (
+                SemanticTaskSpec[BatchPlanProposal]
+                | SemanticTaskSpec[BatchPlanProposalV2]
+                | SemanticTaskSpec[BatchPlanProposalV3]
+            )
+            if searchable_families is None:
+                spec = SemanticTaskSpec(
+                    "plan_research", STRATEGIST_BATCH_VERSION, BatchPlanProposal
+                )
+                prompt = STRATEGIST_BATCH
+            elif self.query_contract is None:
+                spec = SemanticTaskSpec(
                     "plan_research", STRATEGIST_BATCH_V2_VERSION, BatchPlanProposalV2
                 )
-            )
+                prompt = STRATEGIST_BATCH_V2
+            else:
+                spec = SemanticTaskSpec(
+                    "plan_research", STRATEGIST_BATCH_V3_VERSION, BatchPlanProposalV3
+                )
+                prompt = STRATEGIST_BATCH_V3
             _, (unit_intents, unit_omissions) = await reask_unit(
                 self.runner,
                 spec,
-                STRATEGIST_BATCH if searchable_families is None else STRATEGIST_BATCH_V2,
+                prompt,
                 context,
                 check=check,
                 mcu_id=batch.mcu.mcu_id,

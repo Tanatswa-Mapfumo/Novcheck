@@ -13,6 +13,9 @@ is identical to the slice under review although the review holds an open MATERIA
 issue for that MCU (``UNADDRESSED_MESSAGE``); see ``revision._revise_slices``.
 ADR-060 adds one plain retry of a cut-off or unparsable answer to the same two calls
 (in effect reference profile only: only its provider keeps such an answer).
+ADR-061 (reference profile only) adds the provider query contract check
+(``PROVIDER_SYNTAX_MESSAGE``) to the same two calls; a revised slice whose last answer
+still breaks the contract keeps the slice under review (``ContractKeptRecovery``).
 """
 
 from collections.abc import Callable, Mapping, Sequence
@@ -110,6 +113,15 @@ PLAN_CHECK_NOTES: Mapping[str, tuple[str, str]] = {
         "supplied have no search provider in this run; give them no intents and no "
         "omissions (they are recorded as coverage limitations).",
     ),
+    # ADR-061 (reference profile only): raised by planning.require_provider_contract.
+    "query text or filters break the provider query contract": (
+        "RESEARCH_PROVIDER_SYNTAX",
+        "Follow the provider query contract in the instruction. Every query text is plain "
+        "keyword text: no AND, OR or NOT in capitals, no NEAR/n and no ~n after a quoted "
+        "phrase. Every filters object is empty; the system applies the date cutoff. "
+        "Rewrite each such query as plain keywords; to search alternatives, write "
+        "separate queries. Keep every other rule of the plan check." + _NO_EVASION,
+    ),
     "unknown omission branch": (
         "RESEARCH_UNKNOWN_OMISSION_BRANCH",
         "Omissions may name only supplied applicability rows (mcu_id and evidence_family).",
@@ -131,6 +143,20 @@ PLAN_CHECK_TERMINAL = frozenset(
         "search scope fields require research-plan-v2",
         "unsearchable branches must be derived from the searchable families",
     }
+)
+
+
+# ADR-061: the plan check message of the provider query contract.
+PROVIDER_SYNTAX_MESSAGE = "query text or filters break the provider query contract"
+# Logged (attempt 2, will_retry False) when a revised slice's last answer still breaks
+# the contract: the slice under review (which passed the contract) is kept.
+PROVIDER_SYNTAX_KEPT_CATEGORY = "RESEARCH_PROVIDER_SYNTAX_KEPT"
+# Appended to the ADR-057 must-act note only under the contract: an open issue that
+# only Boolean/proximity operators or filters could meet stays open.
+CONTRACT_PRECEDENCE = (
+    "The provider query contract in the instruction takes precedence over every issue: "
+    "never add Boolean or proximity operators or filters to address one. Leave an issue "
+    "that only they could meet unaddressed; it stays open for the critic."
 )
 
 
@@ -177,8 +203,9 @@ UNADDRESSED_CATEGORY_NOTES: Mapping[str, str] = {
 }
 
 
-def unaddressed_note(categories: Sequence[str]) -> str:
-    """The fixed note for an unchanged slice; ``categories`` are enum values only."""
+def unaddressed_note(categories: Sequence[str], *, contract: bool = False) -> str:
+    """The fixed note for an unchanged slice; ``categories`` are enum values only.
+    ``contract`` (ADR-061) appends ``CONTRACT_PRECEDENCE``."""
     named = " ".join(
         UNADDRESSED_CATEGORY_NOTES[c] for c in UNADDRESSED_CATEGORY_NOTES if c in categories
     )
@@ -189,7 +216,7 @@ def unaddressed_note(categories: Sequence[str]) -> str:
         "data. Change this slice so that each of them is addressed, by category: "
         + named
         + " Keep every rule of the plan check, and do not remove or weaken research to "
-        "do so."
+        "do so." + (" " + CONTRACT_PRECEDENCE if contract else "")
     )
 
 
@@ -211,6 +238,15 @@ class KeptRecovery(PlanRecovery):
     attempt: int = 2
     will_retry: bool = False
     reason: KeptReason
+
+
+class ContractKeptRecovery(PlanRecovery):
+    """ADR-061: a revised slice kept because its last answer broke the contract."""
+
+    category: str = PROVIDER_SYNTAX_KEPT_CATEGORY
+    attempt: int = 2
+    will_retry: bool = False
+    reason: Literal["last_answer_broke_contract"] = "last_answer_broke_contract"
 
 
 async def reask_unit[T: BaseModel, R](

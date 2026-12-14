@@ -96,6 +96,10 @@ from novelty_harness.research.applicability import EvidenceFamilyApplicabilityAs
 from novelty_harness.research.coverage import CoveragePolicy
 from novelty_harness.research.critique import SearchPlanCritic
 from novelty_harness.research.planning import SearchStrategist
+from novelty_harness.research.provider_queries import (
+    PROVIDER_QUERY_CONTRACT,
+    ProviderQueryContract,
+)
 from novelty_harness.research.revision import SearchPlanReviser
 from novelty_harness.research.screening import ScreeningExecutor
 from novelty_harness.runtime.artifacts.writer import RunArtifactWriter
@@ -613,6 +617,14 @@ def per_mcu_research_planning(execution_profile: str) -> bool:
     return execution_profile == "private-alpha-reference-batch-v1"
 
 
+def provider_query_contract(execution_profile: str) -> ProviderQueryContract | None:
+    """ADR-061: only the explicit reference profile plans and revises under the
+    provider query contract (strategist batch v3, reviser slice v3)."""
+    if execution_profile == "private-alpha-reference-batch-v1":
+        return PROVIDER_QUERY_CONTRACT
+    return None
+
+
 def phase3_known_tail(
     mcu_count: int, *, per_mcu_planning: bool
 ) -> tuple[tuple[WorkStage, str], ...]:
@@ -849,7 +861,12 @@ async def _run_with_clients(
             research=Phase3ResearchComponents(
                 EvidenceFamilyApplicabilityAssessor(runner(), reask=step_reask),
                 # ADR-054: only the explicit reference profile plans and revises per MCU.
-                SearchStrategist(runner(thinking=True), per_mcu_batches=per_mcu_planning),
+                # ADR-061: and only it states and checks the provider query contract.
+                SearchStrategist(
+                    runner(thinking=True),
+                    per_mcu_batches=per_mcu_planning,
+                    query_contract=provider_query_contract(settings.execution_profile),
+                ),
                 # ADR-058/ADR-060: only the reference profile uses the critic's design
                 # rules and set-aside (v3) with the bounded answer (v4).
                 SearchPlanCritic(
@@ -857,7 +874,11 @@ async def _run_with_clients(
                     reask=step_reask,
                     critic_version="search-critic-v4" if reference_profile else "search-critic-v2",
                 ),
-                SearchPlanReviser(runner(), per_mcu_batches=per_mcu_planning),
+                SearchPlanReviser(
+                    runner(),
+                    per_mcu_batches=per_mcu_planning,
+                    query_contract=provider_query_contract(settings.execution_profile),
+                ),
                 ScreeningExecutor(registry, policy),
                 # ADR-058 part 2: only the reference profile plans searchable branches.
                 search_scope="searchable-branches-v1" if reference_profile else "all-families-v1",

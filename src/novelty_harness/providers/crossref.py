@@ -1,4 +1,3 @@
-import re
 from datetime import date
 
 from pydantic import Field, FiniteFloat, JsonValue
@@ -10,7 +9,10 @@ from novelty_harness.providers.errors import FailureCategory, provider_error
 from novelty_harness.providers.http import HTTPResult, HTTPRuntime
 from novelty_harness.providers.registry import CredentialRef, ProviderDescriptor
 from novelty_harness.research.models import SearchIntent
-from novelty_harness.research.provider_queries import CompiledProviderQuery
+from novelty_harness.research.provider_queries import (
+    BOOLEAN_OR_PROXIMITY,
+    CompiledProviderQuery,
+)
 from novelty_harness.runtime.tracing.hashing import canonical_hash
 
 
@@ -19,7 +21,7 @@ class CrossrefCompiler:
         if (
             intent.evidence_family != EvidenceFamily.SCHOLARLY
             or intent.filters
-            or re.search(r'\b(?:AND|OR|NOT)\b|\bNEAR/|"\s*~\s*\d+', intent.text)
+            or BOOLEAN_OR_PROXIMITY.search(intent.text)
         ):
             raise provider_error(
                 "crossref",
