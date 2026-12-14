@@ -220,14 +220,15 @@ class _Run:
         origin: ArtifactProvenance,
         output: BaseModel | JsonValue = None,
         *,
-        past_failed_plan_review: bool = False,
+        failed_review_plan_hash: str | None = None,
     ) -> None:
-        if past_failed_plan_review:
+        if failed_review_plan_hash is not None:
             # ADR-062: SEARCH_PLANNED -> SCREENING, never claiming SEARCH_PLAN_REVIEWED.
             if target != AssessmentStage.SCREENING:
                 raise ValueError("only SCREENING may follow a recorded plan review failure")
             updated, event = advance_past_failed_plan_review(
                 self.record,
+                plan_hash=failed_review_plan_hash,
                 actor=origin.component,
                 reason=origin.detail,
                 occurred_at=self.clock(),
@@ -652,7 +653,7 @@ async def run_vertical_slice(
                 "(recorded SEARCH_PLAN_REVIEW_FAILURE, owner per-run permission); "
                 "no coverage or saturation inferred.",
             ),
-            past_failed_plan_review=review_failure is not None,
+            failed_review_plan_hash=None if review_failure is None else review_failure.plan_hash,
         )
         evidence_origin: ArtifactProvenance | None = None
         adaptive_result: ResearchResult | None = None

@@ -26,6 +26,8 @@ from tests.fixtures.phase4 import assessment, registry, stop_policy
 from tests.unit.research.test_strategist import build
 
 NOW = datetime(2026, 9, 26, 12, tzinfo=UTC)
+PLAN_HASH = "ab" * 32
+LABEL = "search-review-failure:" + PLAN_HASH
 
 
 def record(stage: Stage, status: Status = Status.ACTIVE) -> AssessmentRecord:
@@ -41,25 +43,32 @@ def record(stage: Stage, status: Status = Status.ACTIVE) -> AssessmentRecord:
 
 def test_skip_moves_search_planned_to_screening_and_names_the_failure() -> None:
     after, event = advance_past_failed_plan_review(
-        record(Stage.SEARCH_PLANNED), actor="phase3_research", reason="review failed"
+        record(Stage.SEARCH_PLANNED),
+        plan_hash=PLAN_HASH,
+        actor="phase3_research",
+        reason="review failed",
     )
     assert after.stage == Stage.SCREENING
     assert (event.from_value, event.to_value) == ("SEARCH_PLANNED", "SCREENING")
-    assert event.skipped_for == "SEARCH_PLAN_REVIEW_FAILURE"
-    assert event.model_dump()["skipped_for"] == "SEARCH_PLAN_REVIEW_FAILURE"
+    # F3: the label binds the recorded failure's plan hash, not a fixed word.
+    assert event.skipped_for == LABEL
+    assert event.model_dump()["skipped_for"] == LABEL
     assert LifecycleEvent.model_validate_json(event.model_dump_json()) == event
 
 
 @pytest.mark.parametrize("stage", [s for s in Stage if s != Stage.SEARCH_PLANNED])
 def test_skip_is_refused_from_any_other_stage(stage: Stage) -> None:
     with pytest.raises(InvalidLifecycleTransition):
-        advance_past_failed_plan_review(record(stage), actor="a", reason="r")
+        advance_past_failed_plan_review(record(stage), plan_hash=PLAN_HASH, actor="a", reason="r")
 
 
 def test_skip_is_refused_for_a_non_reportable_status() -> None:
     with pytest.raises(InvalidLifecycleTransition):
         advance_past_failed_plan_review(
-            record(Stage.SEARCH_PLANNED, Status.BLOCKED), actor="a", reason="r"
+            record(Stage.SEARCH_PLANNED, Status.BLOCKED),
+            plan_hash=PLAN_HASH,
+            actor="a",
+            reason="r",
         )
 
 
@@ -82,8 +91,25 @@ def test_unnamed_skip_and_misplaced_name_are_invalid_artifacts() -> None:
                 **base,
                 "from_value": "SEARCH_PLANNED",
                 "to_value": "SEARCH_PLAN_REVIEWED",
-                "skipped_for": "SEARCH_PLAN_REVIEW_FAILURE",
+                "skipped_for": LABEL,
             }
+        )
+    for label in ("SEARCH_PLAN_REVIEW_FAILURE", "search-review-failure:xyz", PLAN_HASH):
+        with pytest.raises(ValidationError):
+            LifecycleEvent.model_validate(
+                {
+                    **base,
+                    "from_value": "SEARCH_PLANNED",
+                    "to_value": "SCREENING",
+                    "skipped_for": label,
+                }
+            )
+
+
+def test_skip_requires_a_sha256_plan_hash() -> None:
+    with pytest.raises(ValueError):
+        advance_past_failed_plan_review(
+            record(Stage.SEARCH_PLANNED), plan_hash="not-a-hash", actor="a", reason="r"
         )
 
 

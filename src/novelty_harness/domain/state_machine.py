@@ -2,7 +2,11 @@ import logging
 from datetime import datetime
 from typing import Literal
 
-from novelty_harness.domain.assessment import AssessmentRecord, LifecycleEvent
+from novelty_harness.domain.assessment import (
+    AssessmentRecord,
+    LifecycleEvent,
+    failed_review_skip_label,
+)
 from novelty_harness.domain.base import utc_now
 from novelty_harness.domain.enums import AssessmentStage, AssessmentStatus
 from novelty_harness.domain.ids import new_lifecycle_event_id
@@ -62,6 +66,7 @@ def advance_stage(
 def advance_past_failed_plan_review(
     record: AssessmentRecord,
     *,
+    plan_hash: str,
     actor: str,
     reason: str,
     occurred_at: datetime | None = None,
@@ -85,7 +90,7 @@ def advance_past_failed_plan_review(
         actor=actor,
         reason=reason,
         occurred_at=occurred_at if occurred_at is not None else utc_now(),
-        skipped_for="SEARCH_PLAN_REVIEW_FAILURE",
+        skipped_for=failed_review_skip_label(plan_hash),
     )
     updated = record.model_copy(
         update={"stage": target, "updated_at": event.occurred_at}, deep=True

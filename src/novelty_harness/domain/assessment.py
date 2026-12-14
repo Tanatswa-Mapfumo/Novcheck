@@ -55,6 +55,15 @@ class AssessmentRecord(ContractModel):
         return self
 
 
+SKIP_LABEL_PREFIX = "search-review-failure:"
+SKIP_LABEL_PATTERN = r"^search-review-failure:[0-9a-f]{64}$"
+
+
+def failed_review_skip_label(plan_hash: str) -> str:
+    """ADR-062: the lifecycle label of a skip, bound to the failed plan's sha256."""
+    return SKIP_LABEL_PREFIX + plan_hash
+
+
 class LifecycleEvent(ContractModel):
     model_config = ConfigDict(frozen=True)
     event_id: LifecycleEventId
@@ -66,8 +75,9 @@ class LifecycleEvent(ContractModel):
     reason: str
     occurred_at: UTCDateTime
     # ADR-062: names the recorded failure that permits the single SEARCH_PLANNED ->
-    # SCREENING skip. Absent (None) otherwise, and then omitted when serialized.
-    skipped_for: Literal["SEARCH_PLAN_REVIEW_FAILURE"] | None = None
+    # SCREENING skip, bound to that failure's plan hash
+    # ("search-review-failure:<sha256>"). Absent (None) otherwise, and then omitted.
+    skipped_for: str | None = Field(default=None, pattern=SKIP_LABEL_PATTERN)
 
     @model_serializer(mode="wrap")
     def _omit_absent_skip(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
