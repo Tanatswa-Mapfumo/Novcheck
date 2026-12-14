@@ -1053,3 +1053,14 @@ repeat_runs_approval_20261214:
 run10_fix_merged_20261214:
   merged: "claude/run10-critic-bound at 82c5c8a into main as e2b3bfe: ADR-060 search-critic-v4 (at most 12 issues, MATERIAL first, 600 chars per field, unlisted counts; unlisted MATERIAL blocks PASS), unreadable answer text saved (credential-safe, reference only), one retry for a cut-off answer (critic guarded: no PASS unless the readable prefix showed it; plan_research/revise_search plain). Independent review CONFORMING WITH FINDINGS, F1-F4 fixed; re-review CONFORMING."
   tests: "on 82c5c8a: core tier only the 12 known files (+ worktree-only macos_batches); recorded e2e 3/3; legacy assessment 9/9; pyright and ruff clean; cloud check found no failure outside the known ones"
+live_smoke_run_10_20261214:
+  job: "a28916b730dc45dfba2fef1e6b7aa23c (evidence .novelty-harness/alpha-evidence/20261214/live-smoke-01; log live-smoke-run-12.log; approval live-smoke-approval-10.json)"
+  commit: "3ed3031"
+  started: "2026-12-14T10:11:13Z"
+  result: "FAILED, ASSESSMENT_OPERATION_FAILED: the 45-call budget ran out in the search-plan review loop; call 46 (third criticize_search) refused with DEEPSEEK_CALL_BUDGET; 24.4 min"
+  fix_check: "critic v4 worked: three critiques finished with finish_reason stop (4840, 3998 output tokens), 12 and 8 issues, unlisted counts 0; no cut-off answer, no truncation retry needed"
+  cause: "decomposition gave 8 units (run 9: 5); critique 1 and 2 each raised 3 MATERIAL plan-wide issues citing every query (round 1: add Boolean/proximity operators, add date/language/type filters, add non-scholarly families; round 2: Boolean precedence, quote phrases, indoor overconstraint), so every unit was revised each round with ADR-057 must-act re-asks: 15 and 12 revise_search calls"
+  finding: "the critic's MATERIAL demands ask for syntax the providers refuse: Crossref rejects queries with AND/OR/NOT/NEAR and any filters (providers/crossref.py:20-22); OpenAlex rejects filters (providers/openalex.py:20); the date cutoff is applied by the system. The revisers followed them (critique 2 cites a query '(timer OR fixed AND timer)'). FAMILY_OMISSION was raised without naming a family, so the ADR-058 set-aside did not apply"
+  retry_used: "no: a budget stop is terminal; no step failed validation"
+  usage: "45 calls; 373414 input tokens, 148303 output tokens; cost 0.5401 USD"
+  totals_after: "spend 3.906 of 10 USD; ledger 293 of 335 (42 left, below the 45-call per-run cap)"
