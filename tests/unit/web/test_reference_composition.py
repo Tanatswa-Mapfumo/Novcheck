@@ -253,6 +253,10 @@ async def test_explicit_profile_composes_native_inputs_without_claiming_a_report
     step = call["research"].assessor.reask
     assert (step is not None) == reference
     assert call["research"].critic.reask is step
+    # ADR-063: the critic is told the provider query contract on the reference profile.
+    assert call["research"].critic.critic_version == (
+        "search-critic-v5" if reference else "search-critic-v2"
+    )
     assert call["phase6"].reask is step
     assert call["phase6"].verifier_prompt_version == (
         "support-verifier-v2" if reference else "support-verifier-v1"
