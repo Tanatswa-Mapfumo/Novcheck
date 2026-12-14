@@ -1044,3 +1044,12 @@ live_smoke_run_09_20261213:
   reached: "intake, sufficiency, decomposition A/B, reconciliation, structure review (passed), assess_families, plan_research for all 5 units; no retrieval (research_reservations 0), no Phase 6 or 7"
   usage: "13 calls; 91501 input tokens, 87411 output tokens; cost 0.2335 USD (0.66/1.98 per M)"
   totals_after: "spend 3.366 of 10 USD; ledger 248 of 335 (87 left)"
+repeat_runs_approval_20261214:
+  decided_at: "2026-12-14T07:39:57Z"
+  card: "Approve repeating run 9 with the same settings once the fix is tested"
+  choice: "Yes, repeat until one run finishes"
+  card_text: "After each tested fix I rerun with run 9's settings (one source per part, 45 calls, off-peak) without asking again, until a run finishes or the approved 10 dollars or 335 calls run out."
+  series_terms: "each rerun needs the fix tested and independently reviewed, an off-peak start that can end before the next peak, and the coordinator's confirmation; anything that narrows a check, edits a limit or changes what the run covers goes to Tanatswa first; series ends at an accepted exported report, the same failure twice in a row, 10 USD total real spend or 335 calls in total"
+run10_fix_merged_20261214:
+  merged: "claude/run10-critic-bound at 82c5c8a into main as e2b3bfe: ADR-060 search-critic-v4 (at most 12 issues, MATERIAL first, 600 chars per field, unlisted counts; unlisted MATERIAL blocks PASS), unreadable answer text saved (credential-safe, reference only), one retry for a cut-off answer (critic guarded: no PASS unless the readable prefix showed it; plan_research/revise_search plain). Independent review CONFORMING WITH FINDINGS, F1-F4 fixed; re-review CONFORMING."
+  tests: "on 82c5c8a: core tier only the 12 known files (+ worktree-only macos_batches); recorded e2e 3/3; legacy assessment 9/9; pyright and ruff clean; cloud check found no failure outside the known ones"
