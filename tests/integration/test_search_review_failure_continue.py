@@ -127,7 +127,7 @@ def _phase7_ports():
     return Phase7Ports(Roles(True), Roles(False), Unused(), Unused(), NeutralJudge())
 
 
-async def _run(tmp_path, *, permission):
+async def _run(tmp_path, *, permission, critic=None):
     f = make_fixture()
     understanding = UnderstandingComponents(
         SemanticRunner(RecordedLLM(understanding_responses())), clock=f.clock
@@ -139,7 +139,7 @@ async def _run(tmp_path, *, permission):
             {
                 "assess_families": applicability_response(),
                 "plan_research": planning_response(),
-                "criticize_search": material_critic_response(),
+                "criticize_search": critic or material_critic_response(),
                 "revise_search": revised,
             }
         )
@@ -225,6 +225,15 @@ async def test_failed_review_with_permission_continues_and_strong_novelty_is_ref
         if event.reason_code == "STAGE_TRANSITION"
     ]
     assert AssessmentStage.SEARCH_PLAN_REVIEWED.value not in reached
+    skips = [
+        event.data["lifecycle"]
+        for event in sink.events
+        if event.reason_code == "STAGE_TRANSITION"
+        and event.data["lifecycle"]["to_value"] == AssessmentStage.SCREENING.value
+    ]
+    assert [skip["skipped_for"] for skip in skips] == [
+        "search-review-failure:" + record["plan_hash"]
+    ]
     assert AssessmentStage.SCREENING.value in reached
     failures = [e for e in sink.events if e.reason_code == "SEARCH_PLAN_REVIEW_FAILURE"]
     assert len(failures) == 1 and failures[0].status.value == "FAILURE"
@@ -281,3 +290,62 @@ async def test_without_permission_a_blocked_review_still_stops_the_run(tmp_path)
     assert not list(tmp_path.rglob("phase4"))
     [reviews] = tmp_path.rglob("search_plan_reviews.jsonl")
     assert len(reviews.read_text().splitlines()) == 3
+
+
+def _gate_b_by_target(result):
+    from novelty_harness.adjudication.gates import evaluate_gate_b
+    from novelty_harness.adjudication.models import TargetRef
+    from novelty_harness.adjudication.packet import build_adjudication_case
+
+    repository = SqlAlchemyEvidenceGraphRepository(
+        result.run_dir / "phase5" / "evidence_graph.sqlite3"
+    )
+    try:
+        context = repository.load_phase7_context(
+            result.record.assessment_id, context_id=result.adjudication.assessment_context_id
+        )
+        packet = build_adjudication_case(
+            context,
+            repository.load_phase6_assessment(
+                result.record.assessment_id, snapshot_id=context.snapshot_id
+            ),
+        )
+        out = {}
+        for profile in packet.target_profiles:
+            gate_b = evaluate_gate_b(
+                packet, TargetRef(kind=profile.target_kind, id=profile.target_id)
+            )
+            out[profile.target_id] = (gate_b.permissions, gate_b.limiting_factors)
+        return context.manifest.research_plan, out
+    finally:
+        repository.close()
+
+
+async def test_positive_control_a_pass_plan_on_the_same_fixture_differs_only_by_review(
+    tmp_path,
+) -> None:
+    """F2 control: the same fixture with a PASS review. This fixture's evidence keeps
+    other limits (unassessed candidates, coverage, access, gaps), so neither run reaches
+    STRONG here; the control proves the failed run's extra refusal is the review status
+    alone. Reaching STRONG with a PASS plan, and losing it with the failed plan, is
+    shown on a saturated packet in tests/unit/adjudication/test_review_failure_gates.py."""
+    passed, passed_sink = await _run(tmp_path / "pass", permission=None, critic=critic_response())
+    failed, _ = await _run(tmp_path / "fail", permission=PERMISSION)
+    assert not list((tmp_path / "pass").rglob("search_plan_review_failure.json"))
+    reached = [
+        event.data["lifecycle"]["to_value"]
+        for event in passed_sink.events
+        if event.reason_code == "STAGE_TRANSITION"
+    ]
+    assert AssessmentStage.SEARCH_PLAN_REVIEWED.value in reached
+    pass_plan, pass_gates = _gate_b_by_target(passed)
+    fail_plan, fail_gates = _gate_b_by_target(failed)
+    assert pass_plan is not None and pass_plan.reviewed
+    assert fail_plan is not None and not fail_plan.reviewed
+    assert pass_gates.keys() == fail_gates.keys()
+    for target, (permissions, limits) in pass_gates.items():
+        fail_permissions, fail_limits = fail_gates[target]
+        assert "research_plan_unreviewed" not in limits
+        assert "research_plan_unreviewed" in fail_limits
+        assert fail_permissions == permissions
+        assert [code for code in fail_limits if code != "research_plan_unreviewed"] == list(limits)
