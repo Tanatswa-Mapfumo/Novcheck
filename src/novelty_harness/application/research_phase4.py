@@ -12,6 +12,7 @@ from novelty_harness.research.adaptive.scheduling import InitialScheduling
 from novelty_harness.research.adaptive.stopping import StoppingPolicy
 from novelty_harness.research.coverage import CoveragePolicy
 from novelty_harness.research.models import ResearchPlan
+from novelty_harness.research.review_failure import SearchPlanReviewFailure
 from novelty_harness.runtime.artifacts.writer import RunArtifactWriter
 from novelty_harness.runtime.budgets.controller import BudgetController
 from novelty_harness.runtime.config.models import BudgetLimits
@@ -49,6 +50,7 @@ class Phase4ResearchComponents:
         writer: RunArtifactWriter,
         clock: Callable[[], datetime] = utc_now,
         budget_allowance: BudgetLimits | None = None,
+        review_failure: SearchPlanReviewFailure | None = None,
     ) -> ResearchResult:
         return await run_adaptive_research(
             assessment=assessment,
@@ -63,4 +65,5 @@ class Phase4ResearchComponents:
             artifact_writer=writer,
             clock=clock,
             initial_scheduling=self.initial_scheduling,
+            review_failure=review_failure,
         )

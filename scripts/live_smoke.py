@@ -53,6 +53,9 @@ SUPERVISOR_GRACE_SECONDS = 600
 # ADR-059: Phase 6 sources per unit; a per-run value may only tighten this default.
 PHASE6_DEFAULT_MAX_SOURCES_PER_MCU = 3
 PHASE6_SOURCES_KEY = "NOVCHECK_ALPHA_PHASE6_MAX_SOURCES_PER_MCU"
+# ADR-062: the owner's per-run permission to record a failed search-plan review and
+# continue. Absent (the default): a BLOCKED review stops the run as before.
+SEARCH_REVIEW_PERMISSION_KEY = "NOVCHECK_ALPHA_SEARCH_REVIEW_FAILURE_PERMISSION"
 
 OVERRIDE_KEYS = (
     "NOVCHECK_ALPHA_MODEL",
@@ -90,8 +93,23 @@ def validate_phase6_sources(value: int) -> None:
         )
 
 
+def validate_search_review_permission(value: str) -> None:
+    """ADR-062: a short non-secret permission identity, matched exactly everywhere."""
+    from novelty_harness.research.review_failure import (
+        PERMISSION_ID_PATTERN,
+        valid_permission_id,
+    )
+
+    if not valid_permission_id(value):
+        raise ValueError(f"search review failure permission must match {PERMISSION_ID_PATTERN}")
+
+
 def overrides(
-    cap: int, deadline: int, *, phase6_max_sources_per_mcu: int | None = None
+    cap: int,
+    deadline: int,
+    *,
+    phase6_max_sources_per_mcu: int | None = None,
+    search_review_failure_permission: str | None = None,
 ) -> dict[str, str]:
     validate_run_bounds(cap, deadline)
     values = {
@@ -106,6 +124,9 @@ def overrides(
     if phase6_max_sources_per_mcu is not None:
         validate_phase6_sources(phase6_max_sources_per_mcu)
         values[PHASE6_SOURCES_KEY] = str(phase6_max_sources_per_mcu)
+    if search_review_failure_permission is not None:
+        validate_search_review_permission(search_review_failure_permission)
+        values[SEARCH_REVIEW_PERMISSION_KEY] = search_review_failure_permission
     return values
 
 
@@ -192,6 +213,7 @@ def validate_approval(
     prior_calls: int,
     overall_cap: int = OVERALL_CALL_CAP,
     phase6_max_sources_per_mcu: int | None = None,
+    search_review_failure_permission: str | None = None,
 ) -> list[str]:
     """Return every mismatch between the owner approval record and this run."""
     expected: dict[str, Any] = {
@@ -215,6 +237,13 @@ def validate_approval(
         problems.append(
             f"phase6_max_sources_per_mcu: expected {phase6_max_sources_per_mcu!r}, "
             f"found {record.get('phase6_max_sources_per_mcu')!r}"
+        )
+    # ADR-062: the record names the owner's review-failure permission exactly, or none.
+    if record.get("search_review_failure_permission") != search_review_failure_permission:
+        problems.append(
+            "search_review_failure_permission: expected "
+            f"{search_review_failure_permission!r}, "
+            f"found {record.get('search_review_failure_permission')!r}"
         )
     approved_calls = record.get("maximum_new_calls")
     if not isinstance(approved_calls, int) or approved_calls < cap:
@@ -323,12 +352,28 @@ def preflight(args: argparse.Namespace) -> tuple[list[Check], dict[str, Any]]:
         except ValueError as error:
             checks.append(Check("phase6_source_limit", False, str(error)))
             sources = None
+    permission: str | None = args.search_review_failure_permission
+    if permission is not None:
+        try:
+            validate_search_review_permission(permission)
+            checks.append(
+                Check(
+                    "search_review_failure_permission",
+                    True,
+                    f"{permission}: a BLOCKED search-plan review is recorded and the run "
+                    "continues (reference profile; plan stays unreviewed)",
+                )
+            )
+        except ValueError as error:
+            checks.append(Check("search_review_failure_permission", False, str(error)))
+            permission = None
     facts["effective_overlay"] = {
         key: value
         for key, value in overrides(
             min(max(args.cap, 1), HARD_CALL_CAP),
             min(max(args.deadline_seconds, MIN_DEADLINE_SECONDS), MAX_DEADLINE_SECONDS),
             phase6_max_sources_per_mcu=sources,
+            search_review_failure_permission=permission,
         ).items()
     }
     checks.append(
@@ -423,6 +468,7 @@ def preflight(args: argparse.Namespace) -> tuple[list[Check], dict[str, Any]]:
                 prior_calls=int(facts.get("ledger_calls", -1)),
                 overall_cap=args.overall_cap,
                 phase6_max_sources_per_mcu=args.phase6_max_sources_per_mcu,
+                search_review_failure_permission=args.search_review_failure_permission,
             )
             consumed = consumed_approvals(args.evidence_root)
             digest = hashlib.sha256(args.approval_record.read_bytes()).hexdigest()
@@ -470,6 +516,35 @@ def dump(path: Path, value: Any) -> None:
     path.write_text(json.dumps(value, indent=2, default=str) + "\n")
 
 
+class SummaryError(RuntimeError):
+    """The job's evidence cannot be summarized as it stands."""
+
+
+def checked_review_failure(failures: list[Path], *, permission_id: object) -> Any:
+    """ADR-062: validate the one failure record against its contract, the plan the run
+    wrote beside it, and the run's recorded permission. Any mismatch fails loudly."""
+    from pydantic import ValidationError
+
+    from novelty_harness.research.models import ResearchPlan
+    from novelty_harness.research.review_failure import SearchPlanReviewFailure
+
+    if len(failures) != 1:
+        raise SummaryError(f"expected one search-plan review failure record, found {len(failures)}")
+    plan_path = failures[0].parent / "search_plan.json"
+    try:
+        failure = SearchPlanReviewFailure.model_validate_json(failures[0].read_text())
+        plan = ResearchPlan.model_validate_json(plan_path.read_text())
+    except (OSError, ValidationError) as error:
+        raise SummaryError(
+            f"search-plan review failure record or plan is invalid ({type(error).__name__})"
+        ) from None
+    if not failure.binds(plan) or failure.permission_id != permission_id:
+        raise SummaryError(
+            "search-plan review failure record does not bind the run's plan and permission"
+        )
+    return failure
+
+
 def summarize_job(job: Path) -> dict[str, Any]:
     def rows(name: str) -> list[dict[str, Any]]:
         path = job / name
@@ -492,10 +567,29 @@ def summarize_job(job: Path) -> dict[str, Any]:
         "unobserved_usage_calls": sum(1 for o in observations if o.get("input_tokens") is None),
     }
     run_settings = job / "run-settings.json"
-    if run_settings.exists():  # ADR-059: written only when a per-run limit applied
-        summary["phase6_max_sources_per_mcu"] = json.loads(run_settings.read_text())[
-            "phase6_max_sources_per_mcu"
-        ]
+    if run_settings.exists():  # ADR-059/062: written only when a per-run setting applied
+        recorded = json.loads(run_settings.read_text())
+        if "phase6_max_sources_per_mcu" in recorded:
+            summary["phase6_max_sources_per_mcu"] = recorded["phase6_max_sources_per_mcu"]
+        if "search_review_failure_permission" in recorded:
+            summary["search_review_failure_permission"] = recorded[
+                "search_review_failure_permission"
+            ]
+    # ADR-062: a run that continued past a failed search-plan review says so plainly.
+    failures = sorted(job.glob("runs/*/phase3/search_plan_review_failure.json"))
+    if failures:
+        failure = checked_review_failure(
+            failures, permission_id=summary.get("search_review_failure_permission")
+        )
+        summary["search_plan_review_failed"] = True
+        summary["search_plan_review_failure"] = {
+            "failure_class": failure.failure_class.value,
+            "plan_hash": failure.plan_hash,
+            "final_review_id": failure.final_review_id,
+            "permission_id": failure.permission_id,
+            "open_material_issue_ids": [i.issue_id for i in failure.open_material_issues],
+            "unlisted_material_count": failure.unlisted_material_count,
+        }
     return summary
 
 
@@ -516,6 +610,7 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
         args.cap,
         args.deadline_seconds,
         phase6_max_sources_per_mcu=args.phase6_max_sources_per_mcu,
+        search_review_failure_permission=args.search_review_failure_permission,
     )
     write_smoke_overlay(args.config, derived, values)
     settings = read_private_settings(derived)
@@ -531,6 +626,8 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
     }
     if args.phase6_max_sources_per_mcu is not None:
         effective["phase6_max_sources_per_mcu"] = settings.phase6_max_sources_per_mcu
+    if args.search_review_failure_permission is not None:
+        effective["search_review_failure_permission"] = settings.search_review_failure_permission
     print("effective settings: " + json.dumps(effective))
     wanted = (PROFILE, MODEL, args.cap, MAX_OUTPUT_TOKENS, MAX_REPORT_CALLS, args.deadline_seconds)
     if (
@@ -543,6 +640,7 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
     ) != wanted or (
         not settings.live_smoke_run
         or settings.phase6_max_sources_per_mcu != args.phase6_max_sources_per_mcu
+        or settings.search_review_failure_permission != args.search_review_failure_permission
     ):
         dump(evidence / "refused.json", {"reason": "effective settings mismatch", **effective})
         print("REFUSED: effective settings do not match the approved run")
@@ -654,6 +752,10 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     # ADR-059: optional per-run Phase 6 sources per unit (1..3, tighten only); the
     # approval record must name the same value under phase6_max_sources_per_mcu.
     parser.add_argument("--phase6-max-sources-per-mcu", type=int)
+    # ADR-062: optional owner permission identity to record a failed search-plan review
+    # and continue; the approval record must name the same value under
+    # search_review_failure_permission. Absent: a BLOCKED review stops the run.
+    parser.add_argument("--search-review-failure-permission")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--dry-run", action="store_true")
     mode.add_argument("--i-approve-paid-run", action="store_true")

@@ -90,6 +90,7 @@ from novelty_harness.providers.http import HTTPRuntime
 from novelty_harness.providers.openalex_semantic import OpenAlexRetrievalProvider
 from novelty_harness.providers.registry import ProviderRegistry
 from novelty_harness.reporting.models import ReportGenerationLimits, ReportOptions
+from novelty_harness.reporting.reader import ReviewFailureIssue, ReviewFailureNotice
 from novelty_harness.research.adaptive.scheduling import UNIT_ROUND_ROBIN_V1
 from novelty_harness.research.adaptive.stopping import StoppingPolicy
 from novelty_harness.research.applicability import EvidenceFamilyApplicabilityAssessor
@@ -99,6 +100,11 @@ from novelty_harness.research.planning import SearchStrategist
 from novelty_harness.research.provider_queries import (
     PROVIDER_QUERY_CONTRACT,
     ProviderQueryContract,
+)
+from novelty_harness.research.review_failure import (
+    REVIEW_FAILURE_PATH,
+    REVIEW_FAILURE_PERMISSION_SOURCE,
+    SearchPlanReviewFailure,
 )
 from novelty_harness.research.revision import SearchPlanReviser
 from novelty_harness.research.screening import ScreeningExecutor
@@ -612,6 +618,58 @@ class AlphaAssessmentResult:
     outputs: dict[str, Path]
 
 
+# ADR-062: the export name of a recorded search-plan review failure.
+REVIEW_FAILURE_FORMAT = "search-plan-review-failure.json"
+
+
+def bound_review_failure(
+    run_dir: Path,
+    repository: SqlAlchemyEvidenceGraphRepository,
+    *,
+    assessment_id: str,
+    assessment_context_id: str,
+    permission_id: str | None,
+) -> SearchPlanReviewFailure | None:
+    """ADR-062: the run's recorded review failure, or None when there is none.
+
+    A present record must name this job's permission and bind the plan sealed into the
+    Phase 7 context the report was compiled from (still unreviewed, same hash)."""
+    path = run_dir / REVIEW_FAILURE_PATH
+    if not path.exists() and not path.is_symlink():
+        return None
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("search-plan review failure record is not a regular file")
+    failure = SearchPlanReviewFailure.model_validate_json(path.read_text(encoding="utf-8"))
+    plan = repository.load_phase7_context(
+        assessment_id, context_id=assessment_context_id
+    ).manifest.research_plan
+    if (
+        permission_id is None
+        or failure.permission_id != permission_id
+        or failure.assessment_id != assessment_id
+        or plan is None
+        or not failure.binds(plan)
+    ):
+        raise ValueError("search-plan review failure does not bind the sealed plan and permission")
+    return failure
+
+
+def review_failure_notice(failure: SearchPlanReviewFailure) -> ReviewFailureNotice:
+    """The reader report's view of a bound review failure (ADR-062)."""
+    return ReviewFailureNotice(
+        plan_hash=failure.plan_hash,
+        final_review_id=failure.final_review_id,
+        permission_id=failure.permission_id,
+        open_material_issues=tuple(
+            ReviewFailureIssue(
+                issue_id=i.issue_id, category=i.category.value, explanation=i.explanation
+            )
+            for i in failure.open_material_issues
+        ),
+        unlisted_material_count=failure.unlisted_material_count,
+    )
+
+
 def per_mcu_research_planning(execution_profile: str) -> bool:
     """ADR-054: only the explicit reference profile plans and revises per MCU."""
     return execution_profile == "private-alpha-reference-batch-v1"
@@ -709,17 +767,23 @@ async def _run_with_clients(
     # ADR-059: a per-run Phase 6 source limit (reference profile, live smoke only,
     # tightening only) is recorded in the job before any model work. Absent: default.
     per_run_sources = settings.phase6_max_sources_per_mcu if reference_profile else None
+    # ADR-062: the owner's per-run permission to record a failed search-plan review and
+    # continue (reference profile, marked live smoke run only). Absent: BLOCKED stops.
+    review_permission = settings.search_review_failure_permission if reference_profile else None
+    run_settings: dict[str, object] = {}
     if per_run_sources is not None:
-        (data_dir / "run-settings.json").write_text(
-            json.dumps(
-                {
-                    "phase6_max_sources_per_mcu": per_run_sources,
-                    "phase6_default_max_sources_per_mcu": PHASE6_DEFAULT_MAX_SOURCES_PER_MCU,
-                    "source": "live-smoke per-run setting (ADR-059, tightening only)",
-                }
-            )
-            + "\n"
-        )
+        run_settings |= {
+            "phase6_max_sources_per_mcu": per_run_sources,
+            "phase6_default_max_sources_per_mcu": PHASE6_DEFAULT_MAX_SOURCES_PER_MCU,
+            "source": "live-smoke per-run setting (ADR-059, tightening only)",
+        }
+    if review_permission is not None:
+        run_settings |= {
+            "search_review_failure_permission": review_permission,
+            "search_review_failure_permission_source": REVIEW_FAILURE_PERMISSION_SOURCE,
+        }
+    if run_settings:
+        (data_dir / "run-settings.json").write_text(json.dumps(run_settings) + "\n")
     provider = DeepSeekProvider(
         model_client,
         api_key=settings.api_key.get_secret_value(),
@@ -885,6 +949,7 @@ async def _run_with_clients(
                 ScreeningExecutor(registry, policy),
                 # ADR-058 part 2: only the reference profile plans searchable branches.
                 search_scope="searchable-branches-v1" if reference_profile else "all-families-v1",
+                review_failure_permission=review_permission,
             ),
             adaptive_research=Phase4ResearchComponents(
                 registry,
@@ -940,14 +1005,37 @@ async def _run_with_clients(
         progress("Validating and exporting the accepted report")
         repository = SqlAlchemyEvidenceGraphRepository(result.run_dir / GRAPH_REF)
         try:
+            # ADR-062: a run that continued past a failed search-plan review carries the
+            # failure record in its exports, checked against the sealed Phase 7 plan,
+            # and every report it produces states the failure in plain words.
+            failure_path = result.run_dir / REVIEW_FAILURE_PATH
+            review_failure = (
+                bound_review_failure(
+                    result.run_dir,
+                    repository,
+                    assessment_id=result.record.assessment_id,
+                    assessment_context_id=result.report.scope.assessment_context_id,
+                    permission_id=review_permission,
+                )
+                if failure_path.exists() or failure_path.is_symlink()
+                else None
+            )
+            notice = None if review_failure is None else review_failure_notice(review_failure)
             json_path, yaml_path, md_path = export_compiled_report(
                 result.record.assessment_id,
                 report_id=result.report.report_id,
                 repository=repository,
                 artifact_writer=writer,
                 trace_sink=sink,
+                review_failure=notice,
             )
             outputs = {"md": md_path, "json": json_path, "yaml": yaml_path}
+            if review_failure is not None:
+                outputs[REVIEW_FAILURE_FORMAT] = writer.write_json(
+                    result.record.assessment_id,
+                    f"reports/{result.report.report_id}/{REVIEW_FAILURE_FORMAT}",
+                    review_failure,
+                )
             if reference_profile:
                 # ADR-051: the reader report and appendix are added beside, never
                 # instead of, the complete exports. They are derived views, so a
@@ -960,8 +1048,16 @@ async def _run_with_clients(
                         artifact_writer=writer,
                         idea_text=request.input_text,
                         sources_per_unit=per_run_sources,
+                        review_failure=notice,
                     )
                 except Exception as error:
+                    if notice is not None:
+                        # ADR-062: no job may finish on this path without the reader
+                        # statement. Only the type is named, as below.
+                        raise RuntimeError(
+                            "reader report with the review failure statement could not "
+                            f"be exported ({type(error).__name__})"
+                        ) from None
                     # Only the exception type is logged: its message or traceback
                     # could quote the submitted idea text.
                     logging.getLogger(__name__).error(

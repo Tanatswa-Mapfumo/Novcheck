@@ -11,6 +11,7 @@ from novelty_harness.domain.ids import MCUId, QueryId
 from novelty_harness.research.models import FamilyApplicability, ResearchPlan
 from novelty_harness.research.query_taxonomy import QueryFamily
 from novelty_harness.research.query_validation import distinct_query_texts
+from novelty_harness.research.review_failure import SearchPlanReviewFailure
 
 
 class CoverageFloor(ContractModel):
@@ -85,6 +86,8 @@ def evaluate_coverage(
     policy: CoveragePolicy,
     providers: Mapping[EvidenceFamily, Sequence[str]],
     outcomes: Sequence[QueryScreeningOutcome] | None = None,
+    *,
+    review_failure: SearchPlanReviewFailure | None = None,
 ) -> tuple[CoverageCell, ...]:
     cells: list[CoverageCell] = []
     known = {q.query_id: q for q in plan.intents}
@@ -124,7 +127,11 @@ def evaluate_coverage(
         ):
             state = CoverageState.BLOCKED_PLAN_DEFECT
             notes.append("Planned query-diversity floor not met")
-        elif not plan.reviewed:
+        elif not plan.reviewed and not (
+            # ADR-062: a recorded review failure bound to this plan lets its screening
+            # be recorded as it happened; the plan stays unreviewed (Gate B reads that).
+            review_failure is not None and review_failure.binds(plan)
+        ):
             state = CoverageState.PLANNED
         elif outcomes is None:
             state = CoverageState.READY_FOR_SCREENING

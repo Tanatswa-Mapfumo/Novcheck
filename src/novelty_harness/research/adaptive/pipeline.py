@@ -62,6 +62,7 @@ from novelty_harness.research.retrieval.models import (
     RetrievalStrategy,
     mechanism_for,
 )
+from novelty_harness.research.review_failure import SearchPlanReviewFailure, continuable_plan
 from novelty_harness.runtime.artifacts.writer import RunArtifactWriter
 from novelty_harness.runtime.budgets.controller import BudgetController, BudgetUsage
 from novelty_harness.runtime.config.models import BudgetLimits
@@ -147,17 +148,23 @@ async def run_adaptive_research(
     rrf_k: int = 60,
     multilingual_material: bool = False,
     initial_scheduling: InitialScheduling | None = None,
+    review_failure: SearchPlanReviewFailure | None = None,
 ) -> ResearchResult:
     plan = ResearchPlan.model_validate(reviewed_plan.model_dump()).model_copy(deep=True)
+    if review_failure is not None:
+        review_failure = SearchPlanReviewFailure.model_validate(review_failure.model_dump())
+    # ADR-062: a plan that failed review runs only with a recorded failure bound to it;
+    # the plan itself stays unreviewed.
     if (
-        not plan.reviewed
-        or plan.review is None
-        or plan.review.status != "PASS"
+        not continuable_plan(plan, review_failure)
         or plan.assessment_id != assessment.assessment_id
         or plan.as_of != assessment.request.as_of
         or set(plan.mcu_ids) != {m.mcu_id for m in mcus}
     ):
-        raise ValueError("Adaptive research requires an assessment-bound, MCU-bound PASS plan")
+        raise ValueError(
+            "Adaptive research requires an assessment-bound, MCU-bound PASS plan"
+            " (or a recorded review failure bound to it)"
+        )
     if strongest_candidates < 1 or max_expansion_depth < 1:
         raise ValueError("Expansion policy bounds must be positive")
     start = clock()
@@ -183,7 +190,7 @@ async def run_adaptive_research(
         f: tuple(p.descriptor.name for p in provider_registry.providers_for(f))
         for f in EvidenceFamily
     }
-    preflight = evaluate_coverage(plan, coverage_policy, names)
+    preflight = evaluate_coverage(plan, coverage_policy, names, review_failure=review_failure)
     providers: dict[str, NativeRetrievalProvider] = {}
     capabilities: dict[str, RetrievalCapabilities] = {}
     auditors: dict[str, BudgetedRetrievalProvider] = {}
@@ -270,7 +277,9 @@ async def run_adaptive_research(
         return reciprocal_rank_fusion(rekey_lists(lists, clusters), k=rrf_k), clusters
 
     def coverage() -> tuple[CoverageCell, ...]:
-        return evaluate_coverage(plan, coverage_policy, names, tuple(outcomes.values()))
+        return evaluate_coverage(
+            plan, coverage_policy, names, tuple(outcomes.values()), review_failure=review_failure
+        )
 
     def convergence(key: tuple[str, EvidenceFamily]) -> ConvergenceSignals:
         rows, _ = fuse(key)

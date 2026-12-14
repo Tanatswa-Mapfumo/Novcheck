@@ -8,8 +8,16 @@ from pydantic import JsonValue
 from novelty_harness.domain.enums import AssessmentStage, TraceStatus
 from novelty_harness.domain.ids import AssessmentId
 from novelty_harness.reporting.ir import CompiledAssessmentReport
-from novelty_harness.reporting.reader import render_reader_report, validate_reader_renditions
-from novelty_harness.reporting.rendering import ReportRenditions, render_compiled_report
+from novelty_harness.reporting.reader import (
+    ReviewFailureNotice,
+    render_reader_report,
+    validate_reader_renditions,
+)
+from novelty_harness.reporting.rendering import (
+    ReportRenditions,
+    render_compiled_report,
+    with_review_failure,
+)
 from novelty_harness.reporting.repository import ReportRepository
 from novelty_harness.runtime.artifacts.writer import RunArtifactWriter
 from novelty_harness.runtime.tracing.hashing import canonical_hash
@@ -28,6 +36,7 @@ def export_compiled_report(
     repository: ReportRepository,
     artifact_writer: RunArtifactWriter,
     trace_sink: TraceSink | None = None,
+    review_failure: ReviewFailureNotice | None = None,
 ) -> tuple[Path, Path, Path]:
     report = repository.load_compiled_report(assessment_id, report_id=report_id)
     renditions: ReportRenditions | None = None
@@ -36,6 +45,9 @@ def export_compiled_report(
     completed: list[JsonValue] = []
     try:
         renditions = render_compiled_report(report)
+        if review_failure is not None:
+            # ADR-062: the full report states the failed search-plan review too.
+            renditions = with_review_failure(report, renditions, review_failure)
         for format_name, filename, content in (
             ("json", "report.json", renditions.json),
             ("yaml", "report.yaml", renditions.yaml),
@@ -62,6 +74,7 @@ def export_reader_report(
     artifact_writer: RunArtifactWriter,
     idea_text: str | None = None,
     sources_per_unit: int | None = None,
+    review_failure: ReviewFailureNotice | None = None,
 ) -> tuple[Path, Path]:
     """ADR-051: write the reader report and evidence appendix beside the full exports.
 
@@ -70,10 +83,17 @@ def export_reader_report(
     """
     report = repository.load_compiled_report(assessment_id, report_id=report_id)
     renditions = render_reader_report(
-        report, idea_text=idea_text, sources_per_unit=sources_per_unit
+        report,
+        idea_text=idea_text,
+        sources_per_unit=sources_per_unit,
+        review_failure=review_failure,
     )
     validate_reader_renditions(
-        report, renditions, idea_text=idea_text, sources_per_unit=sources_per_unit
+        report,
+        renditions,
+        idea_text=idea_text,
+        sources_per_unit=sources_per_unit,
+        review_failure=review_failure,
     )
     directory = f"reports/{report.report_id}"
     summary = artifact_writer.write_text(

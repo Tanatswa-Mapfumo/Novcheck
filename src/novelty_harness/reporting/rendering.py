@@ -26,6 +26,11 @@ from novelty_harness.reporting.ir import (
     snapshot_compiled_report,
 )
 from novelty_harness.reporting.models import ReportProposalError, ReportScope
+from novelty_harness.reporting.review_failure_notice import (
+    ReviewFailureNotice,
+    notice_record,
+    statement_lines,
+)
 from novelty_harness.reporting.yaml_io import dump_report_yaml, load_report_yaml
 from novelty_harness.runtime.tracing.hashing import canonical_hash, canonical_json
 
@@ -558,6 +563,38 @@ def render_compiled_report(
         yaml_digest=formats["yaml"][1],
         markdown_digest=formats["markdown"][1],
         renderer_version=renderer_version,
+    )
+
+
+def with_review_failure(
+    report: CompiledAssessmentReport,
+    renditions: ReportRenditions,
+    notice: ReviewFailureNotice,
+) -> ReportRenditions:
+    """ADR-062: the full report of a run that continued past a failed search-plan
+    review. The Markdown opens with the plain statement; the JSON and YAML carry the
+    bound record under ``search_plan_review_failure``. The accepted report itself is
+    unchanged; without a notice this function is never called."""
+    if renditions.scope != report.scope or renditions.compilation_id != report.compilation_id:
+        raise ReportProposalError("review failure notice targets another report")
+    payload = json.loads(renditions.json)
+    if not isinstance(payload, dict) or "search_plan_review_failure" in payload:
+        raise ReportProposalError("report rendition cannot carry a review failure notice")
+    payload["search_plan_review_failure"] = notice_record(notice)
+    json_text = canonical_json(cast(JsonValue, payload))
+    yaml_text = _emit_yaml_text(cast(JsonValue, payload))
+    markdown = "\n".join(statement_lines(notice, anchors=False)) + "\n\n" + renditions.markdown
+    version = renditions.renderer_version
+    return ReportRenditions(
+        scope=renditions.scope,
+        compilation_id=renditions.compilation_id,
+        json=json_text,
+        yaml=yaml_text,
+        markdown=markdown,
+        json_digest=_digest(report, version, "json", json_text),
+        yaml_digest=_digest(report, version, "yaml", yaml_text),
+        markdown_digest=_digest(report, version, "markdown", markdown),
+        renderer_version=version,
     )
 
 

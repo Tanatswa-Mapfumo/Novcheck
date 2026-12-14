@@ -34,8 +34,9 @@ async function poll(jobId) {
         "md": "Full report · Markdown",
         "json": "JSON",
         "yaml": "YAML",
+        "search-plan-review-failure.json": "Search plan review failure record",
       };
-      for (const format of ["summary.md", "evidence.md", "md", "json", "yaml"]) {
+      for (const format of ["summary.md", "evidence.md", "md", "json", "yaml", "search-plan-review-failure.json"]) {
         if (!job.formats.includes(format)) continue;
         const link = document.createElement("a");
         link.href = "/api/jobs/" + encodeURIComponent(jobId) + "/report." + format;

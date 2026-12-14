@@ -17,6 +17,12 @@ from novelty_harness.research.coverage import evaluate_coverage, searchable_fami
 from novelty_harness.research.critique import SearchPlanCritic
 from novelty_harness.research.models import SEARCH_SCOPE_POLICY, ResearchPlan
 from novelty_harness.research.planning import SearchStrategist
+from novelty_harness.research.review_failure import (
+    REVIEW_FAILURE_PATH,
+    SearchPlanReviewFailure,
+    record_review_failure,
+    valid_permission_id,
+)
 from novelty_harness.research.revision import SearchPlanReviser, review_and_revise
 from novelty_harness.research.screening import ScreeningExecutor, ScreeningRunResult
 from novelty_harness.runtime.artifacts.writer import RunArtifactWriter
@@ -35,6 +41,9 @@ class ResearchPreparation:
     plan: ResearchPlan
     legacy_plan: SearchPlan
     legacy_review: SearchPlanReview
+    # ADR-062: set only when the review ended BLOCKED and the owner's per-run
+    # permission let the run continue with the (still unreviewed) plan.
+    review_failure: SearchPlanReviewFailure | None = None
 
 
 class Phase3ResearchComponents:
@@ -48,6 +57,7 @@ class Phase3ResearchComponents:
         *,
         max_revisions: int = 2,
         search_scope: Literal["all-families-v1", "searchable-branches-v1"] = "all-families-v1",
+        review_failure_permission: str | None = None,
     ) -> None:
         self.assessor, self.strategist, self.critic, self.reviser = (
             assessor,
@@ -59,6 +69,13 @@ class Phase3ResearchComponents:
         # ADR-058 part 2: "searchable-branches-v1" (reference profile only) plans only
         # branches whose evidence family has a provider in the executor's registry.
         self.search_scope = search_scope
+        # ADR-062: the owner's per-run permission identity (reference profile, marked
+        # live smoke run only). None (the default) keeps BLOCKED a hard stop.
+        if review_failure_permission is not None and not valid_permission_id(
+            review_failure_permission
+        ):
+            raise ValueError("invalid search-plan review failure permission identity")
+        self.review_failure_permission = review_failure_permission
         self._offsets: dict[int, int] = {}
 
     def drain_research_audits(self) -> tuple[SemanticCallAudit, ...]:
@@ -154,12 +171,26 @@ class Phase3ResearchComponents:
             "phase3/preflight_coverage.json",
             [c.model_dump(mode="json") for c in preflight],
         )
+        review_failure: SearchPlanReviewFailure | None = None
         if not plan.reviewed:
-            raise ValueError("Phase 3 search-plan review blocked; see persisted reviews")
+            if self.review_failure_permission is not None:
+                review_failure = record_review_failure(
+                    plan,
+                    reviews,
+                    max_revisions=self.max_revisions,
+                    permission_id=self.review_failure_permission,
+                )
+            if review_failure is None:
+                raise ValueError("Phase 3 search-plan review blocked; see persisted reviews")
+            # ADR-062: recorded beside the reviews; the plan stays unreviewed.
+            writer.write_json(assessment_id, REVIEW_FAILURE_PATH, review_failure)
         origin = ArtifactProvenance(
             kind="implemented",
             component="phase3_research",
-            detail="Real neutral planning and independent PASS criticism; later semantics deferred",
+            detail="Real neutral planning and independent PASS criticism; later semantics deferred"
+            if review_failure is None
+            else "Real neutral planning; the independent review FAILED and the run continued "
+            "only on the owner's per-run permission (ADR-062); the plan is unreviewed",
         )
         legacy = SearchPlan(
             idea_id=idea.idea_id,
@@ -189,6 +220,14 @@ class Phase3ResearchComponents:
             provenance=origin,
         )
         review = SearchPlanReview(
-            plan_hash=canonical_hash(legacy), approved=True, provenance=origin
+            plan_hash=canonical_hash(legacy),
+            approved=review_failure is None,
+            corrections=()
+            if review_failure is None
+            else tuple(
+                f"{i.issue_id}: {i.required_correction or i.explanation}"
+                for i in review_failure.open_material_issues
+            ),
+            provenance=origin,
         )
-        return ResearchPreparation(plan, legacy, review)
+        return ResearchPreparation(plan, legacy, review, review_failure)
