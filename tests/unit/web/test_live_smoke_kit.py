@@ -634,3 +634,36 @@ PEAK_SETTINGS = {
     "peak_price_input_per_mtok": PEAK_IN,
     "peak_price_output_per_mtok": PEAK_OUT,
 }
+
+
+def test_peak_permission_is_used_up_by_a_reservation_or_copied_approval(tmp_path):
+    """F1: a kit stopped before the worker wrote run-settings.json still uses the id."""
+    args = peak_args(tmp_path, approval(**PEAK_RECORD))
+    evidence = tmp_path / "evidence" / "20261214" / "live-smoke-01"
+    evidence.mkdir(parents=True)
+    reservation = evidence / "submission-reservation.json"
+    reservation.write_text(
+        json.dumps(
+            {"state": "SUBMITTING", "effective_settings": {"peak_hours_permission": PEAK_ID}}
+        )
+    )
+    checks, _ = live_smoke.preflight(args, now=MONDAY_PEAK)
+    assert not by_name(checks)["peak_permission_unused"].ok
+    reservation.write_text(json.dumps({"state": "SUBMITTING", "effective_settings": {}}))
+    assert by_name(live_smoke.preflight(args, now=MONDAY_PEAK)[0])["peak_permission_unused"].ok
+    (evidence / "live-submission-approval.json").write_text(json.dumps(approval(**PEAK_RECORD)))
+    checks, _ = live_smoke.preflight(args, now=MONDAY_PEAK)
+    assert not by_name(checks)["peak_permission_unused"].ok
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+def test_peak_prices_must_be_finite(bad):
+    record = approval(**{**PEAK_RECORD, "peak_price_input_per_mtok": bad})
+    problems = live_smoke.validate_approval(
+        record, cap=33, deadline=5400, prior_calls=136, peak_hours_permission=PEAK_ID
+    )
+    assert any("peak_price_input_per_mtok" in p for p in problems)
+    with pytest.raises(ValueError):
+        AlphaSettings(
+            **SMOKE, **{**PEAK_SETTINGS, "peak_price_output_per_mtok": bad}, _env_file=None
+        )

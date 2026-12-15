@@ -52,8 +52,8 @@ class AlphaSettings(BaseSettings):
     # ADR-064: the owner's permission for one live smoke run to start in DeepSeek peak
     # hours, with the peak prices that run is priced at. All three or none.
     peak_hours_permission: str | None = Field(default=None, pattern=PERMISSION_ID_PATTERN)
-    peak_price_input_per_mtok: float | None = Field(default=None, gt=0)
-    peak_price_output_per_mtok: float | None = Field(default=None, gt=0)
+    peak_price_input_per_mtok: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    peak_price_output_per_mtok: float | None = Field(default=None, gt=0, allow_inf_nan=False)
 
     @model_validator(mode="after")
     def bound_peak_hours_permission(self) -> "AlphaSettings":

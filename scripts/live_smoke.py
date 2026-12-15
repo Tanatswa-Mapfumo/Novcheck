@@ -16,6 +16,7 @@ import argparse
 import fcntl
 import hashlib
 import json
+import math
 import os
 import shutil
 import stat
@@ -271,8 +272,13 @@ def validate_approval(
     if record.get("peak_hours_permission") is not None:
         for key in ("peak_price_input_per_mtok", "peak_price_output_per_mtok"):
             price = record.get(key)
-            if isinstance(price, bool) or not isinstance(price, int | float) or price <= 0:
-                problems.append(f"{key}: a positive price is required, found {price!r}")
+            if (
+                isinstance(price, bool)
+                or not isinstance(price, int | float)
+                or not math.isfinite(price)
+                or price <= 0
+            ):
+                problems.append(f"{key}: a finite positive price is required, found {price!r}")
     approved_calls = record.get("maximum_new_calls")
     if not isinstance(approved_calls, int) or approved_calls < cap:
         problems.append(f"maximum_new_calls {approved_calls!r} does not cover cap {cap}")
@@ -346,10 +352,17 @@ def off_peak_check(
 
 
 def peak_permission_uses(jobs_dir: Path, evidence_root: Path, permission: str) -> list[str]:
-    """ADR-064: earlier jobs or kit summaries that already recorded this permission."""
+    """ADR-064: earlier jobs or kit runs that already recorded this permission.
+
+    The kit's reservation and copied approval are written before submission, so a kit
+    stopped before the worker writes run-settings.json still uses the id up.
+    """
+    evidence = "*/live-smoke-*/"
     paths = [
         *sorted(jobs_dir.glob("*/run-settings.json")),
-        *sorted(evidence_root.glob("*/live-smoke-*/summary.json")),
+        *sorted(evidence_root.glob(evidence + "summary.json")),
+        *sorted(evidence_root.glob(evidence + "submission-reservation.json")),
+        *sorted(evidence_root.glob(evidence + "live-submission-approval.json")),
     ]
     used: list[str] = []
     for path in paths:
@@ -358,9 +371,16 @@ def peak_permission_uses(jobs_dir: Path, evidence_root: Path, permission: str) -
         except (OSError, ValueError):
             used.append("unreadable:" + str(path))
             continue
-        if isinstance(recorded, dict):
-            if cast(dict[str, Any], recorded).get("peak_hours_permission") == permission:
-                used.append(str(path.parent))
+        if not isinstance(recorded, dict):
+            continue
+        record = cast(dict[str, Any], recorded)
+        nested: Any = record.get("effective_settings")
+        effective = cast(dict[str, Any], nested) if isinstance(nested, dict) else {}
+        if permission in (
+            record.get("peak_hours_permission"),
+            effective.get("peak_hours_permission"),
+        ):
+            used.append(str(path))
     return used
 
 
