@@ -142,11 +142,19 @@ async def run_independent_first_passes(
             prosecutor.propose(authoritative_packet),
             defender.propose(authoritative_packet),
         )
+        # Exactly each port's own current version (ADR-065: its method set), so a
+        # version of another set fails here, as before, not later at recording.
         prosecution = validate_prosecution_case(
-            clarify_unproved_gate_d(prosecution, authoritative_packet), authoritative_packet
+            clarify_unproved_gate_d(prosecution, authoritative_packet),
+            authoritative_packet,
+            frozen_method_version=current_method(
+                "PROSECUTION_CASE", port_method_set(prosecutor)
+            ).version,
         )
         defense = validate_defense_case(
-            clarify_unproved_gate_d(defense, authoritative_packet), authoritative_packet
+            clarify_unproved_gate_d(defense, authoritative_packet),
+            authoritative_packet,
+            frozen_method_version=current_method("DEFENSE_CASE", port_method_set(defender)).version,
         )
         if prosecution.target_id != defense.target_id:
             raise Phase7AuthorityError("First-pass roles address different targets")

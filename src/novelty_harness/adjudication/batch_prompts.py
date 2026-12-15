@@ -295,6 +295,7 @@ def make_role_batch_configuration(
     partition: BatchPartitionPolicyV1,
     configuration: dict[str, JsonValue],
 ) -> RoleBatchConfigurationV1:
+    packet_projection(configuration)  # checked first, as before
     recovery_note(configuration)
     _, version, instruction, response = batch_method(role, batch_method_set(configuration))
     provider = configuration.get("provider")

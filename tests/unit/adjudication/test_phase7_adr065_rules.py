@@ -218,6 +218,8 @@ def test_registry_refuses_a_version_current_in_two_sets_or_mixed_rule_sets():
     mixed = dict(SHIPPED.method_sets["compact-role-display-v1"]) | {"REBUTTAL": "p7-rebuttal-v3"}
     with pytest.raises(ValueError, match="Phase 7"):
         Phase7MethodRegistry(SHIPPED.methods, default, {"compact-role-display-v1": mixed})
+    with pytest.raises(ValueError, match="default method set is given twice"):
+        Phase7MethodRegistry(SHIPPED.methods, default, {"default": default})
 
 
 # --- selection and pairing ------------------------------------------------------------
@@ -237,8 +239,12 @@ def test_only_the_compact_projection_selects_the_new_set(projection, method_set)
     configuration = {"provider": "deepseek", "config": {"metadata": metadata}}
     assert batch_method_set(configuration) == method_set
     assert method_set_for_projection(projection) == method_set
-    expected = "p7-batch-prosecution-v3" if projection == "compact-role-display-v1" else "v2"
-    assert batch_method("PROSECUTION", batch_method_set(configuration))[1].endswith(expected)
+    expected = (
+        "p7-batch-prosecution-v3"
+        if projection == "compact-role-display-v1"
+        else "p7-batch-prosecution-v2"
+    )
+    assert batch_method("PROSECUTION", batch_method_set(configuration))[1] == expected
 
 
 def _semantic(packet, version: str, metadata: dict[str, Any]) -> SemanticConfiguration:
@@ -262,7 +268,7 @@ def _semantic(packet, version: str, metadata: dict[str, Any]) -> SemanticConfigu
     )
 
 
-@pytest.mark.parametrize("role", ["REBUTTAL", "JUDGE_RUN"])
+@pytest.mark.parametrize("role", ["PROSECUTION_CASE", "DEFENSE_CASE", "REBUTTAL", "JUDGE_RUN"])
 def test_semantic_configuration_pairs_projection_with_its_version(packet, role):
     compact = {"role_packet_projection": "compact-role-display-v1"}
     new = current_method(role, "compact-role-display-v1").version

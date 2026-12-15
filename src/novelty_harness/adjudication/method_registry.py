@@ -121,6 +121,8 @@ class Phase7MethodRegistry:
                 (BATCH_ITEM_ROLE[method.role], method.item_prompt_version) not in by_key
             ):
                 raise ValueError("Phase 7 batch item method is not registered")
+        if other_sets is not None and DEFAULT_METHOD_SET in other_sets:
+            raise ValueError("Phase 7 default method set is given twice")
         sets: dict[Phase7MethodSet, Mapping[Phase7MethodRole, str]] = {
             DEFAULT_METHOD_SET: current,
             **(other_sets or {}),

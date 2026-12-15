@@ -375,3 +375,56 @@ def test_model_roles_persist_their_own_runtime_audit_on_shared_runner(tmp_path):
             }
     finally:
         repository.close()
+
+
+def test_model_cannot_claim_the_other_method_sets_version(packet):
+    """ADR-065: a default-set call refuses a v4 case, and a compact call a v3 case."""
+    from novelty_harness.ports.models import LLMCallConfig
+
+    v4 = valid_case(packet).model_copy(update={"prompt_version": "p7-prosecutor-v4"})
+    provider = StubLLMProvider({"phase7_prosecutor": v4.model_dump(mode="json")})
+    adapter = ProsecutionModelAdapter(SemanticRunner(provider))
+    with pytest.raises(Phase7ModelOutputError):
+        asyncio.run(adapter.propose(packet))
+    assert len(provider.calls) == 2
+    v3 = valid_case(packet).model_copy(update={"prompt_version": "p7-prosecutor-v3"})
+    provider = StubLLMProvider({"phase7_prosecutor": v3.model_dump(mode="json")})
+    compact = LLMCallConfig(metadata={"role_packet_projection": "compact-role-display-v1"})
+    adapter = ProsecutionModelAdapter(SemanticRunner(provider, config=compact))
+    with pytest.raises(Phase7ModelOutputError):
+        asyncio.run(adapter.propose(packet))
+    assert all(a.prompt_version == "p7-prosecutor-v4" for a in adapter.audits)
+
+
+def test_protocol_port_cannot_return_a_new_version_case(tmp_path):
+    """ADR-065: a protocol port uses today's methods; a v4 case fails at first pass."""
+    packet = build_packet(tmp_path)
+    repository = SqlAlchemyEvidenceGraphRepository(graph_database(tmp_path))
+    ports = _real_ports(packet)
+
+    class NewVersionRole:
+        def __init__(self, inner, version):
+            self.inner = inner
+            self.version = version
+
+        async def propose(self, given):
+            return (await self.inner.propose(given)).model_copy(
+                update={"prompt_version": self.version}
+            )
+
+    try:
+        with pytest.raises(ValueError, match="Prosecution prompt version is stale"):
+            asyncio.run(
+                run_phase7(
+                    packet.assessment_id,
+                    context_id=packet.assessment_context_id,
+                    repository=repository,
+                    ports=replace(
+                        ports,
+                        prosecutor=NewVersionRole(ports.prosecutor, "p7-prosecutor-v4"),
+                        defender=NewVersionRole(ports.defender, "p7-defender-v4"),
+                    ),
+                )
+            )
+    finally:
+        repository.close()
