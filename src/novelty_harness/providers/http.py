@@ -5,6 +5,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
+from typing import cast
 from urllib.parse import urlsplit, urlunsplit
 from xml.etree import ElementTree
 
@@ -29,6 +30,11 @@ SENSITIVE = {
     "email",
     "password",
 }
+ABSTRACT_INDEX = "abstract_inverted_index"
+
+
+def _is_position_list(value: JsonValue) -> bool:
+    return isinstance(value, list) and all(type(p) is int and p >= 0 for p in value)
 
 
 class RetryPolicy(ContractModel):
@@ -333,7 +339,45 @@ class HTTPRuntime:
                     )
         raise AssertionError("bounded HTTP attempts must terminate")
 
-    def parse_json(self, result: HTTPResult, *, provider: str, query_id: str) -> JsonValue:
+    def _names_secret(self, key: str) -> bool:
+        return any(secret and secret in key for secret in self._secrets)
+
+    def _redact_position_index(self, index: dict[str, JsonValue]) -> JsonValue:
+        # Exempt only word -> list-of-non-negative-int entries: positions cannot carry a
+        # secret. Every other entry, and every key-drop rule, goes through redact() unchanged.
+        out: dict[str, JsonValue] = {}
+        for word, positions in index.items():
+            if self._names_secret(word):
+                continue
+            if _is_position_list(positions):
+                out[word] = positions
+            else:
+                out.update(cast(dict[str, JsonValue], self.redact({word: positions})))
+        return out
+
+    def _redact_openalex(self, data: JsonValue, *, top: bool) -> JsonValue:
+        if not isinstance(data, dict):
+            return self.redact(data)
+        out: dict[str, JsonValue] = {}
+        for key, value in data.items():
+            if key == ABSTRACT_INDEX and isinstance(value, dict) and not self._names_secret(key):
+                out[key] = self._redact_position_index(value)
+            elif (
+                top and key == "results" and isinstance(value, list) and not self._names_secret(key)
+            ):
+                out[key] = [self._redact_openalex(work, top=False) for work in value]
+            else:
+                out.update(cast(dict[str, JsonValue], self.redact({key: value})))
+        return out
+
+    def parse_json(
+        self,
+        result: HTTPResult,
+        *,
+        provider: str,
+        query_id: str,
+        openalex_abstract_positions: bool = False,
+    ) -> JsonValue:
         try:
             data = TypeAdapter[JsonValue](JsonValue).validate_json(
                 result.response.content, strict=True
@@ -344,6 +388,9 @@ class HTTPRuntime:
             raise provider_error(
                 provider, Failure.PARSE_FAILURE, "Invalid JSON response", query_id, result.call
             )
+        if openalex_abstract_positions:
+            # OpenAlex work bodies only: abstract words such as "token" are inverted-index keys.
+            return self._redact_openalex(data, top=True)
         return self.redact(data)
 
     def parse_xml(self, result: HTTPResult, *, provider: str, query_id: str) -> ElementTree.Element:

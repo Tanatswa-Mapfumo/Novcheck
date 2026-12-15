@@ -76,7 +76,12 @@ class NativeRequests(HTTPSearchAdapter):
         self.apply_cursor(params, cursor)
         compiled = CompiledProviderQuery.model_validate({**compiled.model_dump(), "params": params})
         result = await self.native_request(compiled)
-        data = self.runtime.parse_json(result, provider=self.name, query_id=intent.query_id)
+        data = self.runtime.parse_json(
+            result,
+            provider=self.name,
+            query_id=intent.query_id,
+            openalex_abstract_positions=self.openalex_abstract_positions,
+        )
         page, notes = self.parse(
             data,
             result,
