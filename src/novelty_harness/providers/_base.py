@@ -45,6 +45,8 @@ class HTTPSearchAdapter(ABC):
     name: str
     descriptor: ProviderDescriptor
     compiler: ProviderQueryCompiler
+    # Only OpenAlex sets this: exempts inverted-index position lists from key-name redaction.
+    openalex_abstract_positions: bool = False
 
     def __init__(self, runtime: HTTPRuntime, *, credential: CredentialRef | None = None) -> None:
         self.runtime, self.credential = runtime, credential
@@ -134,7 +136,12 @@ class HTTPSearchAdapter(ABC):
                 headers=self.headers(),
                 min_interval=self.min_interval(),
             )
-            data = self.runtime.parse_json(result, provider=self.name, query_id=query.query_id)
+            data = self.runtime.parse_json(
+                result,
+                provider=self.name,
+                query_id=query.query_id,
+                openalex_abstract_positions=self.openalex_abstract_positions,
+            )
             page, notes = self.parse(data, result, query, cutoff)
             return page
         finally:

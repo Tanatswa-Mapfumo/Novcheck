@@ -5,7 +5,6 @@ from copy import deepcopy
 import httpx
 import pytest
 
-from novelty_harness.providers.errors import ProviderError
 from novelty_harness.providers.http import HTTPRuntime
 from novelty_harness.providers.openalex import OpenAlexProvider
 from tests.unit.providers.test_openalex import no_sleep, query, response
@@ -49,19 +48,30 @@ async def test_provider_preserves_position_order_tokens_and_original_index(index
         {"word": [0.0]},
         {"word": [0, 0]},
         {"word": [0], "other": [0]},
-        {"word": [1]},
-        {"word": [10**12]},
         {"": [0]},
         {"word": []},
         {"word": "0"},
         ["word"],
     ],
 )
-async def test_malformed_index_is_an_explicit_provider_parse_failure(index):
-    with pytest.raises(ProviderError) as failure:
-        await search_index(index)
-    assert failure.value.failure.category.value == "PARSE_FAILURE"
-    assert failure.value.failure.query_id == query().query_id
+async def test_malformed_index_drops_only_that_abstract_with_an_explicit_note(index):
+    # 2026-12-15: a malformed index no longer fails the page (PARSE_FAILURE diagnosis);
+    # the work stays without abstract text and the reason is recorded.
+    page = await search_index(index)
+    metadata = page.results[0].metadata
+    assert metadata.get("abstract") is None
+    assert metadata["abstract_available"] is False
+    assert "abstract_inverted_index" not in metadata
+    assert str(metadata["abstract_index_note"]).startswith("abstract index malformed (")
+
+
+@pytest.mark.parametrize("index", [{"word": [1]}, {"word": [10**12]}])
+async def test_gapped_index_decodes_and_records_the_gap(index):
+    page = await search_index(index)
+    metadata = page.results[0].metadata
+    assert metadata["abstract"] == "\u2026 word"
+    assert metadata["abstract_projection"] == "openalex-inverted-index-gapped-v1"
+    assert str(metadata["abstract_index_note"]).startswith("abstract positions gapped: 1 tokens")
 
 
 @pytest.mark.parametrize("index", [None, {}])

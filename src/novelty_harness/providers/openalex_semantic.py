@@ -130,7 +130,9 @@ class OpenAlexRetrievalProvider(OpenAlexProvider, NativeRequests):
             compilation_notes=("Native semantic search, distinct from lexical search",),
         )
         result = await self.native_request(compiled, interval=1)
-        data = self.runtime.parse_json(result, provider=self.name, query_id=intent.query_id)
+        data = self.runtime.parse_json(
+            result, provider=self.name, query_id=intent.query_id, openalex_abstract_positions=True
+        )
         query = SearchQuery(
             query_id=intent.query_id,
             text=intent.text,
@@ -210,7 +212,9 @@ class OpenAlexRetrievalProvider(OpenAlexProvider, NativeRequests):
             result = await self.native_request(metadata)
             compiled.append(metadata)
             calls.append(result)
-            data = self.runtime.parse_json(result, provider=self.name, query_id=qid)
+            data = self.runtime.parse_json(
+                result, provider=self.name, query_id=qid, openalex_abstract_positions=True
+            )
             work = validate_wire(
                 ExpansionWork, data, provider=self.name, query_id=qid, result=result
             )
@@ -269,7 +273,9 @@ class OpenAlexRetrievalProvider(OpenAlexProvider, NativeRequests):
         result = await self.native_request(request)
         calls.append(result)
         compiled.append(request)
-        data = self.runtime.parse_json(result, provider=self.name, query_id=qid)
+        data = self.runtime.parse_json(
+            result, provider=self.name, query_id=qid, openalex_abstract_positions=True
+        )
         page, notes = self.parse(
             data,
             result,

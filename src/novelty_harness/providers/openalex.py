@@ -1,8 +1,7 @@
 from copy import deepcopy
 from datetime import date
-from typing import cast
 
-from pydantic import Field, FiniteFloat, JsonValue, StrictInt, StrictStr
+from pydantic import Field, FiniteFloat, JsonValue
 
 from novelty_harness.domain.enums import EvidenceFamily
 from novelty_harness.domain.idea import NonBlankText
@@ -48,23 +47,60 @@ class Work(WireModel):
     publication_year: int | None = None
     relevance_score: FiniteFloat | None = None
     authorships: list[JsonValue] = Field(default_factory=lambda: list[JsonValue]())
-    abstract_inverted_index: dict[StrictStr, list[StrictInt]] | None = None
+    # Validated per work by _decode_abstract_index so one bad index cannot fail the page.
+    abstract_inverted_index: JsonValue = None
 
 
-def _decode_abstract_index(index: dict[str, list[int]]) -> str | None:
-    """Reconstruct positioned tokens with single spaces, never original whitespace."""
-    count = sum(len(positions) for positions in index.values())
+GAP_MARKER = "\u2026"
+PROJECTION = "openalex-inverted-index-v1"
+GAPPED_PROJECTION = "openalex-inverted-index-gapped-v1"
+
+
+class MalformedAbstractIndex(ValueError):
+    """The work keeps its record; only its abstract is dropped (reason is a fixed phrase)."""
+
+
+def _decode_abstract_index(index: JsonValue) -> tuple[str | None, str | None]:
+    """Reconstruct positioned tokens with single spaces, never original whitespace.
+
+    Returns (text, gap_note). Positions are decoded in sorted order; OpenAlex indexes can
+    skip positions, which is reported rather than fatal. Every gap (including a leading one
+    when the first position is above 0) is shown as GAP_MARKER so words that were apart in
+    the source are never joined into a phrase. Only supplied positions are stored, so a
+    huge position never allocates the gap.
+    """
+    if not isinstance(index, dict):
+        raise MalformedAbstractIndex("index not an object")
     ordered: dict[int, str] = {}
     for word, positions in index.items():
-        if not word.strip() or not positions:
-            raise ValueError("invalid abstract token or positions")
+        if not word.strip():
+            raise MalformedAbstractIndex("blank word")
+        if not isinstance(positions, list):
+            raise MalformedAbstractIndex("positions not a list")
+        if not positions:
+            raise MalformedAbstractIndex("word without positions")
         for position in positions:
-            # Bound against actual supplied positions before indexing/allocating.
-            # Unique N positions inside 0..N-1 also excludes every gap.
-            if type(position) is not int or not 0 <= position < count or position in ordered:
-                raise ValueError("invalid abstract position sequence")
+            if type(position) is not int:
+                raise MalformedAbstractIndex("non-integer position")
+            if position < 0:
+                raise MalformedAbstractIndex("negative position")
+            if position in ordered:
+                raise MalformedAbstractIndex("duplicate position")
             ordered[position] = word
-    return " ".join(ordered[position] for position in range(count)) if count else None
+    if not ordered:
+        return None, None
+    positions = sorted(ordered)
+    if positions[-1] == len(positions) - 1:
+        return " ".join(ordered[position] for position in positions), None
+    tokens: list[str] = []
+    previous = -1
+    for position in positions:
+        if position != previous + 1:
+            tokens.append(GAP_MARKER)
+        tokens.append(ordered[position])
+        previous = position
+    gap = f"abstract positions gapped: {len(positions)} tokens, max position {positions[-1]}"
+    return " ".join(tokens), gap
 
 
 class WorksMeta(WireModel):
@@ -79,6 +115,7 @@ class WorksResponse(WireModel):
 
 class OpenAlexProvider(HTTPSearchAdapter):
     name = "openalex"
+    openalex_abstract_positions = True
     compiler = OpenAlexCompiler()
     descriptor = ProviderDescriptor(
         name=name,
@@ -117,23 +154,25 @@ class OpenAlexProvider(HTTPSearchAdapter):
                 "provider_local_score": work.relevance_score,
             }
             if work.abstract_inverted_index is not None:
+                label = "OpenAlex " + work.id.removeprefix("https://openalex.org/") + ": "
                 try:
-                    abstract = _decode_abstract_index(work.abstract_inverted_index)
-                except ValueError as error:
-                    raise provider_error(
-                        self.name,
-                        FailureCategory.PARSE_FAILURE,
-                        "Invalid OpenAlex abstract position index",
-                        query.query_id,
-                        result.call,
-                    ) from error
-                metadata.update(
-                    abstract=abstract,
-                    abstract_inverted_index=cast(JsonValue, deepcopy(work.abstract_inverted_index)),
-                    abstract_projection="openalex-inverted-index-v1",
-                )
-                if abstract is None:
-                    notes.append("OpenAlex supplied an empty abstract index; no abstract text")
+                    abstract, gap = _decode_abstract_index(work.abstract_inverted_index)
+                except MalformedAbstractIndex as error:
+                    # Keep the work without abstract text, so it cannot map to a passage.
+                    issue = f"abstract index malformed ({error}); abstract dropped"
+                    metadata.update(abstract_available=False, abstract_index_note=issue)
+                    notes.append(label + issue)
+                else:
+                    metadata.update(
+                        abstract=abstract,
+                        abstract_inverted_index=deepcopy(work.abstract_inverted_index),
+                        abstract_projection=PROJECTION if gap is None else GAPPED_PROJECTION,
+                    )
+                    if gap is not None:
+                        metadata["abstract_index_note"] = gap
+                        notes.append(label + gap + "; gaps marked with \u2026")
+                    if abstract is None:
+                        notes.append("OpenAlex supplied an empty abstract index; no abstract text")
             hits.append(
                 SearchResult(
                     source=SourceRef(
