@@ -1106,3 +1106,9 @@ final_stage_fix_decision_20261215:
   card_text: "A part with no verified evidence may only be marked unresolved. Final-stage calls show the same evidence without repeats: about 0.60 instead of 1.60 dollars a run. About 5 days to build."
   covers: "ADR-065 (targets with no committed comparison: UNRESOLVED and research gaps only) and the compact Phase 7 display exactly as in the reviewed proposal claude/p7-compact-display-proposal 3387624; the display may leave out only harness processing timestamps, OpenAlex-internal author and institution IDs and OpenAlex institution lineage, and HTTP pacing telemetry; older records keep reverifying under their own versions"
   not_covered: "any paid call (probe needs its own yes), any limit change, the search experiment"
+run12_small_steps_decision_20261215:
+  decided_at: "2026-12-15T21:16:05Z"
+  card: "Approve three small steps that run 12 is waiting on?"
+  choice: "Yes, all three"
+  card_text: "Free search test from the Mac (up to 100 requests), copies of finished pieces into the Mac's handoff folder only, and up to 6 paid test calls of the final-stage fix, at most 60 cents."
+  covers: "experiment H (at most 100 requests incl. retries, OpenAlex and Crossref only, harness adapters, no personal detail, no model calls); cloud pieces written into novcheck-wip-backup-20261212/handoff/ only, each sha256-verified before use; final-stage probe of at most 6 calls and 0.60 USD inside the approved 10 USD / 485 calls, off-peak, only after run12-candidate is verified on main, kit tests pass and the coordinator confirms, under an approval record of kind final-stage-probe-v1"
