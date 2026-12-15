@@ -285,7 +285,7 @@ def test_render_captures_both_first_requests_without_a_credential(tmp_path):
 
 
 def test_paid_probe_counts_prices_and_validates_every_call(kit):
-    transport = _Saved()
+    transport = _Saved(kit["jobs"] / "probe-probe-run11-adr065")
     summary = probe.paid_probe(
         _args(kit, _record()),
         STATE,
@@ -342,7 +342,9 @@ def test_spend_stop_sends_nothing_that_could_pass_the_dollar_cap(kit):
     assert (ledger / "spend-stop.json").exists()
 
 
-def test_call_cap_stops_the_probe_before_the_next_call(kit):
+def test_a_cap_too_small_for_the_first_passes_is_refused_before_any_call(kit):
+    # The production budget gate plans the first passes before any call: with a cap
+    # of 1 they cannot fit, so nothing is sent and nothing enters the ledger.
     transport = _Saved()
     summary = probe.paid_probe(
         _args(kit, _record(probe_call_cap=1)),
@@ -351,7 +353,7 @@ def test_call_cap_stops_the_probe_before_the_next_call(kit):
         read_key=lambda _c: FAKE_KEY,
         now=OFF_PEAK,
     )
-    assert len(transport.calls) == 1
+    assert transport.calls == [] and summary["calls"] == []
+    assert "AssessmentBudgetInfeasible" in (summary["stop"] or "")
     ledger = kit["jobs"] / "probe-probe-run11-adr065"
-    assert len((ledger / "model-attempts.jsonl").read_text().splitlines()) == 1
-    assert summary["stop"] is not None
+    assert not (ledger / "model-attempts.jsonl").exists()

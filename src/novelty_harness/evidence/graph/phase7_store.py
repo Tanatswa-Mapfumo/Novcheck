@@ -70,7 +70,9 @@ from novelty_harness.adjudication.judge import (
     validate_judge_finding,
 )
 from novelty_harness.adjudication.method_registry import (
+    DEFAULT_METHOD_SET,
     Phase7MethodSet,
+    current_method,
     is_current_version,
     registered_method,
 )
@@ -1612,7 +1614,12 @@ def _validate_phase7_freeze_in_session(
     load_view: Callable[..., Phase6AssessmentView],
     run_id: str,
     proposed: AnyFrozenAdjudication,
+    *,
+    frozen: bool,
 ) -> tuple[Phase7RunRecord, tuple[AnyPhase7Artifact, ...]]:
+    """``frozen`` is True only when re-verifying an already frozen run on load: each
+    record is then checked under its own registered method. Freezing a run is new work
+    (False) and requires the current methods of the run's own method set."""
     run = load_phase7_run_in_session(session, run_id)
     if run.state not in {Phase7RunState.JUDGING, Phase7RunState.FROZEN, Phase7RunState.ABSTAINED}:
         raise Phase7AuthorityError(
@@ -1664,20 +1671,19 @@ def _validate_phase7_freeze_in_session(
     artifacts = load_phase7_artifacts_in_session(session, run_id)
     # ADR-065: one method set across roles and one judge rubric per run, refused here
     # (freeze and reload), not first at trace publication.
-    _require_one_method_set(run_method_sets_in_session(session, run_id, artifacts))
-    if (
-        len(
-            {
-                # As trace publication reads it: an older stored judge run is never
-                # re-parsed here, so reverification is not refused by a newer model.
-                json.loads(a.document_json).get("rubric_version")
-                for a in artifacts
-                if a.kind == "JUDGE_RUN"
-            }
-        )
-        > 1
-    ):
-        raise Phase7AuthorityError("Frozen run judge rubrics differ")
+    method_sets = run_method_sets_in_session(session, run_id, artifacts)
+    _require_one_method_set(method_sets)
+    # As trace publication reads it: an older stored judge run is never re-parsed here,
+    # so reverification is not refused by a newer model.
+    rubrics = {
+        json.loads(a.document_json).get("rubric_version")
+        for a in artifacts
+        if a.kind == "JUDGE_RUN"
+    }
+    run_set: Phase7MethodSet = next(iter(method_sets)) if method_sets else DEFAULT_METHOD_SET
+    current_rubric = current_method("JUDGE_RUN", run_set).version
+    if len(rubrics) > 1 or (not frozen and rubrics - {current_rubric}):
+        raise Phase7AuthorityError("Frozen run judge rubric is mixed or not current")
     if isinstance(proposed, FrozenAdjudicationV2):
         from novelty_harness.evidence.graph.phase7_batch_freeze import (
             validate_batch_freeze_in_session,
@@ -1698,6 +1704,7 @@ def _validate_phase7_freeze_in_session(
             artifacts,
             require_bindings=session.get(Phase7FrozenManifestRow, proposed.adjudication_id)
             is not None,
+            frozen=frozen,
         )
     elif any(isinstance(a, Phase7ArtifactV3) for a in artifacts) or _batch_history_registered(
         session, run_id
@@ -1765,13 +1772,13 @@ def _validate_phase7_freeze_in_session(
             )
     for artifact in artifacts:
         if artifact.kind == "SEMANTIC_CONFIGURATION":
-            # Frozen: the configuration's own registered method, not the current one.
+            # Frozen load: the configuration's own registered method; freeze: current.
             validate_semantic_configuration(
                 SemanticConfiguration.model_validate_json(artifact.document_json),
-                frozen=True,
+                frozen=frozen,
             )
         if isinstance(artifact, Phase7Artifact):
-            validate_semantic_execution(artifact, artifacts, frozen=True)
+            validate_semantic_execution(artifact, artifacts, frozen=frozen)
         elif artifact.kind not in {"PROSECUTION_CASE", "DEFENSE_CASE"}:
             raise Phase7AuthorityError("Unsupported batch artifact kind")
     prosecutions = _artifact_documents(
@@ -1863,22 +1870,24 @@ def _validate_phase7_freeze_in_session(
     used_comparisons: set[str] = set()
     used_resolutions: set[str] = set()
     for target in expected_targets:
-        # Committed records: each case under its own registered method version, which
-        # its execution (single role) or batch closure (batch item) already binds.
+        # On load, each case under its own registered method version, which its
+        # execution (single role) or batch closure (batch item) already binds.
         stored_prosecution = _one_for_target(prosecutions, target.id)
         stored_defense = _one_for_target(defenses, target.id)
         prosecution = validate_prosecution_case(
             stored_prosecution,
             packet,
-            frozen_method_version=stored_prosecution.prompt_version,
+            frozen_method_version=stored_prosecution.prompt_version if frozen else None,
         )
         defense = validate_defense_case(
-            stored_defense, packet, frozen_method_version=stored_defense.prompt_version
+            stored_defense,
+            packet,
+            frozen_method_version=stored_defense.prompt_version if frozen else None,
         )
         target_rebuttals = tuple(r for r in rebuttals if r.target_id == target.id)
-        base = material_disputes(prosecution, defense, packet, frozen=True)
+        base = material_disputes(prosecution, defense, packet, frozen=frozen)
         current = neutral_review_issues(
-            prosecution, defense, packet, rebuttals=target_rebuttals, frozen=True
+            prosecution, defense, packet, rebuttals=target_rebuttals, frozen=frozen
         )
         required_disputes.extend(current)
         valid_disputes = (*base, *current)
@@ -1946,7 +1955,7 @@ def _validate_phase7_freeze_in_session(
                 prosecution=prosecution,
                 defense=defense,
                 rebuttals=target_rebuttals,
-                frozen=True,
+                frozen=frozen,
             )
             arguments = dispute_arguments(dispute, prosecution, defense, rebuttals=target_rebuttals)
             dispute_runs = tuple(r for r in judge_runs if r.dispute_id == dispute.dispute_id)
@@ -2234,7 +2243,9 @@ def freeze_phase7_adjudication(
         def load_view(assessment_id: AssessmentId, *, snapshot_id: str) -> Phase6AssessmentView:
             return load_view_in_session(session, assessment_id, snapshot_id=snapshot_id)
 
-        run, artifacts = _validate_phase7_freeze_in_session(session, load_view, run_id, proposed)
+        run, artifacts = _validate_phase7_freeze_in_session(
+            session, load_view, run_id, proposed, frozen=False
+        )
         existing = session.scalar(
             select(Phase7FrozenManifestRow).where(Phase7FrozenManifestRow.run_id == run_id)
         )
@@ -2334,7 +2345,7 @@ def load_frozen_adjudication_in_session(
             return load_view_in_session(session, assessment_id, snapshot_id=snapshot_id)
 
         run, artifacts = _validate_phase7_freeze_in_session(
-            session, load_view, proposed.run_id, proposed
+            session, load_view, proposed.run_id, proposed, frozen=True
         )
         expected_terminal = (
             Phase7RunState.ABSTAINED

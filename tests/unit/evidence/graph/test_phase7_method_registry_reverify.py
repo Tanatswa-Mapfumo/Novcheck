@@ -179,3 +179,35 @@ def _judge_rubric_must_match_its_configuration(database, run_id):
     )
     with pytest.raises(Phase7AuthorityError, match="not registered"):
         committed_judge_rubric(judge_ids[0], unregistered)
+
+
+# Ported from the Mac registry fix 3855a37 (cross-check): a run judged under an old
+# rubric cannot be frozen as new work once the rubric has moved.
+def test_new_judging_uses_the_current_rubric_and_refuses_an_old_registered_one(tmp_path):
+    """run_neutral_judging and judge registration ignore a registered old rubric; a
+    run judged under an old rubric cannot be frozen as new work after the move."""
+    import json
+
+    from tests.unit.evidence.graph.test_phase7_store import _freeze_fixture
+
+    with substituted(registry_with(OLD_JUDGE)):
+        _, repository, run, _ = _freeze_fixture(tmp_path / "today")
+        try:
+            judged = [
+                a for a in repository.load_phase7_artifacts(run.run_id) if a.kind == "JUDGE_RUN"
+            ]
+        finally:
+            repository.close()
+    assert judged
+    assert {json.loads(a.document_json)["rubric_version"] for a in judged} == {"p7-judge-rubric-v3"}
+    with substituted(registry_with(OLD_JUDGE, current={"JUDGE_RUN": OLD_JUDGE.version})):
+        _, repository, run, proposed = _freeze_fixture(tmp_path / "then")
+    try:
+        old = next(a for a in repository.load_phase7_artifacts(run.run_id) if a.kind == "JUDGE_RUN")
+        with substituted(registry_with(OLD_JUDGE)):
+            with pytest.raises((Phase7AuthorityError, ValueError), match="rubric|approved"):
+                repository.record_phase7_artifact(run.run_id, old)
+            with pytest.raises((Phase7AuthorityError, ValueError), match="rubric|approved"):
+                repository.freeze_phase7_adjudication(run.run_id, proposed)
+    finally:
+        repository.close()
