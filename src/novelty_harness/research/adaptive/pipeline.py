@@ -24,8 +24,10 @@ from novelty_harness.research.adaptive.scheduling import (
     InitialScheduling,
     InitialScreeningSchedule,
     fair_page_size,
+    page_rule_text,
     round_robin_actions,
     schedule_limitation,
+    validate_page_floor,
 )
 from novelty_harness.research.adaptive.stopping import (
     ConvergenceSignals,
@@ -148,8 +150,15 @@ async def run_adaptive_research(
     rrf_k: int = RRF_K,
     multilingual_material: bool = False,
     initial_scheduling: InitialScheduling | None = None,
+    initial_page_floor: int | None = None,
     review_failure: SearchPlanReviewFailure | None = None,
 ) -> ResearchResult:
+    # ADR-068: a page floor only with unit-round-robin-v2, which requires one.
+    if initial_scheduling is None:
+        if initial_page_floor is not None:
+            raise ValueError("A page floor needs a round-robin initial schedule")
+    else:
+        validate_page_floor(initial_scheduling, initial_page_floor)
     plan = ResearchPlan.model_validate(reviewed_plan.model_dump()).model_copy(deep=True)
     if review_failure is not None:
         review_failure = SearchPlanReviewFailure.model_validate(review_failure.model_dump())
@@ -235,7 +244,7 @@ async def run_adaptive_research(
         remaining = documents_remaining()
         if pending_initial is None:
             return remaining
-        return fair_page_size(remaining, pending_initial)
+        return fair_page_size(remaining, pending_initial, floor=initial_page_floor or 1)
 
     def seconds_remaining() -> float | None:
         elapsed()
@@ -621,6 +630,7 @@ async def run_adaptive_research(
                 "RESEARCH_SCHEDULING",
                 InitialScreeningSchedule(
                     scheduling=initial_scheduling,
+                    page_rule=page_rule_text(initial_scheduling, initial_page_floor),
                     unit_order=tuple(
                         dict.fromkeys(
                             m for m in plan.mcu_ids if any(a.mcu_id == m for a in initial)
@@ -732,7 +742,11 @@ async def run_adaptive_research(
                 "Retrieved candidates are routing proxies, not verified relevant evidence",
                 "Multilingual hooks unavailable unless explicit translated intents "
                 "are supplied in the reviewed plan",
-                *(() if initial_scheduling is None else (schedule_limitation(initial_scheduling),)),
+                *(
+                    ()
+                    if initial_scheduling is None
+                    else (schedule_limitation(initial_scheduling, initial_page_floor),)
+                ),
             ),
         )
         if artifact_writer is not None:

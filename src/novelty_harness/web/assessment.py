@@ -100,7 +100,7 @@ from novelty_harness.providers.openalex_semantic import OpenAlexRetrievalProvide
 from novelty_harness.providers.registry import ProviderRegistry
 from novelty_harness.reporting.models import ReportGenerationLimits, ReportOptions
 from novelty_harness.reporting.reader import ReviewFailureIssue, ReviewFailureNotice
-from novelty_harness.research.adaptive.scheduling import UNIT_ROUND_ROBIN_V1
+from novelty_harness.research.adaptive.scheduling import UNIT_ROUND_ROBIN_V1, UNIT_ROUND_ROBIN_V2
 from novelty_harness.research.adaptive.stopping import StoppingPolicy
 from novelty_harness.research.applicability import EvidenceFamilyApplicabilityAssessor
 from novelty_harness.research.coverage import CoveragePolicy
@@ -781,6 +781,10 @@ async def _run_with_clients(
     review_permission = settings.search_review_failure_permission if reference_profile else None
     # ADR-064: the owner's one-run peak-hours permission and the peak prices it ran at.
     peak_permission = settings.peak_hours_permission if reference_profile else None
+    # ADR-068: per-run search documents and page floor (reference profile, marked live
+    # smoke run only; the settings validator enforces both). Absent: 12 and v1 paging.
+    search_documents = settings.search_max_documents if reference_profile else None
+    search_page_floor = settings.search_page_floor if search_documents is not None else None
     run_settings: dict[str, object] = {}
     if per_run_sources is not None:
         run_settings |= {
@@ -799,6 +803,14 @@ async def _run_with_clients(
             "peak_price_input_per_mtok": settings.peak_price_input_per_mtok,
             "peak_price_output_per_mtok": settings.peak_price_output_per_mtok,
             "peak_hours_permission_source": "live-smoke one-run owner permission (ADR-064)",
+        }
+    if search_documents is not None:
+        run_settings |= {
+            "search_max_documents": search_documents,
+            "search_default_max_documents": settings.max_documents,
+            "search_page_floor": search_page_floor,
+            "search_scheduling": UNIT_ROUND_ROBIN_V2,
+            "search_documents_source": "live-smoke per-run owner approval (ADR-068)",
         }
     if run_settings:
         (data_dir / "run-settings.json").write_text(json.dumps(run_settings) + "\n")
@@ -903,7 +915,7 @@ async def _run_with_clients(
         policy = CoveragePolicy.standard()
         limits = BudgetLimits(
             max_provider_calls=settings.max_provider_calls,
-            max_retrieved_documents=settings.max_documents,
+            max_retrieved_documents=search_documents or settings.max_documents,
             max_deep_search_rounds=settings.max_deep_rounds,
             max_full_text_fetches=0,
             max_elapsed_seconds=settings.deadline_seconds,
@@ -992,7 +1004,15 @@ async def _run_with_clients(
                 ),
                 # ADR-058: only the explicit reference profile interleaves units and
                 # caps each initial request at a fair share of the document budget.
-                initial_scheduling=UNIT_ROUND_ROBIN_V1 if reference_profile else None,
+                initial_scheduling=(
+                    None
+                    if not reference_profile
+                    else UNIT_ROUND_ROBIN_V1
+                    if search_documents is None
+                    else UNIT_ROUND_ROBIN_V2
+                ),
+                # ADR-068: v2's page floor, only with per-run search documents.
+                initial_page_floor=search_page_floor,
             ),
             evidence=Phase5EvidenceComponents(),
             phase6=Phase6EvidenceComponents(

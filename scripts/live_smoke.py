@@ -54,6 +54,12 @@ SUPERVISOR_GRACE_SECONDS = 600
 # ADR-059: Phase 6 sources per unit; a per-run value may only tighten this default.
 PHASE6_DEFAULT_MAX_SOURCES_PER_MCU = 3
 PHASE6_SOURCES_KEY = "NOVCHECK_ALPHA_PHASE6_MAX_SOURCES_PER_MCU"
+# ADR-068: owner-approved per-run search documents (13..36) with a page floor (2..3)
+# under unit-round-robin-v2. Both or neither; absent keeps 12 documents and v1 paging.
+SEARCH_DOCUMENTS_RANGE = (13, 36)
+SEARCH_PAGE_FLOOR_RANGE = (2, 3)
+SEARCH_DOCUMENTS_KEY = "NOVCHECK_ALPHA_SEARCH_MAX_DOCUMENTS"
+SEARCH_PAGE_FLOOR_KEY = "NOVCHECK_ALPHA_SEARCH_PAGE_FLOOR"
 # ADR-062: the owner's per-run permission to record a failed search-plan review and
 # continue. Absent (the default): a BLOCKED review stops the run as before.
 SEARCH_REVIEW_PERMISSION_KEY = "NOVCHECK_ALPHA_SEARCH_REVIEW_FAILURE_PERMISSION"
@@ -100,6 +106,20 @@ def validate_phase6_sources(value: int) -> None:
         )
 
 
+def validate_search_documents(documents: int | None, page_floor: int | None) -> None:
+    """ADR-068: per-run search documents and their page floor, both or neither."""
+    if documents is None and page_floor is None:
+        return
+    if documents is None or page_floor is None:
+        raise ValueError("search documents and the page floor go together")
+    low, high = SEARCH_DOCUMENTS_RANGE
+    if isinstance(documents, bool) or not low <= documents <= high:
+        raise ValueError(f"search documents must be within {low}..{high}")
+    low, high = SEARCH_PAGE_FLOOR_RANGE
+    if isinstance(page_floor, bool) or not low <= page_floor <= high:
+        raise ValueError(f"search page floor must be within {low}..{high}")
+
+
 def validate_search_review_permission(value: str) -> None:
     """ADR-062: a short non-secret permission identity, matched exactly everywhere."""
     from novelty_harness.research.review_failure import (
@@ -119,6 +139,8 @@ def overrides(
     search_review_failure_permission: str | None = None,
     peak_hours_permission: str | None = None,
     peak_prices: tuple[float, float] | None = None,
+    search_max_documents: int | None = None,
+    search_page_floor: int | None = None,
 ) -> dict[str, str]:
     validate_run_bounds(cap, deadline)
     values = {
@@ -133,6 +155,10 @@ def overrides(
     if phase6_max_sources_per_mcu is not None:
         validate_phase6_sources(phase6_max_sources_per_mcu)
         values[PHASE6_SOURCES_KEY] = str(phase6_max_sources_per_mcu)
+    validate_search_documents(search_max_documents, search_page_floor)
+    if search_max_documents is not None and search_page_floor is not None:
+        values[SEARCH_DOCUMENTS_KEY] = str(search_max_documents)
+        values[SEARCH_PAGE_FLOOR_KEY] = str(search_page_floor)
     if search_review_failure_permission is not None:
         validate_search_review_permission(search_review_failure_permission)
         values[SEARCH_REVIEW_PERMISSION_KEY] = search_review_failure_permission
@@ -231,6 +257,8 @@ def validate_approval(
     phase6_max_sources_per_mcu: int | None = None,
     search_review_failure_permission: str | None = None,
     peak_hours_permission: str | None = None,
+    search_max_documents: int | None = None,
+    search_page_floor: int | None = None,
 ) -> list[str]:
     """Return every mismatch between the owner approval record and this run."""
     expected: dict[str, Any] = {
@@ -262,6 +290,14 @@ def validate_approval(
             f"{search_review_failure_permission!r}, "
             f"found {record.get('search_review_failure_permission')!r}"
         )
+    # ADR-068: the record names the per-run search documents and page floor exactly, or
+    # neither.
+    for key, value in (
+        ("search_max_documents", search_max_documents),
+        ("search_page_floor", search_page_floor),
+    ):
+        if record.get(key) != value:
+            problems.append(f"{key}: expected {value!r}, found {record.get(key)!r}")
     # ADR-064: the record names the one-run peak-hours permission exactly, or none,
     # and with it the positive peak prices the run must be priced at.
     if record.get("peak_hours_permission") != peak_hours_permission:
@@ -454,6 +490,22 @@ def preflight(
         except ValueError as error:
             checks.append(Check("phase6_source_limit", False, str(error)))
             sources = None
+    search_documents: int | None = args.search_max_documents
+    search_floor: int | None = args.search_page_floor
+    if search_documents is not None or search_floor is not None:
+        try:
+            validate_search_documents(search_documents, search_floor)
+            checks.append(
+                Check(
+                    "search_documents",
+                    True,
+                    f"{search_documents} documents, page floor {search_floor} "
+                    "(unit-round-robin-v2; default 12 documents, v1 paging)",
+                )
+            )
+        except ValueError as error:
+            checks.append(Check("search_documents", False, str(error)))
+            search_documents = search_floor = None
     permission: str | None = args.search_review_failure_permission
     if permission is not None:
         try:
@@ -489,6 +541,8 @@ def preflight(
             search_review_failure_permission=permission,
             peak_hours_permission=peak if prices is not None else None,
             peak_prices=prices,
+            search_max_documents=search_documents,
+            search_page_floor=search_floor,
         ).items()
     }
     checks.append(
@@ -605,6 +659,8 @@ def preflight(
                 phase6_max_sources_per_mcu=args.phase6_max_sources_per_mcu,
                 search_review_failure_permission=args.search_review_failure_permission,
                 peak_hours_permission=args.peak_hours_permission,
+                search_max_documents=args.search_max_documents,
+                search_page_floor=args.search_page_floor,
             )
             consumed = consumed_approvals(args.evidence_root)
             digest = hashlib.sha256(args.approval_record.read_bytes()).hexdigest()
@@ -718,6 +774,9 @@ def summarize_job(job: Path) -> dict[str, Any]:
         recorded = json.loads(run_settings.read_text())
         if "phase6_max_sources_per_mcu" in recorded:
             summary["phase6_max_sources_per_mcu"] = recorded["phase6_max_sources_per_mcu"]
+        for key in ("search_max_documents", "search_page_floor"):  # ADR-068
+            if key in recorded:
+                summary[key] = recorded[key]
         if "search_review_failure_permission" in recorded:
             summary["search_review_failure_permission"] = recorded[
                 "search_review_failure_permission"
@@ -763,6 +822,8 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
         search_review_failure_permission=args.search_review_failure_permission,
         peak_hours_permission=args.peak_hours_permission,
         peak_prices=(args.price_input_per_mtok, args.price_output_per_mtok),
+        search_max_documents=args.search_max_documents,
+        search_page_floor=args.search_page_floor,
     )
     write_smoke_overlay(args.config, derived, values)
     settings = read_private_settings(derived)
@@ -778,6 +839,9 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
     }
     if args.phase6_max_sources_per_mcu is not None:
         effective["phase6_max_sources_per_mcu"] = settings.phase6_max_sources_per_mcu
+    if args.search_max_documents is not None:
+        effective["search_max_documents"] = settings.search_max_documents
+        effective["search_page_floor"] = settings.search_page_floor
     if args.search_review_failure_permission is not None:
         effective["search_review_failure_permission"] = settings.search_review_failure_permission
     if args.peak_hours_permission is not None:
@@ -794,6 +858,8 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
     ) != wanted or (
         not settings.live_smoke_run
         or settings.phase6_max_sources_per_mcu != args.phase6_max_sources_per_mcu
+        or settings.search_max_documents != args.search_max_documents
+        or settings.search_page_floor != args.search_page_floor
         or settings.search_review_failure_permission != args.search_review_failure_permission
         or settings.peak_hours_permission != args.peak_hours_permission
     ):
@@ -907,6 +973,11 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     # ADR-059: optional per-run Phase 6 sources per unit (1..3, tighten only); the
     # approval record must name the same value under phase6_max_sources_per_mcu.
     parser.add_argument("--phase6-max-sources-per-mcu", type=int)
+    # ADR-068: optional per-run search documents (13..36) and page floor (2..3), both or
+    # neither; the approval record must name the same values under search_max_documents
+    # and search_page_floor. Absent: 12 documents and unit-round-robin-v1 paging.
+    parser.add_argument("--search-max-documents", type=int)
+    parser.add_argument("--search-page-floor", type=int)
     # ADR-062: optional owner permission identity to record a failed search-plan review
     # and continue; the approval record must name the same value under
     # search_review_failure_permission. Absent: a BLOCKED review stops the run.

@@ -1,8 +1,10 @@
-"""Opt-in initial screening schedule ``unit-round-robin-v1``.
+"""Opt-in initial screening schedules ``unit-round-robin-v1`` and ``-v2``.
 
 Plan order runs every query of the first unit before the second unit gets one, so a
-small document budget can be spent on one unit. This schedule interleaves units and
-caps each request's page at a fair share of the documents that remain.
+small document budget can be spent on one unit. These schedules interleave units and
+cap each request's page at a fair share of the documents that remain. v2 (ADR-068)
+adds a page floor k: a request may take up to k documents even when the fair share is
+smaller, so each query reaches past its first hit.
 """
 
 from collections.abc import Sequence
@@ -16,9 +18,37 @@ from novelty_harness.research.adaptive.models import ResearchAction
 from novelty_harness.research.models import ResearchPlan
 
 UNIT_ROUND_ROBIN_V1: Final = "unit-round-robin-v1"
-InitialScheduling = Literal["unit-round-robin-v1"]
+UNIT_ROUND_ROBIN_V2: Final = "unit-round-robin-v2"
+InitialScheduling = Literal["unit-round-robin-v1", "unit-round-robin-v2"]
 
 PAGE_RULE: Final = "page = max(1, remaining_documents // remaining_initial_actions)"
+# ADR-068: v2's floor k is a run setting (2..3); the rule text names its value.
+MAX_PAGE_FLOOR: Final = 3
+
+
+def page_rule_text(scheduling: InitialScheduling, page_floor: int | None = None) -> str:
+    """The recorded page rule of a schedule; v1's text is unchanged."""
+
+    validate_page_floor(scheduling, page_floor)
+    if scheduling == UNIT_ROUND_ROBIN_V1:
+        return PAGE_RULE
+    return (
+        f"page = min(remaining_documents, max({page_floor}, "
+        "remaining_documents // remaining_initial_actions))"
+    )
+
+
+def validate_page_floor(scheduling: InitialScheduling, page_floor: int | None) -> None:
+    """v1 has no floor; v2 needs one in 2..MAX_PAGE_FLOOR."""
+
+    if scheduling == UNIT_ROUND_ROBIN_V1:
+        if page_floor is not None:
+            raise ValueError("unit-round-robin-v1 has no page floor")
+        return
+    if scheduling != UNIT_ROUND_ROBIN_V2:
+        raise ValueError("Unknown initial screening schedule")
+    if type(page_floor) is not int or not 2 <= page_floor <= MAX_PAGE_FLOOR:
+        raise ValueError(f"unit-round-robin-v2 needs a page floor from 2 to {MAX_PAGE_FLOOR}")
 
 
 class InitialScreeningSchedule(ContractModel):
@@ -32,10 +62,10 @@ class InitialScreeningSchedule(ContractModel):
     initial_actions: int = Field(ge=0)
 
 
-def schedule_limitation(scheduling: InitialScheduling) -> str:
+def schedule_limitation(scheduling: InitialScheduling, page_floor: int | None = None) -> str:
     return (
         f"Initial screening scheduling {scheduling}: units interleaved round-robin "
-        f"by query; fair document share {PAGE_RULE}"
+        f"by query; fair document share {page_rule_text(scheduling, page_floor)}"
     )
 
 
@@ -85,7 +115,9 @@ def round_robin_actions(
     return tuple(sorted(actions, key=key))
 
 
-def fair_page_size(remaining_documents: int | None, remaining_actions: int) -> int | None:
+def fair_page_size(
+    remaining_documents: int | None, remaining_actions: int, *, floor: int = 1
+) -> int | None:
     """Largest page one initial request may ask for.
 
     ``max(1, D // A)`` for D remaining documents and A initial actions not yet run
@@ -95,9 +127,15 @@ def fair_page_size(remaining_documents: int | None, remaining_actions: int) -> i
     D/A, so D/A never falls and all A can run; while D < A each takes at most one
     document, so at least D more run. Once D_remaining < A_remaining a request may
     take the last document; the cap is relative to what remains, not to the start.
+
+    ADR-068 (v2): ``min(D, max(floor, D // A))``. With floor k a request may take up
+    to k documents, so at least ``ceil(min(D, k*A) / k)`` initial requests run; with
+    floor 1 this is exactly the v1 rule.
     """
+    if floor < 1:
+        raise ValueError("page floor must be at least 1")
     if remaining_documents is None or remaining_actions <= 0:
         return remaining_documents
     if remaining_documents == 0:
         return 0
-    return max(1, remaining_documents // remaining_actions)
+    return min(remaining_documents, max(floor, remaining_documents // remaining_actions))
