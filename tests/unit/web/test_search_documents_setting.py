@@ -87,6 +87,13 @@ def test_approval_record_must_name_exactly_the_requested_values():
     assert check(record, **run, search_max_documents=24, search_page_floor=3)
     assert check(record, **run, search_max_documents=36, search_page_floor=2)
     assert check(approval(), **run) == []
+    # A float or bool that compares equal is not the approved integer.
+    assert check(
+        approval(search_max_documents=36.0, search_page_floor=3),
+        **run,
+        search_max_documents=36,
+        search_page_floor=3,
+    )
 
 
 def test_preflight_reports_the_values_and_rejects_bad_ones(tmp_path):

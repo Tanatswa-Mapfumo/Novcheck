@@ -296,8 +296,9 @@ def validate_approval(
         ("search_max_documents", search_max_documents),
         ("search_page_floor", search_page_floor),
     ):
-        if record.get(key) != value:
-            problems.append(f"{key}: expected {value!r}, found {record.get(key)!r}")
+        found = record.get(key)
+        if found != value or type(found) is not type(value):  # no 36.0 or True
+            problems.append(f"{key}: expected {value!r}, found {found!r}")
     # ADR-064: the record names the one-run peak-hours permission exactly, or none,
     # and with it the positive peak prices the run must be priced at.
     if record.get("peak_hours_permission") != peak_hours_permission:

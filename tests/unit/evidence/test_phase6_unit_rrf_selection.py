@@ -209,6 +209,34 @@ def test_a_v1_snapshot_keeps_its_bytes_and_identity():
     assert dumped["contract_kind"] == "phase6-assessment-snapshot-v1"
     assert "source_selection_rule" not in dumped
     assert Phase6AssessmentSnapshotRecord.model_validate(dumped) == snapshot
+    # Pinned on 9c4e151, before ADR-067: identity and JSON bytes are unchanged.
+    assert phase6_assessment_snapshot_id(snapshot, targets=(), candidates=(), derived=()) == (
+        "p6snap_f7308b4af9e128fddd67cb5d49293f8941afe13fe61193fd58f6e8529cdf80be"
+    )
+    assert "source_selection_rule" not in snapshot.model_dump_json()
+    assert snapshot.model_dump_json().startswith(
+        '{"schema_version":"0.1","contract_kind":"phase6-assessment-snapshot-v1",'
+        '"snapshot_id":"p6snap_pending","assessment_id":"asm_rule","as_of":"2026-12-15",'
+        '"method_version":"phase6-v1","max_sources_per_mcu":1,'
+    )
+
+
+def test_the_same_ranks_score_the_same_in_any_stream_order():
+    ranks = (1, 2, 3, 7)
+    a = make_source(
+        "src_a",
+        discovery_paths=tuple(_path(rank=r, query_id=f"qry_{i}") for i, r in enumerate(ranks)),
+    )
+    b = make_source(
+        "src_b",
+        discovery_paths=tuple(
+            _path(rank=r, query_id=f"qry_{i}") for i, r in enumerate(reversed(ranks))
+        ),
+    )
+    wanted = frozenset({"mcu_A"})
+    assert target_rrf(a, wanted) == target_rrf(b, wanted)
+    # An exact tie falls through to best rank (equal) and then source_id.
+    assert _ids(_select((b, a))) == (["src_a"], ["src_b"])
 
 
 def test_a_v2_snapshot_names_its_rule_and_changes_identity():

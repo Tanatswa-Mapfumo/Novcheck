@@ -10,6 +10,7 @@ No Phase 7 adjudication, prosecutor/defender reasoning or novelty verdict is
 produced here.
 """
 
+import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -273,7 +274,8 @@ def target_rrf(source: SourceRecord, wanted: frozenset[str]) -> tuple[float, int
             seed.provider_source_id if seed else "",
         )
         ranks[stream] = min(ranks.get(stream, path.local_rank), path.local_rank)
-    score = sum(1 / (RRF_K + ranks[stream]) for stream in sorted(ranks))
+    # fsum: exact rounding, so the same ranks give the same score in any stream order.
+    score = math.fsum(1 / (RRF_K + ranks[stream]) for stream in sorted(ranks))
     return score, min(ranks.values(), default=_NO_RANK)
 
 
@@ -1598,7 +1600,7 @@ class EvidenceVerificationPipeline:
             else "phase6-assessment-snapshot-v2",
             source_selection_rule=None
             if self.source_selection_rule == DISCOVERY_HASH_V1
-            else UNIT_RRF_V1,
+            else self.source_selection_rule,
             max_sources_per_mcu=self.max_sources_per_mcu,
             max_versions_per_source=self.max_versions_per_source,
             max_expansions=self.max_expansions,
