@@ -1120,3 +1120,12 @@ search_changes_decision_20261215:
   owner_told: "one bug fix narrows the secret filter only for the word list of a paper's abstract (coordinator, in words)"
   covers: "OpenAlex parse fixes (claude/openalex-parse-fixes efc4993); context rule for planner, reviser and critic (reference profile only); planner proof of at most 4 model calls and 0.06 USD off-peak on run 11 units U0 and U4 with its own approval record, plus at most 9 OpenAlex requests (remaining from the 100 approved 2026-12-15T21:16:05Z); best-ranked source choice unit-rrf-v1 (reference profile only); 36 documents a run with page floor 3 under unit-round-robin-v2 in the per-run approval record, web/config.py default and max_provider_calls 24 unchanged; Crossref paused for the reference profile only, with an ADR and a plain report statement"
   not_covered: "any other limit; Crossref repair (later, own measurement); use in a paid run before run 12 completes"
+field_terms_test_decision_20261215:
+  decided_at: "2026-12-15T23:42:12Z"
+  card_id: "cmsg_013vPvbKqECnSwXDG4Wp1FhmPULrfHM8R9Kbfs1nzisnMu"
+  answer_reference: "cmsg_013vPvbKqECnSwXDG4Wp1FhmDG8FSjjSzijc5gvzQSyu3p"
+  card: "Allow search queries to use the field's usual terms, with a paid test?"
+  choice: "Yes, test it, use it if better"
+  card_text: "Queries may add terms like 'occupancy sensor' that the idea never uses. Test: up to 6 paid calls, at most 30 cents, and 13 free searches. It joins the run after run 12 only if results improve."
+  covers: "planner search-strategist-mcu-batch-v5 with critic v7, reviser slice v5 and plan-wide v3 (ADR-069, reference profile only; branch claude/planner-v5-wording); one paid test of at most 6 model calls including re-asks and a 0.30 USD spend stop, deepseek-v4-pro off-peak, on run 11 units U0 and U4 and held-out magnet unit mcu_recon_magnet_uses_attraction, planner only, automatic resubmission off, overall ceiling 485; at most 13 OpenAlex requests at 5 results each on queries chosen by the pre-registered rule in ADR-069; use in the run after run 12 only if the pre-registered success test in ADR-069 is met"
+  not_covered: "use in run 12; any other limit; use if the success test is not met"
