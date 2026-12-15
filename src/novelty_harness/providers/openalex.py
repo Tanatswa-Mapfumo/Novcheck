@@ -51,6 +51,11 @@ class Work(WireModel):
     abstract_inverted_index: JsonValue = None
 
 
+GAP_MARKER = "\u2026"
+PROJECTION = "openalex-inverted-index-v1"
+GAPPED_PROJECTION = "openalex-inverted-index-gapped-v1"
+
+
 class MalformedAbstractIndex(ValueError):
     """The work keeps its record; only its abstract is dropped (reason is a fixed phrase)."""
 
@@ -59,8 +64,10 @@ def _decode_abstract_index(index: JsonValue) -> tuple[str | None, str | None]:
     """Reconstruct positioned tokens with single spaces, never original whitespace.
 
     Returns (text, gap_note). Positions are decoded in sorted order; OpenAlex indexes can
-    skip positions, which is reported rather than fatal. Only supplied positions are
-    stored, so a huge position never allocates the gap.
+    skip positions, which is reported rather than fatal. Every gap (including a leading one
+    when the first position is above 0) is shown as GAP_MARKER so words that were apart in
+    the source are never joined into a phrase. Only supplied positions are stored, so a
+    huge position never allocates the gap.
     """
     if not isinstance(index, dict):
         raise MalformedAbstractIndex("index not an object")
@@ -83,12 +90,17 @@ def _decode_abstract_index(index: JsonValue) -> tuple[str | None, str | None]:
     if not ordered:
         return None, None
     positions = sorted(ordered)
-    gap = (
-        None
-        if positions[-1] == len(positions) - 1
-        else f"abstract positions gapped: {len(positions)} tokens, max position {positions[-1]}"
-    )
-    return " ".join(ordered[position] for position in positions), gap
+    if positions[-1] == len(positions) - 1:
+        return " ".join(ordered[position] for position in positions), None
+    tokens: list[str] = []
+    previous = -1
+    for position in positions:
+        if position != previous + 1:
+            tokens.append(GAP_MARKER)
+        tokens.append(ordered[position])
+        previous = position
+    gap = f"abstract positions gapped: {len(positions)} tokens, max position {positions[-1]}"
+    return " ".join(tokens), gap
 
 
 class WorksMeta(WireModel):
@@ -154,11 +166,11 @@ class OpenAlexProvider(HTTPSearchAdapter):
                     metadata.update(
                         abstract=abstract,
                         abstract_inverted_index=deepcopy(work.abstract_inverted_index),
-                        abstract_projection="openalex-inverted-index-v1",
+                        abstract_projection=PROJECTION if gap is None else GAPPED_PROJECTION,
                     )
                     if gap is not None:
                         metadata["abstract_index_note"] = gap
-                        notes.append(label + gap + "; decoded in position order")
+                        notes.append(label + gap + "; gaps marked with \u2026")
                     if abstract is None:
                         notes.append("OpenAlex supplied an empty abstract index; no abstract text")
             hits.append(

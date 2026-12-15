@@ -69,7 +69,8 @@ async def test_malformed_index_drops_only_that_abstract_with_an_explicit_note(in
 async def test_gapped_index_decodes_and_records_the_gap(index):
     page = await search_index(index)
     metadata = page.results[0].metadata
-    assert metadata["abstract"] == "word"
+    assert metadata["abstract"] == "\u2026 word"
+    assert metadata["abstract_projection"] == "openalex-inverted-index-gapped-v1"
     assert str(metadata["abstract_index_note"]).startswith("abstract positions gapped: 1 tokens")
 
 

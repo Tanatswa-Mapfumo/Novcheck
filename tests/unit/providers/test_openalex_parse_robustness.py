@@ -23,6 +23,7 @@ from novelty_harness.research.retrieval.executor import strategy_for
 from tests.unit.providers.test_openalex import no_sleep
 from tests.unit.research.test_strategist import build
 
+MARK = "\u2026"
 FIXTURES = Path(__file__).parents[2] / "fixtures/openalex_parse"
 SECRET = "private-secret-value@example.org"
 AS_OF = date(2026, 11, 29)
@@ -163,9 +164,7 @@ async def test_gapped_index_decodes_in_position_order_and_is_recorded(
     fixture = captured(name)
     body = fixture["body"]
     index = next(r for r in body["results"] if r["id"].endswith(work))["abstract_inverted_index"]
-    expected = " ".join(
-        word for _, word in sorted((p, w) for w, positions in index.items() for p in positions)
-    )
+    expected = marked(index)
     if path == "search":
         hits, limitations = await via_search(body)
     else:
@@ -173,13 +172,49 @@ async def test_gapped_index_decodes_in_position_order_and_is_recorded(
     assert len(hits) == 2
     metadata = hit(hits, work)
     assert metadata["abstract"] == expected
-    assert len(expected.split(" ")) == tokens
+    assert len([t for t in expected.split(" ") if t != MARK]) == tokens
+    assert MARK in expected
     assert metadata["abstract_inverted_index"] == index
+    assert metadata["abstract_projection"] == "openalex-inverted-index-gapped-v1"
     note = f"abstract positions gapped: {tokens} tokens, max position {max_position}"
     assert metadata["abstract_index_note"] == note
     assert any(work in n and note in n for n in limitations)
     normal = hit(hits, fixture["capture"]["normal_work"])
     assert "abstract_index_note" not in normal and normal["abstract"]
+    assert MARK not in normal["abstract"]
+    assert normal["abstract_projection"] == "openalex-inverted-index-v1"
+
+
+def marked(index) -> str:
+    """Independent reference: a marker wherever position p+1 is missing (and a leading gap)."""
+    words = dict(sorted((p, w) for w, positions in index.items() for p in positions))
+    out, previous = [], -1
+    for position, word in words.items():
+        if position != previous + 1:
+            out.append(MARK)
+        out.append(word)
+        previous = position
+    return " ".join(out)
+
+
+def by_position(index) -> dict[int, str]:
+    return {p: w for w, positions in index.items() for p in positions}
+
+
+async def test_quote_spanning_a_gap_cannot_match_the_joined_words():
+    body = captured("gapped_W3185616298")["body"]
+    index = body["results"][1]["abstract_inverted_index"]
+    words = by_position(index)
+    hits, _ = await via_search(body)
+    abstract = hit(hits, "W3185616298")["abstract"]
+    # Positions 154 and 169 are missing in the captured index.
+    joined = f"{words[153]} {words[155]}"
+    assert joined not in abstract
+    assert f"{words[153]} {MARK} {words[155]}" in abstract
+    # A quote spanning no gap is still found verbatim, exactly once.
+    contiguous = " ".join(words[p] for p in range(20, 40))
+    assert abstract.count(contiguous) == 1
+    assert " ".join(words[p] for p in range(155, 169)) in abstract
 
 
 def single_work_page(index):
@@ -230,13 +265,18 @@ async def test_malformed_index_drops_only_that_abstract_and_keeps_the_page(index
 @pytest.mark.parametrize(
     "index,expected,note",
     [
-        ({"word": [1]}, "word", "abstract positions gapped: 1 tokens, max position 1"),
+        ({"word": [1]}, "\u2026 word", "abstract positions gapped: 1 tokens, max position 1"),
         (
             {"word": [10**12]},
-            "word",
+            "\u2026 word",
             "abstract positions gapped: 1 tokens, max position 1000000000000",
         ),
-        ({"b": [2], "a": [0]}, "a b", "abstract positions gapped: 2 tokens, max position 2"),
+        ({"b": [2], "a": [0]}, "a \u2026 b", "abstract positions gapped: 2 tokens, max position 2"),
+        (
+            {"c": [5], "a": [0], "b": [1], "d": [9]},
+            "a b \u2026 c \u2026 d",
+            "abstract positions gapped: 4 tokens, max position 9",
+        ),
     ],
 )
 async def test_synthetic_gaps_decode_without_allocating_the_gap(index, expected, note):

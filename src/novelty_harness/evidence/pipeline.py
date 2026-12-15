@@ -130,6 +130,14 @@ def _abstract_from_metadata(candidate: RetrievalCandidate) -> str | None:
     return None
 
 
+def _abstract_index_limitations(candidate: RetrievalCandidate) -> tuple[str, ...]:
+    """Carry a provider's abstract-index note (gapped or malformed) onto the source."""
+    note = candidate.raw_metadata.get("abstract_index_note")
+    if isinstance(note, str) and note.strip():
+        return (f"Provider abstract ({candidate.provider_name}): {note}",)
+    return ()
+
+
 async def _resolve_content(
     candidates: Sequence[RetrievalCandidate],
     resolver: ContentResolver | None,
@@ -138,6 +146,7 @@ async def _resolve_content(
         return None
     candidate = _best_candidate(candidates)
     reference = candidate.source
+    index_notes = _abstract_index_limitations(candidate)
     try:
         content = await resolver.resolve(reference)
     except Exception as error:  # provider/transport failures are explicit access limits
@@ -149,11 +158,12 @@ async def _resolve_content(
                 limitations=(
                     f"Full text resolution failed ({type(error).__name__}); "
                     "provider-supplied abstract only",
+                    *index_notes,
                 ),
             )
         return ResolvedContent(
             access_state=SourceAccessState.BLOCKED,
-            limitations=(f"Full text resolution failed ({type(error).__name__})",),
+            limitations=(f"Full text resolution failed ({type(error).__name__})", *index_notes),
         )
     if content.source != reference:
         raise ValueError("Resolved content does not match the requested source")
@@ -162,17 +172,21 @@ async def _resolve_content(
             access_state=SourceAccessState.FULL_TEXT,
             text=content.text,
             content_type=content.content_type,
+            limitations=index_notes,
         )
     abstract = _abstract_from_metadata(candidate)
     if abstract is not None:
         return ResolvedContent(
             access_state=SourceAccessState.ABSTRACT_ONLY,
             abstract=abstract,
-            limitations=("Resolution returned no full text; provider-supplied abstract only",),
+            limitations=(
+                "Resolution returned no full text; provider-supplied abstract only",
+                *index_notes,
+            ),
         )
     return ResolvedContent(
         access_state=SourceAccessState.METADATA_ONLY,
-        limitations=("Content resolution returned no usable text",),
+        limitations=("Content resolution returned no usable text", *index_notes),
     )
 
 
