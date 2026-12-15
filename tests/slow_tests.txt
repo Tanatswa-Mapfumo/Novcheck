@@ -451,3 +451,4 @@ tests/unit/web/test_wire_dispatch_identity.py::test_wire_journal_and_native_mirr
 tests/contract/test_phase7_batch_step_reask.py
 tests/contract/test_phase7_batch_named_retry.py
 tests/unit/reporting/test_reader.py
+tests/integration/test_run11_phase7_replay.py
