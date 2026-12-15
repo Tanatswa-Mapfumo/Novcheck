@@ -430,9 +430,10 @@ async def replay_run11(
             exchange.configuration_id = attempt.configuration_id
             exchange.recovery_rule = attempt.recovery_rule
             exchange.invocation_id = attempt.invocation_id
+        recovery_log = tmp_path / "step-recoveries.jsonl"  # absent when nothing was retried
         recoveries = [
             json.loads(line)
-            for line in (tmp_path / "step-recoveries.jsonl").read_text().splitlines()
+            for line in (recovery_log.read_text() if recovery_log.exists() else "").splitlines()
             if line.strip()
         ]
         return Run11Replay(
