@@ -27,6 +27,8 @@ from novelty_harness.research.prompts import (
     STRATEGIST_BATCH_V2_VERSION,
     STRATEGIST_BATCH_V3,
     STRATEGIST_BATCH_V3_VERSION,
+    STRATEGIST_BATCH_V4,
+    STRATEGIST_BATCH_V4_VERSION,
     STRATEGIST_BATCH_VERSION,
     STRATEGIST_VERSION,
 )
@@ -61,6 +63,12 @@ class BatchPlanProposalV2(ContractModel):
 
 class BatchPlanProposalV3(ContractModel):
     prompt_version: Literal["search-strategist-mcu-batch-v3"]
+    intents: tuple[SearchIntent, ...]
+    omissions: tuple[QueryOmission, ...]
+
+
+class BatchPlanProposalV4(ContractModel):
+    prompt_version: Literal["search-strategist-mcu-batch-v4"]
     intents: tuple[SearchIntent, ...]
     omissions: tuple[QueryOmission, ...]
 
@@ -247,12 +255,17 @@ class SearchStrategist:
         *,
         per_mcu_batches: bool = False,
         query_contract: ProviderQueryContract | None = None,
+        context_rule: bool = False,
     ) -> None:
         # ADR-054: per_mcu_batches is opt-in; the default single call is unchanged.
         self.runner = runner
         self.per_mcu_batches = per_mcu_batches
         # ADR-061 (reference profile): batch v3 prompt and the contract check.
         self.query_contract = query_contract
+        # ADR-066 (reference profile): batch v4 states the idea-context rule.
+        if context_rule and query_contract is None:
+            raise ValueError("the context rule requires the provider query contract")
+        self.context_rule = context_rule
         # ADR-055: noted rejections of per-MCU calls (each re-ask is a real call).
         self.recoveries: list[PlanRecovery] = []
 
@@ -346,7 +359,10 @@ class SearchStrategist:
             ]
 
             def check(
-                proposal: BatchPlanProposal | BatchPlanProposalV2 | BatchPlanProposalV3,
+                proposal: BatchPlanProposal
+                | BatchPlanProposalV2
+                | BatchPlanProposalV3
+                | BatchPlanProposalV4,
                 batch: PlanningBatch = batch,
             ) -> tuple[tuple[SearchIntent, ...], tuple[QueryOmission, ...]]:
                 return check_unit(
@@ -370,6 +386,7 @@ class SearchStrategist:
                 SemanticTaskSpec[BatchPlanProposal]
                 | SemanticTaskSpec[BatchPlanProposalV2]
                 | SemanticTaskSpec[BatchPlanProposalV3]
+                | SemanticTaskSpec[BatchPlanProposalV4]
             )
             if searchable_families is None:
                 spec = SemanticTaskSpec(
@@ -381,11 +398,16 @@ class SearchStrategist:
                     "plan_research", STRATEGIST_BATCH_V2_VERSION, BatchPlanProposalV2
                 )
                 prompt = STRATEGIST_BATCH_V2
-            else:
+            elif not self.context_rule:
                 spec = SemanticTaskSpec(
                     "plan_research", STRATEGIST_BATCH_V3_VERSION, BatchPlanProposalV3
                 )
                 prompt = STRATEGIST_BATCH_V3
+            else:
+                spec = SemanticTaskSpec(
+                    "plan_research", STRATEGIST_BATCH_V4_VERSION, BatchPlanProposalV4
+                )
+                prompt = STRATEGIST_BATCH_V4
             _, (unit_intents, unit_omissions) = await reask_unit(
                 self.runner,
                 spec,

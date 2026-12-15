@@ -26,6 +26,7 @@ from novelty_harness.research.models import (
 from novelty_harness.research.models import (
     SearchPlanIssueCategory as Category,
 )
+from novelty_harness.research.prompts import CONTEXT_RULE
 from novelty_harness.research.provider_queries import PROVIDER_QUERY_CONTRACT
 from novelty_harness.research.query_taxonomy import QueryFamily
 from novelty_harness.research.query_validation import (
@@ -160,8 +161,45 @@ CRITIC_V5 = CRITIC_V4 + _V5_RULES
 CRITIC_SCOPED_V5_VERSION = "search-critic-changed-mcus-v5"
 CRITIC_SCOPED_V5 = CRITIC_V5 + _SCOPED_SUFFIX
 
+# ADR-066 (reference profile only): v5 plus the idea-context rule the planner and
+# revisers received (research/prompts.py). A required context term is not
+# OVERCONSTRAINT; a query without one is a recall/terminology problem. Everything else
+# is v5's: the contract statement and search_scope block, the contract-demand set-aside
+# (which never sets aside OVERCONSTRAINT), the reserved prefixes and the v5 retry guard.
+CRITIC_V6_VERSION = "search-critic-v6"
+_V5_OVERCONSTRAINT = "a restricting word in a query\ntext is OVERCONSTRAINT."
+# v6 qualifies v5's OVERCONSTRAINT sentence in place, so the carve-out sits next to it.
+if _V5_RULES.count(_V5_OVERCONSTRAINT) != 1:
+    raise RuntimeError("search-critic-v6 must qualify v5's OVERCONSTRAINT sentence once")
+_V5_RULES_FOR_V6 = _V5_RULES.replace(
+    _V5_OVERCONSTRAINT,
+    "a restricting word in a query\ntext is OVERCONSTRAINT, except a context term the "
+    "idea context rule below requires.",
+)
+_V6_RULES = (
+    """
+The planner and reviser received the rule below; it is part of the plan's design."""
+    + CONTEXT_RULE
+    + """
+A context term this rule requires is not OVERCONSTRAINT and not a defect: do not raise
+an issue asking to remove it or count it as a restricting word. When you ask for a
+query to be split into separate queries, ask to keep the context term in each of them.
+OVERCONSTRAINT still applies to restricting words the rule does not require, such as a
+term that is not in the idea, or several context terms that narrow one query further
+than the idea does. A query that lacks any term tying it to the idea is a recall and
+terminology problem: you may raise it as TERMINOLOGY_GAP, cite the query and ask for a
+context term from the idea."""
+)
+CRITIC_V6 = CRITIC_V4 + _V5_RULES_FOR_V6 + _V6_RULES
+CRITIC_SCOPED_V6_VERSION = "search-critic-changed-mcus-v6"
+CRITIC_SCOPED_V6 = CRITIC_V6 + _SCOPED_SUFFIX
+
 CriticVersion = Literal[
-    "search-critic-v2", "search-critic-v3", "search-critic-v4", "search-critic-v5"
+    "search-critic-v2",
+    "search-critic-v3",
+    "search-critic-v4",
+    "search-critic-v5",
+    "search-critic-v6",
 ]
 
 
@@ -240,6 +278,24 @@ class ScopedCriticProposalV5(ContractModel):
     checked_categories: tuple[Category, ...]
 
 
+class CriticProposalV6(ContractModel):
+    prompt_version: Literal["search-critic-v6"]
+    status: Literal["PASS", "REVISE", "BLOCKED"]
+    issues: tuple[SearchPlanIssueV4, ...] = Field(json_schema_extra={"maxItems": MAX_ISSUES})
+    unlisted_material_count: int = Field(ge=0)
+    unlisted_warning_count: int = Field(ge=0)
+    checked_categories: tuple[Category, ...]
+
+
+class ScopedCriticProposalV6(ContractModel):
+    prompt_version: Literal["search-critic-changed-mcus-v6"]
+    status: Literal["PASS", "REVISE", "BLOCKED"]
+    issues: tuple[SearchPlanIssueV4, ...] = Field(json_schema_extra={"maxItems": MAX_ISSUES})
+    unlisted_material_count: int = Field(ge=0)
+    unlisted_warning_count: int = Field(ge=0)
+    checked_categories: tuple[Category, ...]
+
+
 AnyCriticProposal = (
     CriticProposal
     | ScopedCriticProposal
@@ -249,6 +305,8 @@ AnyCriticProposal = (
     | ScopedCriticProposalV4
     | CriticProposalV5
     | ScopedCriticProposalV5
+    | CriticProposalV6
+    | ScopedCriticProposalV6
 )
 
 
@@ -265,7 +323,12 @@ def _base_issues(issues: Sequence[SearchPlanIssue]) -> tuple[SearchPlanIssue, ..
 def _unlisted(proposal: AnyCriticProposal) -> tuple[int, int] | None:
     if isinstance(
         proposal,
-        CriticProposalV4 | ScopedCriticProposalV4 | CriticProposalV5 | ScopedCriticProposalV5,
+        CriticProposalV4
+        | ScopedCriticProposalV4
+        | CriticProposalV5
+        | ScopedCriticProposalV5
+        | CriticProposalV6
+        | ScopedCriticProposalV6,
     ):
         return proposal.unlisted_material_count, proposal.unlisted_warning_count
     return None
@@ -873,17 +936,27 @@ class SearchPlanCritic:
     @property
     def v3(self) -> bool:
         """v3 or later: design rules, reserved IDs and the set-aside (ADR-058)."""
-        return self.critic_version in ("search-critic-v3", "search-critic-v4", "search-critic-v5")
+        return self.critic_version in (
+            "search-critic-v3",
+            "search-critic-v4",
+            "search-critic-v5",
+            "search-critic-v6",
+        )
 
     @property
     def v4(self) -> bool:
-        """ADR-060: the bounded answer with unlisted counts (v4 and v5)."""
-        return self.critic_version in ("search-critic-v4", "search-critic-v5")
+        """ADR-060: the bounded answer with unlisted counts (v4 and later)."""
+        return self.critic_version in ("search-critic-v4", "search-critic-v5", "search-critic-v6")
 
     @property
     def v5(self) -> bool:
-        """ADR-063: the provider query contract and its demand set-aside."""
-        return self.critic_version == "search-critic-v5"
+        """ADR-063: the provider query contract and its demand set-aside (v5 and v6)."""
+        return self.critic_version in ("search-critic-v5", "search-critic-v6")
+
+    @property
+    def v6(self) -> bool:
+        """ADR-066: v5 plus the idea-context rule (prompt text and version only)."""
+        return self.critic_version == "search-critic-v6"
 
     def _model_issues(
         self,
@@ -907,7 +980,7 @@ class SearchPlanCritic:
 
     def _require_scope(self, plan: ResearchPlan) -> None:
         if self.v5 and plan.searchable_families is None:
-            raise ValueError("search-critic-v5 requires a research-plan-v2")
+            raise ValueError(f"{self.critic_version} requires a research-plan-v2")
 
     def _scope_block(self, plan: ResearchPlan) -> list[ContextBlock]:
         """ADR-063 (v5 only): the contract version and the searchable families."""
@@ -970,7 +1043,9 @@ class SearchPlanCritic:
         validate_mcu_context(plan, mcus)
         self._require_scope(plan)
         version = (
-            CRITIC_V5_VERSION
+            CRITIC_V6_VERSION
+            if self.v6
+            else CRITIC_V5_VERSION
             if self.v5
             else CRITIC_V4_VERSION
             if self.v4
@@ -981,7 +1056,11 @@ class SearchPlanCritic:
         accepted: list[ScopeSetAside | ContractDemandSetAside] = []
 
         def finish(
-            proposal: CriticProposal | CriticProposalV3 | CriticProposalV4 | CriticProposalV5,
+            proposal: CriticProposal
+            | CriticProposalV3
+            | CriticProposalV4
+            | CriticProposalV5
+            | CriticProposalV6,
         ) -> SearchPlanReview:
             _check_proposal(
                 plan,
@@ -1005,8 +1084,11 @@ class SearchPlanCritic:
             | SemanticTaskSpec[CriticProposalV3]
             | SemanticTaskSpec[CriticProposalV4]
             | SemanticTaskSpec[CriticProposalV5]
+            | SemanticTaskSpec[CriticProposalV6]
         ) = (
-            SemanticTaskSpec("criticize_search", CRITIC_V5_VERSION, CriticProposalV5)
+            SemanticTaskSpec("criticize_search", CRITIC_V6_VERSION, CriticProposalV6)
+            if self.v6
+            else SemanticTaskSpec("criticize_search", CRITIC_V5_VERSION, CriticProposalV5)
             if self.v5
             else SemanticTaskSpec("criticize_search", CRITIC_V4_VERSION, CriticProposalV4)
             if self.v4
@@ -1016,7 +1098,15 @@ class SearchPlanCritic:
         )
         review = await self._run(
             spec,
-            CRITIC_V5 if self.v5 else CRITIC_V4 if self.v4 else CRITIC_V3 if self.v3 else CRITIC,
+            CRITIC_V6
+            if self.v6
+            else CRITIC_V5
+            if self.v5
+            else CRITIC_V4
+            if self.v4
+            else CRITIC_V3
+            if self.v3
+            else CRITIC,
             [
                 ContextBlock(label="idea", text=idea.model_dump_json()),
                 ContextBlock(
@@ -1089,7 +1179,9 @@ class SearchPlanCritic:
         ]
 
         version = (
-            CRITIC_SCOPED_V5_VERSION
+            CRITIC_SCOPED_V6_VERSION
+            if self.v6
+            else CRITIC_SCOPED_V5_VERSION
             if self.v5
             else CRITIC_SCOPED_V4_VERSION
             if self.v4
@@ -1103,7 +1195,8 @@ class SearchPlanCritic:
             proposal: ScopedCriticProposal
             | ScopedCriticProposalV3
             | ScopedCriticProposalV4
-            | ScopedCriticProposalV5,
+            | ScopedCriticProposalV5
+            | ScopedCriticProposalV6,
         ) -> SearchPlanReview:
             _check_proposal(
                 plan,
@@ -1142,8 +1235,13 @@ class SearchPlanCritic:
             | SemanticTaskSpec[ScopedCriticProposalV3]
             | SemanticTaskSpec[ScopedCriticProposalV4]
             | SemanticTaskSpec[ScopedCriticProposalV5]
+            | SemanticTaskSpec[ScopedCriticProposalV6]
         ) = (
-            SemanticTaskSpec("criticize_search", CRITIC_SCOPED_V5_VERSION, ScopedCriticProposalV5)
+            SemanticTaskSpec("criticize_search", CRITIC_SCOPED_V6_VERSION, ScopedCriticProposalV6)
+            if self.v6
+            else SemanticTaskSpec(
+                "criticize_search", CRITIC_SCOPED_V5_VERSION, ScopedCriticProposalV5
+            )
             if self.v5
             else SemanticTaskSpec(
                 "criticize_search", CRITIC_SCOPED_V4_VERSION, ScopedCriticProposalV4
@@ -1157,7 +1255,9 @@ class SearchPlanCritic:
         )
         review = await self._run(
             spec,
-            CRITIC_SCOPED_V5
+            CRITIC_SCOPED_V6
+            if self.v6
+            else CRITIC_SCOPED_V5
             if self.v5
             else CRITIC_SCOPED_V4
             if self.v4

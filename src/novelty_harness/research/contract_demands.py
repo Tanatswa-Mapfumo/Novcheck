@@ -1,5 +1,5 @@
 """ADR-063 fix 2: a critic MATERIAL issue that can only demand what the provider query
-contract forbids is recorded as a WARNING (``search-critic-v5``, reference profile only).
+contract forbids is recorded as a WARNING (``search-critic-v5``; unchanged for v6, ADR-066).
 
 Policy ``provider-contract-demand-set-aside-v1``. It runs after ADR-058's
 unsearchable-scope set-aside, on the model's own MATERIAL issues only (never ``guard_``,
@@ -54,7 +54,7 @@ from novelty_harness.research.scope_set_aside import RESERVED_PREFIXES
 
 CONTRACT_DEMAND_POLICY = "provider-contract-demand-set-aside-v1"
 CONTRACT_PREFIX = "contract_"
-# search-critic-v5: the critic may not use this prefix either.
+# search-critic-v5 and v6 (ADR-066): the critic may not use this prefix either.
 RESERVED_PREFIXES_V5 = (*RESERVED_PREFIXES, CONTRACT_PREFIX)
 
 DemandReason = Literal["operators_or_proximity", "unsearchable_family"]

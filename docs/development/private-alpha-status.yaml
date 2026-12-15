@@ -1112,3 +1112,11 @@ run12_small_steps_decision_20261215:
   choice: "Yes, all three"
   card_text: "Free search test from the Mac (up to 100 requests), copies of finished pieces into the Mac's handoff folder only, and up to 6 paid test calls of the final-stage fix, at most 60 cents."
   covers: "experiment H (at most 100 requests incl. retries, OpenAlex and Crossref only, harness adapters, no personal detail, no model calls); cloud pieces written into novcheck-wip-backup-20261212/handoff/ only, each sha256-verified before use; final-stage probe of at most 6 calls and 0.60 USD inside the approved 10 USD / 485 calls, off-peak, only after run12-candidate is verified on main, kit tests pass and the coordinator confirms, under an approval record of kind final-stage-probe-v1"
+search_changes_decision_20261215:
+  decided_at: "2026-12-15T21:56:14Z"
+  card: "Approve the search changes the free test supports?"
+  choice: "Yes, the whole package"
+  card_text: "Queries keep the idea's context, the best-ranked source is compared, two page-losing bugs fixed, 36 documents a run (12 today), Crossref paused until repaired. Plus a 6-cent test of the query rule."
+  owner_told: "one bug fix narrows the secret filter only for the word list of a paper's abstract (coordinator, in words)"
+  covers: "OpenAlex parse fixes (claude/openalex-parse-fixes efc4993); context rule for planner, reviser and critic (reference profile only); planner proof of at most 4 model calls and 0.06 USD off-peak on run 11 units U0 and U4 with its own approval record, plus at most 9 OpenAlex requests (remaining from the 100 approved 2026-12-15T21:16:05Z); best-ranked source choice unit-rrf-v1 (reference profile only); 36 documents a run with page floor 3 under unit-round-robin-v2 in the per-run approval record, web/config.py default and max_provider_calls 24 unchanged; Crossref paused for the reference profile only, with an ADR and a plain report statement"
+  not_covered: "any other limit; Crossref repair (later, own measurement); use in a paid run before run 12 completes"

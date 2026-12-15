@@ -96,3 +96,30 @@ returned slice is checked on its own by the same rules as a single-MCU slice rev
     + "\n"
     + PROVIDER_QUERY_CONTRACT.statement
 )
+
+# ADR-066 (reference profile only; owner card 2026-12-15 "Queries keep the idea's
+# context"): every query carries at least one term tying it to the idea as a whole. The
+# same rule text reaches the planner, both revisers and the critic, so a revision or a
+# critique cannot strip what the planner was told to add. Earlier texts are unchanged.
+CONTEXT_RULE = """
+Idea context rule. Every query must carry the idea's context: besides the terms of its
+own MCU, each query text includes at least one term that ties it to the idea as a whole,
+taken from the idea block, such as the idea's domain or setting, or the relationship to
+another MCU of the idea (for example, for a bicycle chain cleaned by a rotating brush, a
+query about the brush also names the chain or cycling, and a query about the chain also
+names the brush). A context term is plain keyword text like every other word of the query and
+obeys the provider query contract: no Boolean or proximity operators, no quotes or
+grouping, and filters stay empty."""
+REVISER_CONTEXT_RULE = (
+    CONTEXT_RULE
+    + """
+Keep the context terms when you revise a query, and give every new or rewritten query
+one; a correction that asks to remove a context term the rule requires does not override
+this rule, but a context term may be replaced by another context term from the idea."""
+)
+STRATEGIST_BATCH_V4_VERSION = "search-strategist-mcu-batch-v4"
+STRATEGIST_BATCH_V4 = STRATEGIST_BATCH_V3 + CONTEXT_RULE
+REVISER_SLICE_V4_VERSION = "search-reviser-mcu-slice-v4"
+REVISER_SLICE_V4 = REVISER_SLICE_V3 + REVISER_CONTEXT_RULE
+REVISER_PLAN_WIDE_V2_VERSION = "search-reviser-plan-wide-v2"
+REVISER_PLAN_WIDE_V2 = REVISER_PLAN_WIDE + REVISER_CONTEXT_RULE
