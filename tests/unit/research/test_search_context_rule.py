@@ -95,7 +95,13 @@ def test_versions_and_compositions():
     assert prompts.REVISER_SLICE_V4 == prompts.REVISER_SLICE_V3 + prompts.REVISER_CONTEXT_RULE
     assert prompts.REVISER_PLAN_WIDE_V2 == prompts.REVISER_PLAN_WIDE + prompts.REVISER_CONTEXT_RULE
     assert prompts.REVISER_CONTEXT_RULE.startswith(RULE)
-    assert CRITIC_V6.startswith(CRITIC_V5)
+    # v6 = v5 with its OVERCONSTRAINT sentence qualified in place, then the v6 rules.
+    qualified = CRITIC_V5.replace(
+        "a restricting word in a query\ntext is OVERCONSTRAINT.",
+        "a restricting word in a query\ntext is OVERCONSTRAINT, except a context term the "
+        "idea context rule below requires.",
+    )
+    assert qualified != CRITIC_V5 and CRITIC_V6.startswith(qualified)
     assert CRITIC_SCOPED_V6 == CRITIC_V6 + CRITIC_SCOPED_V5.removeprefix(CRITIC_V5)
 
 
@@ -121,9 +127,74 @@ def test_the_same_rule_sentence_reaches_planner_reviser_and_critic():
         assert needle in rule, needle
     reviser = flat(prompts.REVISER_CONTEXT_RULE)
     assert "Keep the context terms" in reviser
-    critic = flat(CRITIC_V6.removeprefix(CRITIC_V5))
+    critic = flat(critique_module._V6_RULES)
     for needle in ("not OVERCONSTRAINT", "TERMINOLOGY_GAP", "lacks"):
         assert needle in critic, needle
+    # The carve-out sits right after v5's OVERCONSTRAINT sentence, before any other rule.
+    v6 = flat(CRITIC_V6)
+    carve = "is OVERCONSTRAINT, except a context term the idea context rule below requires."
+    assert carve in v6 and "is OVERCONSTRAINT." not in v6
+    # Splitting stays allowed (v5); the context term is kept in each part.
+    assert "split it out" not in critic
+    assert "keep the context term in each of them" in critic
+
+
+# --- 1b. no reference-idea vocabulary in the new prompt text ---
+
+EXTRA_REFERENCE_WORDS = (
+    "occupancy lamp lighting light relay timer sensor indoor indoors energy PIR motion "
+    "switch controller"
+)
+
+
+def reference_idea_words():
+    """Content words of the reference/smoke idea: the live smoke kit's idea text and the
+    recorded reference decomposition (units, features, combinations, constraints)."""
+    from novelty_harness.research.context_terms import words
+    from scripts.live_smoke import REFERENCE_IDEA
+    from tests.fixtures.reference_alpha_transport import small_reference_recording
+
+    text, responses = small_reference_recording()
+    sources = [REFERENCE_IDEA, text, EXTRA_REFERENCE_WORDS]
+    sources += list(responses["normalize_idea"].get("constraints", []))
+    for key in ("decompose_a", "decompose_b"):
+        for candidate in responses[key]["candidates"]:
+            mcu = candidate["mcu"]
+            sources += [mcu["label"], mcu["statement"], mcu.get("context")]
+            sources += [mcu.get("intended_effect"), *(f["concept"] for f in mcu["features"])]
+        for combination in responses[key]["combinations"]:
+            sources += [combination["combination"]["label"]]
+            sources += [combination["combination"]["statement"]]
+    found = set()
+    for source in sources:
+        found |= words(source)
+    return found
+
+
+# The text 57f5474 and this change added: the rule, the reviser addition, the critic v6
+# rules and the qualifier. Earlier prompt text is out of scope (pinned above).
+NEW_PROMPT_TEXT = {
+    "CONTEXT_RULE": prompts.CONTEXT_RULE,
+    "REVISER_CONTEXT_RULE": prompts.REVISER_CONTEXT_RULE,
+    "_V6_RULES": critique_module._V6_RULES,
+    "v6 qualifier": ", except a context term the idea context rule below requires.",
+}
+
+
+def test_new_prompt_text_has_no_reference_idea_words():
+    from novelty_harness.research.context_terms import words
+
+    vocabulary = reference_idea_words()
+    assert {"occupancy", "lamp", "relay", "timer", "sensor", "indoor", "energy"} <= vocabulary
+    for name, text in NEW_PROMPT_TEXT.items():
+        assert not words(text) & vocabulary, (name, sorted(words(text) & vocabulary))
+    # Each full new prompt differs from its predecessor only by text checked above.
+    for new, old in (
+        (prompts.STRATEGIST_BATCH_V4, prompts.STRATEGIST_BATCH_V3),
+        (prompts.REVISER_SLICE_V4, prompts.REVISER_SLICE_V3),
+        (prompts.REVISER_PLAN_WIDE_V2, prompts.REVISER_PLAN_WIDE),
+    ):
+        assert not words(new.removeprefix(old)) & vocabulary
 
 
 def test_earlier_prompts_are_byte_identical():
@@ -477,20 +548,21 @@ async def test_diagnostic_flags_queries_without_an_idea_context_term():
     assert row.policy == CONTEXT_DIAGNOSTIC_POLICY == "idea-context-terms-v1"
     assert row.plan_hash == plan.content_hash()
     assert row.query_count == len(plan.intents)
-    missing = set(row.missing_query_ids)
+    missing = set(row.queries_sharing_no_idea_word)
     # "temperature transducer relay status indicator" names the other unit's status.
     assert "qry_m0_8" not in missing and "qry_m0_1" in missing
     # mcu_status queries naming the relay carry context; plain display ones do not.
     assert "qry_m1_1" in missing
-    assert row.with_context_count == row.query_count - len(missing)
+    assert row.queries_sharing_an_idea_word == row.query_count - len(missing)
+    assert row.record_kind == "diagnostic" and row.label.startswith("Diagnostic only")
     contextual = with_text(plan, "qry_m0_1", "thermal transducer switching regulator status")
     again = context_diagnostic(
         contextual, fixture.idea, fixture.graph.mcus, fixture.graph.combinations, stage="final"
     )
-    assert "qry_m0_1" not in again.missing_query_ids
+    assert "qry_m0_1" not in again.queries_sharing_no_idea_word
 
 
-async def test_prepare_records_the_diagnostic_only_with_the_rule(tmp_path):
+async def prepare_with(out, rule):
     from novelty_harness.application.research import Phase3ResearchComponents
     from novelty_harness.research.coverage import CoveragePolicy
     from novelty_harness.research.models import SEARCH_SCOPE_POLICY
@@ -504,47 +576,97 @@ async def test_prepare_records_the_diagnostic_only_with_the_rule(tmp_path):
             return applicability()
 
     fixture = make_fixture()
-    for rule in (True, False):
-        out = tmp_path / str(rule)
-        version = (
-            prompts.STRATEGIST_BATCH_V4_VERSION if rule else prompts.STRATEGIST_BATCH_V3_VERSION
-        )
-        critic_version = "search-critic-v6" if rule else "search-critic-v5"
-        critic = QueuedLLM({"criticize_search": response(status="PASS", version=critic_version)})
-        research = Phase3ResearchComponents(
-            Assessor(),
-            SearchStrategist(
-                SemanticRunner(SearchablePlanner(version=version)),
-                per_mcu_batches=True,
-                query_contract=PROVIDER_QUERY_CONTRACT,
-                context_rule=rule,
-            ),
-            SearchPlanCritic(
-                SemanticRunner(critic), reask=reask.StepReask(), critic_version=critic_version
-            ),
-            SearchPlanReviser(
-                SemanticRunner(RecordedLLM({})),
-                per_mcu_batches=True,
-                query_contract=PROVIDER_QUERY_CONTRACT,
-                plan_wide=True,
-                context_rule=rule,
-            ),
-            ScreeningExecutor(registry(), CoveragePolicy.standard()),
-            search_scope=SEARCH_SCOPE_POLICY,
-        )
-        prepared = await research.prepare(
-            assessment_id="asm_research",
-            idea=fixture.idea,
-            graph=fixture.graph,
-            writer=RunArtifactWriter(out),
-        )
-        found = list(out.rglob(CONTEXT_DIAGNOSTIC_PATH.rsplit("/", 1)[1]))
-        if not rule:
-            assert found == []
-            continue
-        [path] = found
-        rows = [json.loads(line) for line in path.read_text().splitlines()]
-        assert [r["stage"] for r in rows] == ["strategist", "final"]
-        assert rows[-1]["plan_hash"] == prepared.plan.content_hash()
-        assert prepared.plan.reviewed  # recorded, not a rejection
-        assert rows[0]["missing_query_ids"]
+    version = prompts.STRATEGIST_BATCH_V4_VERSION if rule else prompts.STRATEGIST_BATCH_V3_VERSION
+    critic_version = "search-critic-v6" if rule else "search-critic-v5"
+    critic = QueuedLLM({"criticize_search": response(status="PASS", version=critic_version)})
+    research = Phase3ResearchComponents(
+        Assessor(),
+        SearchStrategist(
+            SemanticRunner(SearchablePlanner(version=version)),
+            per_mcu_batches=True,
+            query_contract=PROVIDER_QUERY_CONTRACT,
+            context_rule=rule,
+        ),
+        SearchPlanCritic(
+            SemanticRunner(critic), reask=reask.StepReask(), critic_version=critic_version
+        ),
+        SearchPlanReviser(
+            SemanticRunner(RecordedLLM({})),
+            per_mcu_batches=True,
+            query_contract=PROVIDER_QUERY_CONTRACT,
+            plan_wide=True,
+            context_rule=rule,
+        ),
+        ScreeningExecutor(registry(), CoveragePolicy.standard()),
+        search_scope=SEARCH_SCOPE_POLICY,
+    )
+    prepared = await research.prepare(
+        assessment_id="asm_research",
+        idea=fixture.idea,
+        graph=fixture.graph,
+        writer=RunArtifactWriter(out),
+    )
+    found = list(out.rglob(CONTEXT_DIAGNOSTIC_PATH.rsplit("/", 1)[1]))
+    rows = [json.loads(line) for path in found for line in path.read_text().splitlines()]
+    return prepared, found, rows
+
+
+async def test_prepare_records_the_diagnostic_only_with_the_rule(tmp_path):
+    _, found, _ = await prepare_with(tmp_path / "off", False)
+    assert found == []
+    prepared, _, rows = await prepare_with(tmp_path / "on", True)
+    assert [r["stage"] for r in rows] == ["strategist", "final"]
+    assert rows[-1]["plan_hash"] == prepared.plan.content_hash()
+    assert prepared.plan.reviewed  # recorded, not a rejection
+    assert rows[0]["queries_sharing_no_idea_word"]
+    for row in rows:
+        assert row["record_kind"] == "diagnostic"
+        assert row["label"].startswith("Diagnostic only")
+        # No pass/fail, check, gate, finding or limitation field.
+        assert not set(row) & {"passed", "pass", "status", "ok", "verdict", "gate", "check"}
+
+
+async def test_a_diagnostic_error_is_recorded_and_the_run_carries_on(tmp_path, monkeypatch):
+    from novelty_harness.research import context_terms
+
+    def broken(*args, **kwargs):
+        raise KeyError("boom")
+
+    monkeypatch.setattr(context_terms, "context_diagnostic", broken)
+    prepared, _, rows = await prepare_with(tmp_path, True)
+    assert prepared.plan.reviewed
+    assert [(r["record_kind"], r["stage"], r["error_type"]) for r in rows] == [
+        ("diagnostic_error", "strategist", "KeyError"),
+        ("diagnostic_error", "final", "KeyError"),
+    ]
+
+
+async def test_a_diagnostic_write_error_does_not_abort_the_run(tmp_path, monkeypatch):
+    from novelty_harness.runtime.artifacts.writer import RunArtifactWriter
+
+    original = RunArtifactWriter.write_jsonl
+
+    def refuse(self, assessment_id, relative_name, values):
+        if relative_name == CONTEXT_DIAGNOSTIC_PATH:
+            raise OSError("disk")
+        return original(self, assessment_id, relative_name, values)
+
+    monkeypatch.setattr(RunArtifactWriter, "write_jsonl", refuse)
+    prepared, found, _ = await prepare_with(tmp_path, True)
+    assert prepared.plan.reviewed and found == []
+
+
+def test_nothing_in_src_reads_the_diagnostic():
+    from pathlib import Path
+
+    import novelty_harness
+
+    root = Path(novelty_harness.__file__).parent
+    users = {
+        str(path.relative_to(root))
+        for path in root.rglob("*.py")
+        if "query_context_diagnostics" in path.read_text()
+        or "CONTEXT_DIAGNOSTIC_PATH" in path.read_text()
+        or "QueryContextDiagnostic" in path.read_text()
+    }
+    assert users == {"research/context_terms.py", "application/research.py"}

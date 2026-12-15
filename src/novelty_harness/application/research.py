@@ -1,3 +1,4 @@
+import logging
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
@@ -16,7 +17,8 @@ from novelty_harness.research.applicability import EvidenceFamilyApplicabilityAs
 from novelty_harness.research.context_terms import (
     CONTEXT_DIAGNOSTIC_PATH,
     QueryContextDiagnostic,
-    context_diagnostic,
+    QueryContextDiagnosticError,
+    safe_context_diagnostic,
 )
 from novelty_harness.research.coverage import evaluate_coverage, searchable_families
 from novelty_harness.research.critique import SearchPlanCritic
@@ -33,6 +35,8 @@ from novelty_harness.research.screening import ScreeningExecutor, ScreeningRunRe
 from novelty_harness.runtime.artifacts.writer import RunArtifactWriter
 from novelty_harness.runtime.semantic.structured import SemanticCallAudit
 from novelty_harness.runtime.tracing.hashing import canonical_hash
+
+_log = logging.getLogger(__name__)
 
 
 class DeferredFixtureContinuation(Protocol):
@@ -111,10 +115,11 @@ class Phase3ResearchComponents:
         if self.search_scope == SEARCH_SCOPE_POLICY:
             searchable = searchable_families(self.executor.registry, self.executor.policy)
             scope["searchable_families"] = searchable
-        # ADR-066: the idea-context rule's offline diagnostic (reference profile only;
-        # recorded, never a rejection).
+        # ADR-066: the idea-context rule's offline diagnostic (reference profile only).
+        # Diagnostic only: recorded beside the plan, never a check, gate, finding or
+        # limitation; an error computing or writing it never aborts the run.
         context_rule = bool(getattr(self.strategist, "context_rule", False))
-        diagnostics: list[QueryContextDiagnostic] = []
+        diagnostics: list[QueryContextDiagnostic | QueryContextDiagnosticError] = []
         try:
             plan = await self.strategist.build_plan(
                 assessment_id=assessment_id,
@@ -127,7 +132,7 @@ class Phase3ResearchComponents:
             )
             if context_rule:
                 diagnostics.append(
-                    context_diagnostic(
+                    safe_context_diagnostic(
                         plan, idea, graph.mcus, graph.combinations, stage="strategist"
                     )
                 )
@@ -142,7 +147,9 @@ class Phase3ResearchComponents:
             )
             if context_rule:
                 diagnostics.append(
-                    context_diagnostic(plan, idea, graph.mcus, graph.combinations, stage="final")
+                    safe_context_diagnostic(
+                        plan, idea, graph.mcus, graph.combinations, stage="final"
+                    )
                 )
         finally:
             # ADR-055: noted per-MCU rejections, also when the run stops here. Only
@@ -156,7 +163,10 @@ class Phase3ResearchComponents:
             if set_asides:
                 writer.write_jsonl(assessment_id, "phase3/critic_set_asides.jsonl", set_asides)
             if diagnostics:
-                writer.write_jsonl(assessment_id, CONTEXT_DIAGNOSTIC_PATH, diagnostics)
+                try:
+                    writer.write_jsonl(assessment_id, CONTEXT_DIAGNOSTIC_PATH, diagnostics)
+                except Exception:  # noqa: BLE001 - a diagnostic must never stop the run
+                    _log.warning("idea-context diagnostic not written", exc_info=True)
         if searchable is not None:
             if plan.searchable_families != searchable:
                 raise ValueError("Phase 3 plan scope differs from the provider registry")

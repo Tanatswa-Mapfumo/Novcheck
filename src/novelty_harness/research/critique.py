@@ -167,20 +167,30 @@ CRITIC_SCOPED_V5 = CRITIC_V5 + _SCOPED_SUFFIX
 # is v5's: the contract statement and search_scope block, the contract-demand set-aside
 # (which never sets aside OVERCONSTRAINT), the reserved prefixes and the v5 retry guard.
 CRITIC_V6_VERSION = "search-critic-v6"
+_V5_OVERCONSTRAINT = "a restricting word in a query\ntext is OVERCONSTRAINT."
+# v6 qualifies v5's OVERCONSTRAINT sentence in place, so the carve-out sits next to it.
+if _V5_RULES.count(_V5_OVERCONSTRAINT) != 1:
+    raise RuntimeError("search-critic-v6 must qualify v5's OVERCONSTRAINT sentence once")
+_V5_RULES_FOR_V6 = _V5_RULES.replace(
+    _V5_OVERCONSTRAINT,
+    "a restricting word in a query\ntext is OVERCONSTRAINT, except a context term the "
+    "idea context rule below requires.",
+)
 _V6_RULES = (
     """
 The planner and reviser received the rule below; it is part of the plan's design."""
     + CONTEXT_RULE
     + """
 A context term this rule requires is not OVERCONSTRAINT and not a defect: do not raise
-an issue asking to remove it or to split it out of a query, and do not count it as a
-restricting word. OVERCONSTRAINT still applies to restricting words the rule does not
-require, such as a term that is not in the idea, or several context terms that narrow
-one query further than the idea does. A query that lacks any term tying it to the idea
-is a recall and terminology problem: you may raise it as TERMINOLOGY_GAP, cite the
-query and ask for a context term from the idea."""
+an issue asking to remove it or count it as a restricting word. When you ask for a
+query to be split into separate queries, ask to keep the context term in each of them.
+OVERCONSTRAINT still applies to restricting words the rule does not require, such as a
+term that is not in the idea, or several context terms that narrow one query further
+than the idea does. A query that lacks any term tying it to the idea is a recall and
+terminology problem: you may raise it as TERMINOLOGY_GAP, cite the query and ask for a
+context term from the idea."""
 )
-CRITIC_V6 = CRITIC_V5 + _V6_RULES
+CRITIC_V6 = CRITIC_V4 + _V5_RULES_FOR_V6 + _V6_RULES
 CRITIC_SCOPED_V6_VERSION = "search-critic-changed-mcus-v6"
 CRITIC_SCOPED_V6 = CRITIC_V6 + _SCOPED_SUFFIX
 

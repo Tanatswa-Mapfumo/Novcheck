@@ -105,9 +105,9 @@ CONTEXT_RULE = """
 Idea context rule. Every query must carry the idea's context: besides the terms of its
 own MCU, each query text includes at least one term that ties it to the idea as a whole,
 taken from the idea block, such as the idea's domain or setting, or the relationship to
-another MCU of the idea (for example, for a lamp switched by an occupancy sensor, a query
-about the sensor also names the lamp or lighting, and a query about the lamp also names
-occupancy). A context term is plain keyword text like every other word of the query and
+another MCU of the idea (for example, for a bicycle chain cleaned by a rotating brush, a
+query about the brush also names the chain or cycling, and a query about the chain also
+names the brush). A context term is plain keyword text like every other word of the query and
 obeys the provider query contract: no Boolean or proximity operators, no quotes or
 grouping, and filters stay empty."""
 REVISER_CONTEXT_RULE = (

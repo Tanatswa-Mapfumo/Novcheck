@@ -110,16 +110,43 @@ def idea_context_terms(
     return terms
 
 
+DIAGNOSTIC_LABEL = (
+    "Diagnostic only: a lexical count recorded for review. It is not a check, gate, "
+    "finding or limitation, and nothing reads it as pass or fail."
+)
+
+
 class QueryContextDiagnostic(ContractModel):
-    """One row of ``phase3/query_context_diagnostics.jsonl`` (recorded, not enforced)."""
+    """One diagnostic row of ``phase3/query_context_diagnostics.jsonl``. Recorded beside
+    the plan, outside every check, gate, finding and limitation structure; no code reads
+    it back, and it has no pass/fail field."""
 
     model_config = ConfigDict(frozen=True)
+    record_kind: Literal["diagnostic"] = "diagnostic"
+    label: Literal[
+        "Diagnostic only: a lexical count recorded for review. It is not a check, gate, "
+        "finding or limitation, and nothing reads it as pass or fail."
+    ] = DIAGNOSTIC_LABEL
     policy: Literal["idea-context-terms-v1"] = "idea-context-terms-v1"
     stage: Literal["strategist", "final"]
     plan_hash: str
     query_count: int
-    with_context_count: int
-    missing_query_ids: tuple[str, ...]
+    queries_sharing_an_idea_word: int
+    queries_sharing_no_idea_word: tuple[str, ...]
+
+
+class QueryContextDiagnosticError(ContractModel):
+    """The diagnostic could not be computed; recorded instead, and the run carries on."""
+
+    model_config = ConfigDict(frozen=True)
+    record_kind: Literal["diagnostic_error"] = "diagnostic_error"
+    label: Literal[
+        "Diagnostic only: a lexical count recorded for review. It is not a check, gate, "
+        "finding or limitation, and nothing reads it as pass or fail."
+    ] = DIAGNOSTIC_LABEL
+    policy: Literal["idea-context-terms-v1"] = "idea-context-terms-v1"
+    stage: Literal["strategist", "final"]
+    error_type: str
 
 
 def context_diagnostic(
@@ -138,6 +165,21 @@ def context_diagnostic(
         stage=stage,
         plan_hash=plan.content_hash(),
         query_count=len(plan.intents),
-        with_context_count=len(plan.intents) - len(missing),
-        missing_query_ids=missing,
+        queries_sharing_an_idea_word=len(plan.intents) - len(missing),
+        queries_sharing_no_idea_word=missing,
     )
+
+
+def safe_context_diagnostic(
+    plan: ResearchPlan,
+    idea: CanonicalIdeaRepresentation,
+    mcus: Sequence[MCU],
+    combinations: Sequence[MCUCombination],
+    *,
+    stage: Literal["strategist", "final"],
+) -> QueryContextDiagnostic | QueryContextDiagnosticError:
+    """The diagnostic never aborts a run: any error becomes a diagnostic-error row."""
+    try:
+        return context_diagnostic(plan, idea, mcus, combinations, stage=stage)
+    except Exception as error:  # noqa: BLE001 - a diagnostic must never stop the run
+        return QueryContextDiagnosticError(stage=stage, error_type=type(error).__name__)
