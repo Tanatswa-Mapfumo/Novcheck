@@ -1089,3 +1089,13 @@ peak_start_decision_20261215:
   card_text: "The run starts when the full test round finishes, all at double price, about 1 to 1.50 dollars more. The peak-hours check is switched off for this one run."
   scope: "one-run permission for run 11 only"
   mechanism: "ADR-064 peak-hours permission (claude/peak-hours-permission 23b690f, reviewed CONFORMING after F1 and finite-price fixes) merged into main; approval record .novelty-harness/alpha-evidence/20261215/live-smoke-approval-11b.json with peak_hours_permission owner-card-20261215t052405z and peak prices 1.32/3.96 USD per 1M tokens (official DeepSeek pricing page, retrieved 2026-12-14T23:00Z); the whole run is priced at peak for the spend stop"
+live_smoke_run_11_20261215:
+  job: "4fb8b631ab4848a5920c656ea2e7d109 (evidence .novelty-harness/alpha-evidence/20261215/live-smoke-01; log live-smoke-run-13.log; approval live-smoke-approval-11.json at normal prices; 11b peak permission unused)"
+  commit: "875b6a7"
+  started: "2026-12-15T10:00:42Z (detached launcher after a passing dry run at 10:00:41)"
+  result: "FAILED, ASSESSMENT_OPERATION_FAILED, after 33 calls in 24.7 min (kit 1483 s)"
+  failing_step: "phase7_batch_prosecution: attempt 1 PHASE7_NATIVE_REJECTED 'Role citation requires a packet comparison ID'; attempt 2 STEP_VERDICT_CHANGED 'step re-ask changed a verdict or finding' (terminal by the owner's retry rule)"
+  review_failure_path: "used: search plan BLOCKED after two revision rounds with 3 open MATERIAL issues (CONCEPT_COVERAGE, TERMINOLOGY_GAP, RELATIONSHIP_GAP); SEARCH_PLAN_REVIEW_FAILURE recorded, plan hash 4a1125d5…, permission owner-card-20261214t115428z; run continued"
+  reached: "5 units; 12 documents retrieved, 10 sources; Phase 6: 6 mappings (1 per unit + 1 combination), 4 verified, 2 failures; Phase 7 prosecution/defense; no report"
+  usage: "33 calls; 851389 input tokens, 110242 output tokens; cost 0.7802 USD at 0.66/1.98"
+  totals_after: "spend 4.686 of 10 USD; ledger 326 of 485"
