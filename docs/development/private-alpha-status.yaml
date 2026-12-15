@@ -1082,3 +1082,10 @@ owner_do_it_now_20261215:
   in_reply_to: "coordinator message that run 11 was set for just after 10:00 UTC"
   coordinator_reading: "the owner's instruction to start live run 11 now rather than wait for 10:00 UTC"
   outcome: "merge, status entries, approval 11 and bundle done; dry run at 05:12 failed only off_peak_window (run window start + 5400 s must end before the 06:00 UTC peak), so run 11 was not started; check not edited or bypassed; next start passing the check is 10:00 UTC"
+peak_start_decision_20261215:
+  decided_at: "2026-12-15T05:24:05Z"
+  card: "Start run 11 in peak hours at double price, or wait for 10 AM"
+  choice: "Start at about 6:45, after tests"
+  card_text: "The run starts when the full test round finishes, all at double price, about 1 to 1.50 dollars more. The peak-hours check is switched off for this one run."
+  scope: "one-run permission for run 11 only"
+  mechanism: "ADR-064 peak-hours permission (claude/peak-hours-permission 23b690f, reviewed CONFORMING after F1 and finite-price fixes) merged into main; approval record .novelty-harness/alpha-evidence/20261215/live-smoke-approval-11b.json with peak_hours_permission owner-card-20261215t052405z and peak prices 1.32/3.96 USD per 1M tokens (official DeepSeek pricing page, retrieved 2026-12-14T23:00Z); the whole run is priced at peak for the spend stop"
