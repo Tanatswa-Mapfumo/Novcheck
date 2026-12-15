@@ -160,3 +160,22 @@ def test_pure_and_deterministic(packet: AdjudicationCasePacket) -> None:
     assert first == second
     assert [e.model_dump_json() for e in first] == [e.model_dump_json() for e in second]
     assert packet.model_dump_json() == before
+
+
+def test_duplicate_classification_id_per_target_is_refused(
+    packet: AdjudicationCasePacket,
+) -> None:
+    held = next(
+        item
+        for item in packet.comparisons
+        if item.comparison.comparison.chain.edge.mcu_id
+        in {str(p.target_id) for p in packet.target_profiles}
+    )
+    # model_copy skips validation: simulates a view that is unique only on
+    # (commit, edge, classification), not on classification ID alone.
+    view = packet.phase6_view.model_copy(
+        update={"committed_comparisons": (*packet.comparisons, held)}
+    )
+    duplicated = packet.model_copy(update={"phase6_view": view})
+    with pytest.raises(ValueError, match="more than one comparison"):
+        target_citation_index(duplicated)

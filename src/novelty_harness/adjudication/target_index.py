@@ -51,6 +51,13 @@ def target_citation_index(
                 continue
             classification = item.comparison.classification
             classification_id = str(classification.classification_id)
+            if any(c.classification_id == classification_id for c in comparisons):
+                # roles._validate_citations keys comparisons by classification ID, so a
+                # duplicate would make the shown index and the enforced index diverge.
+                raise ValueError(
+                    f"Target {target_id} has more than one comparison with "
+                    f"classification ID {classification_id}"
+                )
             comparisons.append(
                 IndexedComparison(
                     classification_id=classification_id,
