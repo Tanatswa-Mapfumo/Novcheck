@@ -1,10 +1,16 @@
 """Bounded structured model adapters; proposals remain untrusted until validation."""
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any, cast
 
 from pydantic import BaseModel, ConfigDict, JsonValue
 
+from novelty_harness.adjudication.compact_display import (
+    COMPACT_DISPLAY_VERSION,
+    DisplayRole,
+    render_compact_display,
+    role_packet_projection,
+)
 from novelty_harness.adjudication.judge import JudgeFinding, validate_judge_finding
 from novelty_harness.adjudication.models import SemanticExecutionRecord
 from novelty_harness.adjudication.needs import clarify_unproved_gate_d, gate_d_external_fact_bases
@@ -139,14 +145,21 @@ class Phase7ModelAdapter:
     def execution_for(self, proposal: BaseModel) -> SemanticExecutionRecord:
         return self._executions[canonical_hash(proposal)]
 
-    def _role_blocks(self, packet: AdjudicationCasePacket) -> tuple[ContextBlock, ...]:
+    def _packet_block(
+        self, packet: AdjudicationCasePacket, role: DisplayRole, target_ids: tuple[str, ...]
+    ) -> ContextBlock:
+        return _packet_block(packet, self._runner.config.metadata, role=role, target_ids=target_ids)
+
+    def _role_blocks(
+        self, packet: AdjudicationCasePacket, role: DisplayRole
+    ) -> tuple[ContextBlock, ...]:
         if self._target_id is None:
-            return (_packet_block(packet),)
+            return (self._packet_block(packet, role, tuple(sorted(packet.target_ids))),)
         profile = next((p for p in packet.target_profiles if p.target_id == self._target_id), None)
         if profile is None:
             raise ValueError("Selected role target is absent from the complete packet")
         return (
-            _packet_block(packet),
+            self._packet_block(packet, role, (self._target_id,)),
             ContextBlock(label="selected_target", text=canonical_json(profile)),
         )
 
@@ -312,7 +325,18 @@ class Phase7ModelAdapter:
         raise Phase7ModelOutputError("Phase 7 model recovery exhausted", self.audits)
 
 
-def _packet_block(packet: AdjudicationCasePacket) -> ContextBlock:
+def _packet_block(
+    packet: AdjudicationCasePacket,
+    metadata: Mapping[str, JsonValue] | None = None,
+    *,
+    role: DisplayRole = "PROSECUTION",
+    target_ids: tuple[str, ...] = (),
+) -> ContextBlock:
+    # ADR-049 amendment: `role_packet_projection` absent keeps today's legacy
+    # JSON-mode bytes; `compact-role-display-v1` renders the compact display.
+    if metadata is not None and role_packet_projection(metadata) == COMPACT_DISPLAY_VERSION:
+        compact = render_compact_display(packet, role=role, target_ids=target_ids)
+        return ContextBlock(label="case_packet", text=compact.text)
     display = packet.model_dump(mode="json")
     display["gate_d_external_fact_bases"] = [
         b.model_dump(mode="json") for b in gate_d_external_fact_bases(packet)
@@ -326,7 +350,7 @@ class ProsecutionModelAdapter(Phase7ModelAdapter):
             SemanticTaskSpec("phase7_prosecutor", PROSECUTOR_PROMPT_VERSION, ProsecutionCase),
             PROSECUTOR_INSTRUCTION
             + " When selected_target data is present, assess only that target.",
-            self._role_blocks(packet),
+            self._role_blocks(packet, "PROSECUTION"),
             lambda case: self._validate_role_target(
                 validate_prosecution_case(clarify_unproved_gate_d(case, packet), packet)
             ),
@@ -340,7 +364,7 @@ class DefenseModelAdapter(Phase7ModelAdapter):
             SemanticTaskSpec("phase7_defender", DEFENDER_PROMPT_VERSION, DefenseCase),
             DEFENDER_INSTRUCTION
             + " When selected_target data is present, assess only that target.",
-            self._role_blocks(packet),
+            self._role_blocks(packet, "DEFENSE"),
             lambda case: self._validate_role_target(
                 validate_defense_case(clarify_unproved_gate_d(case, packet), packet)
             ),
@@ -359,7 +383,7 @@ class RebuttalModelAdapter(Phase7ModelAdapter):
             SemanticTaskSpec("phase7_rebuttal", REBUTTAL_PROMPT_VERSION, RebuttalCase),
             REBUTTAL_INSTRUCTION,
             (
-                _packet_block(packet),
+                self._packet_block(packet, "REBUTTAL", (other_case.target_id,)),
                 ContextBlock(
                     label="selected_disputes",
                     text=canonical_json(cast(JsonValue, list(disputed_ids))),
@@ -401,7 +425,7 @@ class EvidenceJudgeModelAdapter(Phase7ModelAdapter):
             SemanticTaskSpec("phase7_judge", JUDGE_RUBRIC_VERSION, JudgeFinding),
             JUDGE_INSTRUCTION,
             (
-                _packet_block(packet),
+                self._packet_block(packet, "JUDGE", (arguments[0].target_id,)),
                 ContextBlock(
                     label="blinded_arguments",
                     text=canonical_json(cast(JsonValue, list(neutral_arguments))),
