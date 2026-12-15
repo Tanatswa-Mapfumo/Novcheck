@@ -453,5 +453,6 @@ tests/contract/test_phase7_batch_named_retry.py
 tests/unit/reporting/test_reader.py
 tests/unit/evidence/graph/test_phase7_method_registry_reverify.py
 tests/unit/evidence/graph/test_phase7_run_method_sets.py
+tests/unit/web/test_final_stage_probe.py
 tests/integration/test_run11_phase7_replay.py
 tests/integration/test_run11_adr065_replay.py
