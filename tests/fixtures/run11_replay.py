@@ -260,7 +260,7 @@ class Run11Replay:
         outcome = self.outcomes.get(self.exchanges[index].invocation_id)
         return None if outcome is None else outcome.status
 
-    def native_rejection(self, index: int) -> str | None:
+    def native_rejection(self, index: int, batch_version: str | None = None) -> str | None:
         """The rule the unchanged validators name for this answer (as attempt 2's
         named-rule note re-derives it), or None when the answer validates."""
         prosecution = self.exchanges[index].task == "phase7_batch_prosecution"
@@ -269,7 +269,11 @@ class Run11Replay:
         targets = tuple(item.target_id for item in response.items)
         try:
             validate_role_batch_response(
-                "PROSECUTION" if prosecution else "DEFENSE", self.packet, targets, response
+                "PROSECUTION" if prosecution else "DEFENSE",
+                self.packet,
+                targets,
+                response,
+                batch_version=batch_version,
             )
         except ValueError as error:
             return str(error)
@@ -335,8 +339,17 @@ def _first_difference(
     return None
 
 
+RUN11_BATCH_METADATA: dict[str, Any] = {
+    "batch_packet_projection": "canonical-typed-v2",
+    "batch_recovery_note": "named-rule-v1",
+}
+
+
 async def replay_run11(
-    tmp_path: Path, *, answers: Sequence[RecordedAnswer] | None = None
+    tmp_path: Path,
+    *,
+    answers: Sequence[RecordedAnswer] | None = None,
+    metadata: dict[str, Any] | None = None,
 ) -> Run11Replay:
     """Replay Phase 7 first passes of run 11; returns what happened, never raises the
     run's own stop (it is in ``stop``)."""
@@ -382,10 +395,9 @@ async def replay_run11(
                     config=LLMCallConfig(
                         model=configured.model,
                         temperature=0,
-                        metadata={
-                            "batch_packet_projection": "canonical-typed-v2",
-                            "batch_recovery_note": "named-rule-v1",
-                        },
+                        # Run 11's batch metadata unless a test selects another
+                        # (the ADR-065 replay selects compact-role-display-v1).
+                        metadata=dict(RUN11_BATCH_METADATA if metadata is None else metadata),
                     ),
                 )
 
