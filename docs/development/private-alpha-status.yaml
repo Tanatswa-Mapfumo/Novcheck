@@ -1076,3 +1076,9 @@ run11_changes_merged_20261215:
   merged_on: "owner 'do it now' (2026-12-15T05:11:47Z), before the combined test chain finished; chain started 05:11 detached; run 11 waits for its result"
   limit_edit: "78e99c6: LIVE_SMOKE_MAX_MODEL_CALLS and HARD_CALL_CAP 45 -> 60 and their tests, nothing else (owner-approved 2026-12-13T04:01Z); no permission prompt appeared on the Mac"
   approval: ".novelty-harness/alpha-evidence/20261215/live-smoke-approval-11.json (permission owner-card-20261214t115428z)"
+owner_do_it_now_20261215:
+  said_at: "2026-12-15T05:11:46Z"
+  words: "do it now"
+  in_reply_to: "coordinator message that run 11 was set for just after 10:00 UTC"
+  coordinator_reading: "the owner's instruction to start live run 11 now rather than wait for 10:00 UTC"
+  outcome: "merge, status entries, approval 11 and bundle done; dry run at 05:12 failed only off_peak_window (run window start + 5400 s must end before the 06:00 UTC peak), so run 11 was not started; check not edited or bypassed; next start passing the check is 10:00 UTC"
