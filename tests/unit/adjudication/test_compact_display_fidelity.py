@@ -31,9 +31,9 @@ from novelty_harness.adjudication.compact_display import (
 from novelty_harness.adjudication.needs import gate_d_external_fact_bases
 from novelty_harness.adjudication.packet import AdjudicationCasePacket
 from novelty_harness.adjudication.prompts import UNTRUSTED_CONTEXT_SUFFIX
+from novelty_harness.adjudication.reask_guard import judge_basis_ids
 from novelty_harness.adjudication.target_index import target_citation_index
 from novelty_harness.application.phase7_model_adapter import _packet_block
-from novelty_harness.application.phase7_reask_guard import judge_basis_ids
 from novelty_harness.runtime.tracing.hashing import canonical_hash, canonical_json
 
 FIXTURE = Path(__file__).parents[2] / "fixtures" / "run11_packet"

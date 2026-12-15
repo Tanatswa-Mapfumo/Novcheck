@@ -36,12 +36,12 @@ from novelty_harness.adjudication.batch_models import (
 )
 from novelty_harness.adjudication.batch_prompts import validate_role_batch_response
 from novelty_harness.adjudication.packet import AdjudicationCasePacket, build_adjudication_case
-from novelty_harness.application.phase7_batches import run_independent_batched_first_passes
-from novelty_harness.application.phase7_reask_guard import (
+from novelty_harness.adjudication.reask_guard import (
     _keep_direct,  # the guard's per-row direct-challenge rule
     batch_guard,
     role_comparison_ids,
 )
+from novelty_harness.application.phase7_batches import run_independent_batched_first_passes
 from novelty_harness.evidence.graph.sqlalchemy_repository import SqlAlchemyEvidenceGraphRepository
 from novelty_harness.ports.models import LLMCallConfig
 from novelty_harness.providers.deepseek import DeepSeekProvider
@@ -255,6 +255,10 @@ class Run11Replay:
 
     def _data(self, index: int) -> dict[str, Any]:
         return json.loads(self.exchanges[index].answer.raw_text)
+
+    def outcome(self, index: int) -> Any:
+        """The stored RoleBatchAttemptOutcomeV1 of this exchange, or None."""
+        return self.outcomes.get(self.exchanges[index].invocation_id)
 
     def outcome_status(self, index: int) -> str | None:
         outcome = self.outcomes.get(self.exchanges[index].invocation_id)

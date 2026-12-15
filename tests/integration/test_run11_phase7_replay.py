@@ -9,14 +9,15 @@ import json
 
 import pytest
 
+from novelty_harness.adjudication.reask_guard import PHASE7_NATIVE_CATEGORY
 from novelty_harness.adjudication.repository import Phase7AuthorityError
 from novelty_harness.application.phase7_batch_model_adapter import RoleBatchModelOutputError
-from novelty_harness.application.phase7_reask_guard import PHASE7_NATIVE_CATEGORY
 from novelty_harness.runtime.semantic.reask import (
     STEP_VERDICT_CATEGORY,
     STEP_VERDICT_CHANGED,
     StepVerdictChanged,
 )
+from novelty_harness.runtime.tracing.hashing import canonical_hash
 from tests.fixtures.run11_replay import (
     ATTEMPT_ONE,
     ATTEMPT_TWO,
@@ -63,21 +64,41 @@ async def test_run11_replays_to_its_recorded_stop(tmp_path):
     assert difference.target_id == "mcu_comb_bfa46c7a41019798eefd124d"
     assert difference.fact == "needs"  # attempt 1's COVERAGE research gap was dropped
     assert difference.after == ()
-    # Attempt 2 itself is natively valid, so the batch store refuses to record the
-    # guard rejection as NATIVE_REJECTED: the run stops on that authority error (as
-    # run 11 did: its graph holds no attempt-2 outcome), not on StepVerdictChanged.
+    # Attempt 2 itself is natively valid. Before the fix the batch store refused to
+    # record the guard rejection as NATIVE_REJECTED and the run stopped on a
+    # Phase7AuthorityError with no attempt-2 outcome. Now the store re-runs the guard
+    # itself and records the named GUARD_REJECTED outcome with its first difference;
+    # the run stops on the guard's own failure.
     assert replay.native_rejection(ATTEMPT_TWO) is None
-    assert isinstance(replay.stop, Phase7AuthorityError)
-    assert str(replay.stop) == "Native rejection contains a valid exact batch response"
+    assert isinstance(replay.stop, StepVerdictChanged)
+    assert not isinstance(replay.stop, Phase7AuthorityError)
+    assert str(replay.stop) == STEP_VERDICT_CHANGED
     rejected = replay.stop.__context__
     assert isinstance(rejected, RoleBatchModelOutputError)
-    assert rejected.outcome.failure_code == "NATIVE_REJECTED"
-    assert isinstance(rejected.__cause__, StepVerdictChanged)
+    assert rejected.outcome.failure_code == "GUARD_REJECTED"
+    stored = replay.outcome(ATTEMPT_TWO)
+    assert stored is not None
+    assert stored.status == "REJECTED"
+    assert stored.failure_code == "GUARD_REJECTED"
+    assert stored.response_hash == canonical_hash(
+        json.loads(replay.exchanges[ATTEMPT_TWO].answer.raw_text)
+    )
+    recorded = stored.guard_difference
+    assert recorded is not None
+    assert (recorded.target_id, recorded.fact, recorded.after) == (
+        difference.target_id,
+        difference.fact,
+        [],
+    )
+    assert recorded.before == [list(row) for row in difference.before]
+    assert recorded.before == [
+        ["GAP", "mcu_comb_bfa46c7a41019798eefd124d", "COVERAGE", "FIRST_PASS"]
+    ]
 
     # (d) The defense answer is accepted by the real validators.
     assert replay.outcome_status(DEFENSE) == "ACCEPTED"
     assert replay.outcome_status(ATTEMPT_ONE) == "REJECTED"
-    assert replay.outcome_status(ATTEMPT_TWO) is None  # never recorded, as in run 11
+    assert replay.outcome_status(ATTEMPT_TWO) == "REJECTED"  # run 11 recorded none
 
 
 def test_patched_answer_changes_only_the_named_json(tmp_path):

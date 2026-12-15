@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 
 from novelty_harness.adjudication import prompts
-from novelty_harness.application.phase7_reask_guard import PHASE7_NATIVE_CATEGORY
+from novelty_harness.adjudication.reask_guard import PHASE7_NATIVE_CATEGORY
 from novelty_harness.runtime.semantic.reask import STEP_VERDICT_CATEGORY, STEP_VERDICT_CHANGED
 from tests.fixtures.run11_replay import (
     ATTEMPT_ONE,

@@ -10,10 +10,10 @@ import json
 
 import pytest
 
+from novelty_harness.adjudication import reask_guard as guard
 from novelty_harness.adjudication.judge import JudgeFinding
 from novelty_harness.adjudication.prompts import JUDGE_RUBRIC_VERSION
 from novelty_harness.adjudication.roles import RebuttalCase
-from novelty_harness.application import phase7_reask_guard as guard
 from novelty_harness.application.phase7_model_adapter import (
     EvidenceJudgeModelAdapter,
     Phase7ModelOutputError,
@@ -561,3 +561,62 @@ def test_valid_split_of_many_rows_is_still_accepted_up_to_the_bound():
     with pytest.raises(reask.StepVerdictChanged):
         guard._keep_direct(many, (*pieces, frozenset({"A8"}), frozenset({"B8"})))
     guard._keep_direct(many, many)  # exact equality still allowed
+
+
+# --- run 11: the batch guard names its first difference (store re-derives it) ---
+
+
+def difference(step_guard, first, retry):
+    with pytest.raises(guard.VerdictDifference) as caught:
+        step_guard.keep(step_guard.facts(first), step_guard.facts(retry))
+    error = caught.value
+    assert isinstance(error, reask.StepVerdictChanged)
+    assert str(error) == reask.STEP_VERDICT_CHANGED  # the journaled message is unchanged
+    return (error.target_id, error.fact, error.before, error.after)
+
+
+def test_batch_guard_names_the_first_difference_as_json(packet):
+    case = dumped(valid_case(packet))
+    target = case["target_id"]
+    own = case["challenges"][0]["comparison_ids"][0]
+    batch = guard.batch_guard((target,), prosecution=True, held=held(case))
+    gap = {"target_id": target, "gap_type": "COVERAGE", "requesting_stage": "FIRST_PASS"}
+    with_gap = {**case, "research_gaps": [gap]}
+    unresolved = {**case, "challenges": [challenge(case, effect="UNRESOLVED_CHALLENGE")]}
+    # needs are compared before findings (run 11: a COVERAGE gap dropped on retry)
+    assert difference(batch, {"items": [with_gap]}, {"items": [unresolved]}) == (
+        target,
+        "needs",
+        [["GAP", target, "COVERAGE", "FIRST_PASS"]],
+        [],
+    )
+    assert difference(batch, {"items": [case]}, {"items": [unresolved]}) == (
+        target,
+        "UNRESOLVED_CHALLENGE count",
+        0,
+        1,
+    )
+    assert difference(batch, {"items": [case]}, {"items": [{**case, "challenges": []}]}) == (
+        target,
+        "DIRECT_CHALLENGE comparisons",
+        [[own]],
+        [],
+    )
+    assert difference(batch, {"items": [case]}, {"items": []}) == (
+        target,
+        "target case",
+        "present",
+        "missing",
+    )
+
+
+def test_first_difference_is_deterministic_across_kinds(packet):
+    case = dumped(valid_case(packet))
+    target = case["target_id"]
+    batch = guard.batch_guard((target,), prosecution=True, held=held(case))
+    first = {**case, "challenges": [challenge(case, effect="UNRESOLVED_CHALLENGE")]}
+    retry = {**case, "challenges": [challenge(case, effect="NO_MATERIAL_CHALLENGE")]}
+    # kinds are visited in sorted order, so NO_MATERIAL_CHALLENGE (0 -> 1) is first
+    assert difference(batch, {"items": [first]}, {"items": [retry]})[1] == (
+        "NO_MATERIAL_CHALLENGE count"
+    )

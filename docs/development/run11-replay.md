@@ -30,6 +30,10 @@ Live smoke run 11 (evidence `20261215/live-smoke-01`) stopped in Phase 7 first p
   `STEP_VERDICT_CHANGED`, because the adapter writes it first. The job outcome is the
   same either way (`ASSESSMENT_OPERATION_FAILED`). However, a guard rejection of a
   natively valid batch retry cannot be stored as an outcome.
+- **Fixed (ADR-056 amendment, 15 Dec 2026).** The adapter now labels the outcome
+  `GUARD_REJECTED` with the guard's first difference. The store re-runs the guard
+  itself and records that outcome. The replay now ends on `StepVerdictChanged`, with
+  attempt 2 stored as `GUARD_REJECTED` (difference: `needs` of `mcu_comb_bfa46c7a…`).
 
 The replay re-runs those three calls offline against the real answers, so a Phase 7
 fix can be tested before paying for another live run.

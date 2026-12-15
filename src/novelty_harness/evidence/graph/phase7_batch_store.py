@@ -14,6 +14,7 @@ from novelty_harness.adjudication.batch_models import (
     RoleBatchAttemptV1,
     RoleBatchClosureV1,
     RoleBatchConfigurationV1,
+    RoleBatchGuardDifferenceV1,
     RoleBatchItemExecutionV1,
     WireLedgerCheckpointV1,
     WireReservationV2,
@@ -35,6 +36,11 @@ from novelty_harness.adjudication.batch_prompts import (
 from novelty_harness.adjudication.method_registry import registered_method
 from novelty_harness.adjudication.models import Phase7RunRecord, Phase7RunState, Phase7RunTransition
 from novelty_harness.adjudication.packet import AdjudicationCasePacket, build_adjudication_case
+from novelty_harness.adjudication.reask_guard import (
+    VerdictDifference,
+    batch_guard,
+    role_comparison_ids,
+)
 from novelty_harness.adjudication.repository import Phase7AuthorityError
 from novelty_harness.adjudication.roles import (
     DefenseCase,
@@ -58,6 +64,7 @@ from novelty_harness.evidence.graph.phase7_store import (
     load_phase7_run_in_session,
 )
 from novelty_harness.ports.models import LLMCallConfig
+from novelty_harness.runtime.semantic.reask import FactsUnreadable, StepVerdictChanged
 from novelty_harness.runtime.tracing.hashing import canonical_hash, canonical_json
 
 type ScopedRun = (
@@ -352,7 +359,7 @@ def _validate_outcome(
             reservation is None
             or value.audit is None
             or value.response_hash is None
-            or value.failure_code not in {"SCHEMA_REJECTED", "NATIVE_REJECTED"}
+            or value.failure_code not in {"SCHEMA_REJECTED", "NATIVE_REJECTED", "GUARD_REJECTED"}
         ):
             raise Phase7AuthorityError("Rejected batch lacks a complete observed response/mirror")
         required_state = "INVALID" if value.failure_code == "SCHEMA_REJECTED" else "VALIDATED"
@@ -376,6 +383,10 @@ def _validate_outcome(
         else:
             if value.failure_code == "SCHEMA_REJECTED":
                 raise Phase7AuthorityError("Schema rejection contains schema-valid output")
+            if value.failure_code == "GUARD_REJECTED":
+                # Not an application label: the store re-runs the guard itself.
+                _require_guard_rejection(session, run, packet, attempt, configuration, value)
+                return attempt, configuration
             try:
                 _items(configuration, packet, value.response, frozen=frozen)
             except Phase7AuthorityError:
@@ -385,6 +396,67 @@ def _validate_outcome(
     elif value.failure_code is None:
         raise Phase7AuthorityError("Unknown batch outcome requires an explicit safe failure code")
     return attempt, configuration
+
+
+def _require_guard_rejection(
+    session: Session,
+    run: Phase7RunRecord,
+    packet: AdjudicationCasePacket,
+    attempt: RoleBatchAttemptV1,
+    configuration: RoleBatchConfigurationV1,
+    value: RoleBatchAttemptOutcomeV1,
+) -> None:
+    """ADR-056 run 11 amendment: a GUARD_REJECTED outcome stands only if this store,
+    re-running the batch guard on the stored attempt-1 rejection of the same step and
+    this attempt-2 response, finds a difference, and it is exactly the stored one."""
+    if attempt.attempt_number != 2:
+        raise Phase7AuthorityError("Batch guard rejection requires a second attempt")
+    first_row = session.scalar(
+        select(RoleBatchAttemptRow).where(
+            RoleBatchAttemptRow.configuration_id == configuration.configuration_id,
+            RoleBatchAttemptRow.attempt_number == 1,
+        )
+    )
+    first_outcome = (
+        None
+        if first_row is None
+        else session.scalar(
+            select(RoleBatchOutcomeRow).where(
+                RoleBatchOutcomeRow.invocation_id == first_row.invocation_id
+            )
+        )
+    )
+    if first_row is None or first_outcome is None:
+        raise Phase7AuthorityError("Batch guard rejection requires a rejected first attempt")
+    first = _load_outcome(session, run, packet, first_row.invocation_id)
+    if first.status != "REJECTED":
+        raise Phase7AuthorityError("Batch guard rejection requires a rejected first attempt")
+    guard = batch_guard(
+        configuration.target_ids,
+        prosecution=configuration.role == "PROSECUTION",
+        held=role_comparison_ids(packet),
+    )
+    try:
+        before, after = guard.facts(first.response), guard.facts(value.response)
+    except FactsUnreadable as error:
+        raise Phase7AuthorityError("Batch guard rejection facts are unreadable") from error
+    if before is None or after is None:
+        raise Phase7AuthorityError("Batch guard rejection facts are unreadable")
+    try:
+        guard.keep(before, after)
+    except VerdictDifference as changed:
+        derived = RoleBatchGuardDifferenceV1(
+            target_id=changed.target_id,
+            fact=changed.fact,
+            before=changed.before,
+            after=changed.after,
+        )
+    except StepVerdictChanged as error:
+        raise Phase7AuthorityError("Batch guard rejection names no difference") from error
+    else:
+        raise Phase7AuthorityError("Batch guard finds no difference for a guard rejection")
+    if derived != value.guard_difference:
+        raise Phase7AuthorityError("Batch guard rejection differs from the guard's own difference")
 
 
 def register_role_batch_configuration(
