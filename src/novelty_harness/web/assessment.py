@@ -683,6 +683,12 @@ def provider_query_contract(execution_profile: str) -> ProviderQueryContract | N
     return None
 
 
+def search_context_rule(execution_profile: str) -> bool:
+    """ADR-066: only the explicit reference profile states the idea-context rule
+    (strategist batch v4, reviser slice v4 and plan-wide v2, critic v6)."""
+    return execution_profile == "private-alpha-reference-batch-v1"
+
+
 def phase3_known_tail(
     mcu_count: int, *, per_mcu_planning: bool
 ) -> tuple[tuple[WorkStage, str], ...]:
@@ -935,25 +941,30 @@ async def _run_with_clients(
                 EvidenceFamilyApplicabilityAssessor(runner(), reask=step_reask),
                 # ADR-054: only the explicit reference profile plans and revises per MCU.
                 # ADR-061: and only it states and checks the provider query contract.
+                # ADR-066: and only it states the idea-context rule (batch v4).
                 SearchStrategist(
                     runner(thinking=True),
                     per_mcu_batches=per_mcu_planning,
                     query_contract=provider_query_contract(settings.execution_profile),
+                    context_rule=search_context_rule(settings.execution_profile),
                 ),
                 # ADR-058/ADR-060/ADR-063: only the reference profile uses the critic's
-                # design rules and set-aside (v3), the bounded answer (v4) and the
-                # provider query contract with its demand set-aside (v5).
+                # design rules and set-aside (v3), the bounded answer (v4), the
+                # provider query contract with its demand set-aside (v5) and, ADR-066,
+                # the idea-context rule (v6).
                 SearchPlanCritic(
                     runner(),
                     reask=step_reask,
-                    critic_version="search-critic-v5" if reference_profile else "search-critic-v2",
+                    critic_version="search-critic-v6" if reference_profile else "search-critic-v2",
                 ),
                 # ADR-063 fix 3: plan-wide issues are revised in one call (reference).
+                # ADR-066: slice v4 and plan-wide v2 restate the idea-context rule.
                 SearchPlanReviser(
                     runner(),
                     per_mcu_batches=per_mcu_planning,
                     query_contract=provider_query_contract(settings.execution_profile),
                     plan_wide=reference_profile,
+                    context_rule=search_context_rule(settings.execution_profile),
                 ),
                 ScreeningExecutor(registry, policy),
                 # ADR-058 part 2: only the reference profile plans searchable branches.

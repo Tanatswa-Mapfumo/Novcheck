@@ -247,10 +247,10 @@ def research_plan(blocks):
                     }
                 )
     # ADR-054: the reference profile sends one batch per MCU with a planning_scope.
-    # ADR-058 part 2: it plans only searchable families (ADR-061: batch v3); the applicability
-    # block then holds only those rows, so this answer covers exactly them.
+    # ADR-058 part 2: it plans only searchable families (ADR-061: batch v3; ADR-066: batch
+    # v4); the applicability block then holds only those rows, so this answer covers them.
     version = (
-        "search-strategist-mcu-batch-v3" if "planning_scope" in blocks else "search-strategist-v1"
+        "search-strategist-mcu-batch-v4" if "planning_scope" in blocks else "search-strategist-v1"
     )
     return {"prompt_version": version, "intents": intents, "omissions": omissions}
 
@@ -337,12 +337,12 @@ class ReferenceHTTPRecording:
         elif task == "plan_research":
             response = research_plan(blocks)
         elif task == "criticize_search":
-            # ADR-060/ADR-063: the reference profile uses critic v5 (always PASS here).
+            # ADR-060/ADR-063/ADR-066: the reference profile uses critic v6 (always PASS).
             response = {
                 **critic_response(),
-                "prompt_version": "search-critic-changed-mcus-v5"
+                "prompt_version": "search-critic-changed-mcus-v6"
                 if "critique_scope" in blocks
-                else "search-critic-v5",
+                else "search-critic-v6",
                 "unlisted_material_count": 0,
                 "unlisted_warning_count": 0,
             }

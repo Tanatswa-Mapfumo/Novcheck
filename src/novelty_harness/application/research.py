@@ -13,6 +13,11 @@ from novelty_harness.domain.research import (
     SearchPlanReview,
 )
 from novelty_harness.research.applicability import EvidenceFamilyApplicabilityAssessor
+from novelty_harness.research.context_terms import (
+    CONTEXT_DIAGNOSTIC_PATH,
+    QueryContextDiagnostic,
+    context_diagnostic,
+)
 from novelty_harness.research.coverage import evaluate_coverage, searchable_families
 from novelty_harness.research.critique import SearchPlanCritic
 from novelty_harness.research.models import SEARCH_SCOPE_POLICY, ResearchPlan
@@ -106,6 +111,10 @@ class Phase3ResearchComponents:
         if self.search_scope == SEARCH_SCOPE_POLICY:
             searchable = searchable_families(self.executor.registry, self.executor.policy)
             scope["searchable_families"] = searchable
+        # ADR-066: the idea-context rule's offline diagnostic (reference profile only;
+        # recorded, never a rejection).
+        context_rule = bool(getattr(self.strategist, "context_rule", False))
+        diagnostics: list[QueryContextDiagnostic] = []
         try:
             plan = await self.strategist.build_plan(
                 assessment_id=assessment_id,
@@ -116,6 +125,12 @@ class Phase3ResearchComponents:
                 applicability=applicability,
                 **scope,
             )
+            if context_rule:
+                diagnostics.append(
+                    context_diagnostic(
+                        plan, idea, graph.mcus, graph.combinations, stage="strategist"
+                    )
+                )
             plan, reviews = await review_and_revise(
                 plan=plan,
                 idea=idea,
@@ -125,6 +140,10 @@ class Phase3ResearchComponents:
                 max_revisions=self.max_revisions,
                 combinations=graph.combinations,
             )
+            if context_rule:
+                diagnostics.append(
+                    context_diagnostic(plan, idea, graph.mcus, graph.combinations, stage="final")
+                )
         finally:
             # ADR-055: noted per-MCU rejections, also when the run stops here. Only
             # the per-MCU path records any, so the legacy artifacts are unchanged.
@@ -136,6 +155,8 @@ class Phase3ResearchComponents:
             set_asides = tuple(getattr(self.critic, "set_asides", ()))
             if set_asides:
                 writer.write_jsonl(assessment_id, "phase3/critic_set_asides.jsonl", set_asides)
+            if diagnostics:
+                writer.write_jsonl(assessment_id, CONTEXT_DIAGNOSTIC_PATH, diagnostics)
         if searchable is not None:
             if plan.searchable_families != searchable:
                 raise ValueError("Phase 3 plan scope differs from the provider registry")
