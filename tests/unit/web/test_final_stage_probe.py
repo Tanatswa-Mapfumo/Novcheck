@@ -73,6 +73,7 @@ def _args(
         "probe_permission": "probe-run11-adr065",
         "assumed_input_tokens_per_call": probe.DEFAULT_ASSUMED_INPUT_TOKENS,
         "deadline_seconds": 1800,
+        "overall_cap": 335,
         "render": False,
         "i_approve_paid_probe": True,
     }
@@ -89,13 +90,19 @@ class _NoNetwork(httpx.AsyncBaseTransport):
 
 
 class _Saved(httpx.AsyncBaseTransport):
-    """Answers each role's n-th request with run 11's n-th saved answer, restated v4."""
+    """Answers each role's n-th request with run 11's n-th saved answer, restated v4,
+    and records how many ledger rows existed when each request arrived."""
 
-    def __init__(self) -> None:
+    def __init__(self, ledger: Path | None = None) -> None:
         self.calls: list[tuple[str, dict[str, str]]] = []
+        self.ledger = ledger
+        self.rows_at_send: list[int] = []
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         assert str(request.url) == probe.ENDPOINT
+        if self.ledger is not None:
+            rows = self.ledger / "model-attempts.jsonl"
+            self.rows_at_send.append(len(rows.read_text().splitlines()) if rows.exists() else 0)
         task = probe.task_of(json.loads(request.content))
         self.calls.append((task, dict(request.headers)))
         saved = [a for a in STATE.expected["answers"] if a["task"] == task]
@@ -124,7 +131,7 @@ class _Saved(httpx.AsyncBaseTransport):
         ({"price_input_per_mtok": 0}, "price_input_per_mtok"),
         ({"packet_digest": "0" * 64}, "packet_digest"),
         ({"prior_actual_calls": 2}, "prior_actual_calls"),
-        ({"overall_cap": 8}, "exceeds overall cap"),
+        ({"overall_cap": 8}, "overall_cap"),
         ({"kind": "live-smoke"}, "kind"),
         ({"method_set": "default"}, "method_set"),
         ({"status": "PENDING"}, "status"),
@@ -135,6 +142,7 @@ def test_a_record_without_the_explicit_probe_permission_is_refused(kit, changes,
     with pytest.raises(probe.ProbeRefused, match=problem):
         probe.paid_probe(args, STATE, transport=_NoNetwork(), read_key=_no_key, now=OFF_PEAK)
     assert not list(kit["evidence"].rglob("*")) and not (kit["jobs"] / "execution.lock").exists()
+    assert sorted(p.name for p in kit["jobs"].iterdir()) == ["a" * 32]
 
 
 @pytest.mark.parametrize(
@@ -178,8 +186,85 @@ def test_a_used_permission_or_record_is_refused(kit):
         )
 
 
-def test_the_dollar_cap_cannot_exceed_what_the_owner_was_asked_for():
-    assert probe.PROBE_HARD_CALL_CAP == 6 and probe.PROBE_HARD_MAX_SPEND_USD == 0.60
+@pytest.mark.parametrize(
+    ("spend", "cap", "ok"),
+    [(0.60, 6, True), (0.6000001, 6, False), (0.60, 7, False), (0.01, 1, True)],
+)
+def test_the_caps_cannot_exceed_what_the_owner_was_asked_for(kit, spend, cap, ok):
+    args = _args(kit, _record(probe_max_spend_usd=spend, probe_call_cap=cap))
+    checks, approved = probe.gates(
+        args, packet_digest=STATE.expected["packet_digest"], now=OFF_PEAK
+    )
+    assert (approved is not None) is ok, checks
+
+
+@pytest.mark.parametrize(
+    ("changes", "problem"),
+    [
+        ({"deadline_seconds": 0}, "deadline"),
+        ({"deadline_seconds": 99_999}, "deadline"),
+        ({"assumed_input_tokens_per_call": 1}, "assumed_input_tokens"),
+        ({"overall_cap": 400}, "overall_cap"),
+    ],
+)
+def test_command_line_values_cannot_loosen_the_approved_terms(kit, changes, problem):
+    args = _args(kit, _record(), **changes)
+    with pytest.raises(probe.ProbeRefused, match=problem):
+        probe.paid_probe(args, STATE, transport=_NoNetwork(), read_key=_no_key, now=OFF_PEAK)
+
+
+def test_the_ledger_must_leave_room_for_the_whole_call_cap(kit):
+    args = _args(kit, _record(overall_cap=8), overall_cap=8)  # 3 used + 6 > 8
+    with pytest.raises(probe.ProbeRefused, match="exceeds overall cap"):
+        probe.paid_probe(args, STATE, transport=_NoNetwork(), read_key=_no_key, now=OFF_PEAK)
+
+
+def test_a_window_that_reaches_peak_hours_is_refused(kit):
+    # Wednesday 05:30 UTC: 1800 s plus the kit's 600 s grace reaches 06:00 peak pricing.
+    early = datetime(2026, 12, 16, 5, 30, tzinfo=UTC)
+    with pytest.raises(probe.ProbeRefused, match="off_peak_window"):
+        probe.paid_probe(
+            _args(kit, _record()), STATE, transport=_NoNetwork(), read_key=_no_key, now=early
+        )
+
+
+def _ledger(kit: dict[str, Path], *, now: datetime, ends_at: datetime) -> probe.ProbeLedger:
+    directory = kit["jobs"] / "probe-x"
+    directory.mkdir()
+    return probe.ProbeLedger(
+        directory=directory,
+        permission="x",
+        cap=6,
+        max_spend=0.6,
+        worst_call=0.01,
+        price_in=0.66,
+        price_out=1.98,
+        overall_cap=335,
+        jobs_dir=kit["jobs"],
+        ends_at=ends_at,
+        clock=lambda: now,
+    )
+
+
+@pytest.mark.parametrize(
+    ("now", "ends_at"),
+    [
+        (OFF_PEAK, OFF_PEAK),  # no time left before the deadline
+        (datetime(2026, 12, 16, 5, 55, tzinfo=UTC), datetime(2026, 12, 16, 9, 0, tzinfo=UTC)),
+    ],
+)
+def test_no_call_starts_that_could_run_past_the_deadline_or_into_peak(kit, now, ends_at):
+    ledger = _ledger(kit, now=now, ends_at=ends_at)
+    with pytest.raises(probe.ProbeCallCap, match="deadline or peak"):
+        ledger(httpx.Request("POST", probe.ENDPOINT))
+    assert not (ledger.directory / "model-attempts.jsonl").exists()
+
+
+def test_each_call_is_in_the_ledger_before_it_is_sent(kit):
+    ledger = _ledger(kit, now=OFF_PEAK, ends_at=OFF_PEAK + probe.timedelta(hours=1))
+    ledger(httpx.Request("POST", probe.ENDPOINT))
+    ledger(httpx.Request("POST", probe.ENDPOINT))
+    assert live_smoke.ledger_total(kit["jobs"])[0] == PRIOR_JOB_CALLS + 2
 
 
 # --- driven through the production path with a mock transport (slow) --------------------
@@ -213,7 +298,8 @@ def test_paid_probe_counts_prices_and_validates_every_call(kit):
     assert all(h["authorization"] == f"Bearer {FAKE_KEY}" for _t, h in transport.calls)
     ledger = kit["jobs"] / "probe-probe-run11-adr065"
     rows = (ledger / "model-attempts.jsonl").read_text().splitlines()
-    assert len(rows) == sent  # counted in the kit's ledger before each send
+    assert len(rows) == sent
+    assert transport.rows_at_send == list(range(1, sent + 1))  # each row before its send
     assert live_smoke.ledger_total(kit["jobs"])[0] == PRIOR_JOB_CALLS + sent
     assert summary["ledger_calls_after"] == PRIOR_JOB_CALLS + sent
     assert summary["spend"]["reserved_calls"] == sent

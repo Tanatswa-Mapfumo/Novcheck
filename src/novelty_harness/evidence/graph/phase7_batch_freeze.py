@@ -67,8 +67,12 @@ def validate_batch_freeze_in_session(
     *,
     require_bindings: bool,
 ) -> None:
-    # Reverifies committed records under their own registered methods.
-    closure = load_role_batch_closure_in_session(session, load_view, proposed.run_id, frozen=True)
+    # A reload (its manifest is stored, so bindings are required) reverifies committed
+    # records under their own registered methods; a new freeze is new work and accepts
+    # only the registry's current methods.
+    closure = load_role_batch_closure_in_session(
+        session, load_view, proposed.run_id, frozen=require_bindings
+    )
     if not closure.configurations or closure.packet_digest != packet.digest:
         raise Phase7AuthorityError("Frozen batch case/configuration closure is missing or foreign")
     partition = closure.configurations[0].partition

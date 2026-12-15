@@ -1,5 +1,6 @@
 """Sealed Phase 7 assessment-context transactions in the Phase 6 database."""
 
+import json
 from collections.abc import Callable
 from functools import partial
 from typing import cast
@@ -1098,7 +1099,20 @@ def record_phase7_artifact(
         raise Phase7AuthorityError("Artifact document differs from its scoped proposal")
     validate_semantic_execution(artifact, committed)
     with Session(engine) as session, session.begin():
-        validate_semantic_execution(artifact, load_phase7_artifacts_in_session(session, run_id))
+        in_session = load_phase7_artifacts_in_session(session, run_id)
+        validate_semantic_execution(artifact, in_session)
+        if artifact.kind == "SEMANTIC_CONFIGURATION":
+            # ADR-065: re-checked in the writing transaction, so a batch configuration
+            # registered meanwhile cannot leave the run with two method sets.
+            _require_one_method_set(
+                run_method_sets_in_session(session, run_id, in_session).union(
+                    (
+                        configured_method_set(
+                            SemanticConfiguration.model_validate_json(artifact.document_json)
+                        ),
+                    )
+                )
+            )
         existing = session.get(Phase7ArtifactRow, artifact.artifact_id)
         if existing is not None:
             if existing.document_json != canonical_json(artifact):
@@ -1654,7 +1668,9 @@ def _validate_phase7_freeze_in_session(
     if (
         len(
             {
-                CounterbalanceRun.model_validate_json(a.document_json).rubric_version
+                # As trace publication reads it: an older stored judge run is never
+                # re-parsed here, so reverification is not refused by a newer model.
+                json.loads(a.document_json).get("rubric_version")
                 for a in artifacts
                 if a.kind == "JUDGE_RUN"
             }

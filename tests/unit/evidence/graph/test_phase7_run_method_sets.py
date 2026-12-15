@@ -21,6 +21,7 @@ from novelty_harness.adjudication.repository import Phase7AuthorityError
 from novelty_harness.application.phase7_execution import invocation_configuration
 from novelty_harness.application.phase7_model_adapter import (
     EvidenceJudgeModelAdapter,
+    Phase7ModelOutputError,
     ProsecutionModelAdapter,
     RebuttalModelAdapter,
 )
@@ -212,8 +213,10 @@ def test_single_role_adapter_asks_for_and_accepts_only_the_current_version(tmp_p
     with substituted(ROLE_NOW):
         provider = StubLLMProvider({"phase7_prosecutor": answer.model_dump(mode="json")})
         adapter = ProsecutionModelAdapter(SemanticRunner(provider))
-        with pytest.raises(Exception, match="Phase 7"):
+        # The answer still names the old version: the current method's validator refuses it.
+        with pytest.raises(Phase7ModelOutputError) as caught:
             asyncio.run(adapter.propose(packet))
+        assert "prompt version is stale" in str(caught.value.__cause__)
 
 
 @pytest.mark.parametrize("compact", [False, True])
@@ -225,12 +228,15 @@ def test_judge_adapter_refuses_any_rubric_but_its_sets_current(tmp_path, compact
     other = "p7-judge-rubric-v3" if compact else "p7-judge-rubric-v4"
     with pytest.raises(ValueError, match="rubric"):
         asyncio.run(adapter.judge(packet, (), order=("A", "B"), rubric_version=other))
-    with substituted(registry_with(SYN_JUDGE, current={"JUDGE_RUN": SYN_JUDGE.version})):
-        if not compact:
-            with pytest.raises(ValueError, match="rubric"):
-                asyncio.run(
-                    adapter.judge(packet, (), order=("A", "B"), rubric_version="p7-judge-rubric-v3")
-                )
+    if compact:
+        return  # the substituted registry below moves only the default set
+    with (
+        substituted(registry_with(SYN_JUDGE, current={"JUDGE_RUN": SYN_JUDGE.version})),
+        pytest.raises(ValueError, match="rubric"),
+    ):
+        asyncio.run(
+            adapter.judge(packet, (), order=("A", "B"), rubric_version="p7-judge-rubric-v3")
+        )
 
 
 # --- no-pin: run_neutral_judging and the store's judge proposal ----------------------
@@ -274,3 +280,49 @@ def test_no_judge_rubric_labels_are_fixed_per_rule_set():
     # A later current rubric never moves them.
     with substituted(registry_with(SYN_JUDGE, current={"JUDGE_RUN": SYN_JUDGE.version})):
         assert NO_JUDGE_RUBRIC_LABELS["p7-validators-v1"] == "p7-judge-rubric-v3"
+
+
+def test_a_batch_configuration_cannot_join_a_run_of_another_method_set(world):
+    repository, run, packet = world
+    target = sorted(packet.target_ids)[0]
+    repository.record_phase7_artifact(
+        run.run_id,
+        make_phase7_artifact(run.run_id, "SEMANTIC_CONFIGURATION", _semantic(packet, target, {})),
+    )
+    with pytest.raises(Phase7AuthorityError, match="mixes method sets"):
+        repository.register_role_batch_configuration(
+            run.run_id, batches._compact_config(world, "PROSECUTION")
+        )
+    repository.register_role_batch_configuration(
+        run.run_id, batches.config_for(world, "PROSECUTION")
+    )
+
+
+def _label(repository, frozen, artifacts):
+    from novelty_harness.application.phase7 import _no_judge_rubric_label
+
+    return _no_judge_rubric_label(repository, frozen, artifacts)
+
+
+def test_the_no_judge_label_follows_the_runs_own_set(world):
+    from novelty_harness.adjudication.batch_frozen import FrozenAdjudicationV2
+
+    repository, run, packet = world
+    target = sorted(packet.target_ids)[0]
+
+    def semantic(metadata):
+        value = _semantic(packet, target, metadata)
+        return make_phase7_artifact(run.run_id, "SEMANTIC_CONFIGURATION", value)
+
+    old = object()  # not a batch freeze: semantic configurations only
+    assert _label(repository, old, ()) == "p7-judge-rubric-v3"  # old runs keep v3
+    assert _label(repository, old, (semantic({}),)) == "p7-judge-rubric-v3"
+    assert _label(repository, old, (semantic(COMPACT),)) == "p7-judge-rubric-v4"
+    with pytest.raises(ValueError, match="mixes method sets"):
+        _label(repository, old, (semantic({}), semantic(COMPACT)))
+    # A batch run with no judge call: the label follows its batch configurations.
+    repository.register_role_batch_configuration(
+        run.run_id, batches._compact_config(world, "PROSECUTION")
+    )
+    frozen = FrozenAdjudicationV2.model_construct(run_id=run.run_id)
+    assert _label(repository, frozen, ()) == "p7-judge-rubric-v4"

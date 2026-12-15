@@ -46,7 +46,7 @@ import shutil
 import sys
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 
@@ -72,6 +72,7 @@ BATCH_METADATA: dict[str, Any] = {
 ENDPOINT = "https://api.deepseek.com/chat/completions"
 PLACEHOLDER_KEY = "final-stage-probe-render-placeholder-not-a-credential"
 DEFAULT_STATE = ROOT / "tests/fixtures/run11"
+CALL_TIMEOUT = timedelta(seconds=600)
 DEFAULT_ASSUMED_INPUT_TOKENS = 180_000  # run 11's Phase 7 requests were 135-180k tokens
 ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9._-]{2,63}$")
 CARD_PATTERN = re.compile(r"^cmsg_[A-Za-z0-9]{8,64}$")
@@ -230,7 +231,7 @@ async def drive(
         async with httpx.AsyncClient(
             transport=transport,
             follow_redirects=False,
-            timeout=httpx.Timeout(900.0, connect=30.0),
+            timeout=httpx.Timeout(CALL_TIMEOUT.total_seconds(), connect=30.0),
             event_hooks={"request": [gate, budget.before_request, record]},
         ) as client:
             provider = DeepSeekProvider(
@@ -360,6 +361,7 @@ def validate_probe_approval(
     permission: str,
     packet_digest: str,
     prior_calls: int,
+    overall_cap: int = live_smoke.OVERALL_CALL_CAP,
 ) -> list[str]:
     """Every mismatch between the owner's probe approval record and this probe."""
     expected: dict[str, Any] = {
@@ -372,6 +374,7 @@ def validate_probe_approval(
         "packet_digest": packet_digest,
         "prior_actual_calls": prior_calls,
         "automatic_resubmission": False,
+        "overall_cap": overall_cap,  # the owner-approved ledger ceiling, as the kit's
     }
     problems = [
         f"{key}: expected {value!r}, found {record.get(key)!r}"
@@ -394,11 +397,8 @@ def validate_probe_approval(
             problems.append(
                 f"{key}: a finite positive price is required, found {record.get(key)!r}"
             )
-    overall = record.get("overall_cap")
-    if isinstance(overall, bool) or not isinstance(overall, int):
-        problems.append(f"overall_cap: an integer is required, found {overall!r}")
-    elif isinstance(cap, int) and prior_calls + cap > overall:
-        problems.append(f"{prior_calls}+{cap} exceeds overall cap {overall}")
+    if isinstance(cap, int) and prior_calls + cap > overall_cap:
+        problems.append(f"{prior_calls}+{cap} exceeds overall cap {overall_cap}")
     return problems
 
 
@@ -432,12 +432,53 @@ class Gate:
     detail: str
 
 
+def _admission_under_lock(jobs_dir: Path) -> live_smoke.Check:
+    """The kit's admission rule for a caller that already holds the execution lock."""
+    if (jobs_dir / "execution.blocked").exists():
+        return live_smoke.Check("admission_free", False, "execution.blocked fence present")
+    active = live_smoke.active_jobs(jobs_dir)
+    if active:
+        return live_smoke.Check("admission_free", False, "queued/running jobs: " + ",".join(active))
+    return live_smoke.Check("admission_free", True, "lock held by the probe, no active job")
+
+
+@dataclass(frozen=True)
+class Approved:
+    record: dict[str, Any]
+    data: bytes  # the exact bytes validated, copied as the use marker
+
+
 def gates(
-    args: argparse.Namespace, *, packet_digest: str, now: datetime | None = None
-) -> tuple[list[Gate], dict[str, Any] | None]:
-    """All paid-mode gates; reads no credential, sends nothing."""
+    args: argparse.Namespace,
+    *,
+    packet_digest: str,
+    now: datetime | None = None,
+    locked: bool = False,
+) -> tuple[list[Gate], Approved | None]:
+    """All paid-mode gates; reads no credential, sends nothing. ``locked``: the caller
+    holds the kit's execution lock (the final, authoritative pass)."""
     checks: list[Gate] = []
     record: dict[str, Any] | None = None
+    data = b""
+    deadline = args.deadline_seconds
+    if not live_smoke.MIN_DEADLINE_SECONDS <= deadline <= live_smoke.MAX_DEADLINE_SECONDS:
+        checks.append(
+            Gate(
+                "deadline",
+                False,
+                f"--deadline-seconds must be {live_smoke.MIN_DEADLINE_SECONDS}.."
+                f"{live_smoke.MAX_DEADLINE_SECONDS}",
+            )
+        )
+    if args.assumed_input_tokens_per_call < DEFAULT_ASSUMED_INPUT_TOKENS:
+        checks.append(
+            Gate(
+                "assumed_input_tokens",
+                False,
+                f"the spend stop assumes at least {DEFAULT_ASSUMED_INPUT_TOKENS} input "
+                "tokens a call",
+            )
+        )
     permission: str | None = args.probe_permission
     if permission is None or ID_PATTERN.fullmatch(permission) is None:
         checks.append(Gate("probe_permission", False, "--probe-permission ID is required"))
@@ -449,13 +490,13 @@ def gates(
         checks.append(Gate("ledger", False, f"jobs ledger missing: {jobs_dir}"))
         return checks, None
     prior, _jobs = live_smoke.ledger_total(jobs_dir)
-    admission = live_smoke.admission_free(jobs_dir)
+    admission = _admission_under_lock(jobs_dir) if locked else live_smoke.admission_free(jobs_dir)
     checks.append(Gate(admission.name, admission.ok, admission.detail))
     if args.approval_record is None:
         checks.append(Gate("approval_record", False, "--approval-record is required"))
     else:
         try:
-            data = args.approval_record.read_bytes()
+            data = bytes(args.approval_record.read_bytes())
             loaded: Any = json.loads(data)
             if not isinstance(loaded, dict):
                 raise ValueError("not an object")
@@ -468,6 +509,7 @@ def gates(
                 permission=permission or "",
                 packet_digest=packet_digest,
                 prior_calls=prior,
+                overall_cap=args.overall_cap,
             )
             digest = hashlib.sha256(data).hexdigest()
             if permission is not None:
@@ -477,14 +519,16 @@ def gates(
             checks.append(Gate("approval_record", not problems, "; ".join(problems) or digest))
     window = live_smoke.off_peak_check(
         now or datetime.now(UTC),
-        int(args.deadline_seconds),
+        int(deadline) + live_smoke.SUPERVISOR_GRACE_SECONDS,
         permission=None,  # a probe never runs in peak hours
         record=None,
         price_in=None,
         price_out=None,
     )
     checks.append(Gate(window.name, window.ok, window.detail))
-    return checks, record if all(c.ok for c in checks) else None
+    if record is None or not all(c.ok for c in checks):
+        return checks, None
+    return checks, Approved(record, data)
 
 
 # --- paid mode -------------------------------------------------------------------------
@@ -503,6 +547,8 @@ class ProbeLedger:
     price_out: float
     overall_cap: int
     jobs_dir: Path
+    ends_at: datetime
+    clock: Callable[[], datetime] = field(default=lambda: datetime.now(UTC))
 
     def __call__(self, request: httpx.Request) -> None:
         if request.url.host != "api.deepseek.com":
@@ -513,6 +559,11 @@ class ProbeLedger:
             price_out=self.price_out,
             worst_call=self.worst_call,
         )
+        now = self.clock()
+        if now + CALL_TIMEOUT > self.ends_at or live_smoke.peak_conflict(
+            now, int(CALL_TIMEOUT.total_seconds())
+        ):
+            raise ProbeCallCap("no time left for another call before the deadline or peak hours")
         if spend["reserved_calls"] >= self.cap:
             raise ProbeCallCap(f"probe call cap {self.cap} used")
         if spend["projected_with_next_call"] > self.max_spend:
@@ -570,25 +621,34 @@ def paid_probe(
     """Refused (ProbeRefused, nothing sent, no credential read) unless every gate
     passes. ``transport`` None is the real network; tests inject a mock."""
     packet_digest = state.expected["packet_digest"]
-    checks, record = gates(args, packet_digest=packet_digest, now=now)
     if not args.i_approve_paid_probe:
         raise ProbeRefused("a paid probe requires --i-approve-paid-probe")
-    if record is None:
+
+    def refuse(checks: list[Gate]) -> ProbeRefused:
         failed = "; ".join(f"{c.name}: {c.detail}" for c in checks if not c.ok)
-        raise ProbeRefused("pre-flight failed: " + failed)
+        return ProbeRefused("pre-flight failed: " + failed)
+
+    checks, approved = gates(args, packet_digest=packet_digest, now=now)
+    if approved is None:
+        raise refuse(checks)
     jobs_dir: Path = args.jobs_dir
     lock = _execution_lock(jobs_dir)
     try:
-        started = datetime.now(UTC)
+        # Authoritative pass under the lock: nothing can start, fence or spend meanwhile.
+        checks, locked = gates(args, packet_digest=packet_digest, now=now, locked=True)
+        if locked is None or locked != approved:
+            raise refuse(checks) if locked is None else ProbeRefused("approval record changed")
+        record, approval_bytes = locked.record, locked.data
+        started = now or datetime.now(UTC)
         evidence = next_probe_dir(args.evidence_root, started.strftime("%Y%m%d"))
         evidence.mkdir(parents=True, mode=0o700)
-        approval_bytes = args.approval_record.read_bytes()
         (evidence / "probe-approval.json").write_bytes(approval_bytes)  # uses the permission
         live_smoke.dump(evidence / "preflight.json", {"checks": [asdict(c) for c in checks]})
         ledger_dir = jobs_dir / f"probe-{args.probe_permission}"
         ledger_dir.mkdir(mode=0o700)  # exists only after a use; a second use is refused
         price_in = float(record["price_input_per_mtok"])
         price_out = float(record["price_output_per_mtok"])
+        clock = (lambda: now) if now is not None else (lambda: datetime.now(UTC))
         ledger = ProbeLedger(
             directory=ledger_dir,
             permission=args.probe_permission,
@@ -599,21 +659,28 @@ def paid_probe(
             ),
             price_in=price_in,
             price_out=price_out,
-            overall_cap=int(record["overall_cap"]),
+            overall_cap=args.overall_cap,
             jobs_dir=jobs_dir,
+            ends_at=started + timedelta(seconds=args.deadline_seconds),
+            clock=clock,
         )
         key = (read_key or _read_key)(args.config)  # only after every gate passed
-        result = asyncio.run(
-            drive(
-                state,
-                evidence / "work",
-                transport=transport,
-                api_key=key,
-                call_limit=ledger.cap,
-                guard=ledger,
-                usage_journal=ledger_dir / "model-usage-live.jsonl",
+        try:
+            result = asyncio.run(
+                _within(
+                    args.deadline_seconds,
+                    state,
+                    evidence / "work",
+                    transport=transport,
+                    api_key=key,
+                    call_limit=ledger.cap,
+                    guard=ledger,
+                    usage_journal=ledger_dir / "model-usage-live.jsonl",
+                )
             )
-        )
+        except TimeoutError:
+            # The ledger and usage journal stay authoritative for what was sent.
+            result = Drive(packet_digest=packet_digest, run_id="", stop="TimeoutError: deadline")
         del key
         sent = evidence / "sent"
         sent.mkdir(mode=0o700)
@@ -646,6 +713,11 @@ def paid_probe(
         os.close(lock)
 
 
+async def _within(seconds: int, *args: Any, **kwargs: Any) -> Drive:
+    """The whole probe ends by its deadline; a cut call is recorded CANCELLED."""
+    return await asyncio.wait_for(drive(*args, **kwargs), timeout=seconds)
+
+
 def _read_key(config: Path) -> str:
     """The live kit's key handling: the private settings file, through AlphaSettings."""
     from novelty_harness.web.config import read_private_settings
@@ -674,7 +746,8 @@ def parse(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument(
         "--assumed-input-tokens-per-call", type=int, default=DEFAULT_ASSUMED_INPUT_TOKENS
     )
-    parser.add_argument("--deadline-seconds", type=int, default=1800)
+    parser.add_argument("--deadline-seconds", type=int, default=live_smoke.MIN_DEADLINE_SECONDS)
+    parser.add_argument("--overall-cap", type=int, default=live_smoke.OVERALL_CALL_CAP)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--render", action="store_true")
     mode.add_argument("--i-approve-paid-probe", action="store_true")

@@ -350,6 +350,13 @@ def _packet_block(
     return ContextBlock(label="case_packet", text=canonical_json(display))
 
 
+# Each role's response models have distinct output schemas, so a pinned schema hash
+# names exactly one model (checked once at import).
+for _models in (PROSECUTION_RESPONSE_MODELS, DEFENSE_RESPONSE_MODELS):
+    if len({canonical_hash(m.model_json_schema()) for m in _models.values()}) != len(_models):
+        raise ImportError("Phase 7 role response models share an output schema")
+
+
 def _by_schema[C: (ProsecutionCase, DefenseCase)](
     models: Mapping[str, type[C]], method: Phase7Method
 ) -> type[C]:

@@ -33,8 +33,14 @@ from novelty_harness.adjudication.batch_prompts import (
 from novelty_harness.adjudication.batch_prompts import (
     make_role_batch_configuration as make_role_batch_configuration,
 )
+from novelty_harness.adjudication.execution import configured_method_set
 from novelty_harness.adjudication.method_registry import registered_method
-from novelty_harness.adjudication.models import Phase7RunRecord, Phase7RunState, Phase7RunTransition
+from novelty_harness.adjudication.models import (
+    Phase7RunRecord,
+    Phase7RunState,
+    Phase7RunTransition,
+    SemanticConfiguration,
+)
 from novelty_harness.adjudication.packet import AdjudicationCasePacket, build_adjudication_case
 from novelty_harness.adjudication.reask_guard import (
     VerdictDifference,
@@ -60,6 +66,7 @@ from novelty_harness.evidence.graph.phase7_batch_models import (
 from novelty_harness.evidence.graph.phase7_models import Phase7ArtifactRow, Phase7RunTransitionRow
 from novelty_harness.evidence.graph.phase7_store import (
     current_phase7_transition_in_session,
+    load_phase7_artifacts_in_session,
     load_phase7_context_in_session,
     load_phase7_run_in_session,
 )
@@ -471,7 +478,7 @@ def register_role_batch_configuration(
         if run.state != Phase7RunState.CASE_BUILT:
             raise Phase7AuthorityError("Batch configuration requires active first-pass state")
         _validate_configuration(configuration, run, packet, require_current=True)
-        # ADR-065: every batch configuration of a run uses one method set.
+        # ADR-065: a run uses one method set across every role, batch and semantic.
         existing = {
             batch_method_set(
                 RoleBatchConfigurationV1.model_validate_json(document, strict=True).configuration
@@ -481,6 +488,10 @@ def register_role_batch_configuration(
                     RoleBatchConfigurationRow.run_id == run_id
                 )
             )
+        } | {
+            configured_method_set(SemanticConfiguration.model_validate_json(a.document_json))
+            for a in load_phase7_artifacts_in_session(session, run_id)
+            if a.kind == "SEMANTIC_CONFIGURATION"
         }
         if existing - {batch_method_set(configuration.configuration)}:
             raise Phase7AuthorityError("Phase 7 run mixes method sets across roles")
