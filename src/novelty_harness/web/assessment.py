@@ -770,6 +770,8 @@ async def _run_with_clients(
     # ADR-062: the owner's per-run permission to record a failed search-plan review and
     # continue (reference profile, marked live smoke run only). Absent: BLOCKED stops.
     review_permission = settings.search_review_failure_permission if reference_profile else None
+    # ADR-064: the owner's one-run peak-hours permission and the peak prices it ran at.
+    peak_permission = settings.peak_hours_permission if reference_profile else None
     run_settings: dict[str, object] = {}
     if per_run_sources is not None:
         run_settings |= {
@@ -781,6 +783,13 @@ async def _run_with_clients(
         run_settings |= {
             "search_review_failure_permission": review_permission,
             "search_review_failure_permission_source": REVIEW_FAILURE_PERMISSION_SOURCE,
+        }
+    if peak_permission is not None:
+        run_settings |= {
+            "peak_hours_permission": peak_permission,
+            "peak_price_input_per_mtok": settings.peak_price_input_per_mtok,
+            "peak_price_output_per_mtok": settings.peak_price_output_per_mtok,
+            "peak_hours_permission_source": "live-smoke one-run owner permission (ADR-064)",
         }
     if run_settings:
         (data_dir / "run-settings.json").write_text(json.dumps(run_settings) + "\n")

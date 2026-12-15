@@ -2,6 +2,7 @@
 
 import argparse
 import json
+from datetime import UTC, datetime
 
 import pytest
 
@@ -24,7 +25,9 @@ def test_run_bounds_refuse_raised_cap_or_unbounded_deadline(cap, deadline):
 
 def test_run_bounds_accept_approved_values():
     live_smoke.validate_run_bounds(33, 5400)
-    live_smoke.validate_run_bounds(60, 5400)  # owner-approved 2026-12-13T04:01Z, up to 60 calls a run (ADR-054)
+    live_smoke.validate_run_bounds(
+        60, 5400
+    )  # owner-approved 2026-12-13T04:01Z, up to 60 calls a run (ADR-054)
     live_smoke.validate_run_bounds(1, 1800)
     assert live_smoke.HARD_CALL_CAP == 60
 
@@ -160,6 +163,7 @@ def namespace(tmp_path, **changes):
         "native_guard_dir": None,
         "phase6_max_sources_per_mcu": None,
         "search_review_failure_permission": None,
+        "peak_hours_permission": None,
         "dry_run": False,
         "i_approve_paid_run": True,
     }
@@ -464,3 +468,169 @@ def test_job_summary_records_the_per_run_source_limit_only_when_set(tmp_path):
     assert "phase6_max_sources_per_mcu" not in live_smoke.summarize_job(job)
     (job / "run-settings.json").write_text(json.dumps({"phase6_max_sources_per_mcu": 1}))
     assert live_smoke.summarize_job(job)["phase6_max_sources_per_mcu"] == 1
+
+
+# --- One peak-hours run on the owner's recorded permission (ADR-064) -----------
+# Confirmed deepseek-v4-pro prices (official DeepSeek pricing page, stored copy
+# retrieved 2026-12-14T23:00Z): peak 1.32 / 3.96, off-peak 0.66 / 1.98 USD per M
+# tokens (input priced as cache miss).
+
+PEAK_ID = "owner-peak-20261215"
+PEAK_IN, PEAK_OUT = 1.32, 3.96
+MONDAY_PEAK = datetime(2026, 12, 14, 7, 0, tzinfo=UTC)
+SATURDAY = datetime(2026, 12, 12, 12, 0, tzinfo=UTC)
+PEAK_RECORD = {
+    "peak_hours_permission": PEAK_ID,
+    "peak_price_input_per_mtok": PEAK_IN,
+    "peak_price_output_per_mtok": PEAK_OUT,
+    "peak_price_source": "DeepSeek pricing page, stored copy 2026-12-14T23:00Z",
+}
+
+
+def peak_args(tmp_path, record=None, **changes):
+    write_ledger(tmp_path / "data" / "jobs", [136])
+    path = None
+    if record is not None:
+        path = tmp_path / "approval.json"
+        path.write_text(json.dumps(record))
+    values = {
+        "approval_record": path,
+        "price_input_per_mtok": PEAK_IN,
+        "price_output_per_mtok": PEAK_OUT,
+        "max_spend": 20.0,
+        "peak_hours_permission": PEAK_ID,
+    }
+    values.update(changes)
+    return namespace(tmp_path, **values)
+
+
+def test_peak_window_without_permission_fails_exactly_as_before(tmp_path):
+    args = peak_args(tmp_path, approval(), peak_hours_permission=None)
+    check = by_name(live_smoke.preflight(args, now=MONDAY_PEAK)[0])["off_peak_window"]
+    assert not check.ok
+    assert check.detail == "run window from 2026-12-14T07:00+00:00 must avoid peak pricing"
+    assert "peak_permission_unused" not in by_name(live_smoke.preflight(args, now=SATURDAY)[0])
+
+
+def test_approval_must_name_the_peak_permission_exactly_with_peak_prices():
+    check = live_smoke.validate_approval
+    run = {"cap": 33, "deadline": 5400, "prior_calls": 136}
+    assert check(approval(**PEAK_RECORD), **run, peak_hours_permission=PEAK_ID) == []
+    assert check(approval(), **run, peak_hours_permission=PEAK_ID)  # flag, record silent
+    assert check(approval(**PEAK_RECORD), **run)  # record names it, flag absent
+    assert check(approval(**PEAK_RECORD), **run, peak_hours_permission="other-id")
+    no_prices = {"peak_hours_permission": PEAK_ID}
+    assert any(
+        "peak_price_input_per_mtok" in p
+        for p in check(approval(**no_prices), **run, peak_hours_permission=PEAK_ID)
+    )
+    for bad in (0, -1.0, "1.32", True):
+        record = approval(**{**PEAK_RECORD, "peak_price_output_per_mtok": bad})
+        assert check(record, **run, peak_hours_permission=PEAK_ID)
+
+
+def test_peak_run_with_wrong_prices_fails(tmp_path):
+    args = peak_args(
+        tmp_path, approval(**PEAK_RECORD), price_input_per_mtok=0.66, price_output_per_mtok=1.98
+    )
+    check = by_name(live_smoke.preflight(args, now=MONDAY_PEAK)[0])["off_peak_window"]
+    assert not check.ok
+    assert check.detail == "peak run must be priced at the recorded peak prices"
+
+
+def test_peak_run_with_recorded_permission_and_peak_prices_passes(tmp_path):
+    args = peak_args(tmp_path, approval(**PEAK_RECORD))
+    checks, facts = live_smoke.preflight(args, now=MONDAY_PEAK)
+    names = by_name(checks)
+    assert names["off_peak_window"].ok
+    assert names["off_peak_window"].detail == (
+        f"peak hours permitted for this one run by {PEAK_ID}; peak prices apply"
+    )
+    assert names["peak_permission_unused"].ok
+    assert names["approval_record"].ok, names["approval_record"].detail
+    overlay = facts["effective_overlay"]
+    assert overlay["NOVCHECK_ALPHA_PEAK_HOURS_PERMISSION"] == PEAK_ID
+    assert overlay["NOVCHECK_ALPHA_PEAK_PRICE_INPUT_PER_MTOK"] == "1.32"
+    assert overlay["NOVCHECK_ALPHA_PEAK_PRICE_OUTPUT_PER_MTOK"] == "3.96"
+
+
+def test_peak_permission_missing_from_record_fails_the_window(tmp_path):
+    args = peak_args(tmp_path, approval())
+    checks, _ = live_smoke.preflight(args, now=MONDAY_PEAK)
+    assert not by_name(checks)["off_peak_window"].ok
+    assert not by_name(checks)["approval_record"].ok
+
+
+def test_peak_permission_off_peak_passes_normally(tmp_path):
+    args = peak_args(tmp_path, approval(**PEAK_RECORD))
+    check = by_name(live_smoke.preflight(args, now=SATURDAY)[0])["off_peak_window"]
+    assert check.ok and check.detail.endswith("must avoid peak pricing")
+
+
+def test_peak_permission_is_good_for_one_run_only(tmp_path):
+    args = peak_args(tmp_path, approval(**PEAK_RECORD))
+    earlier = tmp_path / "data" / "jobs" / f"{0:032x}"
+    (earlier / "run-settings.json").write_text(json.dumps({"peak_hours_permission": PEAK_ID}))
+    checks, _ = live_smoke.preflight(args, now=MONDAY_PEAK)
+    assert not by_name(checks)["peak_permission_unused"].ok
+    assert live_smoke.refusal(args, checks).startswith("pre-flight failed")
+    (earlier / "run-settings.json").write_text("{}")
+    summary = tmp_path / "evidence" / "20261214" / "live-smoke-01" / "summary.json"
+    summary.parent.mkdir(parents=True)
+    summary.write_text(json.dumps({"peak_hours_permission": PEAK_ID}))
+    checks, _ = live_smoke.preflight(args, now=MONDAY_PEAK)
+    assert not by_name(checks)["peak_permission_unused"].ok
+    summary.write_text(json.dumps({"peak_hours_permission": "another-id"}))
+    checks, _ = live_smoke.preflight(args, now=MONDAY_PEAK)
+    assert by_name(checks)["peak_permission_unused"].ok
+
+
+def test_invalid_peak_permission_id_is_refused(tmp_path):
+    args = peak_args(tmp_path, approval(**PEAK_RECORD), peak_hours_permission="Not Valid")
+    checks, facts = live_smoke.preflight(args, now=MONDAY_PEAK)
+    assert not by_name(checks)["peak_hours_permission"].ok
+    assert not by_name(checks)["off_peak_window"].ok
+    assert "NOVCHECK_ALPHA_PEAK_HOURS_PERMISSION" not in facts["effective_overlay"]
+
+
+def test_peak_permission_and_prices_travel_through_overlay_settings_and_summary(tmp_path):
+    base = private(tmp_path / "alpha.env", BASE_TEXT)
+    overlay = tmp_path / "overlay.env"
+    values = live_smoke.overrides(
+        33, 5400, peak_hours_permission=PEAK_ID, peak_prices=(PEAK_IN, PEAK_OUT)
+    )
+    live_smoke.write_smoke_overlay(base, overlay, values)
+    settings = read_private_settings(overlay)
+    assert settings.peak_hours_permission == PEAK_ID
+    assert (settings.peak_price_input_per_mtok, settings.peak_price_output_per_mtok) == (
+        PEAK_IN,
+        PEAK_OUT,
+    )
+    plain = tmp_path / "plain.env"
+    live_smoke.write_smoke_overlay(base, plain, live_smoke.overrides(33, 5400))
+    assert "PEAK" not in plain.read_text()
+    assert read_private_settings(plain).peak_hours_permission is None
+    with pytest.raises(ValueError):
+        live_smoke.overrides(33, 5400, peak_hours_permission=PEAK_ID)  # prices required
+    with pytest.raises(ValueError):  # not a marked live smoke run
+        AlphaSettings(**{**SMOKE, "live_smoke_run": False}, **PEAK_SETTINGS, _env_file=None)
+    with pytest.raises(ValueError):  # permission without prices
+        AlphaSettings(**SMOKE, peak_hours_permission=PEAK_ID, _env_file=None)
+    assert AlphaSettings(**SMOKE, **PEAK_SETTINGS, _env_file=None).peak_hours_permission
+    parsed = live_smoke.parse(["--dry-run", "--peak-hours-permission", PEAK_ID])
+    assert parsed.peak_hours_permission == PEAK_ID
+    assert live_smoke.parse(["--dry-run"]).peak_hours_permission is None
+    job = tmp_path / "job"
+    job.mkdir()
+    (job / "status.json").write_text(json.dumps({"state": "succeeded"}))
+    assert "peak_hours_permission" not in live_smoke.summarize_job(job)
+    (job / "run-settings.json").write_text(json.dumps(PEAK_SETTINGS))
+    summary = live_smoke.summarize_job(job)
+    assert {key: summary[key] for key in PEAK_SETTINGS} == PEAK_SETTINGS
+
+
+PEAK_SETTINGS = {
+    "peak_hours_permission": PEAK_ID,
+    "peak_price_input_per_mtok": PEAK_IN,
+    "peak_price_output_per_mtok": PEAK_OUT,
+}

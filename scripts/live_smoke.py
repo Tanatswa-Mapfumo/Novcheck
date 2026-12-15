@@ -25,7 +25,7 @@ import time
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -56,6 +56,12 @@ PHASE6_SOURCES_KEY = "NOVCHECK_ALPHA_PHASE6_MAX_SOURCES_PER_MCU"
 # ADR-062: the owner's per-run permission to record a failed search-plan review and
 # continue. Absent (the default): a BLOCKED review stops the run as before.
 SEARCH_REVIEW_PERMISSION_KEY = "NOVCHECK_ALPHA_SEARCH_REVIEW_FAILURE_PERMISSION"
+# ADR-064: the owner's recorded permission for ONE run to start in DeepSeek peak hours,
+# priced at the recorded peak prices. Absent (the default): the off-peak check refuses.
+PEAK_PERMISSION_KEY = "NOVCHECK_ALPHA_PEAK_HOURS_PERMISSION"
+PEAK_PRICE_INPUT_KEY = "NOVCHECK_ALPHA_PEAK_PRICE_INPUT_PER_MTOK"
+PEAK_PRICE_OUTPUT_KEY = "NOVCHECK_ALPHA_PEAK_PRICE_OUTPUT_PER_MTOK"
+PEAK_FIELDS = ("peak_hours_permission", "peak_price_input_per_mtok", "peak_price_output_per_mtok")
 
 OVERRIDE_KEYS = (
     "NOVCHECK_ALPHA_MODEL",
@@ -110,6 +116,8 @@ def overrides(
     *,
     phase6_max_sources_per_mcu: int | None = None,
     search_review_failure_permission: str | None = None,
+    peak_hours_permission: str | None = None,
+    peak_prices: tuple[float, float] | None = None,
 ) -> dict[str, str]:
     validate_run_bounds(cap, deadline)
     values = {
@@ -127,6 +135,13 @@ def overrides(
     if search_review_failure_permission is not None:
         validate_search_review_permission(search_review_failure_permission)
         values[SEARCH_REVIEW_PERMISSION_KEY] = search_review_failure_permission
+    if peak_hours_permission is not None:
+        validate_search_review_permission(peak_hours_permission)  # same id pattern
+        if peak_prices is None:
+            raise ValueError("a peak-hours permission needs the peak prices it runs at")
+        values[PEAK_PERMISSION_KEY] = peak_hours_permission
+        values[PEAK_PRICE_INPUT_KEY] = str(peak_prices[0])
+        values[PEAK_PRICE_OUTPUT_KEY] = str(peak_prices[1])
     return values
 
 
@@ -214,6 +229,7 @@ def validate_approval(
     overall_cap: int = OVERALL_CALL_CAP,
     phase6_max_sources_per_mcu: int | None = None,
     search_review_failure_permission: str | None = None,
+    peak_hours_permission: str | None = None,
 ) -> list[str]:
     """Return every mismatch between the owner approval record and this run."""
     expected: dict[str, Any] = {
@@ -245,6 +261,18 @@ def validate_approval(
             f"{search_review_failure_permission!r}, "
             f"found {record.get('search_review_failure_permission')!r}"
         )
+    # ADR-064: the record names the one-run peak-hours permission exactly, or none,
+    # and with it the positive peak prices the run must be priced at.
+    if record.get("peak_hours_permission") != peak_hours_permission:
+        problems.append(
+            f"peak_hours_permission: expected {peak_hours_permission!r}, "
+            f"found {record.get('peak_hours_permission')!r}"
+        )
+    if record.get("peak_hours_permission") is not None:
+        for key in ("peak_price_input_per_mtok", "peak_price_output_per_mtok"):
+            price = record.get(key)
+            if isinstance(price, bool) or not isinstance(price, int | float) or price <= 0:
+                problems.append(f"{key}: a positive price is required, found {price!r}")
     approved_calls = record.get("maximum_new_calls")
     if not isinstance(approved_calls, int) or approved_calls < cap:
         problems.append(f"maximum_new_calls {approved_calls!r} does not cover cap {cap}")
@@ -282,6 +310,58 @@ def peak_conflict(start: datetime, seconds: int) -> bool:
         if moment.weekday() < 5 and (1 <= moment.hour < 4 or 6 <= moment.hour < 10):
             return True
     return False
+
+
+def off_peak_check(
+    now: datetime,
+    seconds: int,
+    *,
+    permission: str | None,
+    record: dict[str, Any] | None,
+    price_in: float | None,
+    price_out: float | None,
+) -> Check:
+    """ADR-064: off-peak as before, or peak on the owner's recorded one-run permission
+    only when the run's prices (and so its running spend stop) are the recorded peak prices.
+    """
+    window = f"run window from {now.isoformat(timespec='minutes')} must avoid peak pricing"
+    if not peak_conflict(now, seconds):
+        return Check("off_peak_window", True, window)
+    if permission is None:
+        return Check("off_peak_window", False, window)
+    if record is None or record.get("peak_hours_permission") != permission:
+        return Check(
+            "off_peak_window", False, f"peak hours permission {permission!r} is not recorded"
+        )
+    recorded = (record.get("peak_price_input_per_mtok"), record.get("peak_price_output_per_mtok"))
+    if price_in is None or price_out is None or (price_in, price_out) != recorded:
+        return Check(
+            "off_peak_window", False, "peak run must be priced at the recorded peak prices"
+        )
+    return Check(
+        "off_peak_window",
+        True,
+        f"peak hours permitted for this one run by {permission}; peak prices apply",
+    )
+
+
+def peak_permission_uses(jobs_dir: Path, evidence_root: Path, permission: str) -> list[str]:
+    """ADR-064: earlier jobs or kit summaries that already recorded this permission."""
+    paths = [
+        *sorted(jobs_dir.glob("*/run-settings.json")),
+        *sorted(evidence_root.glob("*/live-smoke-*/summary.json")),
+    ]
+    used: list[str] = []
+    for path in paths:
+        try:
+            recorded: Any = json.loads(path.read_text())
+        except (OSError, ValueError):
+            used.append("unreadable:" + str(path))
+            continue
+        if isinstance(recorded, dict):
+            if cast(dict[str, Any], recorded).get("peak_hours_permission") == permission:
+                used.append(str(path.parent))
+    return used
 
 
 def worst_call_cost(input_tokens_per_call: int, price_in: float, price_out: float) -> float:
@@ -332,7 +412,9 @@ def stop_job(job_dir: Path) -> None:
     subprocess.run(["pkill", "-TERM", "-f", str(job_dir.absolute())], check=False)
 
 
-def preflight(args: argparse.Namespace) -> tuple[list[Check], dict[str, Any]]:
+def preflight(
+    args: argparse.Namespace, *, now: datetime | None = None
+) -> tuple[list[Check], dict[str, Any]]:
     checks: list[Check] = []
     facts: dict[str, Any] = {}
     try:
@@ -367,6 +449,17 @@ def preflight(args: argparse.Namespace) -> tuple[list[Check], dict[str, Any]]:
         except ValueError as error:
             checks.append(Check("search_review_failure_permission", False, str(error)))
             permission = None
+    peak: str | None = args.peak_hours_permission
+    if peak is not None:
+        try:
+            validate_search_review_permission(peak)
+            checks.append(Check("peak_hours_permission", True, f"{peak}: one peak-hours run"))
+        except ValueError as error:
+            checks.append(Check("peak_hours_permission", False, str(error)))
+            peak = None
+    prices: tuple[float, float] | None = None
+    if args.price_input_per_mtok is not None and args.price_output_per_mtok is not None:
+        prices = (args.price_input_per_mtok, args.price_output_per_mtok)
     facts["effective_overlay"] = {
         key: value
         for key, value in overrides(
@@ -374,6 +467,8 @@ def preflight(args: argparse.Namespace) -> tuple[list[Check], dict[str, Any]]:
             min(max(args.deadline_seconds, MIN_DEADLINE_SECONDS), MAX_DEADLINE_SECONDS),
             phase6_max_sources_per_mcu=sources,
             search_review_failure_permission=permission,
+            peak_hours_permission=peak if prices is not None else None,
+            peak_prices=prices,
         ).items()
     }
     checks.append(
@@ -402,6 +497,15 @@ def preflight(args: argparse.Namespace) -> tuple[list[Check], dict[str, Any]]:
             )
         )
         checks.append(admission_free(jobs_dir))
+        if args.peak_hours_permission is not None:
+            uses = peak_permission_uses(jobs_dir, args.evidence_root, args.peak_hours_permission)
+            checks.append(
+                Check(
+                    "peak_permission_unused",
+                    not uses,
+                    "already used by " + ", ".join(uses) if uses else "not used by any job",
+                )
+            )
     else:
         checks.append(Check("overall_ledger", False, f"jobs ledger missing: {jobs_dir}"))
     evidence_parent = args.evidence_root if args.evidence_root.exists() else ROOT
@@ -450,12 +554,23 @@ def preflight(args: argparse.Namespace) -> tuple[list[Check], dict[str, Any]]:
             else "--max-spend and both prices are required",
         )
     )
-    now = datetime.now(UTC)
+    now = now or datetime.now(UTC)
+    recorded_approval: dict[str, Any] | None = None
+    if args.approval_record is not None:
+        try:
+            loaded: Any = json.loads(args.approval_record.read_text())
+            if isinstance(loaded, dict):
+                recorded_approval = cast(dict[str, Any], loaded)
+        except (OSError, ValueError):
+            recorded_approval = None
     checks.append(
-        Check(
-            "off_peak_window",
-            not peak_conflict(now, args.deadline_seconds + SUPERVISOR_GRACE_SECONDS),
-            f"run window from {now.isoformat(timespec='minutes')} must avoid peak pricing",
+        off_peak_check(
+            now,
+            args.deadline_seconds + SUPERVISOR_GRACE_SECONDS,
+            permission=peak,
+            record=recorded_approval,
+            price_in=args.price_input_per_mtok,
+            price_out=args.price_output_per_mtok,
         )
     )
     if args.approval_record is not None:
@@ -469,6 +584,7 @@ def preflight(args: argparse.Namespace) -> tuple[list[Check], dict[str, Any]]:
                 overall_cap=args.overall_cap,
                 phase6_max_sources_per_mcu=args.phase6_max_sources_per_mcu,
                 search_review_failure_permission=args.search_review_failure_permission,
+                peak_hours_permission=args.peak_hours_permission,
             )
             consumed = consumed_approvals(args.evidence_root)
             digest = hashlib.sha256(args.approval_record.read_bytes()).hexdigest()
@@ -575,6 +691,9 @@ def summarize_job(job: Path) -> dict[str, Any]:
             summary["search_review_failure_permission"] = recorded[
                 "search_review_failure_permission"
             ]
+        for key in PEAK_FIELDS:  # ADR-064
+            if key in recorded:
+                summary[key] = recorded[key]
     # ADR-062: a run that continued past a failed search-plan review says so plainly.
     failures = sorted(job.glob("runs/*/phase3/search_plan_review_failure.json"))
     if failures:
@@ -611,6 +730,8 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
         args.deadline_seconds,
         phase6_max_sources_per_mcu=args.phase6_max_sources_per_mcu,
         search_review_failure_permission=args.search_review_failure_permission,
+        peak_hours_permission=args.peak_hours_permission,
+        peak_prices=(args.price_input_per_mtok, args.price_output_per_mtok),
     )
     write_smoke_overlay(args.config, derived, values)
     settings = read_private_settings(derived)
@@ -628,6 +749,8 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
         effective["phase6_max_sources_per_mcu"] = settings.phase6_max_sources_per_mcu
     if args.search_review_failure_permission is not None:
         effective["search_review_failure_permission"] = settings.search_review_failure_permission
+    if args.peak_hours_permission is not None:
+        effective |= {key: getattr(settings, key) for key in PEAK_FIELDS}
     print("effective settings: " + json.dumps(effective))
     wanted = (PROFILE, MODEL, args.cap, MAX_OUTPUT_TOKENS, MAX_REPORT_CALLS, args.deadline_seconds)
     if (
@@ -641,6 +764,7 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
         not settings.live_smoke_run
         or settings.phase6_max_sources_per_mcu != args.phase6_max_sources_per_mcu
         or settings.search_review_failure_permission != args.search_review_failure_permission
+        or settings.peak_hours_permission != args.peak_hours_permission
     ):
         dump(evidence / "refused.json", {"reason": "effective settings mismatch", **effective})
         print("REFUSED: effective settings do not match the approved run")
@@ -756,6 +880,11 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     # and continue; the approval record must name the same value under
     # search_review_failure_permission. Absent: a BLOCKED review stops the run.
     parser.add_argument("--search-review-failure-permission")
+    # ADR-064: optional owner permission identity for ONE run to start in DeepSeek peak
+    # hours; the approval record must name it under peak_hours_permission together with
+    # peak_price_input_per_mtok/peak_price_output_per_mtok, and the price flags must equal
+    # those peak prices. Absent: a run touching peak hours is refused as before.
+    parser.add_argument("--peak-hours-permission")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--dry-run", action="store_true")
     mode.add_argument("--i-approve-paid-run", action="store_true")

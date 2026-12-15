@@ -49,6 +49,31 @@ class AlphaSettings(BaseSettings):
         default=None, pattern=PERMISSION_ID_PATTERN
     )
 
+    # ADR-064: the owner's permission for one live smoke run to start in DeepSeek peak
+    # hours, with the peak prices that run is priced at. All three or none.
+    peak_hours_permission: str | None = Field(default=None, pattern=PERMISSION_ID_PATTERN)
+    peak_price_input_per_mtok: float | None = Field(default=None, gt=0)
+    peak_price_output_per_mtok: float | None = Field(default=None, gt=0)
+
+    @model_validator(mode="after")
+    def bound_peak_hours_permission(self) -> "AlphaSettings":
+        peak = (
+            self.peak_hours_permission,
+            self.peak_price_input_per_mtok,
+            self.peak_price_output_per_mtok,
+        )
+        if all(value is None for value in peak):
+            return self
+        if any(value is None for value in peak):
+            raise ValueError("a peak-hours permission needs both peak prices, and only with it")
+        if not (
+            self.live_smoke_run and self.execution_profile == "private-alpha-reference-batch-v1"
+        ):
+            raise ValueError(
+                "a peak-hours permission requires a marked reference-profile live smoke run"
+            )
+        return self
+
     @model_validator(mode="after")
     def bound_search_review_failure_permission(self) -> "AlphaSettings":
         if self.search_review_failure_permission is not None and not (
@@ -120,6 +145,9 @@ _OVERLAY_FIELDS = frozenset(
         "live_smoke_run",
         "phase6_max_sources_per_mcu",
         "search_review_failure_permission",
+        "peak_hours_permission",
+        "peak_price_input_per_mtok",
+        "peak_price_output_per_mtok",
     }
 )
 
