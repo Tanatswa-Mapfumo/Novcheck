@@ -125,10 +125,14 @@ def test_verified_context_binding_survives_research_and_sealed_case(reference_wo
             for o in world.recording.model_observations
             if o["task"] == "phase7_batch_prosecution"
         )
-        assert QUALIFIER in packet["manifest"]["cir"]["constraints"]
-        graph = packet["manifest"]["mcu_graph"]
-        assert graph["combinations"]
-        assert any(f["concept"] == COMPARATIVE for m in graph["mcus"] for f in m["features"])
+        # ADR-065: the reference profile sends the compact display, a text block that
+        # shows every packet value once (its fidelity tests are in
+        # tests/unit/adjudication/test_compact_display_fidelity.py).
+        assert isinstance(packet, str) and packet.startswith("SCOPE ")
+        assert "TARGET INDEX" in packet
+        assert json.dumps(QUALIFIER)[1:-1] in packet
+        assert json.dumps(COMPARATIVE)[1:-1] in packet
+        assert "(COMBINATION)" in packet
         assert QUALIFIER in bundle.cir.constraints
         assert any(
             f.concept == COMPARATIVE for m in bundle.graph_or_version.mcus for f in m.features

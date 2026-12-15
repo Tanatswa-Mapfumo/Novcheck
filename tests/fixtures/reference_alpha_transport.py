@@ -56,7 +56,47 @@ def small_reference_recording():
     return text, responses
 
 
+def legacy_view(packet):
+    """The fields these replies read, from either packet display.
+
+    The reference profile sends the compact display (compact-role-display-v1, a text
+    block); other projections send the packet as JSON. From the compact display only
+    the SCOPE row and the first COMPARISONS row are read, and the reply then cites
+    the comparison, its source and its version (no passage)."""
+    if isinstance(packet, dict):
+        return packet
+    lines = packet.splitlines()
+    shown = json.loads(next(line for line in lines if line.startswith("SCOPE "))[6:])
+    first = json.loads(lines[lines.index("COMPARISONS") + 1])
+    classification = first["classification"]
+    return {
+        **shown,
+        "phase6_view": {
+            "committed_comparisons": [
+                {
+                    "comparison": {
+                        "classification": {
+                            "classification_id": classification["classification_id"]
+                        },
+                        "comparison": {
+                            "chain": {
+                                "edge": {"mcu_id": classification["mcu_id"]},
+                                "source": {"source_id": classification["source_id"]},
+                                "version": {"version_id": classification["source_version_id"]}
+                                if classification.get("source_version_id")
+                                else None,
+                            }
+                        },
+                    },
+                    "cited_passages": [],
+                }
+            ]
+        },
+    }
+
+
 def scope(packet, target):
+    packet = legacy_view(packet)
     return {
         **{
             key: packet[key]
@@ -71,9 +111,9 @@ def scope(packet, target):
 
 
 def primary_comparison(packet):
-    comparison = packet["phase6_view"]["committed_comparisons"][0]
+    comparison = legacy_view(packet)["phase6_view"]["committed_comparisons"][0]
     chain = comparison["comparison"]["comparison"]["chain"]
-    cited = comparison["cited_passages"][0]["passage"]
+    cited = comparison["cited_passages"][0]["passage"] if comparison["cited_passages"] else None
     return comparison, chain, cited
 
 
@@ -100,7 +140,7 @@ def batch_reply(task, blocks):
                         "source_version_ids": [chain["version"]["version_id"]]
                         if chain["version"]
                         else [],
-                        "passage_ids": [cited["passage_id"]],
+                        "passage_ids": [cited["passage_id"]] if cited else [],
                     }
                 )
             items.append(
