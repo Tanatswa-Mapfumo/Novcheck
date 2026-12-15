@@ -49,7 +49,7 @@ def test_batch_run_frozen_under_old_method_reverifies_after_the_method_moves(tmp
             loaded = repository.load_frozen_adjudication(
                 frozen.assessment_id, adjudication_id=frozen.adjudication_id
             )
-            closure = repository.load_role_batch_closure(frozen.run_id)
+            closure = repository.load_role_batch_closure(frozen.run_id, frozen=True)
         finally:
             repository.close()
         return loaded, closure

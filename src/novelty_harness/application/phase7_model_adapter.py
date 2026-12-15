@@ -13,6 +13,7 @@ from novelty_harness.adjudication.compact_display import (
 )
 from novelty_harness.adjudication.judge import JudgeFinding, validate_judge_finding
 from novelty_harness.adjudication.method_registry import (
+    Phase7Method,
     Phase7MethodSet,
     current_method,
     method_set_for_projection,
@@ -349,13 +350,28 @@ def _packet_block(
     return ContextBlock(label="case_packet", text=canonical_json(display))
 
 
+def _by_schema[C: (ProsecutionCase, DefenseCase)](
+    models: Mapping[str, type[C]], method: Phase7Method
+) -> type[C]:
+    # The response model follows the method's pinned output schema, not its version
+    # literal, so any registered method whose schema is known can be the current one.
+    found = [
+        m
+        for m in models.values()
+        if canonical_hash(m.model_json_schema()) == method.output_schema_hash
+    ]
+    if len(found) != 1:
+        raise ValueError("Phase 7 role method output schema is not known")
+    return found[0]
+
+
 class ProsecutionModelAdapter(Phase7ModelAdapter):
     async def propose(self, packet: AdjudicationCasePacket) -> ProsecutionCase:
         # New calls use only the registry's current method.
         method = current_method("PROSECUTION_CASE", self.method_set)
         return await self._run(
             SemanticTaskSpec(
-                "phase7_prosecutor", method.version, PROSECUTION_RESPONSE_MODELS[method.version]
+                "phase7_prosecutor", method.version, _by_schema(PROSECUTION_RESPONSE_MODELS, method)
             ),
             method.instruction,
             self._role_blocks(packet, "PROSECUTION"),
@@ -375,7 +391,7 @@ class DefenseModelAdapter(Phase7ModelAdapter):
         method = current_method("DEFENSE_CASE", self.method_set)
         return await self._run(
             SemanticTaskSpec(
-                "phase7_defender", method.version, DEFENSE_RESPONSE_MODELS[method.version]
+                "phase7_defender", method.version, _by_schema(DEFENSE_RESPONSE_MODELS, method)
             ),
             method.instruction,
             self._role_blocks(packet, "DEFENSE"),
