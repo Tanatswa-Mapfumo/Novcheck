@@ -173,6 +173,7 @@ def validate_batch_freeze_in_session(
         checkpoint.journal_scope,
         checkpoint.rows,
         through_ordinal=checkpoint.last_ordinal,
+        frozen=True,
     )
     captured = {
         cast(str, row["reservation_id"])

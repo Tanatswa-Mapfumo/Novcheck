@@ -1,8 +1,10 @@
 """Trusted application invocation envelopes for model adapters and protocol ports."""
 
+from typing import cast
+
 from pydantic import JsonValue
 
-from novelty_harness.adjudication.execution import SEMANTIC_METHODS
+from novelty_harness.adjudication.method_registry import Phase7MethodRole, current_method
 from novelty_harness.adjudication.models import (
     SemanticConfiguration,
     SemanticExecutionRecord,
@@ -13,7 +15,10 @@ from novelty_harness.runtime.tracing.hashing import canonical_hash
 
 
 def invocation_configuration(port: object, kind: str, scope: TargetScoped) -> SemanticConfiguration:
-    version, instruction = SEMANTIC_METHODS[kind]
+    if kind not in {"PROSECUTION_CASE", "DEFENSE_CASE", "REBUTTAL", "JUDGE_RUN"}:
+        raise KeyError(kind)
+    method = current_method(cast(Phase7MethodRole, kind))
+    version, instruction = method.version, method.instruction
     if isinstance(port, Phase7ModelAdapter):
         configuration = port.execution_configuration
         mode = "SEMANTIC_RUNNER"

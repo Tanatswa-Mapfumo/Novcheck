@@ -65,6 +65,7 @@ from novelty_harness.adjudication.judge import (
     resolve_judge_comparisons,
     validate_judge_finding,
 )
+from novelty_harness.adjudication.method_registry import current_method, registered_method
 from novelty_harness.adjudication.models import (
     Phase7Artifact,
     Phase7RunRecord,
@@ -87,7 +88,6 @@ from novelty_harness.adjudication.needs import (
 )
 from novelty_harness.adjudication.packet import AdjudicationCasePacket, build_adjudication_case
 from novelty_harness.adjudication.policy import POLICY_VERSION, VerdictPermissionPolicy
-from novelty_harness.adjudication.prompts import JUDGE_RUBRIC_VERSION
 from novelty_harness.adjudication.qualifications import DomainQualification, RobustnessQualification
 from novelty_harness.adjudication.repository import Phase7AuthorityError
 from novelty_harness.adjudication.roles import (
@@ -879,7 +879,7 @@ def record_phase7_artifact(
                 "arguments": [item.model_dump(mode="json") for item in arguments],
                 "order": list(proposal.order),
                 "model_config_id": proposal.model_config_id,
-                "rubric": JUDGE_RUBRIC_VERSION,
+                "rubric": current_method("JUDGE_RUN").version,
             }
         )
         if (
@@ -887,7 +887,7 @@ def record_phase7_artifact(
             or proposal.packet_id != packet.case_id
             or proposal.evidence_digest != packet.digest
             or proposal.argument_ids != dispute.argument_ids
-            or proposal.rubric_version != JUDGE_RUBRIC_VERSION
+            or proposal.rubric_version != current_method("JUDGE_RUN").version
             or not proposal.model_config_id.strip()
         ):
             raise Phase7AuthorityError(
@@ -1508,6 +1508,37 @@ def _artifact_documents[T: TargetScoped](
     )
 
 
+def committed_judge_rubric(judge_run_id: str, artifacts: tuple[AnyPhase7Artifact, ...]) -> str:
+    """The rubric of the committed configuration a frozen judge run executed under.
+
+    Follows the hashed link JUDGE_RUN artifact → execution.configuration_id →
+    SEMANTIC_CONFIGURATION, which must name a registered judge method."""
+    runs = [
+        a
+        for a in artifacts
+        if isinstance(a, Phase7Artifact)
+        and a.kind == "JUDGE_RUN"
+        and CounterbalanceRun.model_validate_json(a.document_json).run_id == judge_run_id
+    ]
+    if len(runs) != 1 or runs[0].execution is None:
+        raise Phase7AuthorityError("Frozen judge run has no committed execution")
+    configuration_id = runs[0].execution.configuration_id
+    configurations = [
+        a
+        for a in artifacts
+        if a.kind == "SEMANTIC_CONFIGURATION" and a.artifact_id == configuration_id
+    ]
+    if len(configurations) != 1:
+        raise Phase7AuthorityError("Frozen judge run has no committed configuration")
+    config = SemanticConfiguration.model_validate_json(configurations[0].document_json)
+    if (
+        config.semantic_kind != "JUDGE_RUN"
+        or registered_method("JUDGE_RUN", config.prompt_version) is None
+    ):
+        raise Phase7AuthorityError("Frozen judge configuration rubric is not registered")
+    return config.prompt_version
+
+
 def _one_for_target[T: TargetScoped](documents: tuple[T, ...], target_id: str) -> T:
     matches = tuple(item for item in documents if item.target_id == target_id)
     if len(matches) != 1:
@@ -1659,11 +1690,13 @@ def _validate_phase7_freeze_in_session(
             )
     for artifact in artifacts:
         if artifact.kind == "SEMANTIC_CONFIGURATION":
+            # Frozen: the configuration's own registered method, not the current one.
             validate_semantic_configuration(
-                SemanticConfiguration.model_validate_json(artifact.document_json)
+                SemanticConfiguration.model_validate_json(artifact.document_json),
+                frozen=True,
             )
         if isinstance(artifact, Phase7Artifact):
-            validate_semantic_execution(artifact, artifacts)
+            validate_semantic_execution(artifact, artifacts, frozen=True)
         elif artifact.kind not in {"PROSECUTION_CASE", "DEFENSE_CASE"}:
             raise Phase7AuthorityError("Unsupported batch artifact kind")
     prosecutions = _artifact_documents(
@@ -1755,11 +1788,23 @@ def _validate_phase7_freeze_in_session(
     used_comparisons: set[str] = set()
     used_resolutions: set[str] = set()
     for target in expected_targets:
-        prosecution = validate_prosecution_case(_one_for_target(prosecutions, target.id), packet)
-        defense = validate_defense_case(_one_for_target(defenses, target.id), packet)
+        # Committed records: each case under its own registered method version, which
+        # its execution (single role) or batch closure (batch item) already binds.
+        stored_prosecution = _one_for_target(prosecutions, target.id)
+        stored_defense = _one_for_target(defenses, target.id)
+        prosecution = validate_prosecution_case(
+            stored_prosecution,
+            packet,
+            frozen_method_version=stored_prosecution.prompt_version,
+        )
+        defense = validate_defense_case(
+            stored_defense, packet, frozen_method_version=stored_defense.prompt_version
+        )
         target_rebuttals = tuple(r for r in rebuttals if r.target_id == target.id)
-        base = material_disputes(prosecution, defense, packet)
-        current = neutral_review_issues(prosecution, defense, packet, rebuttals=target_rebuttals)
+        base = material_disputes(prosecution, defense, packet, frozen=True)
+        current = neutral_review_issues(
+            prosecution, defense, packet, rebuttals=target_rebuttals, frozen=True
+        )
         required_disputes.extend(current)
         valid_disputes = (*base, *current)
         for dispute in stored_disputes:
@@ -1826,6 +1871,7 @@ def _validate_phase7_freeze_in_session(
                 prosecution=prosecution,
                 defense=defense,
                 rebuttals=target_rebuttals,
+                frozen=True,
             )
             arguments = dispute_arguments(dispute, prosecution, defense, rebuttals=target_rebuttals)
             dispute_runs = tuple(r for r in judge_runs if r.dispute_id == dispute.dispute_id)
@@ -1852,7 +1898,8 @@ def _validate_phase7_freeze_in_session(
                             "arguments": [arg.model_dump(mode="json") for arg in arguments],
                             "order": list(judge_run.order),
                             "model_config_id": model_id,
-                            "rubric": JUDGE_RUBRIC_VERSION,
+                            # The frozen run's own rubric, bound to its configuration.
+                            "rubric": judge_run.rubric_version,
                         }
                     )
                     if (
@@ -1860,7 +1907,8 @@ def _validate_phase7_freeze_in_session(
                         or judge_run.packet_id != packet.case_id
                         or judge_run.evidence_digest != packet.digest
                         or judge_run.argument_ids != tuple(arg.argument_id for arg in arguments)
-                        or judge_run.rubric_version != JUDGE_RUBRIC_VERSION
+                        or judge_run.rubric_version
+                        != committed_judge_rubric(judge_run.run_id, artifacts)
                     ):
                         raise Phase7AuthorityError(
                             "Frozen judge packet, arguments, evidence or rubric differs"

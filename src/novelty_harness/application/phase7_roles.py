@@ -15,6 +15,7 @@ from novelty_harness.adjudication.judge import (
     judge_probe_id,
     validate_judge_finding,
 )
+from novelty_harness.adjudication.method_registry import current_method
 from novelty_harness.adjudication.models import (
     Phase7Artifact,
     Phase7RunState,
@@ -24,7 +25,6 @@ from novelty_harness.adjudication.models import (
 )
 from novelty_harness.adjudication.needs import clarify_unproved_gate_d
 from novelty_harness.adjudication.packet import AdjudicationCasePacket, build_adjudication_case
-from novelty_harness.adjudication.prompts import JUDGE_RUBRIC_VERSION
 from novelty_harness.adjudication.repository import (
     Phase7AdjudicationRepository,
     Phase7AuthorityError,
@@ -486,6 +486,8 @@ async def run_neutral_judging(
         repository.transition_phase7_run(
             run_id, expected_state=run.state, next_state=Phase7RunState.JUDGING
         )
+    # New judge runs use only the registry's current rubric.
+    rubric_version = current_method("JUDGE_RUN").version
     results: list[CounterbalanceRun] = []
     scheduled_work: tuple[MandatorySemanticCall, ...] = tuple(
         ("JUDGE", f"judge:{dispute.dispute_id}:{config_id}:{','.join(order)}", (dispute.target_id,))
@@ -512,7 +514,7 @@ async def run_neutral_judging(
                     authoritative,
                     arguments,
                     order=order,
-                    rubric_version=JUDGE_RUBRIC_VERSION,
+                    rubric_version=rubric_version,
                 )
                 if judge_port.model_config_id != config_id:
                     raise Phase7AuthorityError(
@@ -535,7 +537,7 @@ async def run_neutral_judging(
                             "arguments": [item.model_dump(mode="json") for item in arguments],
                             "order": list(order),
                             "model_config_id": config_id,
-                            "rubric": JUDGE_RUBRIC_VERSION,
+                            "rubric": rubric_version,
                         }
                     ),
                     dispute_id=dispute.dispute_id,
@@ -543,7 +545,7 @@ async def run_neutral_judging(
                     argument_ids=(arguments[0].argument_id, arguments[1].argument_id),
                     order=order,
                     evidence_digest=authoritative.digest,
-                    rubric_version=JUDGE_RUBRIC_VERSION,
+                    rubric_version=rubric_version,
                     model_config_id=config_id,
                     finding=finding,
                     provenance="Neutral A/B labels; wording and stable IDs may reveal a role",
@@ -562,7 +564,7 @@ async def run_neutral_judging(
                                 "packet": authoritative.model_dump(mode="json"),
                                 "arguments": [a.model_dump(mode="json") for a in arguments],
                                 "order": list(order),
-                                "rubric_version": JUDGE_RUBRIC_VERSION,
+                                "rubric_version": rubric_version,
                             },
                         ),
                     ),

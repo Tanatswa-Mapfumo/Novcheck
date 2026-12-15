@@ -770,13 +770,23 @@ def publish_frozen_phase7_trace(
     """Revalidate committed authority before delivery; traces carry no authority."""
     frozen = repository.load_frozen_adjudication(assessment_id, adjudication_id=adjudication_id)
     artifacts = repository.load_phase7_artifacts(frozen.run_id)
+    # Label the record's own judge rubric. A run with no judge call keeps the
+    # current label, which is what such runs were always labelled with.
+    rubrics = {
+        str(json.loads(a.document_json)["rubric_version"])
+        for a in artifacts
+        if a.kind == "JUDGE_RUN"
+    }
+    rubric_label = next(iter(rubrics)) if len(rubrics) == 1 else JUDGE_RUBRIC_VERSION
+    if len(rubrics) > 1:
+        raise ValueError("Frozen run judge rubrics differ")
     shared: dict[str, JsonValue] = {
         "run_id": frozen.run_id,
         "context_id": frozen.assessment_context_id,
         "snapshot_id": frozen.phase6_snapshot_id,
         "adjudication_id": frozen.adjudication_id,
         "packet_id": frozen.case_id,
-        "rubric_version": JUDGE_RUBRIC_VERSION,
+        "rubric_version": rubric_label,
         "policy_version": frozen.policy_version,
     }
     input_hash = canonical_hash(

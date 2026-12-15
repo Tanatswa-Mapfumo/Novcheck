@@ -6,18 +6,11 @@ from typing import Any, cast
 from pydantic import BaseModel, ConfigDict, JsonValue
 
 from novelty_harness.adjudication.judge import JudgeFinding, validate_judge_finding
+from novelty_harness.adjudication.method_registry import current_method
 from novelty_harness.adjudication.models import SemanticExecutionRecord
 from novelty_harness.adjudication.needs import clarify_unproved_gate_d, gate_d_external_fact_bases
 from novelty_harness.adjudication.packet import AdjudicationCasePacket
 from novelty_harness.adjudication.prompts import (
-    DEFENDER_INSTRUCTION,
-    DEFENDER_PROMPT_VERSION,
-    JUDGE_INSTRUCTION,
-    JUDGE_RUBRIC_VERSION,
-    PROSECUTOR_INSTRUCTION,
-    PROSECUTOR_PROMPT_VERSION,
-    REBUTTAL_INSTRUCTION,
-    REBUTTAL_PROMPT_VERSION,
     RECOVERY_INSTRUCTION,
     UNTRUSTED_CONTEXT_SUFFIX,
 )
@@ -322,10 +315,11 @@ def _packet_block(packet: AdjudicationCasePacket) -> ContextBlock:
 
 class ProsecutionModelAdapter(Phase7ModelAdapter):
     async def propose(self, packet: AdjudicationCasePacket) -> ProsecutionCase:
+        # New calls use only the registry's current method.
+        method = current_method("PROSECUTION_CASE")
         return await self._run(
-            SemanticTaskSpec("phase7_prosecutor", PROSECUTOR_PROMPT_VERSION, ProsecutionCase),
-            PROSECUTOR_INSTRUCTION
-            + " When selected_target data is present, assess only that target.",
+            SemanticTaskSpec("phase7_prosecutor", method.version, ProsecutionCase),
+            method.instruction,
             self._role_blocks(packet),
             lambda case: self._validate_role_target(
                 validate_prosecution_case(clarify_unproved_gate_d(case, packet), packet)
@@ -336,10 +330,10 @@ class ProsecutionModelAdapter(Phase7ModelAdapter):
 
 class DefenseModelAdapter(Phase7ModelAdapter):
     async def propose(self, packet: AdjudicationCasePacket) -> DefenseCase:
+        method = current_method("DEFENSE_CASE")
         return await self._run(
-            SemanticTaskSpec("phase7_defender", DEFENDER_PROMPT_VERSION, DefenseCase),
-            DEFENDER_INSTRUCTION
-            + " When selected_target data is present, assess only that target.",
+            SemanticTaskSpec("phase7_defender", method.version, DefenseCase),
+            method.instruction,
             self._role_blocks(packet),
             lambda case: self._validate_role_target(
                 validate_defense_case(clarify_unproved_gate_d(case, packet), packet)
@@ -355,9 +349,10 @@ class RebuttalModelAdapter(Phase7ModelAdapter):
         disputed_ids: tuple[str, ...],
         other_case: ProsecutionCase | DefenseCase,
     ) -> RebuttalCase:
+        method = current_method("REBUTTAL")
         return await self._run(
-            SemanticTaskSpec("phase7_rebuttal", REBUTTAL_PROMPT_VERSION, RebuttalCase),
-            REBUTTAL_INSTRUCTION,
+            SemanticTaskSpec("phase7_rebuttal", method.version, RebuttalCase),
+            method.instruction,
             (
                 _packet_block(packet),
                 ContextBlock(
@@ -389,7 +384,8 @@ class EvidenceJudgeModelAdapter(Phase7ModelAdapter):
         order: tuple[str, str],
         rubric_version: str,
     ) -> JudgeFinding:
-        if set(order) != {"A", "B"} or rubric_version != JUDGE_RUBRIC_VERSION:
+        method = current_method("JUDGE_RUN")
+        if set(order) != {"A", "B"} or rubric_version != method.version:
             raise ValueError("Judge order or rubric differs from configured Phase 7 protocol")
         if len(arguments) != 2 or len({item.argument_id for item in arguments}) != 2:
             raise ValueError("Judge needs two distinct argument records")
@@ -398,8 +394,8 @@ class EvidenceJudgeModelAdapter(Phase7ModelAdapter):
             {"label": label, "argument": by_label[label].model_dump(mode="json")} for label in order
         )
         return await self._run(
-            SemanticTaskSpec("phase7_judge", JUDGE_RUBRIC_VERSION, JudgeFinding),
-            JUDGE_INSTRUCTION,
+            SemanticTaskSpec("phase7_judge", method.version, JudgeFinding),
+            method.instruction,
             (
                 _packet_block(packet),
                 ContextBlock(

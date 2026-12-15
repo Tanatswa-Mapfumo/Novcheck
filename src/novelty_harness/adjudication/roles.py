@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING, Literal, Self
 
 from pydantic import model_validator
 
+from novelty_harness.adjudication.method_registry import current_method, registered_method
 from novelty_harness.adjudication.models import TargetScoped
 from novelty_harness.adjudication.needs import (
     InputClarificationNeed,
@@ -279,12 +280,28 @@ def _validate_citations(
         raise ValueError("Role graph relation ID is absent from authorized packet relations")
 
 
+def _method_version_ok(
+    role: Literal["PROSECUTION_CASE", "DEFENSE_CASE"],
+    version: str,
+    frozen_method_version: str | None,
+) -> bool:
+    """Fail closed: new work must carry the current method version. Only the
+    reverification of a committed record passes ``frozen_method_version`` (the
+    record's own version, bound by its configuration); it must be registered."""
+    if frozen_method_version is None:
+        return version == current_method(role).version
+    return version == frozen_method_version and registered_method(role, version) is not None
+
+
 def validate_prosecution_case(
-    case: ProsecutionCase, packet: "AdjudicationCasePacket"
+    case: ProsecutionCase,
+    packet: "AdjudicationCasePacket",
+    *,
+    frozen_method_version: str | None = None,
 ) -> ProsecutionCase:
     case = ProsecutionCase.model_validate_json(case.model_dump_json())
     _validate_scope(case, packet)
-    if case.prompt_version != PROSECUTOR_PROMPT_VERSION:
+    if not _method_version_ok("PROSECUTION_CASE", case.prompt_version, frozen_method_version):
         raise ValueError("Prosecution prompt version is stale")
     validate_proposed_needs(case, packet)
     for argument in case.challenges:
@@ -303,10 +320,15 @@ def validate_prosecution_case(
     return case
 
 
-def validate_defense_case(case: DefenseCase, packet: "AdjudicationCasePacket") -> DefenseCase:
+def validate_defense_case(
+    case: DefenseCase,
+    packet: "AdjudicationCasePacket",
+    *,
+    frozen_method_version: str | None = None,
+) -> DefenseCase:
     case = DefenseCase.model_validate_json(case.model_dump_json())
     _validate_scope(case, packet)
-    if case.prompt_version != DEFENDER_PROMPT_VERSION:
+    if not _method_version_ok("DEFENSE_CASE", case.prompt_version, frozen_method_version):
         raise ValueError("Defense prompt version is stale")
     validate_proposed_needs(case, packet)
     for point in case.points:
@@ -351,11 +373,19 @@ def material_disputes(
     packet: "AdjudicationCasePacket",
     *,
     rebuttals: tuple[RebuttalCase, ...] = (),
+    frozen: bool = False,
 ) -> tuple[Dispute, ...]:
-    """Derive material alternatives from validated, independent role positions."""
+    """Derive material alternatives from validated, independent role positions.
 
-    prosecution = validate_prosecution_case(prosecution, packet)
-    defense = validate_defense_case(defense, packet)
+    ``frozen`` is passed only when re-verifying committed records: each case is
+    then validated under its own registered method version."""
+
+    prosecution = validate_prosecution_case(
+        prosecution, packet, frozen_method_version=prosecution.prompt_version if frozen else None
+    )
+    defense = validate_defense_case(
+        defense, packet, frozen_method_version=defense.prompt_version if frozen else None
+    )
     if prosecution.target_id != defense.target_id:
         raise ValueError("First-pass roles address different targets")
     base: list[Dispute] = []
@@ -499,9 +529,10 @@ def neutral_review_issues(
     packet: "AdjudicationCasePacket",
     *,
     rebuttals: tuple[RebuttalCase, ...] = (),
+    frozen: bool = False,
 ) -> tuple[Dispute, ...]:
     """Retain neutral target adjudication even when both independent roles agree."""
-    material = material_disputes(prosecution, defense, packet, rebuttals=rebuttals)
+    material = material_disputes(prosecution, defense, packet, rebuttals=rebuttals, frozen=frozen)
     if material:
         return material
     from novelty_harness.adjudication.gates import evaluate_gate_a
