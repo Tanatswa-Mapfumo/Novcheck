@@ -12,11 +12,17 @@ the ``adjudication/execution.py`` approved-recovery hashes. Batch attempt 2 name
 rejected rule only under the ``named-rule-v1`` configuration selector (reference
 profile); that note is re-derived from the stored attempt-1 response, so it stays
 bound by the batch store's ``role_batch_request`` digest (ADR-056 amendment).
+
+The batch guard names its first difference (``VerdictDifference``). The batch store
+re-runs it to derive a ``GUARD_REJECTED`` outcome itself, which is why this module
+lives in ``adjudication`` rather than ``application`` (ADR-056 run 11 amendment).
 """
 
 from collections import Counter
 from collections.abc import Iterable, Mapping
 from typing import Any, cast, get_args
+
+from pydantic import JsonValue
 
 from novelty_harness.adjudication.packet import AdjudicationCasePacket
 from novelty_harness.adjudication.rejection_messages import PHASE7_MESSAGES as PHASE7_MESSAGES
@@ -210,19 +216,57 @@ def _keep_direct(first: Rows, retry: Rows) -> None:
         raise StepVerdictChanged()
 
 
+class VerdictDifference(StepVerdictChanged):
+    """``StepVerdictChanged`` naming the guard's first difference (run 11 fix).
+
+    The message is unchanged (``STEP_VERDICT_CHANGED``). ``before`` and ``after``
+    are plain JSON (sets as sorted lists), so the batch store can record and
+    re-derive the difference of a guard-rejected batch retry exactly."""
+
+    def __init__(self, target_id: str, fact: str, before: JsonValue, after: JsonValue) -> None:
+        super().__init__()
+        self.target_id = target_id
+        self.fact = fact
+        self.before = before
+        self.after = after
+
+
+def _ids(values: Iterable[str]) -> list[JsonValue]:
+    return list(sorted(values))
+
+
+def _rows_json(rows: Iterable[frozenset[str]]) -> list[JsonValue]:
+    return [_ids(row) for row in rows]
+
+
+def _needs_json(needs: Iterable[tuple[str | None, ...]]) -> list[JsonValue]:
+    return [list(row) for row in needs]
+
+
 def _keep_case(first: Facts, retry: Facts) -> None:
     """Same target and needs; per kind the same count and held comparisons, except
-    direct challenges, which are checked per row (``_keep_direct``)."""
+    direct challenges, which are checked per row (``_keep_direct``). Facts are
+    compared in a fixed order (target, needs, kinds sorted, direct rows) so the
+    first difference raised is deterministic."""
     target, counts, cited, direct, needs = first
     after_target, after_counts, after_cited, after_direct, after_needs = retry
-    if (target, needs) != (after_target, after_needs):
-        raise StepVerdictChanged()
-    for kind in (set(counts) | set(after_counts)) - {_DIRECT}:
+    if target != after_target:
+        raise VerdictDifference(target, "target", target, after_target)
+    if needs != after_needs:
+        raise VerdictDifference(target, "needs", _needs_json(needs), _needs_json(after_needs))
+    for kind in sorted((set(counts) | set(after_counts)) - {_DIRECT}):
         before, after = counts.get(kind, 0), after_counts.get(kind, 0)
+        if before != after:
+            raise VerdictDifference(target, f"{kind} count", before, after)
         was, now = cited.get(kind, frozenset()), after_cited.get(kind, frozenset())
-        if before != after or was != now:
-            raise StepVerdictChanged()
-    _keep_direct(direct, after_direct)
+        if was != now:
+            raise VerdictDifference(target, f"{kind} comparisons", _ids(was), _ids(now))
+    try:
+        _keep_direct(direct, after_direct)
+    except StepVerdictChanged as error:
+        raise VerdictDifference(
+            target, f"{_DIRECT} comparisons", _rows_json(direct), _rows_json(after_direct)
+        ) from error
 
 
 def _equal(first: Facts, retry: Facts) -> None:
@@ -363,7 +407,7 @@ def batch_guard(
     def keep(first: dict[str, Facts], retry: dict[str, Facts]) -> None:
         for target, case in first.items():
             if target not in retry:
-                raise StepVerdictChanged()
+                raise VerdictDifference(target, "target case", "present", "missing")
             _keep_case(case, retry[target])
 
     return StepGuard(facts, keep)

@@ -66,6 +66,18 @@ class RoleBatchAttemptV1(Phase7Scoped):
     recovery_rule: NonBlankText | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
+class RoleBatchGuardDifferenceV1(BudgetRecord):
+    """The first verdict fact the ADR-056 batch guard finds changed by attempt 2.
+
+    Plain JSON (sets as sorted lists). Stored only on a ``GUARD_REJECTED`` outcome,
+    and only as the batch store's own re-derivation (ADR-056 run 11 amendment)."""
+
+    target_id: NonBlankText
+    fact: NonBlankText
+    before: JsonValue
+    after: JsonValue
+
+
 class RoleBatchAttemptOutcomeV1(BudgetRecord):
     contract_kind: Literal["phase7-role-batch-attempt-outcome-v1"] = (
         "phase7-role-batch-attempt-outcome-v1"
@@ -80,12 +92,34 @@ class RoleBatchAttemptOutcomeV1(BudgetRecord):
     response_hash: Digest | None = None
     audit: SemanticCallAudit | None = None
     failure_code: (
-        Literal["SCHEMA_REJECTED", "NATIVE_REJECTED", "PROVIDER_FAILURE", "CANCELLED", "UNOBSERVED"]
+        Literal[
+            "SCHEMA_REJECTED",
+            "NATIVE_REJECTED",
+            "GUARD_REJECTED",
+            "PROVIDER_FAILURE",
+            "CANCELLED",
+            "UNOBSERVED",
+        ]
         | None
     ) = None
     input_tokens: Count | None = None
     output_tokens: Count | None = None
     cost_usd: Annotated[float, Field(ge=0)] | None = None
+    # ADR-056 run 11 amendment: GUARD_REJECTED only, with the guard's first difference.
+    # Omitted from serialization when absent, so every earlier outcome keeps its bytes
+    # and its content-derived outcome ID.
+    guard_difference: RoleBatchGuardDifferenceV1 | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
+
+    @model_validator(mode="after")
+    def guard_difference_only_on_guard_rejection(self) -> "RoleBatchAttemptOutcomeV1":
+        guarded = self.status == "REJECTED" and self.failure_code == "GUARD_REJECTED"
+        if guarded != (self.guard_difference is not None) or (
+            self.failure_code == "GUARD_REJECTED" and not guarded
+        ):
+            raise ValueError("GUARD_REJECTED requires a rejected outcome and its difference")
+        return self
 
 
 class RoleBatchItemExecutionV1(BudgetRecord):

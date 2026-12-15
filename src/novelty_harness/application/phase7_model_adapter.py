@@ -21,16 +21,7 @@ from novelty_harness.adjudication.prompts import (
     RECOVERY_INSTRUCTION,
     UNTRUSTED_CONTEXT_SUFFIX,
 )
-from novelty_harness.adjudication.roles import (
-    DefenseCase,
-    ProsecutionCase,
-    RebuttalCase,
-    RoleArgument,
-    validate_defense_case,
-    validate_prosecution_case,
-    validate_rebuttal_case,
-)
-from novelty_harness.application.phase7_reask_guard import (
+from novelty_harness.adjudication.reask_guard import (
     PHASE7_NATIVE_CATEGORY,
     PHASE7_SCHEMA_CATEGORY,
     UNREADABLE_MESSAGE,
@@ -40,6 +31,15 @@ from novelty_harness.application.phase7_reask_guard import (
     rebuttal_guard,
     role_case_guard,
     role_comparison_ids,
+)
+from novelty_harness.adjudication.roles import (
+    DefenseCase,
+    ProsecutionCase,
+    RebuttalCase,
+    RoleArgument,
+    validate_defense_case,
+    validate_prosecution_case,
+    validate_rebuttal_case,
 )
 from novelty_harness.domain.base import ContractModel
 from novelty_harness.ports.models import ContextBlock, LLMCallConfig

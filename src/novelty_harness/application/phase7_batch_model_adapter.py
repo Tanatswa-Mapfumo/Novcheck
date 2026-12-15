@@ -12,6 +12,7 @@ from novelty_harness.adjudication.batch_models import (
     RoleBatchAttemptOutcomeV1,
     RoleBatchAttemptV1,
     RoleBatchClosureV1,
+    RoleBatchGuardDifferenceV1,
 )
 from novelty_harness.adjudication.batch_prompts import (
     batch_context,
@@ -22,16 +23,17 @@ from novelty_harness.adjudication.batch_prompts import (
     validate_role_batch_response,
 )
 from novelty_harness.adjudication.packet import AdjudicationCasePacket
-from novelty_harness.adjudication.repository import (
-    Phase7AdjudicationRepository,
-    Phase7AuthorityError,
-)
-from novelty_harness.application.phase7_reask_guard import (
+from novelty_harness.adjudication.reask_guard import (
     PHASE7_NATIVE_CATEGORY,
     PHASE7_SCHEMA_CATEGORY,
+    VerdictDifference,
     batch_guard,
     logged_message,
     role_comparison_ids,
+)
+from novelty_harness.adjudication.repository import (
+    Phase7AdjudicationRepository,
+    Phase7AuthorityError,
 )
 from novelty_harness.ports.adjudication_batch import (
     CompletedDefenseBatchV1,
@@ -259,6 +261,9 @@ class _BatchModelAdapter:
                 "VALIDATED",
             }
             reservation = journal.reservation_for(intent)
+            # ADR-056 run 11 amendment: a guard rejection is its own named outcome,
+            # carrying the guard's first difference (the store re-derives both).
+            changed = error if rejected and isinstance(error, VerdictDifference) else None
             failure = RoleBatchAttemptOutcomeV1(
                 invocation_id=attempt.invocation_id,
                 status="REJECTED" if rejected else "UNKNOWN",
@@ -269,11 +274,21 @@ class _BatchModelAdapter:
                 response_hash=canonical_hash(observed.result.data),
                 audit=audit,
                 failure_code=(
-                    "SCHEMA_REJECTED"
+                    "GUARD_REJECTED"
+                    if changed is not None
+                    else "SCHEMA_REJECTED"
                     if rejected and isinstance(error, SemanticOutputValidationError)
                     else "NATIVE_REJECTED"
                     if rejected
                     else "PROVIDER_FAILURE"
+                ),
+                guard_difference=None
+                if changed is None
+                else RoleBatchGuardDifferenceV1(
+                    target_id=changed.target_id,
+                    fact=changed.fact,
+                    before=changed.before,
+                    after=changed.after,
                 ),
             )
             raise RoleBatchModelOutputError(failure) from cause
