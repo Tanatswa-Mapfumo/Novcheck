@@ -11,7 +11,7 @@ from novelty_harness.research.review_failure import PERMISSION_ID_PATTERN
 
 ORDINARY_MAX_DEADLINE_SECONDS = 1800
 LIVE_SMOKE_MAX_DEADLINE_SECONDS = 5400
-LIVE_SMOKE_MAX_MODEL_CALLS = 45  # owner-approved 2026-12-12T23:54Z (ADR-054)
+LIVE_SMOKE_MAX_MODEL_CALLS = 60  # owner-approved 2026-12-13T04:01Z, up to 60 calls a run (ADR-054)
 # ADR-059: the Phase 6 per-unit source default; a per-run setting may only lower it.
 PHASE6_DEFAULT_MAX_SOURCES_PER_MCU = 3
 
@@ -79,7 +79,7 @@ class AlphaSettings(BaseSettings):
         ):
             raise ValueError(
                 "deadlines above 1800 s require a marked reference-profile live smoke run "
-                "capped at 45 model calls"
+                "capped at 60 model calls"
             )
         return self
 
