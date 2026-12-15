@@ -312,6 +312,14 @@ PHASE7_METHODS = Phase7MethodRegistry(
 )
 
 
+# The trace label of a frozen run with no judge call, keyed by the validation rule set
+# its committed configurations name. Fixed: it never follows a later rubric bump; a
+# new rule set adds an entry.
+NO_JUDGE_RUBRIC_LABELS: Mapping[str, str] = MappingProxyType(
+    {VALIDATORS_V1: "p7-judge-rubric-v3", VALIDATORS_V2: "p7-judge-rubric-v4"}
+)
+
+
 def registered_method(role: Phase7MethodRole, version: str) -> Phase7Method | None:
     """The frozen method a stored record names, or ``None`` when unregistered.
 

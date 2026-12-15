@@ -290,7 +290,7 @@ def load_report_input_bundle_in_session(
         closure: AdjudicationReportingClosure | AdjudicationReportingClosureV3
         if isinstance(frozen, FrozenAdjudicationV2):
             parents = load_role_batch_closure_in_session(
-                session, load_view_in_session, frozen.run_id
+                session, load_view_in_session, frozen.run_id, frozen=True
             )
             parents = parents.model_copy(
                 update={

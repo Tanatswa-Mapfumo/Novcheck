@@ -318,9 +318,9 @@ class SqlAlchemyEvidenceGraphRepository:
             defense_attempt_id,
         )
 
-    def load_role_batch_closure(self, run_id: str) -> RoleBatchClosureV1:
+    def load_role_batch_closure(self, run_id: str, *, frozen: bool = False) -> RoleBatchClosureV1:
         return batch_store.load_role_batch_closure(
-            self._engine, self._load_phase6_assessment_in_session, run_id
+            self._engine, self._load_phase6_assessment_in_session, run_id, frozen=frozen
         )
 
     def role_batch_dispatch_journal(self, run_id: str) -> BatchDispatchJournalPort:

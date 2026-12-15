@@ -471,6 +471,19 @@ def register_role_batch_configuration(
         if run.state != Phase7RunState.CASE_BUILT:
             raise Phase7AuthorityError("Batch configuration requires active first-pass state")
         _validate_configuration(configuration, run, packet, require_current=True)
+        # ADR-065: every batch configuration of a run uses one method set.
+        existing = {
+            batch_method_set(
+                RoleBatchConfigurationV1.model_validate_json(document, strict=True).configuration
+            )
+            for document in session.scalars(
+                select(RoleBatchConfigurationRow.document_json).where(
+                    RoleBatchConfigurationRow.run_id == run_id
+                )
+            )
+        }
+        if existing - {batch_method_set(configuration.configuration)}:
+            raise Phase7AuthorityError("Phase 7 run mixes method sets across roles")
         configuration_id = _configuration_id(configuration)
         value = configuration.model_copy(update={"configuration_id": configuration_id})
         rows = tuple(
@@ -798,20 +811,24 @@ def record_batch_role_pair(
         return tuple(item.artifact_id for item in items)
 
 
-def load_role_batch_closure(engine: Engine, load_view: LoadView, run_id: str) -> RoleBatchClosureV1:
+def load_role_batch_closure(
+    engine: Engine, load_view: LoadView, run_id: str, *, frozen: bool = False
+) -> RoleBatchClosureV1:
     with Session(engine) as session, session.begin():
         session.connection().exec_driver_sql("BEGIN")
-        return load_role_batch_closure_in_session(session, load_view, run_id)
+        return load_role_batch_closure_in_session(session, load_view, run_id, frozen=frozen)
 
 
-# Reverifies committed (possibly frozen) records: each configuration under its own
-# registered method version. Never used to create new work.
 def load_role_batch_closure_in_session(
-    session: Session, load_view: LoadView, run_id: str
+    session: Session, load_view: LoadView, run_id: str, *, frozen: bool = False
 ) -> RoleBatchClosureV1:
+    """The committed batch closure. Fail closed: by default every record must use the
+    current method of its configuration's set (the closure feeds new work). Only
+    reverification of committed (frozen) records passes ``frozen``: each configuration
+    is then checked under its own registered method version."""
     run, packet = _packet(session, load_view, run_id)
     configurations = tuple(
-        _config(session, run, packet, row.configuration_id, frozen=True)
+        _config(session, run, packet, row.configuration_id, frozen=frozen)
         for row in session.scalars(
             select(RoleBatchConfigurationRow)
             .where(RoleBatchConfigurationRow.run_id == run_id)
@@ -819,7 +836,7 @@ def load_role_batch_closure_in_session(
         )
     )
     attempts = tuple(
-        _attempt(session, run, packet, row.invocation_id, frozen=True)[0]
+        _attempt(session, run, packet, row.invocation_id, frozen=frozen)[0]
         for row in session.scalars(
             select(RoleBatchAttemptRow)
             .where(RoleBatchAttemptRow.run_id == run_id)
@@ -827,7 +844,7 @@ def load_role_batch_closure_in_session(
         )
     )
     outcomes = tuple(
-        _load_outcome(session, run, packet, row.invocation_id, frozen=True)
+        _load_outcome(session, run, packet, row.invocation_id, frozen=frozen)
         for row in session.scalars(
             select(RoleBatchOutcomeRow)
             .where(RoleBatchOutcomeRow.run_id == run_id)
@@ -838,7 +855,7 @@ def load_role_batch_closure_in_session(
         _reservation(
             session,
             run,
-            _attempt(session, run, packet, row.invocation_id, frozen=True)[0],
+            _attempt(session, run, packet, row.invocation_id, frozen=frozen)[0],
             row.reservation_id,
         )
         for row in session.scalars(
@@ -857,7 +874,7 @@ def load_role_batch_closure_in_session(
             and a.configuration_id == configuration.configuration_id
             for a in attempts
         )
-        for item in _derive_items(run, packet, configuration, outcome, frozen=True)
+        for item in _derive_items(run, packet, configuration, outcome, frozen=frozen)
     }
     items: list[Phase7ArtifactV3] = []
     for row in session.scalars(

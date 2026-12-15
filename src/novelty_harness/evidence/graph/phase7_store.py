@@ -18,8 +18,10 @@ from novelty_harness.adjudication.batch_frozen import (
 from novelty_harness.adjudication.batch_models import (
     AnyPhase7Artifact,
     Phase7ArtifactV3,
+    RoleBatchConfigurationV1,
     parse_phase7_artifact,
 )
+from novelty_harness.adjudication.batch_prompts import batch_method_set
 from novelty_harness.adjudication.context import (
     Phase7InputManifest,
     SealedAssessmentContext,
@@ -30,6 +32,7 @@ from novelty_harness.adjudication.counterfactual import (
     validate_counterfactual,
 )
 from novelty_harness.adjudication.execution import (
+    configured_method_set,
     phase7_artifact_id,
     validate_semantic_configuration,
     validate_semantic_execution,
@@ -65,7 +68,11 @@ from novelty_harness.adjudication.judge import (
     resolve_judge_comparisons,
     validate_judge_finding,
 )
-from novelty_harness.adjudication.method_registry import is_current_version, registered_method
+from novelty_harness.adjudication.method_registry import (
+    Phase7MethodSet,
+    is_current_version,
+    registered_method,
+)
 from novelty_harness.adjudication.models import (
     Phase7Artifact,
     Phase7RunRecord,
@@ -151,6 +158,35 @@ def _batch_history_registered(session: Session, run_id: str) -> bool:
         )
         is not None
     )
+
+
+def run_method_sets_in_session(
+    session: Session, run_id: str, artifacts: tuple[AnyPhase7Artifact, ...]
+) -> frozenset[Phase7MethodSet]:
+    """ADR-065: the method sets of every configuration a run has committed (semantic
+    and batch). A run uses one set across all roles; more than one is refused."""
+    sets: set[Phase7MethodSet] = {
+        configured_method_set(SemanticConfiguration.model_validate_json(a.document_json))
+        for a in artifacts
+        if a.kind == "SEMANTIC_CONFIGURATION"
+    }
+    if _batch_history_registered(session, run_id):
+        sets |= {
+            batch_method_set(
+                RoleBatchConfigurationV1.model_validate_json(row, strict=True).configuration
+            )
+            for row in session.scalars(
+                select(RoleBatchConfigurationRow.document_json).where(
+                    RoleBatchConfigurationRow.run_id == run_id
+                )
+            )
+        }
+    return frozenset(sets)
+
+
+def _require_one_method_set(sets: frozenset[Phase7MethodSet]) -> None:
+    if len(sets) > 1:
+        raise Phase7AuthorityError("Phase 7 run mixes method sets across roles")
 
 
 def load_phase7_qualifications(
@@ -746,6 +782,13 @@ def record_phase7_artifact(
             raise Phase7AuthorityError("Semantic configuration requires an active run")
         proposal = SemanticConfiguration.model_validate_json(artifact.document_json)
         validate_semantic_configuration(proposal)
+        # ADR-065: one method set per run, across every role, before any call.
+        with Session(engine) as set_session:
+            _require_one_method_set(
+                run_method_sets_in_session(set_session, run_id, committed).union(
+                    (configured_method_set(proposal),)
+                )
+            )
         if proposal.target_id not in packet.target_ids:
             raise Phase7AuthorityError("Semantic configuration target is absent")
         # A role configuration must be sealed before that role's first output.
@@ -1605,6 +1648,20 @@ def _validate_phase7_freeze_in_session(
     if proposed.expected_targets != expected_targets:
         raise Phase7AuthorityError("Frozen target universe differs from repository packet")
     artifacts = load_phase7_artifacts_in_session(session, run_id)
+    # ADR-065: one method set across roles and one judge rubric per run, refused here
+    # (freeze and reload), not first at trace publication.
+    _require_one_method_set(run_method_sets_in_session(session, run_id, artifacts))
+    if (
+        len(
+            {
+                CounterbalanceRun.model_validate_json(a.document_json).rubric_version
+                for a in artifacts
+                if a.kind == "JUDGE_RUN"
+            }
+        )
+        > 1
+    ):
+        raise Phase7AuthorityError("Frozen run judge rubrics differ")
     if isinstance(proposed, FrozenAdjudicationV2):
         from novelty_harness.evidence.graph.phase7_batch_freeze import (
             validate_batch_freeze_in_session,
