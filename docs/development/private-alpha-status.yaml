@@ -1064,3 +1064,15 @@ live_smoke_run_10_20261214:
   retry_used: "no: a budget stop is terminal; no step failed validation"
   usage: "45 calls; 373414 input tokens, 148303 output tokens; cost 0.5401 USD"
   totals_after: "spend 3.906 of 10 USD; ledger 293 of 335 (42 left, below the 45-call per-run cap)"
+search_review_decision_20261214:
+  decided_at: "2026-12-14T11:54:28Z"
+  card: "Choose how the next runs deal with the search review"
+  choice: "Also record a failure and continue"
+  card_text: "The same, and a plan that still fails its review is recorded as failed, strong novelty is refused, the report says so and the run goes on. About a day more to build before run 11."
+  the_same_refers_to: "The critic is told what the search services accept, and run 11 can start in a few hours. It can still end at this review, as runs 7 to 10 did. Adds 150 calls within the same 10 dollars."
+  effect: "B (ADR-063 critic contract set-aside, plan-wide revision) and C (ADR-062 record-and-continue) approved; overall ceiling 485 calls (293 used), 10 USD total (3.906 spent); per-run limit 60 (owner-approved 2026-12-13T04:01Z)"
+run11_changes_merged_20261215:
+  merged: "claude/run11-combined at 78e99c6 into main (fast-forward): A ADR-061 provider query contract (3cf03e5, reviewed CONFORMING, core tier/e2e/legacy passed on 7db53e6); B ADR-063 critic v5 contract-demand set-aside (BOOLEAN_OR_PROXIMITY only when every scope query is plain words; FAMILY_OMISSION only under strict in-scope conditions; LIMIT_OR_FILTER never) and plan-wide revision (search-reviser-plan-wide-v1), reviewed CONFORMING after fixes; C ADR-062 record search review failure and continue (default off, per-run permission, SEARCH_PLAN_REVIEW_FAILURE bound to the plan hash and open MATERIAL issues, plan never marked passed, strong novelty refused end to end, statement first in summary.md and report.md), reviewed CONFORMING after F1-F5"
+  merged_on: "owner 'do it now' (2026-12-15T05:11:47Z), before the combined test chain finished; chain started 05:11 detached; run 11 waits for its result"
+  limit_edit: "78e99c6: LIVE_SMOKE_MAX_MODEL_CALLS and HARD_CALL_CAP 45 -> 60 and their tests, nothing else (owner-approved 2026-12-13T04:01Z); no permission prompt appeared on the Mac"
+  approval: ".novelty-harness/alpha-evidence/20261215/live-smoke-approval-11.json (permission owner-card-20261214t115428z)"
