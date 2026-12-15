@@ -1099,3 +1099,10 @@ live_smoke_run_11_20261215:
   reached: "5 units; 12 documents retrieved, 10 sources; Phase 6: 6 mappings (1 per unit + 1 combination), 4 verified, 2 failures; Phase 7 prosecution/defense; no report"
   usage: "33 calls; 851389 input tokens, 110242 output tokens; cost 0.7802 USD at 0.66/1.98"
   totals_after: "spend 4.686 of 10 USD; ledger 326 of 485"
+final_stage_fix_decision_20261215:
+  decided_at: "2026-12-15T11:41:12Z"
+  card: "Approve the final-stage fix: a new rule and a shorter evidence display?"
+  choice: "Yes, the rule and the shorter display"
+  card_text: "A part with no verified evidence may only be marked unresolved. Final-stage calls show the same evidence without repeats: about 0.60 instead of 1.60 dollars a run. About 5 days to build."
+  covers: "ADR-065 (targets with no committed comparison: UNRESOLVED and research gaps only) and the compact Phase 7 display exactly as in the reviewed proposal claude/p7-compact-display-proposal 3387624; the display may leave out only harness processing timestamps, OpenAlex-internal author and institution IDs and OpenAlex institution lineage, and HTTP pacing telemetry; older records keep reverifying under their own versions"
+  not_covered: "any paid call (probe needs its own yes), any limit change, the search experiment"
