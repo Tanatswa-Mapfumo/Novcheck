@@ -13,7 +13,7 @@ produced here.
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
-from typing import Literal
+from typing import Final, Literal
 
 from pydantic import ConfigDict, JsonValue, model_validator
 
@@ -117,6 +117,7 @@ from novelty_harness.evidence.verification.verifier import (
     IndependentSupportVerifier,
     verify_with_context_retry,
 )
+from novelty_harness.research.fusion.rrf import RRF_K
 from novelty_harness.runtime.artifacts.writer import RunArtifactWriter
 from novelty_harness.runtime.semantic.reask import StepReask, StepVerdictChanged
 from novelty_harness.runtime.semantic.structured import (
@@ -241,6 +242,41 @@ class CandidateSelection:
     unassessed_sources: tuple[SourceId, ...]
 
 
+# Phase 6 source-selection rules. discovery-hash-v1 (the default, every record before
+# 15 Dec 2026): routed sources first, then source_id. unit-rrf-v1 (ADR-067, reference
+# profile only): routed sources first, then the target's own reciprocal-rank fusion of
+# its discovery streams, best local rank, source_id. Retrieval rank, never a quality
+# or relevance judgement.
+SourceSelectionRule = Literal["discovery-hash-v1", "unit-rrf-v1"]
+DISCOVERY_HASH_V1: Final = "discovery-hash-v1"
+UNIT_RRF_V1: Final = "unit-rrf-v1"
+_NO_RANK = 2**31
+
+
+def target_rrf(source: SourceRecord, wanted: frozenset[str]) -> tuple[float, int]:
+    """(RRF score, best local rank) of ``source`` over the discovery streams of the
+    target and its members only, as Phase 4 fuses (k = RRF_K; each stream counts once
+    at its best local rank). A stream is (unit, provider, strategy, query, seed).
+    Paths without a local rank (no ranked list) contribute nothing."""
+
+    ranks: dict[tuple[str, ...], int] = {}
+    for path in source.discovery_paths:
+        if path.mcu_id is None or path.mcu_id not in wanted or path.local_rank is None:
+            continue
+        seed = path.seed_source
+        stream = (
+            str(path.mcu_id),
+            path.provider_name,
+            path.strategy.value,
+            path.query_id or "",
+            seed.provider_name if seed else "",
+            seed.provider_source_id if seed else "",
+        )
+        ranks[stream] = min(ranks.get(stream, path.local_rank), path.local_rank)
+    score = sum(1 / (RRF_K + ranks[stream]) for stream in sorted(ranks))
+    return score, min(ranks.values(), default=_NO_RANK)
+
+
 def select_candidate_sources(
     *,
     target_id: MCUId,
@@ -248,27 +284,39 @@ def select_candidate_sources(
     sources: Sequence[SourceRecord],
     passages_by_source: Mapping[SourceId, tuple[PassageRecord, ...]],
     max_sources: int,
+    rule: SourceSelectionRule = DISCOVERY_HASH_V1,
 ) -> CandidateSelection:
-    """Choose candidate sources by discovery routing only; no rank or quality.
+    """Choose candidate sources under a named selection rule (see SourceSelectionRule).
 
     Sources beyond the bound are returned as explicitly unassessed so a local
     classification never implies exhaustive coverage (F04).
     """
 
-    wanted = {target_id, *member_ids}
+    wanted = frozenset({target_id, *member_ids})
     eligible = [
         source
         for source in sources
         if source.access_state in {SourceAccessState.FULL_TEXT, SourceAccessState.ABSTRACT_ONLY}
         and passages_by_source.get(source.source_id)
     ]
-    ordered = sorted(
-        eligible,
-        key=lambda source: (
-            not any(path.mcu_id in wanted for path in source.discovery_paths),
-            source.source_id,
-        ),
-    )
+    if rule == DISCOVERY_HASH_V1:
+        ordered = sorted(
+            eligible,
+            key=lambda source: (
+                not any(path.mcu_id in wanted for path in source.discovery_paths),
+                source.source_id,
+            ),
+        )
+    elif rule == UNIT_RRF_V1:
+
+        def key(source: SourceRecord) -> tuple[bool, float, int, str]:
+            score, best = target_rrf(source, wanted)
+            routed = any(path.mcu_id in wanted for path in source.discovery_paths)
+            return (not routed, -score, best, source.source_id)
+
+        ordered = sorted(eligible, key=key)
+    else:
+        raise ValueError("Unknown Phase 6 source-selection rule")
     return CandidateSelection(
         selected=tuple(ordered[:max_sources]),
         unassessed_sources=tuple(source.source_id for source in ordered[max_sources:]),
@@ -420,7 +468,11 @@ class EvidenceVerificationPipeline:
         reask: StepReask | None = None,
         verifier_prompt_version: str = VERIFIER_PROMPT_VERSION,
         mapper_prompt_version: str = MAPPER_PROMPT_VERSION,
+        source_selection_rule: SourceSelectionRule = DISCOVERY_HASH_V1,
     ) -> None:
+        if source_selection_rule not in (DISCOVERY_HASH_V1, UNIT_RRF_V1):
+            raise ValueError("Unknown Phase 6 source-selection rule")
+        self.source_selection_rule: SourceSelectionRule = source_selection_rule
         if max_sources_per_mcu < 1 or max_versions_per_source < 1:
             raise ValueError("Candidate source/version bounds must be positive")
         # ADR-056: ``reask`` (reference profile only) gives each mapper and verifier
@@ -879,6 +931,7 @@ class EvidenceVerificationPipeline:
                 sources=sources,
                 passages_by_source=passages_by_source,
                 max_sources=self.max_sources_per_mcu,
+                rule=self.source_selection_rule,
             )
             eligible_selection_count += len(selection.selected) + len(selection.unassessed_sources)
             unassessed_sources.extend(selection.unassessed_sources)
@@ -1538,6 +1591,14 @@ class EvidenceVerificationPipeline:
             assessment_id=assessment_id,
             as_of=as_of,
             method_version="phase6-v1",
+            # ADR-067: named only when not the default, so every earlier snapshot keeps
+            # its v1 bytes and identity.
+            contract_kind="phase6-assessment-snapshot-v1"
+            if self.source_selection_rule == DISCOVERY_HASH_V1
+            else "phase6-assessment-snapshot-v2",
+            source_selection_rule=None
+            if self.source_selection_rule == DISCOVERY_HASH_V1
+            else UNIT_RRF_V1,
             max_sources_per_mcu=self.max_sources_per_mcu,
             max_versions_per_source=self.max_versions_per_source,
             max_expansions=self.max_expansions,
@@ -1687,6 +1748,7 @@ async def verify_evidence_against_mcus(
     reask: StepReask | None = None,
     verifier_prompt_version: str = VERIFIER_PROMPT_VERSION,
     mapper_prompt_version: str = MAPPER_PROMPT_VERSION,
+    source_selection_rule: SourceSelectionRule = DISCOVERY_HASH_V1,
 ) -> Phase6EvidenceResult:
     """Run the complete Phase 6 pipeline and persist its graph fragment."""
 
@@ -1699,6 +1761,7 @@ async def verify_evidence_against_mcus(
         reask=reask,
         verifier_prompt_version=verifier_prompt_version,
         mapper_prompt_version=mapper_prompt_version,
+        source_selection_rule=source_selection_rule,
     )
     return await pipeline.run(
         assessment_id=assessment_id,
@@ -1715,9 +1778,13 @@ async def verify_evidence_against_mcus(
 
 
 __all__ = [
+    "DISCOVERY_HASH_V1",
+    "UNIT_RRF_V1",
     "EvidenceVerificationPipeline",
     "Phase6EvidenceResult",
+    "SourceSelectionRule",
     "select_candidate_sources",
+    "target_rrf",
     "verify_evidence_against_mcus",
     "write_phase6_artifacts",
 ]

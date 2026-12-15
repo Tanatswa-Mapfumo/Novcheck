@@ -266,6 +266,10 @@ async def test_explicit_profile_composes_native_inputs_without_claiming_a_report
     assert call["phase6"].mapper_prompt_version == (
         "evidence-mapper-v2" if reference else "evidence-mapper-v1"
     )
+    # ADR-067: only the reference profile ranks each unit's sources by fused rank.
+    assert call["phase6"].source_selection_rule == (
+        "unit-rrf-v1" if reference else "discovery-hash-v1"
+    )
     for port in ("prosecutor_rebuttal", "defender_rebuttal", "judge"):
         assert getattr(call["phase7"], port).reask is step
     if reference:

@@ -53,7 +53,7 @@ from novelty_harness.research.fusion.clustering import (
     cluster_candidates,
     rekey_lists,
 )
-from novelty_harness.research.fusion.rrf import FusedCandidate, reciprocal_rank_fusion
+from novelty_harness.research.fusion.rrf import RRF_K, FusedCandidate, reciprocal_rank_fusion
 from novelty_harness.research.models import FamilyApplicability, ResearchPlan
 from novelty_harness.research.retrieval.executor import strategy_for
 from novelty_harness.research.retrieval.models import (
@@ -145,7 +145,7 @@ async def run_adaptive_research(
     apparent_novelty: frozenset[str] = frozenset(),
     strongest_candidates: int = 3,
     max_expansion_depth: int = 1,
-    rrf_k: int = 60,
+    rrf_k: int = RRF_K,
     multilingual_material: bool = False,
     initial_scheduling: InitialScheduling | None = None,
     review_failure: SearchPlanReviewFailure | None = None,

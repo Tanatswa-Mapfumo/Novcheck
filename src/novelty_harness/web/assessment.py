@@ -63,6 +63,7 @@ from novelty_harness.evidence.mapping.prompts import (
     MAPPER_PROMPT_VERSION,
     MAPPER_REFERENCE_PROMPT_VERSION,
 )
+from novelty_harness.evidence.phase6_pipeline import DISCOVERY_HASH_V1, UNIT_RRF_V1
 from novelty_harness.evidence.verification.prompts import (
     VERIFIER_PROMPT_VERSION,
     VERIFIER_REFERENCE_PROMPT_VERSION,
@@ -1006,6 +1007,8 @@ async def _run_with_clients(
                 mapper_prompt_version=MAPPER_REFERENCE_PROMPT_VERSION
                 if reference_profile
                 else MAPPER_PROMPT_VERSION,
+                # ADR-067: only the reference profile picks each unit's best-ranked sources.
+                source_selection_rule=UNIT_RRF_V1 if reference_profile else DISCOVERY_HASH_V1,
             ),
             phase7=phase7,
             phase8=ReportCompilationRequest(
