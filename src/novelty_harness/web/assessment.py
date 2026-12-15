@@ -89,7 +89,11 @@ from novelty_harness.ports.models import (
 from novelty_harness.ports.reporting import ReportPorts
 from novelty_harness.ports.retrieval_audit import BudgetExhausted
 from novelty_harness.providers.crossref_pagination import CrossrefRetrievalProvider
-from novelty_harness.providers.deepseek import DeepSeekObservation, DeepSeekProvider
+from novelty_harness.providers.deepseek import (
+    DeepSeekObservation,
+    DeepSeekProvider,
+    observation_record,
+)
 from novelty_harness.providers.http import HTTPRuntime
 from novelty_harness.providers.openalex_semantic import OpenAlexRetrievalProvider
 from novelty_harness.providers.registry import ProviderRegistry
@@ -405,7 +409,7 @@ class LiveUsageJournal:
     def __call__(self, observation: DeepSeekObservation) -> None:
         fd = os.open(self.path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, "a") as stream:
-            stream.write(json.dumps(asdict(observation)) + "\n")
+            stream.write(json.dumps(observation_record(observation)) + "\n")
             stream.flush()
             os.fsync(stream.fileno())
 
@@ -1109,7 +1113,7 @@ async def _run_with_clients(
                     stream.write(audit.model_dump_json() + "\n")
         with (data_dir / "model-observations.jsonl").open("w") as stream:
             for observation in provider.observations:
-                stream.write(json.dumps(asdict(observation)) + "\n")
+                stream.write(json.dumps(observation_record(observation)) + "\n")
         descriptor = os.open(
             data_dir / "model-diagnostics.jsonl",
             os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW,

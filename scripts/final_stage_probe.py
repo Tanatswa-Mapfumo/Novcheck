@@ -700,6 +700,7 @@ def paid_probe(
             "spend": live_smoke.running_spend(
                 ledger_dir, price_in=price_in, price_out=price_out, worst_call=ledger.worst_call
             ),
+            "cache_split_information_only": _cache_split(ledger_dir / "model-usage-live.jsonl"),
             "ledger_calls_before": record["prior_actual_calls"],
             "ledger_calls_after": total,
             "started_at": started.isoformat(),
@@ -711,6 +712,22 @@ def paid_probe(
     finally:
         fcntl.flock(lock, fcntl.LOCK_UN)
         os.close(lock)
+
+
+def _cache_split(path: Path) -> dict[str, int]:
+    """DeepSeek's reported cache hits and misses; information only, never priced."""
+    rows = (
+        [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+        if (path.exists())
+        else []
+    )
+    return {
+        "cache_hit_input_tokens": sum(r.get("cache_hit_input_tokens") or 0 for r in rows),
+        "cache_miss_input_tokens": sum(r.get("cache_miss_input_tokens") or 0 for r in rows),
+        "calls_reporting_cache_split": sum(
+            1 for r in rows if r.get("cache_hit_input_tokens") is not None
+        ),
+    }
 
 
 async def _within(seconds: int, *args: Any, **kwargs: Any) -> Drive:

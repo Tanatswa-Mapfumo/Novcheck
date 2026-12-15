@@ -701,6 +701,17 @@ def summarize_job(job: Path) -> dict[str, Any]:
         "observed_input_tokens": sum(o.get("input_tokens") or 0 for o in observations),
         "observed_output_tokens": sum(o.get("output_tokens") or 0 for o in observations),
         "unobserved_usage_calls": sum(1 for o in observations if o.get("input_tokens") is None),
+        # Information only: DeepSeek's cache split of the input tokens above, where
+        # reported. Spend is still priced on every input token at the full price.
+        "observed_cache_hit_input_tokens": sum(
+            o.get("cache_hit_input_tokens") or 0 for o in observations
+        ),
+        "observed_cache_miss_input_tokens": sum(
+            o.get("cache_miss_input_tokens") or 0 for o in observations
+        ),
+        "calls_reporting_cache_split": sum(
+            1 for o in observations if o.get("cache_hit_input_tokens") is not None
+        ),
     }
     run_settings = job / "run-settings.json"
     if run_settings.exists():  # ADR-059/062: written only when a per-run setting applied
