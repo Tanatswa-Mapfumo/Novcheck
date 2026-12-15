@@ -447,8 +447,12 @@ def test_legacy_projections_keep_their_bytes(packet: AdjudicationCasePacket) -> 
     typed = batch_context(packet, targets, projection_version="canonical-typed-v2")
     assert [sha(b.text) for b in typed] == [CANONICAL_V2_CASE_PACKET_SHA, SELECTED_TARGET_IDS_SHA]
 
+    # Only the fields role_batch_request reads; run 11 used batch prompt version v2.
     configuration = RoleBatchConfigurationV1.model_construct(
-        role="PROSECUTION", target_ids=targets, configuration=RUN11_CONFIGURATION
+        role="PROSECUTION",
+        prompt_version="p7-batch-prosecution-v2",
+        target_ids=targets,
+        configuration=RUN11_CONFIGURATION,
     )
     assert canonical_hash(role_batch_request(configuration, packet, 1)) == (
         RUN11_PROSECUTION_REQUEST_HASH
