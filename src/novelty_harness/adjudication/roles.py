@@ -4,14 +4,23 @@ from typing import TYPE_CHECKING, Literal, Self
 
 from pydantic import model_validator
 
-from novelty_harness.adjudication.method_registry import current_method, registered_method
+from novelty_harness.adjudication.method_registry import (
+    VALIDATORS_V2,
+    is_current_version,
+    registered_method,
+)
 from novelty_harness.adjudication.models import TargetScoped
 from novelty_harness.adjudication.needs import (
     InputClarificationNeed,
     ResearchGapRequest,
     validate_proposed_needs,
 )
-from novelty_harness.adjudication.prompts import DEFENDER_PROMPT_VERSION, PROSECUTOR_PROMPT_VERSION
+from novelty_harness.adjudication.prompts import (
+    DEFENDER_PROMPT_VERSION,
+    DEFENDER_PROMPT_VERSION_V4,
+    PROSECUTOR_PROMPT_VERSION,
+    PROSECUTOR_PROMPT_VERSION_V4,
+)
 from novelty_harness.runtime.tracing.hashing import canonical_hash
 
 if TYPE_CHECKING:
@@ -132,6 +141,29 @@ class DefenseCase(TargetScoped):
             ):
                 raise ValueError("Defense point scope differs from defense case")
         return self
+
+
+# The p7-prosecutor-v4 / p7-defender-v4 response models (ADR-065). Their only change
+# is the default of ``prompt_version``, so an item that omits it carries the version
+# the model was asked for; records are stored and re-read as the base models. No
+# docstring: it would enter the JSON schema sent to the model.
+class ProsecutionCaseV4(ProsecutionCase):
+    prompt_version: str = PROSECUTOR_PROMPT_VERSION_V4
+
+
+class DefenseCaseV4(DefenseCase):
+    prompt_version: str = DEFENDER_PROMPT_VERSION_V4
+
+
+# The response model each registered single-role version is asked to return.
+PROSECUTION_RESPONSE_MODELS: dict[str, type[ProsecutionCase]] = {
+    PROSECUTOR_PROMPT_VERSION: ProsecutionCase,
+    PROSECUTOR_PROMPT_VERSION_V4: ProsecutionCaseV4,
+}
+DEFENSE_RESPONSE_MODELS: dict[str, type[DefenseCase]] = {
+    DEFENDER_PROMPT_VERSION: DefenseCase,
+    DEFENDER_PROMPT_VERSION_V4: DefenseCaseV4,
+}
 
 
 class RebuttalCase(TargetScoped):
@@ -285,12 +317,30 @@ def _method_version_ok(
     version: str,
     frozen_method_version: str | None,
 ) -> bool:
-    """Fail closed: new work must carry the current method version. Only the
-    reverification of a committed record passes ``frozen_method_version`` (the
-    record's own version, bound by its configuration); it must be registered."""
+    """Fail closed: new work must carry a current method version (current in some
+    method set; the record's configuration binds it to its own set). The
+    reverification of a committed record, or a batch item of a known batch method,
+    passes ``frozen_method_version``: the version it must carry, which must be
+    registered."""
     if frozen_method_version is None:
-        return version == current_method(role).version
+        return is_current_version(role, version)
     return version == frozen_method_version and registered_method(role, version) is not None
+
+
+def _adr065(role: Literal["PROSECUTION_CASE", "DEFENSE_CASE"], version: str) -> bool:
+    """Whether the record's own version carries the ADR-065 rules (p7-validators-v2).
+    Called only after the version check, so the version is registered."""
+    method = registered_method(role, version)
+    return method is not None and method.rule_set_id == VALIDATORS_V2
+
+
+def _comparison_free_targets(packet: "AdjudicationCasePacket") -> frozenset[str]:
+    """Targets shown as comparisons=NONE in the per-target index (ADR-065)."""
+    from novelty_harness.adjudication.target_index import target_citation_index
+
+    return frozenset(
+        entry.target_id for entry in target_citation_index(packet) if not entry.comparisons
+    )
 
 
 def validate_prosecution_case(
@@ -303,11 +353,20 @@ def validate_prosecution_case(
     _validate_scope(case, packet)
     if not _method_version_ok("PROSECUTION_CASE", case.prompt_version, frozen_method_version):
         raise ValueError("Prosecution prompt version is stale")
+    adr065 = _adr065("PROSECUTION_CASE", case.prompt_version)
+    comparison_free = _comparison_free_targets(packet) if adr065 else frozenset[str]()
     validate_proposed_needs(case, packet)
     for argument in case.challenges:
         _validate_scope(argument, packet)
         if argument.effect == "DIRECT_CHALLENGE" and len(argument.comparison_ids) > 1:
             raise ValueError("One direct challenge cannot stitch multiple comparisons")
+        if adr065:
+            if argument.target_id in comparison_free and argument.effect != "UNRESOLVED_CHALLENGE":
+                raise ValueError(
+                    "A target without a packet comparison permits only an unresolved challenge"
+                )
+            if argument.effect == "DIRECT_CHALLENGE" and len(argument.comparison_ids) != 1:
+                raise ValueError("A direct challenge must cite exactly one packet comparison")
         _validate_citations(
             packet,
             argument.target_id,
@@ -330,9 +389,15 @@ def validate_defense_case(
     _validate_scope(case, packet)
     if not _method_version_ok("DEFENSE_CASE", case.prompt_version, frozen_method_version):
         raise ValueError("Defense prompt version is stale")
+    adr065 = _adr065("DEFENSE_CASE", case.prompt_version)
+    comparison_free = _comparison_free_targets(packet) if adr065 else frozenset[str]()
     validate_proposed_needs(case, packet)
     for point in case.points:
         _validate_scope(point, packet)
+        if adr065 and point.target_id in comparison_free and point.disposition != "UNRESOLVED":
+            raise ValueError(
+                "A target without a packet comparison permits only an unresolved defense point"
+            )
         _validate_citations(
             packet,
             point.target_id,

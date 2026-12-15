@@ -5,10 +5,14 @@ from typing import TYPE_CHECKING
 
 from pydantic import JsonValue
 
+from novelty_harness.adjudication.compact_display import role_packet_projection
 from novelty_harness.adjudication.method_registry import (
+    DEFAULT_METHOD_SET,
     PHASE7_METHODS,
     Phase7MethodRole,
+    Phase7MethodSet,
     current_method,
+    method_set_for_projection,
     registered_method,
 )
 from novelty_harness.adjudication.models import (
@@ -51,6 +55,19 @@ def phase7_artifact_id(
     return "p7arg_" + canonical_hash(payload)
 
 
+def configured_method_set(config: SemanticConfiguration) -> Phase7MethodSet:
+    """The method set a semantic configuration's own model metadata selects (ADR-065):
+    role_packet_projection=compact-role-display-v1 selects the ADR-065 versions.
+    A protocol port, or a runner without the setting, keeps today's default set."""
+    if config.execution_mode != "SEMANTIC_RUNNER":
+        return DEFAULT_METHOD_SET
+    actual = config.configuration.get("config")
+    metadata = actual.get("metadata") if isinstance(actual, dict) else None
+    if not isinstance(metadata, dict):
+        return DEFAULT_METHOD_SET
+    return method_set_for_projection(role_packet_projection(metadata))
+
+
 def validate_semantic_configuration(config: SemanticConfiguration, *, frozen: bool = False) -> None:
     """Registration requires the current method; reverification of a stored
     configuration (``frozen``) accepts any registered method, keyed by the
@@ -58,7 +75,10 @@ def validate_semantic_configuration(config: SemanticConfiguration, *, frozen: bo
     method = registered_method(config.semantic_kind, config.prompt_version)
     if (
         method is None
-        or (not frozen and method != current_method(config.semantic_kind))
+        or (
+            not frozen
+            and method != current_method(config.semantic_kind, configured_method_set(config))
+        )
         or config.prompt_hash != method.instruction_hash
     ):
         raise ValueError("Semantic configuration prompt version/hash is not the approved method")

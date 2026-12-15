@@ -39,8 +39,11 @@ def synthetic_method(
 def registry_with(
     *extra: Phase7Method, current: Mapping[Phase7MethodRole, str] | None = None
 ) -> Phase7MethodRegistry:
+    # The shipped non-default method sets (ADR-065) are kept unchanged.
     return Phase7MethodRegistry(
-        (*SHIPPED.methods, *extra), {**SHIPPED.current_versions, **(current or {})}
+        (*SHIPPED.methods, *extra),
+        {**SHIPPED.current_versions, **(current or {})},
+        {name: members for name, members in SHIPPED.method_sets.items() if name != "default"},
     )
 
 

@@ -18,6 +18,10 @@ import httpx
 from pydantic import JsonValue
 
 from novelty_harness.adjudication.batch_models import WireLedgerCheckpointV1, WireReservationV2
+from novelty_harness.adjudication.compact_display import (
+    COMPACT_DISPLAY_VERSION,
+    ROLE_PACKET_PROJECTION_KEY,
+)
 from novelty_harness.adjudication.packet import AdjudicationCasePacket
 from novelty_harness.adjudication.repository import Phase7AdjudicationRepository
 from novelty_harness.application.evidence_phase5 import GRAPH_REF, Phase5EvidenceComponents
@@ -808,12 +812,20 @@ async def _run_with_clients(
     runners: list[SemanticRunner] = []
     audited_provider = _AuditedModelProvider(provider, data_dir / "model-results.jsonl")
 
-    def runner(*, thinking: bool = False, batch: bool = False) -> SemanticRunner:
+    def runner(
+        *, thinking: bool = False, batch: bool = False, compact_role: bool = False
+    ) -> SemanticRunner:
         metadata: dict[str, JsonValue] = (
             {"deepseek_thinking": "enabled", "deepseek_reasoning_effort": "low"} if thinking else {}
         )
+        if compact_role:
+            # ADR-065 / ADR-049 amendment, reference profile only: the compact display
+            # and the ADR-065 rebuttal and judge versions it selects.
+            metadata[ROLE_PACKET_PROJECTION_KEY] = COMPACT_DISPLAY_VERSION
         if batch:
-            metadata["batch_packet_projection"] = "canonical-typed-v2"
+            # Reference profile only: the compact display selects the ADR-065 batch
+            # versions (p7-batch-*-v3); without it batches keep canonical-typed-v2.
+            metadata["batch_packet_projection"] = COMPACT_DISPLAY_VERSION
             # Batch attempt 2 names attempt 1's rejected rule (bound in the batch store).
             metadata["batch_recovery_note"] = "named-rule-v1"
         result = SemanticRunner(
@@ -908,9 +920,15 @@ async def _run_with_clients(
             if reference_profile
             else ProsecutionModelAdapter(runner()),
             defender=_BatchOnlyRolePort() if reference_profile else DefenseModelAdapter(runner()),
-            prosecutor_rebuttal=RebuttalModelAdapter(runner(), reask=step_reask),
-            defender_rebuttal=RebuttalModelAdapter(runner(), reask=step_reask),
-            judge=EvidenceJudgeModelAdapter(runner(), reask=step_reask),
+            prosecutor_rebuttal=RebuttalModelAdapter(
+                runner(compact_role=reference_profile), reask=step_reask
+            ),
+            defender_rebuttal=RebuttalModelAdapter(
+                runner(compact_role=reference_profile), reask=step_reask
+            ),
+            judge=EvidenceJudgeModelAdapter(
+                runner(compact_role=reference_profile), reask=step_reask
+            ),
             target_roles=targets,
             trace_sink=sink,
             batch_roles_factory=_ReferenceBatchRolesFactory(

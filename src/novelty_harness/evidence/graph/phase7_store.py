@@ -65,7 +65,7 @@ from novelty_harness.adjudication.judge import (
     resolve_judge_comparisons,
     validate_judge_finding,
 )
-from novelty_harness.adjudication.method_registry import current_method, registered_method
+from novelty_harness.adjudication.method_registry import is_current_version, registered_method
 from novelty_harness.adjudication.models import (
     Phase7Artifact,
     Phase7RunRecord,
@@ -879,7 +879,7 @@ def record_phase7_artifact(
                 "arguments": [item.model_dump(mode="json") for item in arguments],
                 "order": list(proposal.order),
                 "model_config_id": proposal.model_config_id,
-                "rubric": current_method("JUDGE_RUN").version,
+                "rubric": proposal.rubric_version,
             }
         )
         if (
@@ -887,7 +887,9 @@ def record_phase7_artifact(
             or proposal.packet_id != packet.case_id
             or proposal.evidence_digest != packet.digest
             or proposal.argument_ids != dispute.argument_ids
-            or proposal.rubric_version != current_method("JUDGE_RUN").version
+            # A current rubric of some method set; validate_semantic_execution below
+            # binds it to the run's own configuration, whose set is checked there.
+            or not is_current_version("JUDGE_RUN", proposal.rubric_version)
             or not proposal.model_config_id.strip()
         ):
             raise Phase7AuthorityError(

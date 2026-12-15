@@ -7,13 +7,24 @@ from pydantic import JsonValue, ValidationError
 
 from novelty_harness.adjudication.batch_models import (
     BatchDefenseResponseV1,
+    BatchDefenseResponseV3,
     BatchProsecutionResponseV1,
+    BatchProsecutionResponseV3,
     RoleBatchAttemptOutcomeV1,
     RoleBatchConfigurationV1,
 )
+from novelty_harness.adjudication.compact_display import (
+    COMPACT_DISPLAY_VERSION,
+    DisplayRole,
+    render_compact_display,
+)
 from novelty_harness.adjudication.method_registry import (
+    DEFAULT_METHOD_SET,
     Phase7Method,
+    Phase7MethodSet,
     current_method,
+    is_current_version,
+    method_set_for_projection,
     require_registered_method,
 )
 from novelty_harness.adjudication.models import Phase7RunRecord
@@ -30,27 +41,57 @@ from novelty_harness.ports.models import ContextBlock, LLMCallConfig
 from novelty_harness.runtime.semantic.reask import native_value_error
 from novelty_harness.runtime.tracing.hashing import canonical_hash, canonical_json
 
-BatchResponseModel = type[BatchProsecutionResponseV1] | type[BatchDefenseResponseV1]
+BatchResponseModel = (
+    type[BatchProsecutionResponseV1]
+    | type[BatchDefenseResponseV1]
+    | type[BatchProsecutionResponseV3]
+    | type[BatchDefenseResponseV3]
+)
+BatchResponse = (
+    BatchProsecutionResponseV1
+    | BatchDefenseResponseV1
+    | BatchProsecutionResponseV3
+    | BatchDefenseResponseV3
+)
+# The batch response models, keyed by their schema hash: a registered batch method
+# names its model by ``output_schema_hash``. v3 differs from v1 only in the default
+# item prompt_version (ADR-065).
+_RESPONSE_MODELS: dict[str, BatchResponseModel] = {
+    canonical_hash(model.model_json_schema()): model
+    for model in (
+        BatchProsecutionResponseV1,
+        BatchDefenseResponseV1,
+        BatchProsecutionResponseV3,
+        BatchDefenseResponseV3,
+    )
+}
 
 
-def _batch_entry(role: Role, version: str | None) -> Phase7Method:
+def _batch_entry(
+    role: Role, version: str | None, method_set: Phase7MethodSet = DEFAULT_METHOD_SET
+) -> Phase7Method:
     registry_role = "BATCH_PROSECUTION" if role == "PROSECUTION" else "BATCH_DEFENSE"
     if version is None:
-        return current_method(registry_role)
+        return current_method(registry_role, method_set)
     return require_registered_method(registry_role, version)
 
 
 def _batch_tuple(role: Role, method: Phase7Method) -> tuple[str, str, str, BatchResponseModel]:
     assert method.task_name is not None
-    response: BatchResponseModel = (
-        BatchProsecutionResponseV1 if role == "PROSECUTION" else BatchDefenseResponseV1
-    )
+    response = _RESPONSE_MODELS[method.output_schema_hash]  # pinned per registered method
+    if (role == "PROSECUTION") != (
+        response in (BatchProsecutionResponseV1, BatchProsecutionResponseV3)
+    ):
+        raise ValueError("Batch output differs from its selected semantic role")
     return method.task_name, method.version, method.instruction, response
 
 
-def batch_method(role: Role) -> tuple[str, str, str, BatchResponseModel]:
-    """The current batch method: the only one new configurations may use."""
-    return _batch_tuple(role, _batch_entry(role, None))
+def batch_method(
+    role: Role, method_set: Phase7MethodSet = DEFAULT_METHOD_SET
+) -> tuple[str, str, str, BatchResponseModel]:
+    """The current batch method of ``method_set``: the only one new configurations of
+    that set may use."""
+    return _batch_tuple(role, _batch_entry(role, None, method_set))
 
 
 def batch_method_for(role: Role, version: str) -> tuple[str, str, str, BatchResponseModel]:
@@ -67,7 +108,7 @@ def batch_item_version(role: Role, version: str | None) -> str:
     return item
 
 
-BatchPacketProjection = Literal["legacy-json-v1", "canonical-typed-v2"]
+BatchPacketProjection = Literal["legacy-json-v1", "canonical-typed-v2", "compact-role-display-v1"]
 
 
 def packet_projection(configuration: dict[str, JsonValue]) -> BatchPacketProjection:
@@ -79,7 +120,15 @@ def packet_projection(configuration: dict[str, JsonValue]) -> BatchPacketProject
         return "legacy-json-v1"
     if selected == "canonical-typed-v2":
         return "canonical-typed-v2"
+    if selected == COMPACT_DISPLAY_VERSION:
+        return "compact-role-display-v1"
     raise ValueError("unsupported explicit batch packet projection")
+
+
+def batch_method_set(configuration: dict[str, JsonValue]) -> Phase7MethodSet:
+    """The method set a batch configuration's projection selects (ADR-065): only
+    compact-role-display-v1 selects the ADR-065 versions."""
+    return method_set_for_projection(packet_projection(configuration))
 
 
 BatchRecoveryNote = Literal["generic-v1", "named-rule-v1"]
@@ -163,7 +212,16 @@ def batch_context(
     target_ids: tuple[str, ...],
     *,
     projection_version: str = "legacy-json-v1",
+    role: Role = "PROSECUTION",
 ) -> tuple[ContextBlock, ...]:
+    if projection_version == COMPACT_DISPLAY_VERSION:
+        # ADR-049 amendment: the compact display replaces only the case_packet text.
+        display_role: DisplayRole = "PROSECUTION" if role == "PROSECUTION" else "DEFENSE"
+        compact = render_compact_display(packet, role=display_role, target_ids=target_ids)
+        return (
+            ContextBlock(label="case_packet", text=compact.text),
+            ContextBlock(label="selected_target_ids", text=canonical_json(list(target_ids))),
+        )
     if projection_version == "legacy-json-v1":
         # Persisted metadata without a selector retains its original byte path.
         display = packet.model_dump(mode="json")
@@ -211,6 +269,7 @@ def role_batch_request(
             packet,
             configuration.target_ids,
             projection_version=packet_projection(configuration.configuration),
+            role=configuration.role,
         ),
     )
     return {
@@ -236,9 +295,8 @@ def make_role_batch_configuration(
     partition: BatchPartitionPolicyV1,
     configuration: dict[str, JsonValue],
 ) -> RoleBatchConfigurationV1:
-    packet_projection(configuration)
     recovery_note(configuration)
-    _, version, instruction, response = batch_method(role)
+    _, version, instruction, response = batch_method(role, batch_method_set(configuration))
     provider = configuration.get("provider")
     if not isinstance(provider, str):
         raise ValueError("batch configuration requires an explicit provider")
@@ -266,17 +324,26 @@ def validate_role_batch_response(
     role: Role,
     packet: AdjudicationCasePacket,
     target_ids: tuple[str, ...],
-    response: BatchProsecutionResponseV1 | BatchDefenseResponseV1,
+    response: BatchResponse,
     *,
     frozen_batch_version: str | None = None,
+    batch_version: str | None = None,
 ) -> BatchProsecutionResponseV1 | BatchDefenseResponseV1:
-    """Validate a whole batch. Fail closed: new work requires the current batch
-    method, whose items carry the current role version. Only reverification of a
-    committed configuration passes ``frozen_batch_version``; its items must then
-    carry that registered batch method's item version."""
-    frozen_item = (
-        None if frozen_batch_version is None else batch_item_version(role, frozen_batch_version)
-    )
+    """Validate a whole batch. Fail closed: new work requires a current batch method
+    (``batch_version``, the configuration's own; absent means today's default set),
+    and its items must carry that method's item version. Only reverification of a
+    committed configuration passes ``frozen_batch_version``; its items must then carry
+    that registered batch method's item version. Each item is validated under the
+    rule set of its own version."""
+    if frozen_batch_version is None:
+        batch = _batch_entry(role, batch_version)
+        if not is_current_version(batch.role, batch.version):
+            raise ValueError("Batch prompt version is stale")
+        # A current batch's items carry its own set's current role version (a registry
+        # invariant), so the item check below is the same version-equality check.
+        item_version = batch.item_prompt_version
+    else:
+        item_version = batch_item_version(role, frozen_batch_version)
     if (
         not target_ids
         or len(set(target_ids)) != len(target_ids)
@@ -285,24 +352,26 @@ def validate_role_batch_response(
         or {item.target_id for item in response.items} != set(target_ids)
     ):
         raise ValueError("Batch must cover each exact selected target once")
-    if role == "PROSECUTION" and isinstance(response, BatchProsecutionResponseV1):
+    if role == "PROSECUTION" and isinstance(
+        response, (BatchProsecutionResponseV1, BatchProsecutionResponseV3)
+    ):
         return BatchProsecutionResponseV1(
             items=tuple(
                 validate_prosecution_case(
                     clarify_unproved_gate_d(item, packet),
                     packet,
-                    frozen_method_version=frozen_item,
+                    frozen_method_version=item_version,
                 )
                 for item in response.items
             )
         )
-    if role == "DEFENSE" and isinstance(response, BatchDefenseResponseV1):
+    if role == "DEFENSE" and isinstance(response, (BatchDefenseResponseV1, BatchDefenseResponseV3)):
         return BatchDefenseResponseV1(
             items=tuple(
                 validate_defense_case(
                     clarify_unproved_gate_d(item, packet),
                     packet,
-                    frozen_method_version=frozen_item,
+                    frozen_method_version=item_version,
                 )
                 for item in response.items
             )

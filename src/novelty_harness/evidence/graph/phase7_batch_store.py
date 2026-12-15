@@ -22,6 +22,7 @@ from novelty_harness.adjudication.batch_prompts import (
     ALLOWED_RULES,
     batch_method,
     batch_method_for,
+    batch_method_set,
     packet_projection,
     recovery_note,
     rejected_rule,
@@ -150,7 +151,10 @@ def _validate_configuration(
         )
     if (
         value.prompt_version != version
-        or (require_current and version != batch_method(value.role)[1])
+        or (
+            require_current
+            and version != batch_method(value.role, batch_method_set(value.configuration))[1]
+        )
         or value.prompt_hash != canonical_hash(instruction)
         or value.output_schema_hash != canonical_hash(response_model.model_json_schema())
         or value.output_schema_hash != _registered_schema_hash(value)
@@ -289,6 +293,7 @@ def _items(
             configuration.target_ids,
             model,
             frozen_batch_version=configuration.prompt_version if frozen else None,
+            batch_version=configuration.prompt_version,
         )
         return model.items
     except ValueError as error:
@@ -431,7 +436,10 @@ def begin_role_batch_attempt(
         if run.state != Phase7RunState.CASE_BUILT:
             raise Phase7AuthorityError("Batch attempt requires active first-pass state")
         configuration = _config(session, run, packet, configuration_id)
-        if configuration.prompt_version != batch_method(configuration.role)[1]:
+        if (
+            configuration.prompt_version
+            != batch_method(configuration.role, batch_method_set(configuration.configuration))[1]
+        ):
             # A new attempt sends new request bytes: only under the current method.
             raise Phase7AuthorityError("Batch prompt/schema is not the pinned method")
         prior = tuple(

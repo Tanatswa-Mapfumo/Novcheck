@@ -72,6 +72,14 @@ def test_shipped_registry_holds_exactly_todays_methods():
         ("JUDGE_RUN", "p7-judge-rubric-v3"),
         ("BATCH_PROSECUTION", "p7-batch-prosecution-v2"),
         ("BATCH_DEFENSE", "p7-batch-defense-v2"),
+        # ADR-065: the compact-role-display-v1 method set (tests in
+        # test_phase7_adr065_rules.py); today's entries and default set are unchanged.
+        ("PROSECUTION_CASE", "p7-prosecutor-v4"),
+        ("DEFENSE_CASE", "p7-defender-v4"),
+        ("REBUTTAL", "p7-rebuttal-v4"),
+        ("JUDGE_RUN", "p7-judge-rubric-v4"),
+        ("BATCH_PROSECUTION", "p7-batch-prosecution-v3"),
+        ("BATCH_DEFENSE", "p7-batch-defense-v3"),
     }
     assert dict(PHASE7_METHODS.current_versions) == {
         "PROSECUTION_CASE": prompts.PROSECUTOR_PROMPT_VERSION,
@@ -81,7 +89,11 @@ def test_shipped_registry_holds_exactly_todays_methods():
         "BATCH_PROSECUTION": "p7-batch-prosecution-v2",
         "BATCH_DEFENSE": "p7-batch-defense-v2",
     }
-    assert {m.rule_set_id for m in PHASE7_METHODS.methods} == {"p7-validators-v1"}
+    assert {
+        m.rule_set_id
+        for m in PHASE7_METHODS.methods
+        if m.version in PHASE7_METHODS.current_versions.values()
+    } == {"p7-validators-v1"}
 
 
 def test_registry_entries_are_byte_identical_to_todays_constants():

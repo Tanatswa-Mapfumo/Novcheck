@@ -10,7 +10,12 @@ from novelty_harness.adjudication.models import (
     SemanticExecutionRecord,
     TargetScoped,
 )
-from novelty_harness.adjudication.roles import DefenseCase, ProsecutionCase
+from novelty_harness.adjudication.roles import (
+    DefenseCase,
+    DefenseCaseV4,
+    ProsecutionCase,
+    ProsecutionCaseV4,
+)
 from novelty_harness.domain.base import UTCDateTime
 from novelty_harness.domain.idea import NonBlankText
 from novelty_harness.ports.execution_budget import (
@@ -30,6 +35,16 @@ class BatchProsecutionResponseV1(BudgetRecord):
 
 class BatchDefenseResponseV1(BudgetRecord):
     items: tuple[DefenseCase, ...]
+
+
+# p7-batch-*-v3 (ADR-065): items default to the v4 role version. No docstring: it
+# would enter the JSON schema sent to the model.
+class BatchProsecutionResponseV3(BudgetRecord):
+    items: tuple[ProsecutionCaseV4, ...]
+
+
+class BatchDefenseResponseV3(BudgetRecord):
+    items: tuple[DefenseCaseV4, ...]
 
 
 class RoleBatchConfigurationV1(Phase7Scoped):

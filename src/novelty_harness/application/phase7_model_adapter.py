@@ -12,7 +12,11 @@ from novelty_harness.adjudication.compact_display import (
     role_packet_projection,
 )
 from novelty_harness.adjudication.judge import JudgeFinding, validate_judge_finding
-from novelty_harness.adjudication.method_registry import current_method
+from novelty_harness.adjudication.method_registry import (
+    Phase7MethodSet,
+    current_method,
+    method_set_for_projection,
+)
 from novelty_harness.adjudication.models import SemanticExecutionRecord
 from novelty_harness.adjudication.needs import clarify_unproved_gate_d, gate_d_external_fact_bases
 from novelty_harness.adjudication.packet import AdjudicationCasePacket
@@ -21,6 +25,8 @@ from novelty_harness.adjudication.prompts import (
     UNTRUSTED_CONTEXT_SUFFIX,
 )
 from novelty_harness.adjudication.roles import (
+    DEFENSE_RESPONSE_MODELS,
+    PROSECUTION_RESPONSE_MODELS,
     DefenseCase,
     ProsecutionCase,
     RebuttalCase,
@@ -137,6 +143,12 @@ class Phase7ModelAdapter:
 
     def execution_for(self, proposal: BaseModel) -> SemanticExecutionRecord:
         return self._executions[canonical_hash(proposal)]
+
+    @property
+    def method_set(self) -> Phase7MethodSet:
+        """ADR-065: the role_packet_projection selector also selects the method set;
+        absent keeps today's methods and request bytes."""
+        return method_set_for_projection(role_packet_projection(self._runner.config.metadata))
 
     def _packet_block(
         self, packet: AdjudicationCasePacket, role: DisplayRole, target_ids: tuple[str, ...]
@@ -340,13 +352,19 @@ def _packet_block(
 class ProsecutionModelAdapter(Phase7ModelAdapter):
     async def propose(self, packet: AdjudicationCasePacket) -> ProsecutionCase:
         # New calls use only the registry's current method.
-        method = current_method("PROSECUTION_CASE")
+        method = current_method("PROSECUTION_CASE", self.method_set)
         return await self._run(
-            SemanticTaskSpec("phase7_prosecutor", method.version, ProsecutionCase),
+            SemanticTaskSpec(
+                "phase7_prosecutor", method.version, PROSECUTION_RESPONSE_MODELS[method.version]
+            ),
             method.instruction,
             self._role_blocks(packet, "PROSECUTION"),
             lambda case: self._validate_role_target(
-                validate_prosecution_case(clarify_unproved_gate_d(case, packet), packet)
+                validate_prosecution_case(
+                    clarify_unproved_gate_d(case, packet),
+                    packet,
+                    frozen_method_version=method.version,  # exactly this call's version
+                )
             ),
             role_case_guard(prosecution=True, held=role_comparison_ids(packet)),
         )
@@ -354,13 +372,19 @@ class ProsecutionModelAdapter(Phase7ModelAdapter):
 
 class DefenseModelAdapter(Phase7ModelAdapter):
     async def propose(self, packet: AdjudicationCasePacket) -> DefenseCase:
-        method = current_method("DEFENSE_CASE")
+        method = current_method("DEFENSE_CASE", self.method_set)
         return await self._run(
-            SemanticTaskSpec("phase7_defender", method.version, DefenseCase),
+            SemanticTaskSpec(
+                "phase7_defender", method.version, DEFENSE_RESPONSE_MODELS[method.version]
+            ),
             method.instruction,
             self._role_blocks(packet, "DEFENSE"),
             lambda case: self._validate_role_target(
-                validate_defense_case(clarify_unproved_gate_d(case, packet), packet)
+                validate_defense_case(
+                    clarify_unproved_gate_d(case, packet),
+                    packet,
+                    frozen_method_version=method.version,  # exactly this call's version
+                )
             ),
             role_case_guard(prosecution=False, held=role_comparison_ids(packet)),
         )
@@ -373,7 +397,7 @@ class RebuttalModelAdapter(Phase7ModelAdapter):
         disputed_ids: tuple[str, ...],
         other_case: ProsecutionCase | DefenseCase,
     ) -> RebuttalCase:
-        method = current_method("REBUTTAL")
+        method = current_method("REBUTTAL", self.method_set)
         return await self._run(
             SemanticTaskSpec("phase7_rebuttal", method.version, RebuttalCase),
             method.instruction,
@@ -408,7 +432,7 @@ class EvidenceJudgeModelAdapter(Phase7ModelAdapter):
         order: tuple[str, str],
         rubric_version: str,
     ) -> JudgeFinding:
-        method = current_method("JUDGE_RUN")
+        method = current_method("JUDGE_RUN", self.method_set)
         if set(order) != {"A", "B"} or rubric_version != method.version:
             raise ValueError("Judge order or rubric differs from configured Phase 7 protocol")
         if len(arguments) != 2 or len({item.argument_id for item in arguments}) != 2:

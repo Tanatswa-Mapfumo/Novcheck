@@ -44,6 +44,7 @@ from novelty_harness.adjudication.roles import (
 from novelty_harness.application.phase7_execution import (
     completed_invocation,
     invocation_configuration,
+    port_method_set,
 )
 from novelty_harness.ports.adjudication import (
     DefensePort,
@@ -486,8 +487,9 @@ async def run_neutral_judging(
         repository.transition_phase7_run(
             run_id, expected_state=run.state, next_state=Phase7RunState.JUDGING
         )
-    # New judge runs use only the registry's current rubric.
-    rubric_version = current_method("JUDGE_RUN").version
+    # New judge runs use only the registry's current rubric of the judge's method set
+    # (ADR-065: its projection; a protocol port keeps today's default set).
+    rubric_version = current_method("JUDGE_RUN", port_method_set(judge_port)).version
     results: list[CounterbalanceRun] = []
     scheduled_work: tuple[MandatorySemanticCall, ...] = tuple(
         ("JUDGE", f"judge:{dispute.dispute_id}:{config_id}:{','.join(order)}", (dispute.target_id,))

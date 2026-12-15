@@ -16,7 +16,7 @@ from novelty_harness.adjudication.batch_models import (
 from novelty_harness.adjudication.batch_prompts import (
     batch_context,
     batch_instruction,
-    batch_method,
+    batch_method_for,
     packet_projection,
     role_batch_request,
     validate_role_batch_response,
@@ -189,7 +189,8 @@ class _BatchModelAdapter:
         journal.verify_intent(intent)
         observed = _ObservedProvider(self._runner.provider)
         local = SemanticRunner(observed, self._runner.config)
-        task, version, _, response_model = batch_method(self.role)
+        # The configuration's own method (bound to its projection's method set above).
+        task, version, _, response_model = batch_method_for(self.role, configuration.prompt_version)
         # Legacy: the generic recovery; named-rule-v1 names the persisted rule (bound above).
         instruction = batch_instruction(
             configuration, packet, attempt.attempt_number, attempt.recovery_rule
@@ -211,6 +212,7 @@ class _BatchModelAdapter:
                         packet,
                         target_ids,
                         projection_version=packet_projection(configuration.configuration),
+                        role=self.role,
                     ),
                 )
             if first is not None:
@@ -219,7 +221,13 @@ class _BatchModelAdapter:
                 if after is None:
                     raise StepVerdictChanged()
                 guard.keep(first, after)
-            validated = validate_role_batch_response(self.role, packet, target_ids, response)
+            validated = validate_role_batch_response(
+                self.role,
+                packet,
+                target_ids,
+                response,
+                batch_version=configuration.prompt_version,
+            )
         except (SemanticOutputValidationError, ValueError) as error:
             if observed.result is None or not local.audits:
                 raise
