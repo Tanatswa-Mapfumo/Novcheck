@@ -202,9 +202,12 @@ def rejected_rule(
         inner = native_value_error(error)
         if type(inner) is ValueError and str(inner) in PHASE7_MESSAGES:
             return str(inner)
-        shared = shared_value_error(error)
-        if shared is not None:
-            return shared
+        # Only the stated-rules batch methods name a shared rule (ADR-072); older
+        # methods keep their previous derivation for new attempts too.
+        if configuration.prompt_version in NAMED_RULE_KEEP_VERSIONS:
+            shared = shared_value_error(error)
+            if shared is not None:
+                return shared
         return SCHEMA_RULE
     try:
         validate_role_batch_response(

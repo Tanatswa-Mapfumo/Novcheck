@@ -73,15 +73,17 @@ V5_INSTRUCTIONS: dict[RuleRole, str] = {
 }
 
 
-def _raised_literals() -> set[str]:
+def _raised_literals(
+    modules: tuple[str, ...] = VALIDATOR_MODULES, error: str = "ValueError"
+) -> set[str]:
     found: set[str] = set()
-    for relative in VALIDATOR_MODULES:
+    for relative in modules:
         for node in ast.walk(ast.parse((SRC / relative).read_text())):
             if (
                 isinstance(node, ast.Raise)
                 and isinstance(node.exc, ast.Call)
                 and isinstance(node.exc.func, ast.Name)
-                and node.exc.func.id == "ValueError"
+                and node.exc.func.id == error
                 and node.exc.args
                 and isinstance(node.exc.args[0], ast.Constant)
                 and isinstance(node.exc.args[0].value, str)
@@ -102,8 +104,9 @@ def test_every_validator_literal_is_classified() -> None:
     literals = _raised_literals()
     unclassified = literals - set(RULE_OF_MESSAGE) - NOT_MODEL_FACING - SYSTEM_INPUT_LITERALS
     assert unclassified == set()
-    # And every stated message is still raised by some validator.
-    assert set(RULE_OF_MESSAGE) <= literals
+    # And every stated message is still raised by some validator or store check.
+    store = _raised_literals(("evidence/graph/phase7_store.py",), "Phase7AuthorityError")
+    assert set(RULE_OF_MESSAGE) <= literals | store
 
 
 def test_rule_ids_are_unique_and_every_role_has_rules() -> None:
@@ -293,3 +296,91 @@ def test_a_gate_c_gap_on_a_comparison_free_target_passes_the_checks() -> None:
     case = DefenseCase.model_validate(item)
     assert validate_defense_case(case, run11_packet()) == case
     assert "with gate B" in rules_section("DEFENSE")
+
+
+def test_only_the_stated_rules_batch_methods_name_a_shared_rule() -> None:
+    from novelty_harness.adjudication.batch_models import (
+        RoleBatchAttemptOutcomeV1,
+        RoleBatchConfigurationV1,
+    )
+    from novelty_harness.adjudication.batch_prompts import SCHEMA_RULE, rejected_rule
+    from tests.fixtures.run11_replay import ATTEMPT_ONE
+    from tests.unit.adjudication.test_compact_display_fidelity import run11_packet
+    from tests.unit.adjudication.test_phase7_adr065_rules import COMPACT, _items
+
+    items = list(_items(ATTEMPT_ONE).values())
+    # Two items break one schema rule the same way: Gate D without a reference.
+    for item in items[:2]:
+        item["research_gaps"] = [
+            g | {"material_gate": "D", "missing_prior_art_reference": None}
+            for g in item["research_gaps"]
+        ] or item["research_gaps"]
+    broken = [i for i in items if any(g["material_gate"] == "D" for g in i["research_gaps"])]
+    assert len(broken) >= 2
+    packet = run11_packet()
+    for version, item_version, expected in (
+        ("p7-batch-prosecution-v4", "p7-prosecutor-v5", RULE),
+        ("p7-batch-prosecution-v3", "p7-prosecutor-v4", SCHEMA_RULE),
+    ):
+        configuration = RoleBatchConfigurationV1.model_construct(
+            role="PROSECUTION", prompt_version=version, configuration=COMPACT
+        )
+        response = {"items": [i | {"prompt_version": item_version} for i in items]}
+        outcome = RoleBatchAttemptOutcomeV1.model_construct(response=response)
+        assert rejected_rule(configuration, packet, outcome) == expected
+
+
+@pytest.mark.parametrize("version", ["p7-defender-v4", "p7-defender-v5"])
+def test_both_compact_versions_refuse_a_concession_on_a_comparison_free_target(
+    version: str,
+) -> None:
+    from novelty_harness.adjudication.method_registry import PHASE7_METHODS, Phase7MethodRegistry
+    from novelty_harness.adjudication.roles import validate_defense_case
+    from tests.fixtures.phase7_method_registry import substituted
+    from tests.fixtures.run11_replay import DEFENSE
+    from tests.unit.adjudication.test_compact_display_fidelity import run11_packet
+    from tests.unit.adjudication.test_phase7_adr065_rules import (
+        ADR065_REGISTRY,
+        NONE_POINT,
+        T_8D2B,
+        _defense,
+    )
+
+    registry: Phase7MethodRegistry = ADR065_REGISTRY if version.endswith("v4") else PHASE7_METHODS
+    with substituted(registry):
+        case = _defense(DEFENSE, T_8D2B, version, disposition="CONCESSION")
+        with pytest.raises(ValueError) as caught:
+            validate_defense_case(case, run11_packet())
+    assert str(caught.value) == NONE_POINT
+
+
+@pytest.mark.parametrize("version", ["p7-prosecutor-v4", "p7-prosecutor-v5"])
+def test_both_compact_versions_refuse_an_uncited_direct(version: str) -> None:
+    from novelty_harness.adjudication.method_registry import PHASE7_METHODS, Phase7MethodRegistry
+    from novelty_harness.adjudication.roles import validate_prosecution_case
+    from tests.fixtures.phase7_method_registry import substituted
+    from tests.fixtures.run11_replay import ATTEMPT_TWO
+    from tests.unit.adjudication.test_compact_display_fidelity import run11_packet
+    from tests.unit.adjudication.test_phase7_adr065_rules import (
+        ADR065_REGISTRY,
+        T_0279,
+        UNCITED_DIRECT,
+        _prosecution,
+    )
+
+    registry: Phase7MethodRegistry = ADR065_REGISTRY if version.endswith("v4") else PHASE7_METHODS
+    empty: list[str] = []
+    with substituted(registry):
+        case = _prosecution(
+            ATTEMPT_TWO,
+            T_0279,
+            version,
+            comparison_ids=empty,
+            source_ids=empty,
+            source_version_ids=empty,
+            passage_ids=empty,
+            graph_relation_ids=empty,
+        )
+        with pytest.raises(ValueError) as caught:
+            validate_prosecution_case(case, run11_packet())
+    assert str(caught.value) == UNCITED_DIRECT

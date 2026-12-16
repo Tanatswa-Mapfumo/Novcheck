@@ -2,9 +2,11 @@
 
 Each rule pairs the instruction sentence a role prompt states with the exact validator
 messages that enforce it. ``tests/unit/adjudication/test_output_rules.py`` keeps the
-two in step: every validator message a role answer can trigger is owned by a rule of
-each role it can reach (or listed as not model-facing), and every rule's role prompt
-contains the rule text. Adding a validator message without stating it fails the test.
+two in step: every PHASE7_MESSAGES constant and every ``raise ValueError("...")``
+literal of the validator modules is owned by exactly one rule or listed as not
+model-facing, every stated message is still raised, and each role prompt holds exactly
+the rules of that role. The test does not prove which roles can reach a message; the
+role lists here are by reading. Adding a validator message without stating it fails.
 
 The rules only describe the unchanged validators (p7-validators-v2); they add none.
 """
@@ -61,10 +63,12 @@ OUTPUT_RULES: tuple[OutputRule, ...] = (
         _ALL,
         "input_need_ids lists exactly the need_id of each input_needs entry and "
         "research_gap_ids exactly the request_id of each research_gaps entry, each once "
-        "and in the same order; no need_id or request_id repeats. Other roles answer the "
-        "same targets, so begin every need_id and request_id with your role name and the "
-        "full target_id (for example prosecution-<target_id>-gap-1); an ID another answer "
-        "uses with different content is rejected.",
+        "and in the same order; no need_id or request_id repeats. Other answers about the "
+        "same target are joined with yours and an ID they use with different content is "
+        "rejected, so begin every need_id and request_id with this answer's stage and role "
+        "(prosecution, defense, rebuttal-prosecutor, rebuttal-defender, or judge followed "
+        "by the argument_id shown as Argument A) and then the full target_id, for example "
+        "prosecution-<target_id>-gap-1.",
         frozenset(
             {
                 "Need/gap references must exactly match typed proposed content",
@@ -115,6 +119,8 @@ OUTPUT_RULES: tuple[OutputRule, ...] = (
         frozenset(
             {
                 "Gate D research needs a missing prior-art reference",
+                # Store check (Phase7AuthorityError, terminal, phase7_store.py).
+                "Gate A clarification prevents external Gate D research",
                 "Gate D external basis cannot label another gate",
                 "Gate A does not permit a comparable Gate D target",
                 "Gate D research requires a typed external fact basis",
@@ -154,8 +160,9 @@ OUTPUT_RULES: tuple[OutputRule, ...] = (
         "about it cites a comparison, relation, source, version or passage: a prosecution "
         "challenge for it is UNRESOLVED_CHALLENGE, a defense point for it is UNRESOLVED, "
         "a rebuttal about it cites none, and a judge puts none of its IDs in "
-        "phase6_basis_ids and leaves nearest_comparison_id null. Record its missing "
-        "evidence as research gaps with gate B and missing claimed meaning as input needs.",
+        "phase6_basis_ids and returns no counterfactual. Record its missing evidence as "
+        "research gaps with gate B (gate D only if the GATE D EXTERNAL FACT BASES line "
+        "lists a basis for it) and missing claimed meaning as input needs.",
         # The case messages; the rebuttal and judge parts are enforced by the messages
         # of the citations, judge-basis and judge-counterfactual rules.
         frozenset(
@@ -186,8 +193,7 @@ OUTPUT_RULES: tuple[OutputRule, ...] = (
     OutputRule(
         "case-version",
         _CASES,
-        "Each role case sets prompt_version to exactly the version named at the end of "
-        "these instructions.",
+        "Each role case sets prompt_version to exactly the version named in these instructions.",
         frozenset({"Prosecution prompt version is stale", "Defense prompt version is stale"}),
     ),
     OutputRule(
@@ -205,7 +211,7 @@ OUTPUT_RULES: tuple[OutputRule, ...] = (
         "rebuttal-links",
         frozenset({"REBUTTAL"}),
         "dispute_ids and argument_ids are both non-empty and repeat no ID; argument_ids "
-        "are exactly the argument IDs of the selected dispute.",
+        "name only arguments of the selected dispute.",
         frozenset(
             {
                 "Rebuttal must name a dispute and an argument",
@@ -242,11 +248,16 @@ OUTPUT_RULES: tuple[OutputRule, ...] = (
     OutputRule(
         "judge-gates",
         frozenset({"JUDGE"}),
-        "proposed_gate_c may be DIRECT_ESTABLISHED only when the target has a Phase 6 "
-        "DIRECT_PRECEDENT comparison, and SUBSTANTIALLY_REPRODUCED_WITH_RESIDUAL_DELTA only "
-        "when it has a Phase 6 partial comparison; proposed_gate_d may be "
-        "NOT_APPLICABLE_TO_DIRECT only when it has a Phase 6 DIRECT_PRECEDENT comparison. "
-        "Otherwise leave them null or use an unresolved state.",
+        "proposed_gate_c may be DIRECT_ESTABLISHED, and proposed_gate_d "
+        "NOT_APPLICABLE_TO_DIRECT, only when the target has a comparison classified "
+        "DIRECT_PRECEDENT and decisive, whose support is SUPPORTED with COMPLETE context, "
+        "whose chronology is PREDATES_CUTOFF, that cites passages of its own source "
+        "version and has an authorized DIRECT_PRECEDENT relation. "
+        "SUBSTANTIALLY_REPRODUCED_WITH_RESIDUAL_DELTA needs the same for a comparison "
+        "classified STRONG_PARTIAL_PRECEDENT with a missing element, missing relationship "
+        "or configuration gap (support may be PARTIALLY_SUPPORTED) and an authorized "
+        "STRONG_PARTIAL_PRECEDENT relation. Otherwise leave them null or use DISPUTED, "
+        "UNASSESSABLE or UNRESOLVED.",
         frozenset(
             {
                 "Judge cannot establish direct precedent absent Phase 6 direct chain",
@@ -261,9 +272,9 @@ OUTPUT_RULES: tuple[OutputRule, ...] = (
         "A counterfactual names nearest_comparison_id, a comparison of this target that "
         "also appears in phase6_basis_ids; its removed_element is one of that comparison's "
         "missing elements, missing relationships or configuration gap, and "
-        "remaining_differences lists exactly the others. nearest_comparison_id may be null "
-        "only when the target has no comparison, and then "
-        "substantial_equivalence_after_removal is null.",
+        "remaining_differences lists exactly the others. A target with no comparison gets no "
+        "counterfactual (counterfactual null); a counterfactual with a null "
+        "nearest_comparison_id is always rejected.",
         frozenset(
             {
                 "Judge counterfactual lacks its decisive nearest comparison",
