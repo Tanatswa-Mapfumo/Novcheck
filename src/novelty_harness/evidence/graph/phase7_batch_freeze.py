@@ -66,8 +66,11 @@ def validate_batch_freeze_in_session(
     artifacts: tuple[AnyPhase7Artifact, ...],
     *,
     require_bindings: bool,
+    frozen: bool,
 ) -> None:
-    closure = load_role_batch_closure_in_session(session, load_view, proposed.run_id)
+    # A reload (``frozen``) reverifies committed records under their own registered
+    # methods; a new freeze is new work and accepts only the registry's current methods.
+    closure = load_role_batch_closure_in_session(session, load_view, proposed.run_id, frozen=frozen)
     if not closure.configurations or closure.packet_digest != packet.digest:
         raise Phase7AuthorityError("Frozen batch case/configuration closure is missing or foreign")
     partition = closure.configurations[0].partition
@@ -173,6 +176,7 @@ def validate_batch_freeze_in_session(
         checkpoint.journal_scope,
         checkpoint.rows,
         through_ordinal=checkpoint.last_ordinal,
+        frozen=frozen,
     )
     captured = {
         cast(str, row["reservation_id"])

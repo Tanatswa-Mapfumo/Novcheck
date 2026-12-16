@@ -10,7 +10,7 @@ from novelty_harness.adjudication.batch_frozen import (
     FrozenAdjudicationV2,
     phase7_batch_frozen_id,
 )
-from novelty_harness.adjudication.batch_models import RoleBatchItemExecutionV1
+from novelty_harness.adjudication.batch_models import AnyPhase7Artifact, RoleBatchItemExecutionV1
 from novelty_harness.adjudication.frozen import (
     FrozenAdjudication,
     LanguagePermissionClass,
@@ -37,8 +37,14 @@ from novelty_harness.adjudication.judge import (
     compare_counterbalance,
     resolve_judge_comparisons,
 )
+from novelty_harness.adjudication.method_registry import (
+    NO_JUDGE_RUBRIC_LABELS,
+    VALIDATORS_V1,
+    require_registered_method,
+)
 from novelty_harness.adjudication.models import (
     Phase7RunState,
+    SemanticConfiguration,
     SemanticExecutionRecord,
     TargetRef,
     TargetScoped,
@@ -53,9 +59,6 @@ from novelty_harness.adjudication.needs import (
 )
 from novelty_harness.adjudication.packet import build_adjudication_case
 from novelty_harness.adjudication.policy import VerdictPermissionPolicy
-from novelty_harness.adjudication.prompts import (
-    JUDGE_RUBRIC_VERSION,
-)
 from novelty_harness.adjudication.repository import (
     Phase7AdjudicationRepository,
     Phase7AuthorityError,
@@ -759,6 +762,32 @@ def _model_call_records(ports: Phase7Ports) -> tuple[Phase7ModelCallRecord, ...]
     return tuple(records[key] for key in sorted(records))
 
 
+def _no_judge_rubric_label(
+    repository: Phase7AdjudicationRepository,
+    frozen: AnyFrozenAdjudication,
+    artifacts: tuple[AnyPhase7Artifact, ...],
+) -> str:
+    rule_sets = {
+        require_registered_method(config.semantic_kind, config.prompt_version).rule_set_id
+        for config in (
+            SemanticConfiguration.model_validate_json(a.document_json)
+            for a in artifacts
+            if a.kind == "SEMANTIC_CONFIGURATION"
+        )
+    }
+    if isinstance(frozen, FrozenAdjudicationV2):
+        rule_sets |= {
+            require_registered_method(
+                "BATCH_PROSECUTION" if c.role == "PROSECUTION" else "BATCH_DEFENSE",
+                c.prompt_version,
+            ).rule_set_id
+            for c in repository.load_role_batch_closure(frozen.run_id, frozen=True).configurations
+        }
+    if len(rule_sets) > 1:
+        raise ValueError("Frozen run mixes method sets across roles")
+    return NO_JUDGE_RUBRIC_LABELS[next(iter(rule_sets), VALIDATORS_V1)]
+
+
 def publish_frozen_phase7_trace(
     assessment_id: AssessmentId,
     *,
@@ -770,13 +799,27 @@ def publish_frozen_phase7_trace(
     """Revalidate committed authority before delivery; traces carry no authority."""
     frozen = repository.load_frozen_adjudication(assessment_id, adjudication_id=adjudication_id)
     artifacts = repository.load_phase7_artifacts(frozen.run_id)
+    # Label the record's own judge rubric. A run with no judge call is labelled by
+    # the fixed label of its own configurations' rule set (ADR-065), never by the
+    # current rubric; a run with no configuration keeps p7-judge-rubric-v3, the
+    # label such runs always had.
+    rubrics = {
+        str(json.loads(a.document_json)["rubric_version"])
+        for a in artifacts
+        if a.kind == "JUDGE_RUN"
+    }
+    if len(rubrics) > 1:
+        raise ValueError("Frozen run judge rubrics differ")
+    rubric_label = (
+        next(iter(rubrics)) if rubrics else _no_judge_rubric_label(repository, frozen, artifacts)
+    )
     shared: dict[str, JsonValue] = {
         "run_id": frozen.run_id,
         "context_id": frozen.assessment_context_id,
         "snapshot_id": frozen.phase6_snapshot_id,
         "adjudication_id": frozen.adjudication_id,
         "packet_id": frozen.case_id,
-        "rubric_version": JUDGE_RUBRIC_VERSION,
+        "rubric_version": rubric_label,
         "policy_version": frozen.policy_version,
     }
     input_hash = canonical_hash(
@@ -831,7 +874,7 @@ def publish_frozen_phase7_trace(
             )
         )
     if isinstance(frozen, FrozenAdjudicationV2):
-        closure = repository.load_role_batch_closure(frozen.run_id)
+        closure = repository.load_role_batch_closure(frozen.run_id, frozen=True)
         configurations = {c.configuration_id: c for c in closure.configurations}
         attempts = {a.invocation_id: a for a in closure.attempts}
         for outcome in closure.outcomes:

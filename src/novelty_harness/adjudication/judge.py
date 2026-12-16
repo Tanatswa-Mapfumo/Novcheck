@@ -439,6 +439,7 @@ def classify_dispute_impact(
     prosecution: ProsecutionCase,
     defense: DefenseCase,
     rebuttals: tuple[RebuttalCase, ...] = (),
+    frozen: bool = False,
 ) -> DisputeImpact:
     """Compare both validated semantic alternatives before any judge call."""
 
@@ -447,7 +448,9 @@ def classify_dispute_impact(
     packet = AdjudicationCasePacket.model_validate_json(packet.model_dump_json())
     dispute = Dispute.model_validate_json(dispute.model_dump_json())
     gate_facts = GateFacts.model_validate_json(gate_facts.model_dump_json())
-    expected = neutral_review_issues(prosecution, defense, packet, rebuttals=rebuttals)
+    expected = neutral_review_issues(
+        prosecution, defense, packet, rebuttals=rebuttals, frozen=frozen
+    )
     if dispute not in expected:
         raise ValueError("Supplied dispute omits or replaces a validated resolution candidate")
     scope = (

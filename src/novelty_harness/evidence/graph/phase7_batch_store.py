@@ -22,6 +22,8 @@ from novelty_harness.adjudication.batch_models import (
 from novelty_harness.adjudication.batch_prompts import (
     ALLOWED_RULES,
     batch_method,
+    batch_method_for,
+    batch_method_set,
     packet_projection,
     recovery_note,
     rejected_rule,
@@ -31,7 +33,14 @@ from novelty_harness.adjudication.batch_prompts import (
 from novelty_harness.adjudication.batch_prompts import (
     make_role_batch_configuration as make_role_batch_configuration,
 )
-from novelty_harness.adjudication.models import Phase7RunRecord, Phase7RunState, Phase7RunTransition
+from novelty_harness.adjudication.execution import configured_method_set
+from novelty_harness.adjudication.method_registry import registered_method
+from novelty_harness.adjudication.models import (
+    Phase7RunRecord,
+    Phase7RunState,
+    Phase7RunTransition,
+    SemanticConfiguration,
+)
 from novelty_harness.adjudication.packet import AdjudicationCasePacket, build_adjudication_case
 from novelty_harness.adjudication.reask_guard import (
     VerdictDifference,
@@ -57,6 +66,7 @@ from novelty_harness.evidence.graph.phase7_batch_models import (
 from novelty_harness.evidence.graph.phase7_models import Phase7ArtifactRow, Phase7RunTransitionRow
 from novelty_harness.evidence.graph.phase7_store import (
     current_phase7_transition_in_session,
+    load_phase7_artifacts_in_session,
     load_phase7_context_in_session,
     load_phase7_run_in_session,
 )
@@ -115,11 +125,28 @@ def batch_packet_in_session(
     return _packet(session, load_view, run_id)
 
 
+def _registered_schema_hash(value: RoleBatchConfigurationV1) -> str | None:
+    role = "BATCH_PROSECUTION" if value.role == "PROSECUTION" else "BATCH_DEFENSE"
+    method = registered_method(role, value.prompt_version)
+    return None if method is None else method.output_schema_hash
+
+
 def _validate_configuration(
-    value: RoleBatchConfigurationV1, run: Phase7RunRecord, packet: AdjudicationCasePacket
+    value: RoleBatchConfigurationV1,
+    run: Phase7RunRecord,
+    packet: AdjudicationCasePacket,
+    *,
+    require_current: bool,
 ) -> None:
+    """A stored configuration is checked against the registered method its own
+    version names; registering a new configuration requires the current method."""
     packet_projection(value.configuration)
-    task, version, instruction, response_model = batch_method(value.role)
+    try:
+        task, version, instruction, response_model = batch_method_for(
+            value.role, value.prompt_version
+        )
+    except ValueError as error:
+        raise Phase7AuthorityError("Batch prompt/schema is not the pinned method") from error
     del task
     if (
         not _scope_matches(value, run)
@@ -138,8 +165,13 @@ def _validate_configuration(
         )
     if (
         value.prompt_version != version
+        or (
+            require_current
+            and version != batch_method(value.role, batch_method_set(value.configuration))[1]
+        )
         or value.prompt_hash != canonical_hash(instruction)
         or value.output_schema_hash != canonical_hash(response_model.model_json_schema())
+        or value.output_schema_hash != _registered_schema_hash(value)
     ):
         raise Phase7AuthorityError("Batch prompt/schema is not the pinned method")
     try:
@@ -156,8 +188,15 @@ def _validate_configuration(
 
 
 def _config(
-    session: Session, run: Phase7RunRecord, packet: AdjudicationCasePacket, configuration_id: str
+    session: Session,
+    run: Phase7RunRecord,
+    packet: AdjudicationCasePacket,
+    configuration_id: str,
+    *,
+    frozen: bool = False,
 ) -> RoleBatchConfigurationV1:
+    """Fail closed: only the current method unless ``frozen`` (reverifying a
+    committed closure), when the configuration's own registered method applies."""
     row = session.get(RoleBatchConfigurationRow, configuration_id)
     if row is None:
         raise Phase7AuthorityError("Batch configuration is missing")
@@ -166,20 +205,25 @@ def _config(
         getattr(row, k) != v for k, v in scope_columns(value).items()
     ):
         raise Phase7AuthorityError("Batch configuration indexed scope differs")
-    _validate_configuration(value, run, packet)
+    _validate_configuration(value, run, packet, require_current=not frozen)
     if value.configuration_id != _configuration_id(value):
         raise Phase7AuthorityError("Batch configuration content identity differs")
     return value
 
 
 def _attempt(
-    session: Session, run: Phase7RunRecord, packet: AdjudicationCasePacket, invocation_id: str
+    session: Session,
+    run: Phase7RunRecord,
+    packet: AdjudicationCasePacket,
+    invocation_id: str,
+    *,
+    frozen: bool = False,
 ) -> tuple[RoleBatchAttemptV1, RoleBatchConfigurationV1]:
     row = session.get(RoleBatchAttemptRow, invocation_id)
     if row is None:
         raise Phase7AuthorityError("Batch attempt is missing")
     value = RoleBatchAttemptV1.model_validate_json(row.document_json, strict=True)
-    configuration = _config(session, run, packet, row.configuration_id)
+    configuration = _config(session, run, packet, row.configuration_id, frozen=frozen)
     named = (
         value.attempt_number == 2 and recovery_note(configuration.configuration) == "named-rule-v1"
     )
@@ -227,9 +271,14 @@ def _reservation(
 
 
 def batch_attempt_in_session(
-    session: Session, run: Phase7RunRecord, packet: AdjudicationCasePacket, invocation_id: str
+    session: Session,
+    run: Phase7RunRecord,
+    packet: AdjudicationCasePacket,
+    invocation_id: str,
+    *,
+    frozen: bool = False,
 ) -> tuple[RoleBatchAttemptV1, RoleBatchConfigurationV1]:
-    return _attempt(session, run, packet, invocation_id)
+    return _attempt(session, run, packet, invocation_id, frozen=frozen)
 
 
 def batch_reservation_in_session(
@@ -239,16 +288,27 @@ def batch_reservation_in_session(
 
 
 def _items(
-    configuration: RoleBatchConfigurationV1, packet: AdjudicationCasePacket, response: JsonValue
+    configuration: RoleBatchConfigurationV1,
+    packet: AdjudicationCasePacket,
+    response: JsonValue,
+    *,
+    frozen: bool = False,
 ) -> tuple[ProsecutionCase | DefenseCase, ...]:
     try:
-        model = batch_method(configuration.role)[3].model_validate_json(
-            canonical_json(response), strict=True
-        )
+        model = batch_method_for(configuration.role, configuration.prompt_version)[
+            3
+        ].model_validate_json(canonical_json(response), strict=True)
         # Apply the same conservative Gate D clarification before native semantics.
         # The parent and selectors retain the exact raw output; consumers derive
         # the clarification rather than rewriting the model's observed response.
-        validate_role_batch_response(configuration.role, packet, configuration.target_ids, model)
+        validate_role_batch_response(
+            configuration.role,
+            packet,
+            configuration.target_ids,
+            model,
+            frozen_batch_version=configuration.prompt_version if frozen else None,
+            batch_version=configuration.prompt_version,
+        )
         return model.items
     except ValueError as error:
         raise Phase7AuthorityError(
@@ -265,8 +325,10 @@ def _validate_outcome(
     run: Phase7RunRecord,
     packet: AdjudicationCasePacket,
     value: RoleBatchAttemptOutcomeV1,
+    *,
+    frozen: bool = False,
 ) -> tuple[RoleBatchAttemptV1, RoleBatchConfigurationV1]:
-    attempt, configuration = _attempt(session, run, packet, value.invocation_id)
+    attempt, configuration = _attempt(session, run, packet, value.invocation_id, frozen=frozen)
     if value.semantic_request_hash != attempt.semantic_request_hash:
         raise Phase7AuthorityError("Batch outcome semantic request differs from native intent")
     reservation = None
@@ -282,7 +344,8 @@ def _validate_outcome(
             audit.request_hash != attempt.semantic_request_hash
             or audit.response_hash != value.response_hash
             or audit.prompt_version != configuration.prompt_version
-            or audit.task_name != batch_method(configuration.role)[0]
+            or audit.task_name
+            != batch_method_for(configuration.role, configuration.prompt_version)[0]
             or audit.call.provider_name != configuration.provider_name
             or audit.call.started_at < attempt.created_at
             or audit.call.finished_at < audit.call.started_at
@@ -297,7 +360,7 @@ def _validate_outcome(
             or value.audit.call.status != TraceStatus.SUCCESS
         ):
             raise Phase7AuthorityError("Accepted batch has failed response/audit")
-        _items(configuration, packet, value.response)
+        _items(configuration, packet, value.response, frozen=frozen)
     elif value.status == "REJECTED":
         if (
             reservation is None
@@ -318,9 +381,9 @@ def _validate_outcome(
         # An application label/audit shape cannot manufacture a native rejection.
         # Recompute the claimed failure against this exact immutable packet.
         try:
-            batch_method(configuration.role)[3].model_validate_json(
-                canonical_json(value.response), strict=True
-            )
+            batch_method_for(configuration.role, configuration.prompt_version)[
+                3
+            ].model_validate_json(canonical_json(value.response), strict=True)
         except ValueError as error:
             if value.failure_code != "SCHEMA_REJECTED":
                 raise Phase7AuthorityError("Native rejection has schema-invalid output") from error
@@ -332,7 +395,7 @@ def _validate_outcome(
                 _require_guard_rejection(session, run, packet, attempt, configuration, value)
                 return attempt, configuration
             try:
-                _items(configuration, packet, value.response)
+                _items(configuration, packet, value.response, frozen=frozen)
             except Phase7AuthorityError:
                 pass
             else:
@@ -414,7 +477,24 @@ def register_role_batch_configuration(
         run, packet = _packet(session, load_view, run_id)
         if run.state != Phase7RunState.CASE_BUILT:
             raise Phase7AuthorityError("Batch configuration requires active first-pass state")
-        _validate_configuration(configuration, run, packet)
+        _validate_configuration(configuration, run, packet, require_current=True)
+        # ADR-065: a run uses one method set across every role, batch and semantic.
+        existing = {
+            batch_method_set(
+                RoleBatchConfigurationV1.model_validate_json(document, strict=True).configuration
+            )
+            for document in session.scalars(
+                select(RoleBatchConfigurationRow.document_json).where(
+                    RoleBatchConfigurationRow.run_id == run_id
+                )
+            )
+        } | {
+            configured_method_set(SemanticConfiguration.model_validate_json(a.document_json))
+            for a in load_phase7_artifacts_in_session(session, run_id)
+            if a.kind == "SEMANTIC_CONFIGURATION"
+        }
+        if existing - {batch_method_set(configuration.configuration)}:
+            raise Phase7AuthorityError("Phase 7 run mixes method sets across roles")
         configuration_id = _configuration_id(configuration)
         value = configuration.model_copy(update={"configuration_id": configuration_id})
         rows = tuple(
@@ -452,6 +532,12 @@ def begin_role_batch_attempt(
         if run.state != Phase7RunState.CASE_BUILT:
             raise Phase7AuthorityError("Batch attempt requires active first-pass state")
         configuration = _config(session, run, packet, configuration_id)
+        if (
+            configuration.prompt_version
+            != batch_method(configuration.role, batch_method_set(configuration.configuration))[1]
+        ):
+            # A new attempt sends new request bytes: only under the current method.
+            raise Phase7AuthorityError("Batch prompt/schema is not the pinned method")
         prior = tuple(
             session.scalars(
                 select(RoleBatchAttemptRow)
@@ -542,7 +628,12 @@ def record_role_batch_outcome(
 
 
 def _load_outcome(
-    session: Session, run: Phase7RunRecord, packet: AdjudicationCasePacket, invocation_id: str
+    session: Session,
+    run: Phase7RunRecord,
+    packet: AdjudicationCasePacket,
+    invocation_id: str,
+    *,
+    frozen: bool = False,
 ) -> RoleBatchAttemptOutcomeV1:
     row = session.scalar(
         select(RoleBatchOutcomeRow).where(RoleBatchOutcomeRow.invocation_id == invocation_id)
@@ -550,7 +641,7 @@ def _load_outcome(
     if row is None:
         raise Phase7AuthorityError("Batch attempt outcome is missing")
     value = RoleBatchAttemptOutcomeV1.model_validate_json(row.document_json, strict=True)
-    attempt, _ = _validate_outcome(session, run, packet, value)
+    attempt, _ = _validate_outcome(session, run, packet, value, frozen=frozen)
     if (
         row.outcome_id != value.outcome_id
         or value.outcome_id != _outcome_id(value)
@@ -568,6 +659,8 @@ def _derive_items(
     packet: AdjudicationCasePacket,
     configuration: RoleBatchConfigurationV1,
     outcome: RoleBatchAttemptOutcomeV1,
+    *,
+    frozen: bool = False,
 ) -> tuple[Phase7ArtifactV3, ...]:
     if (
         outcome.status != "ACCEPTED"
@@ -582,7 +675,7 @@ def _derive_items(
         raise Phase7AuthorityError("Batch response items are missing")
     raw_items = outcome.response["items"]
     assert isinstance(raw_items, list)
-    for index, item in enumerate(_items(configuration, packet, outcome.response)):
+    for index, item in enumerate(_items(configuration, packet, outcome.response, frozen=frozen)):
         selected = raw_items[index]
         execution = RoleBatchItemExecutionV1(
             configuration_id=configuration.configuration_id,
@@ -729,18 +822,24 @@ def record_batch_role_pair(
         return tuple(item.artifact_id for item in items)
 
 
-def load_role_batch_closure(engine: Engine, load_view: LoadView, run_id: str) -> RoleBatchClosureV1:
+def load_role_batch_closure(
+    engine: Engine, load_view: LoadView, run_id: str, *, frozen: bool = False
+) -> RoleBatchClosureV1:
     with Session(engine) as session, session.begin():
         session.connection().exec_driver_sql("BEGIN")
-        return load_role_batch_closure_in_session(session, load_view, run_id)
+        return load_role_batch_closure_in_session(session, load_view, run_id, frozen=frozen)
 
 
 def load_role_batch_closure_in_session(
-    session: Session, load_view: LoadView, run_id: str
+    session: Session, load_view: LoadView, run_id: str, *, frozen: bool = False
 ) -> RoleBatchClosureV1:
+    """The committed batch closure. Fail closed: by default every record must use the
+    current method of its configuration's set (the closure feeds new work). Only
+    reverification of committed (frozen) records passes ``frozen``: each configuration
+    is then checked under its own registered method version."""
     run, packet = _packet(session, load_view, run_id)
     configurations = tuple(
-        _config(session, run, packet, row.configuration_id)
+        _config(session, run, packet, row.configuration_id, frozen=frozen)
         for row in session.scalars(
             select(RoleBatchConfigurationRow)
             .where(RoleBatchConfigurationRow.run_id == run_id)
@@ -748,7 +847,7 @@ def load_role_batch_closure_in_session(
         )
     )
     attempts = tuple(
-        _attempt(session, run, packet, row.invocation_id)[0]
+        _attempt(session, run, packet, row.invocation_id, frozen=frozen)[0]
         for row in session.scalars(
             select(RoleBatchAttemptRow)
             .where(RoleBatchAttemptRow.run_id == run_id)
@@ -756,7 +855,7 @@ def load_role_batch_closure_in_session(
         )
     )
     outcomes = tuple(
-        _load_outcome(session, run, packet, row.invocation_id)
+        _load_outcome(session, run, packet, row.invocation_id, frozen=frozen)
         for row in session.scalars(
             select(RoleBatchOutcomeRow)
             .where(RoleBatchOutcomeRow.run_id == run_id)
@@ -767,7 +866,7 @@ def load_role_batch_closure_in_session(
         _reservation(
             session,
             run,
-            _attempt(session, run, packet, row.invocation_id)[0],
+            _attempt(session, run, packet, row.invocation_id, frozen=frozen)[0],
             row.reservation_id,
         )
         for row in session.scalars(
@@ -786,7 +885,7 @@ def load_role_batch_closure_in_session(
             and a.configuration_id == configuration.configuration_id
             for a in attempts
         )
-        for item in _derive_items(run, packet, configuration, outcome)
+        for item in _derive_items(run, packet, configuration, outcome, frozen=frozen)
     }
     items: list[Phase7ArtifactV3] = []
     for row in session.scalars(

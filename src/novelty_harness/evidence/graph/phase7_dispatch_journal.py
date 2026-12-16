@@ -39,7 +39,10 @@ def validate_wire_prefix_in_session(
     rows: tuple[dict[str, JsonValue], ...],
     *,
     through_ordinal: int | None = None,
+    frozen: bool = False,
 ) -> None:
+    """``frozen`` only when re-verifying a frozen checkpoint: each attempt is then
+    checked under its configuration's own registered method version."""
     validate_wire_rows(rows, category="model", journal_id=journal_id, journal_scope=journal_scope)
     expected: set[str] = set()
     for row in rows:
@@ -50,7 +53,9 @@ def validate_wire_prefix_in_session(
         if native_row is None:
             raise Phase7AuthorityError("Wire accounting prefix has no pre-dispatch mirror")
         run, packet = batch_packet_in_session(session, load_view, native_row.run_id)
-        attempt, _ = batch_attempt_in_session(session, run, packet, native_row.invocation_id)
+        attempt, _ = batch_attempt_in_session(
+            session, run, packet, native_row.invocation_id, frozen=frozen
+        )
         actual = batch_reservation_in_session(session, run, attempt, native_row.reservation_id)
         if canonical_json(actual) != canonical_json(row) or actual != reservation:
             raise Phase7AuthorityError("Wire accounting prefix conflicts with exact native mirror")

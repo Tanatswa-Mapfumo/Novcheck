@@ -1,0 +1,272 @@
+"""Compact role display contract and its individual-role selector (ADR-049 amendment)."""
+
+import asyncio
+import copy
+from collections.abc import Callable
+from typing import Any
+
+import pytest
+
+from novelty_harness.adjudication.compact_display import (
+    COMPACT_DISPLAY_VERSION,
+    CompactDisplay,
+    _display_json,
+    render_compact_display,
+    role_packet_projection,
+)
+from novelty_harness.adjudication.needs import gate_d_external_fact_bases
+from novelty_harness.adjudication.packet import AdjudicationCasePacket
+from novelty_harness.adjudication.target_index import target_citation_index
+from novelty_harness.application.phase7_model_adapter import (
+    DefenseModelAdapter,
+    Phase7ModelOutputError,
+    ProsecutionModelAdapter,
+    _packet_block,
+)
+from novelty_harness.ports.models import LLMCallConfig
+from novelty_harness.runtime.semantic.structured import SemanticRunner
+from novelty_harness.runtime.tracing.hashing import canonical_hash, canonical_json
+from tests.fixtures.phase6 import StubLLMProvider
+from tests.unit.adjudication.test_compact_display_fidelity import (
+    render_view,
+    run11_packet,
+    tokenised,
+    unshown_tokens,
+)
+from tests.unit.adjudication.test_roles import build_packet
+
+COMPACT = {"role_packet_projection": COMPACT_DISPLAY_VERSION}
+
+
+@pytest.fixture(scope="module")
+def packet(tmp_path_factory: pytest.TempPathFactory) -> AdjudicationCasePacket:
+    return build_packet(tmp_path_factory.mktemp("compact-display"))
+
+
+def _legacy_text(packet: AdjudicationCasePacket) -> str:
+    display = packet.model_dump(mode="json")
+    display["gate_d_external_fact_bases"] = [
+        b.model_dump(mode="json") for b in gate_d_external_fact_bases(packet)
+    ]
+    return canonical_json(display)
+
+
+def test_selector_absent_compact_or_rejected() -> None:
+    assert COMPACT_DISPLAY_VERSION == "compact-role-display-v1"
+    assert role_packet_projection({}) is None
+    assert role_packet_projection({"batch_packet_projection": "canonical-typed-v2"}) is None
+    assert role_packet_projection(COMPACT) == "compact-role-display-v1"
+    for bad in ("legacy-json-v1", "canonical-typed-v2", "compact-role-display-v2", "", None, 1):
+        with pytest.raises(ValueError, match="unsupported explicit role packet projection"):
+            role_packet_projection({"role_packet_projection": bad})
+
+
+def test_display_record_binds_text_and_index(packet: AdjudicationCasePacket) -> None:
+    targets = tuple(sorted(packet.target_ids))
+    display = render_compact_display(packet, role="DEFENSE", target_ids=targets)
+    assert isinstance(display, CompactDisplay)
+    assert display.contract_kind == "phase7-compact-display-v1"
+    assert display.projection_version == COMPACT_DISPLAY_VERSION
+    assert display.role == "DEFENSE"
+    assert display.target_ids == targets
+    assert display.display_digest == canonical_hash(display.text)
+    index = target_citation_index(packet)
+    assert display.index_digest == canonical_hash([e.model_dump(mode="json") for e in index])
+    assert len(display.text) < len(_legacy_text(packet))
+
+
+def test_role_and_targets_are_recorded_only(packet: AdjudicationCasePacket) -> None:
+    targets = tuple(sorted(packet.target_ids))
+    texts = {
+        render_compact_display(packet, role=role, target_ids=selected).text
+        for role in ("PROSECUTION", "DEFENSE", "REBUTTAL", "JUDGE")
+        for selected in (targets, targets[:1], ())
+    }
+    assert len(texts) == 1
+
+
+def test_display_shows_scope_index_and_digests(packet: AdjudicationCasePacket) -> None:
+    text = render_compact_display(packet, role="JUDGE", target_ids=()).text
+    lines = text.split("\n")
+    assert lines[0].startswith("SCOPE ")
+    assert packet.case_id in lines[0]
+    assert "TARGET INDEX  (comparison_ids for a target may only be IDs listed on its line)" in lines
+    for entry in target_citation_index(packet):
+        assert f"- {entry.target_id} " in text
+        for item in entry.comparisons:
+            assert f"comparison={item.classification_id} " in text
+    for profile in packet.target_profiles:
+        assert canonical_hash(profile) in text
+    for comparison in packet.comparisons:
+        for cited in comparison.cited_passages:
+            assert cited.passage.passage_id in text
+    assert lines[-1].startswith("P")  # provenance legend closes the display
+    for timestamp_key in ('"observed_at"', '"discovered_at"', '"retrieved_at"'):
+        assert timestamp_key not in text
+
+
+def test_display_is_deterministic(packet: AdjudicationCasePacket) -> None:
+    first = render_compact_display(packet, role="PROSECUTION", target_ids=())
+    copy = AdjudicationCasePacket.model_validate_json(packet.model_dump_json())
+    assert render_compact_display(copy, role="PROSECUTION", target_ids=()) == first
+
+
+def test_packet_block_selector(packet: AdjudicationCasePacket) -> None:
+    targets = tuple(sorted(packet.target_ids))
+    legacy = _packet_block(packet, {}, role="PROSECUTION", target_ids=targets)
+    assert legacy.label == "case_packet"
+    assert legacy.text == _legacy_text(packet)
+    compact = _packet_block(packet, COMPACT, role="JUDGE", target_ids=targets[:1])
+    assert compact.label == "case_packet"
+    assert compact.text == render_compact_display(packet, role="JUDGE", target_ids=targets).text
+    with pytest.raises(ValueError, match="unsupported explicit role packet projection"):
+        _packet_block(packet, {"role_packet_projection": "x"}, role="JUDGE", target_ids=())
+
+
+@pytest.mark.parametrize("metadata", [{}, COMPACT])
+@pytest.mark.parametrize("target", [None, "first"])
+def test_role_adapters_send_the_selected_display(
+    packet: AdjudicationCasePacket, metadata: dict[str, str], target: str | None
+) -> None:
+    target_id = sorted(packet.target_ids)[0] if target else None
+    for adapter_type, task in (
+        (ProsecutionModelAdapter, "phase7_prosecutor"),
+        (DefenseModelAdapter, "phase7_defender"),
+    ):
+        provider = StubLLMProvider({task: {}})
+        runner = SemanticRunner(provider, LLMCallConfig(metadata=dict(metadata)))
+        adapter = adapter_type(runner, target_id=target_id)
+        with pytest.raises(Phase7ModelOutputError):
+            asyncio.run(adapter.propose(packet))
+        _, blocks = provider.calls[0]
+        packet_blocks = [b for b in blocks if b.label == "case_packet"]
+        assert len(packet_blocks) == 1
+        expected = (
+            _legacy_text(packet)
+            if not metadata
+            else render_compact_display(packet, role="PROSECUTION", target_ids=()).text
+        )
+        assert packet_blocks[0].text == expected
+        selected = [b for b in blocks if b.label == "selected_target"]
+        if target_id is None:
+            assert selected == []
+        else:
+            profile = next(p for p in packet.target_profiles if p.target_id == target_id)
+            assert [b.text for b in selected] == [canonical_json(profile)]
+
+
+def test_unknown_selector_fails_before_any_call(packet: AdjudicationCasePacket) -> None:
+    provider = StubLLMProvider({"phase7_prosecutor": {}})
+    runner = SemanticRunner(provider, LLMCallConfig(metadata={"role_packet_projection": "v9"}))
+    with pytest.raises(ValueError, match="unsupported explicit role packet projection"):
+        asyncio.run(ProsecutionModelAdapter(runner).propose(packet))
+    assert provider.calls == []
+
+
+def test_other_packet_shape_loses_nothing_undeclared(packet: AdjudicationCasePacket) -> None:
+    """A second packet shape: several comparisons per target, no research result."""
+    assert packet.manifest.research_result is None
+    per_target = [str(c.comparison.comparison.chain.edge.mcu_id) for c in packet.comparisons]
+    assert max(per_target.count(t) for t in set(per_target)) > 1
+    for inject in (False, True):
+        view, pairs = tokenised(_display_json(packet), inject=inject)
+        assert unshown_tokens(render_view(packet, view), pairs) == []
+
+
+def _set(path: tuple[Any, ...], value: Any) -> Callable[[dict[str, Any]], None]:
+    def apply(view: dict[str, Any]) -> None:
+        target: Any = view
+        for step in path[:-1]:
+            target = target[step]
+        target[path[-1]] = value
+
+    return apply
+
+
+RESEARCH = ("manifest", "research_result")
+COMPARISONS = ("phase6_view", "committed_comparisons")
+
+
+def _cite_again(view: dict[str, Any]) -> None:
+    comparisons = view["phase6_view"]["committed_comparisons"]
+    cited = copy.deepcopy(comparisons[0]["cited_passages"][0])
+    cited["commitment_ids"] = ["MARK-commitment"]
+    comparisons[1]["cited_passages"].append(cited)
+
+
+def _same_source_other_title(view: dict[str, Any]) -> None:
+    comparisons = view["phase6_view"]["committed_comparisons"]
+    source = copy.deepcopy(comparisons[0]["comparison"]["comparison"]["chain"]["source"])
+    source["canonical_title"] = "MARK-comparison-source"
+    comparisons[1]["comparison"]["comparison"]["chain"]["source"] = source
+
+
+def _branch_depth(view: dict[str, Any]) -> None:
+    research = view["manifest"]["research_result"]
+    screening = research["coverage_matrix"][0]["screening"]
+    key = (screening["mcu_id"], screening["evidence_family"])
+    branch = next(
+        b for b in research["branch_states"] if (b["mcu_id"], b["evidence_family"]) == key
+    )
+    branch["depth"] = 987654
+
+
+# Each case changes one copy so that it differs from the copy that is shown, or adds a
+# value the renderer must not lose; the marker must then appear in the display.
+DIFFERING_COPIES: dict[str, tuple[Callable[[dict[str, Any]], None], str]] = {
+    "source record of a URL": (
+        _set((*RESEARCH, "fused_candidates", 0, "source_refs", 0, "title"), "MARK-title"),
+        "MARK-title",
+    ),
+    "metadata of a later discovery": (
+        _set(
+            (*RESEARCH, "fused_candidates", 0, "discoveries", 0, "raw_metadata", "publisher"),
+            "MARK-publisher",
+        ),
+        "MARK-publisher",
+    ),
+    "commitment set of a passage cited twice": (_cite_again, "MARK-commitment"),
+    "non-boolean stop signal": (
+        _set((*RESEARCH, "coverage_matrix", 0, "stop", "signals", "overlap"), "MARK-signal"),
+        "MARK-signal",
+    ),
+    "branch depth differing from its coverage row": (_branch_depth, "987654"),
+    "comparison source copy": (_same_source_other_title, "MARK-comparison-source"),
+    "E4 scope copy on an edge": (
+        _set(
+            (*COMPARISONS, 0, "comparison", "comparison", "chain", "edge", "assessment_id"),
+            "MARK-scope",
+        ),
+        "MARK-scope",
+    ),
+    "attempt field beyond Q5": (
+        _set((*RESEARCH, "request_events", 0, "attempts", 0, "query_id"), "MARK-query"),
+        "MARK-query",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", sorted(DIFFERING_COPIES))
+def test_differing_copies_are_shown(case: str) -> None:
+    packet = run11_packet()
+    change, marker = DIFFERING_COPIES[case]
+    view = _display_json(packet)
+    assert marker not in render_view(packet, view)
+    change(view)
+    assert marker in render_view(packet, view)
+
+
+def test_attempt_failures_keep_their_attempt() -> None:
+    packet = run11_packet()
+
+    def failing(position: int) -> str:
+        view = _display_json(packet)
+        event = view["manifest"]["research_result"]["request_events"][0]
+        first = event["attempts"][0]
+        event["attempts"] = [copy.deepcopy(first), copy.deepcopy(first)]
+        event["attempts"][position]["failure"] = "MARK-failure"
+        return render_view(packet, view)
+
+    first, second = failing(0), failing(1)
+    assert '"attempt_failures":["MARK-failure",null]' in first
+    assert '"attempt_failures":[null,"MARK-failure"]' in second

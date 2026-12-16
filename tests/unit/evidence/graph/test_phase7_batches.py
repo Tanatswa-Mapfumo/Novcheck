@@ -1137,3 +1137,61 @@ def test_explicit_projection_creates_new_native_configuration_identity(world):
     assert original.configuration["config"]["metadata"] == {}
     repository.register_role_batch_configuration(run.run_id, corrected)
     assert repository.load_role_batch_closure(run.run_id).configurations == (corrected,)
+
+
+def _compact_config(world, role="PROSECUTION"):
+    _, run, packet = world
+    partition = partition_targets(tuple(sorted(packet.target_ids)), max_targets=8)
+    config = LLMCallConfig(
+        model="recorded-model", metadata={"batch_packet_projection": "compact-role-display-v1"}
+    )
+    return batch_api().make_role_batch_configuration(
+        run,
+        packet,
+        role=role,
+        target_ids=partition.groups[0],
+        partition=partition,
+        configuration={"provider": "recorded", "config": config.model_dump(mode="json")},
+    )
+
+
+def _with_version(configuration, version):
+    from novelty_harness.adjudication.method_registry import require_registered_method
+    from novelty_harness.runtime.tracing.hashing import canonical_hash
+
+    role = "BATCH_PROSECUTION" if configuration.role == "PROSECUTION" else "BATCH_DEFENSE"
+    method = require_registered_method(role, version)
+    changed = configuration.model_copy(
+        update={
+            "prompt_version": version,
+            "prompt_hash": method.instruction_hash,
+            "output_schema_hash": method.output_schema_hash,
+        }
+    )
+    return changed.model_copy(
+        update={
+            "configuration_id": "p7batchconfig_"
+            + canonical_hash(changed.model_dump(mode="json", exclude={"configuration_id"}))
+        }
+    )
+
+
+@pytest.mark.parametrize("role", ["PROSECUTION", "DEFENSE"])
+def test_compact_projection_registers_only_with_the_adr065_batch_method(world, role):
+    """ADR-065: the store pairs each projection with its own method set."""
+    repository, run, _ = world
+    compact = _compact_config(world, role)
+    new = "p7-batch-prosecution-v3" if role == "PROSECUTION" else "p7-batch-defense-v3"
+    old = "p7-batch-prosecution-v2" if role == "PROSECUTION" else "p7-batch-defense-v2"
+    assert compact.prompt_version == new
+    # Compact display with today's method, and today's projection with the new method.
+    for mismatched in (
+        _with_version(compact, old),
+        _with_version(changed_projection(config_for(world, role), "canonical-typed-v2"), new),
+        _with_version(config_for(world, role), new),
+    ):
+        with pytest.raises(ValueError, match="pinned method"):
+            repository.register_role_batch_configuration(run.run_id, mismatched)
+    assert repository.load_role_batch_closure(run.run_id).configurations == ()
+    attempt = begin(world, compact)
+    assert attempt.configuration_id == compact.configuration_id

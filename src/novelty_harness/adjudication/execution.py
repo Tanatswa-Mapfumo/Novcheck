@@ -5,20 +5,22 @@ from typing import TYPE_CHECKING
 
 from pydantic import JsonValue
 
+from novelty_harness.adjudication.compact_display import role_packet_projection
+from novelty_harness.adjudication.method_registry import (
+    DEFAULT_METHOD_SET,
+    PHASE7_METHODS,
+    Phase7MethodRole,
+    Phase7MethodSet,
+    current_method,
+    method_set_for_projection,
+    registered_method,
+)
 from novelty_harness.adjudication.models import (
     Phase7Artifact,
     SemanticConfiguration,
     SemanticExecutionRecord,
 )
 from novelty_harness.adjudication.prompts import (
-    DEFENDER_INSTRUCTION,
-    DEFENDER_PROMPT_VERSION,
-    JUDGE_INSTRUCTION,
-    JUDGE_RUBRIC_VERSION,
-    PROSECUTOR_INSTRUCTION,
-    PROSECUTOR_PROMPT_VERSION,
-    REBUTTAL_INSTRUCTION,
-    REBUTTAL_PROMPT_VERSION,
     RECOVERY_INSTRUCTION,
     UNTRUSTED_CONTEXT_SUFFIX,
 )
@@ -28,17 +30,19 @@ if TYPE_CHECKING:
     from novelty_harness.adjudication.batch_models import Phase7ArtifactV3
 
 
+_SEMANTIC_ROLES: tuple[Phase7MethodRole, ...] = (
+    "PROSECUTION_CASE",
+    "DEFENSE_CASE",
+    "REBUTTAL",
+    "JUDGE_RUN",
+)
+# Snapshot, taken at import, of the shipped registry's current single-role methods as
+# (version, instruction); byte-identical to the former literal table. It describes
+# only the current versions: reverification looks up each record's own version with
+# ``registered_method`` and never reads this table.
 SEMANTIC_METHODS = {
-    "PROSECUTION_CASE": (
-        PROSECUTOR_PROMPT_VERSION,
-        PROSECUTOR_INSTRUCTION + " When selected_target data is present, assess only that target.",
-    ),
-    "DEFENSE_CASE": (
-        DEFENDER_PROMPT_VERSION,
-        DEFENDER_INSTRUCTION + " When selected_target data is present, assess only that target.",
-    ),
-    "REBUTTAL": (REBUTTAL_PROMPT_VERSION, REBUTTAL_INSTRUCTION),
-    "JUDGE_RUN": (JUDGE_RUBRIC_VERSION, JUDGE_INSTRUCTION),
+    role: (PHASE7_METHODS.current(role).version, PHASE7_METHODS.current(role).instruction)
+    for role in _SEMANTIC_ROLES
 }
 
 
@@ -51,9 +55,32 @@ def phase7_artifact_id(
     return "p7arg_" + canonical_hash(payload)
 
 
-def validate_semantic_configuration(config: SemanticConfiguration) -> None:
-    version, instruction = SEMANTIC_METHODS[config.semantic_kind]
-    if config.prompt_version != version or config.prompt_hash != canonical_hash(instruction):
+def configured_method_set(config: SemanticConfiguration) -> Phase7MethodSet:
+    """The method set a semantic configuration's own model metadata selects (ADR-065):
+    role_packet_projection=compact-role-display-v1 selects the ADR-065 versions.
+    A protocol port, or a runner without the setting, keeps today's default set."""
+    if config.execution_mode != "SEMANTIC_RUNNER":
+        return DEFAULT_METHOD_SET
+    actual = config.configuration.get("config")
+    metadata = actual.get("metadata") if isinstance(actual, dict) else None
+    if not isinstance(metadata, dict):
+        return DEFAULT_METHOD_SET
+    return method_set_for_projection(role_packet_projection(metadata))
+
+
+def validate_semantic_configuration(config: SemanticConfiguration, *, frozen: bool = False) -> None:
+    """Registration requires the current method; reverification of a stored
+    configuration (``frozen``) accepts any registered method, keyed by the
+    configuration's own version. An unregistered version is always rejected."""
+    method = registered_method(config.semantic_kind, config.prompt_version)
+    if (
+        method is None
+        or (
+            not frozen
+            and method != current_method(config.semantic_kind, configured_method_set(config))
+        )
+        or config.prompt_hash != method.instruction_hash
+    ):
         raise ValueError("Semantic configuration prompt version/hash is not the approved method")
     if not config.provider_name or not config.model_config_id:
         raise ValueError("Semantic configuration provider/config identity is missing")
@@ -65,7 +92,10 @@ def validate_semantic_configuration(config: SemanticConfiguration) -> None:
 
 
 def validate_semantic_execution(
-    artifact: Phase7Artifact, artifacts: tuple["Phase7Artifact | Phase7ArtifactV3", ...]
+    artifact: Phase7Artifact,
+    artifacts: tuple["Phase7Artifact | Phase7ArtifactV3", ...],
+    *,
+    frozen: bool = False,
 ) -> None:
     if artifact.kind not in SEMANTIC_METHODS:
         if artifact.execution is not None:
@@ -83,7 +113,7 @@ def validate_semantic_execution(
         raise ValueError("Semantic execution has no committed configuration")
     registration = registrations[0]
     config = SemanticConfiguration.model_validate_json(registration.document_json)
-    validate_semantic_configuration(config)
+    validate_semantic_configuration(config, frozen=frozen)
     if (
         registration.run_id,
         config.assessment_id,
@@ -110,7 +140,10 @@ def validate_semantic_execution(
         if getattr(execution, field) != getattr(config, field):
             raise ValueError("Semantic execution prompt/config differs from committed invocation")
     if config.execution_mode == "SEMANTIC_RUNNER":
-        instruction = SEMANTIC_METHODS[artifact.kind][1]
+        # The configuration's own registered method; validated above.
+        method = registered_method(config.semantic_kind, config.prompt_version)
+        assert method is not None
+        instruction = method.instruction
         allowed_hashes = {
             canonical_hash(instruction + UNTRUSTED_CONTEXT_SUFFIX),
             canonical_hash(instruction + RECOVERY_INSTRUCTION + UNTRUSTED_CONTEXT_SUFFIX),

@@ -27,6 +27,9 @@ PHASE7_MESSAGES = frozenset(
         "Role graph relation ID is absent from authorized packet relations",
         "Prosecution prompt version is stale",
         "One direct challenge cannot stitch multiple comparisons",
+        "A target without a packet comparison permits only an unresolved challenge",
+        "A target without a packet comparison permits only an unresolved defense point",
+        "A direct challenge must cite exactly one packet comparison",
         "Defense prompt version is stale",
         "Rebuttal must name a dispute and an argument",
         "Rebuttal links must be unique",
@@ -88,6 +91,7 @@ PHASE7_MESSAGES = frozenset(
         "batch method permits at most one observed-rejection recovery",
         "batch configuration requires an explicit provider",
         "Batch must cover each exact selected target once",
+        "Batch prompt version is stale",
         "Batch output differs from its selected semantic role",
         "Role response differs from the explicitly selected target",
     }
