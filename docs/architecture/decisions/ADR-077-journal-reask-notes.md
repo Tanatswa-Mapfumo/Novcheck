@@ -9,14 +9,14 @@ In run 13 one named re-ask fired (revise_search, RESEARCH_RELATIONSHIP_TERMS) an
 
 ## Decision
 
-In the reference profile, the job's audited model provider (`web/assessment.py`, `_AuditedModelProvider`) appends one row to `reask-notes.jsonl` in the job folder for every request whose trusted instruction carries a re-ask note. A re-ask note is the text from the first "\nRecovery policy " on. Each row holds:
+In the reference profile, the job's audited model provider (`web/assessment.py`, `_AuditedModelProvider`) appends one row to `reask-notes.jsonl` in the job folder for every request whose trusted instruction carries a re-ask note. A re-ask note is the text from the first re-ask marker on. Each row holds:
 - the policy `alpha-reask-note-journal-v1`;
 - the task;
 - the provider request hash (null if the call raised);
 - the note's sha256 and length;
 - the note itself, capped at 8,000 characters, with a truncated flag.
 
-This one hook covers every re-ask path that goes through the job's provider: `run_with_reask` and `run_step_reask`, the native recovery of `AlphaSemanticRunner`, and the research-plan re-asks.
+The markers are "\nRecovery policy " (`run_with_reask` and `run_step_reask` including the unreadable-answer retry, the native recovery of `AlphaSemanticRunner`, the research-plan re-asks) and the fixed Phase 7 and Phase 8 recovery instructions (a Phase 7 batch retry adds its allowed rule constant after it). All steps of a job use this one provider. When a step re-ask runs through the native runner, one note can hold both policies' feedback and the fixed protocol text after it; all of it is application text.
 
 ## Safety
 
