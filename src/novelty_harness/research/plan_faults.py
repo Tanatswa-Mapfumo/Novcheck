@@ -118,7 +118,7 @@ def unit_faults(
     if message == "an MCU batch may plan only for its supplied MCU":
         found += [f"intents[{i}]" for i, q in enumerate(intents) if q.mcu_id != mcu_id]
         found += [f"omissions[{i}]" for i, o in enumerate(omissions) if o.mcu_id != mcu_id]
-        return tuple(f"{item}: its mcu_id is not the planning_scope mcu_id" for item in found)
+        return tuple(f"{item}: its mcu_id is not the mcu_id it was asked to plan" for item in found)
     if message in (
         "an MCU batch may reference only its supplied combinations",
         "unknown combination reference",
@@ -252,11 +252,11 @@ def unit_faults(
     return tuple(found)
 
 
-def describe(items: Sequence[str], prefix: str = "") -> str:
+def describe(items: Sequence[str], rule: str = RULE) -> str:
     """The fixed sentence listing ``items`` (at most ``MAX_ITEMS``), or ''."""
     if not items:
         return ""
-    shown = [prefix + item for item in items[:MAX_ITEMS]]
+    shown = list(items[:MAX_ITEMS])
     more = len(items) - len(shown)
     tail = f"; and {more} more" if more else ""
-    return " Items at fault: " + "; ".join(shown) + tail + "." + RULE
+    return " Items at fault: " + "; ".join(shown) + tail + "." + rule

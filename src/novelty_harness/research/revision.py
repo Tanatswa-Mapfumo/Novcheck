@@ -835,7 +835,8 @@ def _plan_wide_detail(
                 f"slices[{k}]: its mcu_id is not in planning_scope or repeats another slice's"
                 for k, m in enumerate(ids)
                 if m not in members or ids.count(m) > 1
-            )
+            ),
+            rule=" Return each listed slice at most once, or leave it out to keep it.",
         )
     items: list[str] = []
     for k, piece in enumerate(proposal.slices):

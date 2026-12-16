@@ -29,6 +29,7 @@ from tests.unit.research.test_plan_reask import (
 
 RELATION = "relationship search must include the relation, not only nouns"
 MESSAGES = sorted(PLAN_CHECK_NOTES)
+WIDE_TAIL = " Return each listed slice at most once, or leave it out to keep it."
 
 
 async def unit(mcu_id="mcu_status"):
@@ -141,7 +142,7 @@ async def test_reference_and_duplicate_rules_name_positions():
     message = rejects(foreign, omissions, scope)
     assert message == "an MCU batch may plan only for its supplied MCU"
     assert faults(message, foreign, omissions, scope) == (
-        "intents[2]: its mcu_id is not the planning_scope mcu_id",
+        "intents[2]: its mcu_id is not the mcu_id it was asked to plan",
     )
     same = [*intents, intents[1].model_copy(update={"query_id": intents[1].query_id + "x"})]
     message = rejects(same, omissions, scope)
@@ -153,7 +154,20 @@ async def test_reference_and_duplicate_rules_name_positions():
     ids = [*intents, intents[1].model_copy(update={"text": intents[1].text + " extra"})]
     message = rejects(ids, omissions, scope)
     assert message == "duplicate query IDs"
-    assert len(faults(message, ids, omissions, scope)) == 2
+    assert [f.split(" ")[0] for f in faults(message, ids, omissions, scope)] == [
+        "intents[1]",
+        f"intents[{len(intents)}]",
+    ]
+    # Strategist path (keep_prefixed=False): two IDs that collide only after prefixing.
+    fresh = {**scope, "keep_prefixed": False}
+    raw = [q.model_copy(update={"query_id": f"qry_{i}"}) for i, q in enumerate(intents)]
+    raw[5] = raw[5].model_copy(update={"query_id": "0"})
+    message = rejects(raw, omissions, fresh)
+    assert message == "duplicate query IDs"
+    assert [f.split(" ")[0] for f in faults(message, raw, omissions, fresh)] == [
+        "intents[0]",
+        "intents[5]",
+    ]
 
 
 @pytest.mark.asyncio
@@ -164,7 +178,8 @@ async def test_unsearchable_and_provider_contract_name_positions():
     rows = {
         a.evidence_family for a in scope["applicability"] if a.applicability != "NOT_APPLICABLE"
     }
-    if other in rows:
+    assert other in rows
+    if True:
         message = rejects(intents, omissions, scoped)
         assert message == "intents and omissions may not target an unsearchable branch"
         assert all(
@@ -226,3 +241,104 @@ async def test_slice_reask_names_the_relationship_query():
     await revise(plan, review_for(plan, [issue("i1", mcu_id="mcu_status")]), provider)
     feedback = instruction(provider.requests[1]).split("Native rejection category", 1)[1]
     assert "Items at fault: intents[" in feedback and "relationship_terms is empty" in feedback
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("text", "terms", "reason"),
+    [
+        (
+            "sensor controls relay switching",
+            ("control",),
+            "a relationship term is not a complete phrase of the query text",
+        ),
+        (
+            "sensor controls relay switching",
+            ("sensor",),
+            "no relationship term adds a word that is not in the MCU's feature concepts",
+        ),
+        (
+            "sensor controls switching",
+            ("controls",),
+            "the query text does not contain, as complete phrases, the subject and object "
+            "feature concepts of any relationship the MCU declares",
+        ),
+    ],
+)
+async def test_relationship_reasons_for_an_mcu_with_relationships(text, terms, reason):
+    intents, omissions, scope = await unit("mcu_control")
+    assert scope["mcu"].relationships
+    i = first(intents, QueryFamily.RELATIONSHIP)
+    valid = [*intents]
+    valid[i] = intents[i].model_copy(
+        update={"text": "sensor controls relay switching", "relationship_terms": ("controls",)}
+    )
+    check_unit(valid, omissions, assessment_id="asm_research", as_of=date(2026, 9, 26), **scope)
+    broken = [*valid]
+    broken[i] = valid[i].model_copy(update={"text": text, "relationship_terms": terms})
+    assert rejects(broken, omissions, scope) == RELATION
+    assert faults(RELATION, broken, omissions, scope) == (
+        f"intents[{i}] ({valid[i].evidence_family.value} RELATIONSHIP): {reason}",
+    )
+
+
+@pytest.mark.asyncio
+async def test_historical_term_without_a_new_word():
+    intents, omissions, scope = await unit()
+    h = first(intents, QueryFamily.HISTORICAL_TERMINOLOGY)
+    q = intents[h]
+    canonical = next(
+        c
+        for c in intents
+        if c.query_family == QueryFamily.DIRECT_CANONICAL and c.evidence_family == q.evidence_family
+    )
+    word = canonical.text.split()[0]
+    broken = [*intents]
+    broken[h] = q.model_copy(update={"text": q.text + " " + word, "historical_terms": (word,)})
+    message = rejects(broken, omissions, scope)
+    assert message == "historical queries require changed terminology"
+    assert faults(message, broken, omissions, scope)[0].endswith(
+        "no historical term adds a word absent from the branch's DIRECT_CANONICAL query texts "
+        "(or the query's own concepts when the branch has none)"
+    )
+
+
+@pytest.mark.asyncio
+async def test_plan_wide_reask_names_slice_and_intent_positions():
+    from tests.unit.research import test_plan_wide_revision as wide
+
+    plan = await wide.v2_plan()
+    review = wide.review_for(plan, [wide.issue(query_ids=wide.every_query(plan))])
+
+    def unterm(data):
+        for q in data["slices"][1]["intents"]:
+            if q["query_family"] == "RELATIONSHIP":
+                q["relationship_terms"] = []
+
+    _, _, provider = await wide.revise(plan, review, wide.answer(mutate=unterm), wide.answer())
+    text = wide.instruction(provider.requests[1])
+    assert re.search(
+        r"Items at fault: slices\[1\]\.intents\[\d+\] \(\w+ RELATIONSHIP\): "
+        r"relationship_terms is empty",
+        text,
+    )
+    assert "Items at fault" not in wide.instruction(provider.requests[0])
+
+
+@pytest.mark.asyncio
+async def test_plan_wide_slices_message_names_slice_positions():
+    from tests.unit.research import test_plan_wide_revision as wide
+
+    plan = await wide.v2_plan()
+    review = wide.review_for(plan, [wide.issue(query_ids=wide.every_query(plan))])
+
+    def duplicate(data):
+        data["slices"].append(dict(data["slices"][0]))
+
+    _, _, provider = await wide.revise(plan, review, wide.answer(mutate=duplicate), wide.answer())
+    text = wide.instruction(provider.requests[1])
+    assert (
+        "Items at fault: slices[0]: its mcu_id is not in planning_scope or repeats another "
+        "slice's; slices[2]: its mcu_id is not in planning_scope or repeats another slice's."
+        + WIDE_TAIL
+    ) in text
