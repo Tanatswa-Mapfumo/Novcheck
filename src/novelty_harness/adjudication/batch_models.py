@@ -13,8 +13,10 @@ from novelty_harness.adjudication.models import (
 from novelty_harness.adjudication.roles import (
     DefenseCase,
     DefenseCaseV4,
+    DefenseCaseV5,
     ProsecutionCase,
     ProsecutionCaseV4,
+    ProsecutionCaseV5,
 )
 from novelty_harness.domain.base import UTCDateTime
 from novelty_harness.domain.idea import NonBlankText
@@ -45,6 +47,15 @@ class BatchProsecutionResponseV3(BudgetRecord):
 
 class BatchDefenseResponseV3(BudgetRecord):
     items: tuple[DefenseCaseV4, ...]
+
+
+# p7-batch-*-v4: items default to the v5 role version.
+class BatchProsecutionResponseV4(BudgetRecord):
+    items: tuple[ProsecutionCaseV5, ...]
+
+
+class BatchDefenseResponseV4(BudgetRecord):
+    items: tuple[DefenseCaseV5, ...]
 
 
 class RoleBatchConfigurationV1(Phase7Scoped):

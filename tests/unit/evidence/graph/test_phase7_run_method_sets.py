@@ -199,7 +199,7 @@ def test_invocation_configuration_follows_the_current_method_of_the_ports_set(tm
         assert moved.prompt_hash == SYN_ROLE.instruction_hash
     runner = SemanticRunner(StubLLMProvider({}), LLMCallConfig(metadata=COMPACT))
     compact = RebuttalModelAdapter(runner)
-    assert invocation_configuration(compact, "REBUTTAL", case).prompt_version == "p7-rebuttal-v4"
+    assert invocation_configuration(compact, "REBUTTAL", case).prompt_version == "p7-rebuttal-v5"
 
 
 def test_single_role_adapter_asks_for_and_accepts_only_the_current_version(tmp_path):

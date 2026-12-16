@@ -425,3 +425,12 @@ compatibility_decisions:
     reviewer_context: /root/phase9_adr_independent_review
     review_evidence: /home/ubuntu/novcheck-phase9-execution-evidence-20261013/task01-delegated-review/independent-review.md
     review_sha256: 42c26966e6aafa3e91083c5f26d34019c2821aea737c74314552ae3da935b2fb
+  ADR-072:
+    status: PROPOSED_NOT_ACCEPTED
+    artifact: docs/architecture/decisions/ADR-072-stated-phase7-output-rules.md
+    development_note: docs/development/p7-prompt-rules-20261216.md
+    branch: claude/p7-prompt-rules (from cb26ec0, unmerged)
+    scope: Phase 7 compact-role-display-v1 methods move to p7-*-v5 / p7-batch-*-v4 (stated output rules) and the named batch re-ask names a shared rule; no validator, guard or store change
+    independent_review: RE_REVIEW_FINDINGS_FIXED (judge ID prefix by first listed label, gate wording)
+    user_approval: REQUIRED_OWNER_DECISION_CARD
+    paid_calls: NONE

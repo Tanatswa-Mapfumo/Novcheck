@@ -18,8 +18,10 @@ from novelty_harness.adjudication.needs import (
 from novelty_harness.adjudication.prompts import (
     DEFENDER_PROMPT_VERSION,
     DEFENDER_PROMPT_VERSION_V4,
+    DEFENDER_PROMPT_VERSION_V5,
     PROSECUTOR_PROMPT_VERSION,
     PROSECUTOR_PROMPT_VERSION_V4,
+    PROSECUTOR_PROMPT_VERSION_V5,
 )
 from novelty_harness.runtime.tracing.hashing import canonical_hash
 
@@ -155,14 +157,25 @@ class DefenseCaseV4(DefenseCase):
     prompt_version: str = DEFENDER_PROMPT_VERSION_V4
 
 
+# p7-prosecutor-v5 / p7-defender-v5: the v4 shape again, defaulting to the v5 version.
+class ProsecutionCaseV5(ProsecutionCase):
+    prompt_version: str = PROSECUTOR_PROMPT_VERSION_V5
+
+
+class DefenseCaseV5(DefenseCase):
+    prompt_version: str = DEFENDER_PROMPT_VERSION_V5
+
+
 # The response model each registered single-role version is asked to return.
 PROSECUTION_RESPONSE_MODELS: dict[str, type[ProsecutionCase]] = {
     PROSECUTOR_PROMPT_VERSION: ProsecutionCase,
     PROSECUTOR_PROMPT_VERSION_V4: ProsecutionCaseV4,
+    PROSECUTOR_PROMPT_VERSION_V5: ProsecutionCaseV5,
 }
 DEFENSE_RESPONSE_MODELS: dict[str, type[DefenseCase]] = {
     DEFENDER_PROMPT_VERSION: DefenseCase,
     DEFENDER_PROMPT_VERSION_V4: DefenseCaseV4,
+    DEFENDER_PROMPT_VERSION_V5: DefenseCaseV5,
 }
 
 

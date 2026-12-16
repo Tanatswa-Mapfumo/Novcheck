@@ -3,7 +3,8 @@
 Rebuilds run 11's final-stage packet from the saved state (``tests/fixtures/run11``:
 the Phase 6 graph, the attempt token and calls 1-30 of its wire journal), then drives
 the production batch composition (``_ReferenceBatchRolesFactory`` with the reference
-profile's compact batch metadata, so p7-batch-*-v3 under p7-validators-v2) and the
+profile's compact batch metadata, so the compact set's current p7-batch-* methods
+under p7-validators-v2) and the
 production ``DeepSeekProvider``. The production validators and the ADR-056 guard judge
 every answer; nothing here re-implements them.
 
@@ -11,7 +12,7 @@ Two modes, mutually exclusive:
 
 ``--render`` (no credential, no network): the requests are made by the production path
 and captured by an in-process transport, which answers each role's first request with
-run 11's saved answer restated as the v4 role version and refuses any further request.
+run 11's saved answer restated as the current role version and refuses any further request.
 Writes the exact request bodies (``rendered/*.json``) and the packet digest an approval
 record must name. Run 11's first passes are independent, so the first request of each
 role does not depend on any answer.
@@ -56,6 +57,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:  # `python scripts/final_stage_probe.py` from the repo
     sys.path.insert(0, str(ROOT))
 
+from novelty_harness.adjudication.method_registry import current_method  # noqa: E402
 from scripts import live_smoke  # noqa: E402  (the live kit's ledger, spend and lock rules)
 
 PROBE_KIND = "final-stage-probe-v1"
@@ -76,9 +78,11 @@ CALL_TIMEOUT = timedelta(seconds=600)
 DEFAULT_ASSUMED_INPUT_TOKENS = 180_000  # run 11's Phase 7 requests were 135-180k tokens
 ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9._-]{2,63}$")
 CARD_PATTERN = re.compile(r"^cmsg_[A-Za-z0-9]{8,64}$")
+# The item version the compact set's current batch methods ask for (p7-*-v5 since the
+# stated output rules; the name V4 is kept for existing callers).
 V4 = {
-    "phase7_batch_prosecution": "p7-prosecutor-v4",
-    "phase7_batch_defense": "p7-defender-v4",
+    "phase7_batch_prosecution": current_method("PROSECUTION_CASE", METHOD_SET).version,
+    "phase7_batch_defense": current_method("DEFENSE_CASE", METHOD_SET).version,
 }
 
 
@@ -120,7 +124,8 @@ class SavedState:
         return database, journal
 
     def v4_answer(self, task: str) -> str:
-        """Run 11's first saved answer for ``task``, its items restated as v4."""
+        """Run 11's first saved answer for ``task``, its items restated as the current item
+        version of the compact method set."""
         answer = next(a for a in self.expected["answers"] if a["task"] == task)
         items = [
             item | {"prompt_version": V4[task]} for item in json.loads(answer["raw_text"])["items"]

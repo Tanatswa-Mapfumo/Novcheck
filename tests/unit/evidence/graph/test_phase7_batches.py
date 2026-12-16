@@ -1181,7 +1181,7 @@ def test_compact_projection_registers_only_with_the_adr065_batch_method(world, r
     """ADR-065: the store pairs each projection with its own method set."""
     repository, run, _ = world
     compact = _compact_config(world, role)
-    new = "p7-batch-prosecution-v3" if role == "PROSECUTION" else "p7-batch-defense-v3"
+    new = "p7-batch-prosecution-v4" if role == "PROSECUTION" else "p7-batch-defense-v4"
     old = "p7-batch-prosecution-v2" if role == "PROSECUTION" else "p7-batch-defense-v2"
     assert compact.prompt_version == new
     # Compact display with today's method, and today's projection with the new method.

@@ -49,7 +49,7 @@ from novelty_harness.adjudication.roles import (
     validate_prosecution_case,
 )
 from novelty_harness.runtime.tracing.hashing import canonical_hash
-from tests.fixtures.phase7_method_registry import SHIPPED
+from tests.fixtures.phase7_method_registry import SHIPPED, substituted
 from tests.fixtures.run11_replay import ATTEMPT_ONE, ATTEMPT_TWO, DEFENSE, saved_answers
 from tests.unit.adjudication.test_compact_display_fidelity import (
     RULE_TEXT_ALLOWANCE,
@@ -84,6 +84,28 @@ def packet() -> AdjudicationCasePacket:
     return run11_packet()
 
 
+# The compact set as ADR-065 shipped it (v4 / batch-v3). The stated-rules versions
+# (p7-*-v5 / batch-v4) are now current there, on the same rule set; they are covered
+# by test_output_rules.py. These tests keep pinning the ADR-065 methods as new work.
+ADR065_SET = {
+    "PROSECUTION_CASE": "p7-prosecutor-v4",
+    "DEFENSE_CASE": "p7-defender-v4",
+    "REBUTTAL": "p7-rebuttal-v4",
+    "JUDGE_RUN": "p7-judge-rubric-v4",
+    "BATCH_PROSECUTION": "p7-batch-prosecution-v3",
+    "BATCH_DEFENSE": "p7-batch-defense-v3",
+}
+ADR065_REGISTRY = Phase7MethodRegistry(
+    SHIPPED.methods, SHIPPED.current_versions, {"compact-role-display-v1": ADR065_SET}
+)
+
+
+@pytest.fixture(autouse=True)
+def _adr065_set_current():
+    with substituted(ADR065_REGISTRY):
+        yield
+
+
 def _items(index: int) -> dict[str, dict[str, Any]]:
     data = json.loads(saved_answers()[index].raw_text)
     return {item["target_id"]: item for item in data["items"]}
@@ -114,13 +136,15 @@ def _rejects(check: Callable[[], object], message: str) -> None:
 
 def test_compact_set_holds_the_new_versions_and_default_is_today():
     assert dict(PHASE7_METHODS.method_sets["compact-role-display-v1"]) == {
-        "PROSECUTION_CASE": "p7-prosecutor-v4",
-        "DEFENSE_CASE": "p7-defender-v4",
-        "REBUTTAL": "p7-rebuttal-v4",
-        "JUDGE_RUN": "p7-judge-rubric-v4",
-        "BATCH_PROSECUTION": "p7-batch-prosecution-v3",
-        "BATCH_DEFENSE": "p7-batch-defense-v3",
+        "PROSECUTION_CASE": "p7-prosecutor-v5",
+        "DEFENSE_CASE": "p7-defender-v5",
+        "REBUTTAL": "p7-rebuttal-v5",
+        "JUDGE_RUN": "p7-judge-rubric-v5",
+        "BATCH_PROSECUTION": "p7-batch-prosecution-v4",
+        "BATCH_DEFENSE": "p7-batch-defense-v4",
     }
+    for role, version in ADR065_SET.items():
+        assert PHASE7_METHODS.lookup(role, version) is not None  # v4 still reverifies
     assert dict(PHASE7_METHODS.method_sets["default"]) == dict(PHASE7_METHODS.current_versions)
     assert PHASE7_METHODS.current_versions["BATCH_PROSECUTION"] == "p7-batch-prosecution-v2"
     for version in PHASE7_METHODS.method_sets["compact-role-display-v1"].values():
