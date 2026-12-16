@@ -11,7 +11,7 @@ Recovery rows of job `13532b3f…`: `decompose_a` attempt 1 schema-rejected at `
 
 Two re-ask mechanisms exist on the reference path:
 
-- **AlphaSemanticRunner** (normalize, sufficiency, decompose_a/b, align; `web/semantic.py:602-700`): up to 3 attempts. A schema rejection names sanitized paths (field names and indices), so the model knows the item. A native rejection adds a fixed category note and the sentence "Native extractive/decomposition grounding rejected the proposal": no item named.
+- **AlphaSemanticRunner** (normalize, sufficiency, decompose_a/b, align, and schema recovery inside the plan and review calls; `web/semantic.py:566-700`): up to 3 attempts (align 2). A schema rejection names sanitized paths (field names and indices), so the model knows the item. A native rejection adds a fixed category note and the sentence "Native extractive/decomposition grounding rejected the proposal": no item named.
 - **run_with_reask / StepReask** (plan, review, family assessment, research planning, critique): 2 attempts. Schema rejections list paths; check rejections carry one fixed note per message: no item named, except the support re-ask after ADR-073.
 
 | Rank | Step | Fixed-text re-ask (category) | Attempts | Names the item? | Why it can end a run |
@@ -22,7 +22,7 @@ Two re-ask mechanisms exist on the reference path:
 | 4 | plan_mcu_reconciliation | PLAN_RESOLUTION_INVENTORY, PLAN_SPLIT_GROUPS, PLAN_CONTEXT_BINDINGS and the rest | 2 | no (resolution or group not named) | Runs 1 and 2 ended here before retries; rules are structural and many. |
 | 5 | normalize_idea | EXACT_ATTRIBUTION_REQUIRED | 3 | no (field_path not named) | Exact-match attribution for every populated field; one long note covers all. |
 | 6 | align_mcus | ALIGNMENT_REFERENCES | 2 | no (pair not named) | Run 6 ended here; the context lists the unresolved pairs, and the guard bounds the retry. |
-| 7 | critique | CRITIC_REFERENCES, CRITIC_ISSUE_CAP, CRITIC_ISSUE_TEXT, CRITIC_SEVERITY_ORDER, CRITIC_RESERVED_ID | 2 | no (issue not named) | Mostly countable rules; a failed plan review is recorded and the run continues (ADR-062), but a rejected critic answer is not. |
+| 7 | critique | CRITIC_REFERENCES, CRITIC_ISSUE_CAP, CRITIC_ISSUE_TEXT, CRITIC_SEVERITY_ORDER, CRITIC_RESERVED_ID and the rest | 2 | no (issue not named) | Mostly countable rules; a failed plan review is recorded and the run continues (ADR-062), but a rejected critic answer is not. |
 | 8 | family applicability | FAMILY_MATRIX, FAMILY_EXCLUSION_REASON | 2 | no (row not named) | Simple matrix; guarded. |
 | 9 | sufficiency | DUPLICATE_SUFFICIENCY_ATTRIBUTION | 3 | no | One simple rule. |
 | 10 | review_mcu_structure | REVIEW_DIGEST_BINDING, REVIEW_BINDING_INVENTORY, REVIEW_TEST_INVENTORY, REVIEW_TEST_REFERENCE | 2 | no | Copy-from-context rules; low risk. |
