@@ -103,7 +103,7 @@ OUTPUT_RULES: tuple[OutputRule, ...] = (
         _ALL,
         "A research gap's material_gate is B when the evidence may exist but was not "
         "found or searched (coverage, terminology, adjacent domains, patents, products, "
-        "software), or C when the comparison itself stays unresolved. Gate D is allowed "
+        "software), or C when a comparison of that target stays unresolved. Gate D is allowed "
         "only for a target that has a basis on the GATE D EXTERNAL FACT BASES line: copy "
         "that basis exactly into external_fact_basis, set missing_prior_art_reference to "
         "its source_version_id (its source_id when that is null), set linked_comparison_ids "
@@ -149,12 +149,15 @@ OUTPUT_RULES: tuple[OutputRule, ...] = (
     ),
     OutputRule(
         "no-comparison-target",
-        _CASES,
-        "A target shown with comparisons=NONE has no committed comparison: a prosecution "
-        "challenge for it is UNRESOLVED_CHALLENGE and a defense point for it is "
-        "UNRESOLVED, and it cites no comparison, relation, source, version or passage. "
-        "Record its missing evidence as research gaps (gate B or C) and missing claimed "
-        "meaning as input needs.",
+        _ALL,
+        "A target shown with comparisons=NONE has no committed comparison, so nothing "
+        "about it cites a comparison, relation, source, version or passage: a prosecution "
+        "challenge for it is UNRESOLVED_CHALLENGE, a defense point for it is UNRESOLVED, "
+        "a rebuttal about it cites none, and a judge puts none of its IDs in "
+        "phase6_basis_ids and leaves nearest_comparison_id null. Record its missing "
+        "evidence as research gaps with gate B and missing claimed meaning as input needs.",
+        # The case messages; the rebuttal and judge parts are enforced by the messages
+        # of the citations, judge-basis and judge-counterfactual rules.
         frozenset(
             {
                 "A target without a packet comparison permits only an unresolved challenge",

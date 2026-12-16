@@ -2,6 +2,7 @@
 
 import ast
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 from pydantic import BaseModel, TypeAdapter, ValidationError, model_validator
@@ -212,3 +213,83 @@ def test_only_the_stated_rules_batch_methods_add_the_keep_sentence() -> None:
         assert ("Rejected rule: " + RULE + ".") in text
         assert (NAMED_RULE_KEEP in text) == keeps
         assert NAMED_RULE_KEEP not in batch_instruction(configuration, packet, 1)
+
+
+def _renamed(item: dict[str, Any], role: str) -> dict[str, Any]:
+    """``item`` with every need_id and request_id prefixed as the need-gap-ids rule asks."""
+    target = item["target_id"]
+    needs = [
+        n | {"need_id": f"{role}-{target}-need-{i}"}
+        for i, n in enumerate(item.get("input_needs", []), start=1)
+    ]
+    gaps = [
+        g | {"request_id": f"{role}-{target}-gap-{i}"}
+        for i, g in enumerate(item.get("research_gaps", []), start=1)
+    ]
+    return item | {
+        "input_needs": needs,
+        "input_need_ids": [n["need_id"] for n in needs],
+        "research_gaps": gaps,
+        "research_gap_ids": [g["request_id"] for g in gaps],
+    }
+
+
+def _defense_8d2b() -> dict[str, Any]:
+    """Run 11's defense item for the comparison-free target 8d2b (a gate B gap), as v5
+    with UNRESOLVED points (ADR-065) and one input need added."""
+    from tests.fixtures.run11_replay import DEFENSE
+    from tests.unit.adjudication.test_phase7_adr065_rules import T_8D2B, _items, _with
+
+    item = _with(_items(DEFENSE)[T_8D2B], "points", {"disposition": "UNRESOLVED"})
+    scope = {k: item[k] for k in SCOPE_KEYS}
+    need = scope | {
+        "need_id": "n1",
+        "reason": "The claimed part is not described.",
+        "missing_input_fields": ["mechanism"],
+        "resolution_requirement": "State the part.",
+    }
+    return item | {
+        "prompt_version": "p7-defender-v5",
+        "input_needs": [need],
+        "input_need_ids": ["n1"],
+    }
+
+
+SCOPE_KEYS = ("assessment_id", "assessment_context_id", "phase6_snapshot_id", "target_id")
+
+
+def test_role_and_target_prefixed_ids_pass_and_the_guard_ignores_ids() -> None:
+    """Review point 2: IDs are free text (no length or pattern check), and the retry
+    guard compares need target and gate and gap target, gap_type and stage, never IDs.
+    8d2b's target_id is as long as the longest run 11 target_id."""
+    from novelty_harness.adjudication.reask_guard import batch_guard, role_comparison_ids
+    from novelty_harness.adjudication.roles import DefenseCase, validate_defense_case
+    from tests.unit.adjudication.test_compact_display_fidelity import run11_packet
+    from tests.unit.adjudication.test_phase7_adr065_rules import T_8D2B
+
+    packet = run11_packet()
+    assert len(T_8D2B) == max(len(target) for target in packet.target_ids)
+    plain = _defense_8d2b()
+    item = _renamed(plain, "defense")
+    assert item["research_gap_ids"] == [f"defense-{T_8D2B}-gap-1"]
+    assert item["input_need_ids"] == [f"defense-{T_8D2B}-need-1"]
+    case = DefenseCase.model_validate(item)
+    assert validate_defense_case(case, packet) == case
+    guard = batch_guard((T_8D2B,), prosecution=False, held=role_comparison_ids(packet))
+    before = guard.facts({"items": [plain]})
+    assert before is not None and before == guard.facts({"items": [item]})
+
+
+def test_a_gate_c_gap_on_a_comparison_free_target_passes_the_checks() -> None:
+    """Review point 3: no check refuses gate C without a linked comparison; v5 still
+    asks for gate B there, since C means a comparison of the target stays unresolved."""
+    from novelty_harness.adjudication.roles import DefenseCase, validate_defense_case
+    from tests.unit.adjudication.test_compact_display_fidelity import run11_packet
+
+    item = _defense_8d2b()
+    gaps = cast(list[dict[str, Any]], item["research_gaps"])
+    assert [g["material_gate"] for g in gaps] == ["B"] and not gaps[0]["linked_comparison_ids"]
+    item = item | {"research_gaps": [g | {"material_gate": "C"} for g in gaps]}
+    case = DefenseCase.model_validate(item)
+    assert validate_defense_case(case, run11_packet()) == case
+    assert "with gate B" in rules_section("DEFENSE")
