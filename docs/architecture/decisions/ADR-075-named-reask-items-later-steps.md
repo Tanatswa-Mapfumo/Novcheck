@@ -1,6 +1,6 @@
 # ADR-075: Name the items at fault in the remaining fixed-note re-asks (ranks 6 to 10)
 
-- Status: **Proposed**. First independent review CHANGES REQUIRED (8 findings), all fixed; second review CHANGES REQUIRED (1 should-fix, 2 nits), fixed. Branch `claude/named-reasks-2` on top of `e3d26e8` (ADR-074, frozen for its decision card). Not approved, not merged. Needs owner acceptance and an independent review.
+- Status: **Proposed**. First independent review CHANGES REQUIRED (8 findings), all fixed; second review CHANGES REQUIRED (1 should-fix, 2 nits), fixed; third review CONFORMING. Branch `claude/named-reasks-2` on top of `e3d26e8` (ADR-074, frozen for its decision card). Not approved, not merged. Needs owner acceptance and an independent review.
 - Date: 16 December 2026
 - Extends: ADR-074 (same pattern, same `fault_text.describe`) to alignment, search-plan critique, family applicability, sufficiency and the copy-from-context review notes. Amends ADR-056 only in the text of a re-ask.
 - Development note: [review-named-support-20261216](../../development/review-named-support-20261216.md) (ranks 6 to 10 of the audit).
@@ -28,6 +28,7 @@ After ADR-074 five re-asks still told the model which rule it broke but not wher
 ## Known limits
 
 - Critique: an unknown `mcu_id` on a WARNING or MATERIAL issue cannot be repaired, because the note and the retry guard pin it; nothing is named for it and the step ends as before (owner decision if this should change).
+- Alignment: when copies differ, every copy is named for removal even if one copy alone holds all the others' feature pairs (keeping that one would also pass the guard); cautious, never wrong.
 - Family applicability: an unknown `mcu_id` or a row assessed two ways makes the guard's facts unreadable, so no re-ask happens; the locator only matters for missing rows and identical repeats.
 
 ## Consequences

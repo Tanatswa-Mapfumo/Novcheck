@@ -52,7 +52,7 @@ def test_copies_with_different_feature_pairs_are_all_named():
     ]
     first = answer["mappings"][0]
     assert first["feature_pairs"], "run 6's mapping has feature pairs"
-    other = {**first, "feature_pairs": first["feature_pairs"][:-1] or []}
+    other = dict(first)
     other["feature_pairs"] = [{**first["feature_pairs"][0], "right_feature_id": "feat_other"}]
     answer["mappings"].append(other)
     n = len(answer["mappings"])

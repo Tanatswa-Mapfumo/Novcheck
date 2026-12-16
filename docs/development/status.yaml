@@ -456,6 +456,6 @@ compatibility_decisions:
     artifact: docs/architecture/decisions/ADR-075-named-reask-items-later-steps.md
     branch: claude/named-reasks-2 (on e3d26e8, unmerged)
     scope: alignment, critique, family-applicability, sufficiency and review copy-rule re-asks name the items at fault (positions, enums, fixed phrases); no prompt, validator, guard or limit change
-    independent_review: PENDING
+    independent_review: CONFORMING (third review; first two CHANGES REQUIRED, all fixed)
     user_approval: REQUIRED_OWNER_DECISION_CARD
     paid_calls: NONE
