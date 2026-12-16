@@ -1,6 +1,6 @@
 # ADR-077: Journal the full re-ask note in the reference profile
 
-- Status: **Proposed**. Branch `claude/p6-no-citation-fix` on 2de53ec. Not merged.
+- Status: **Proposed**. Independent review CHANGES REQUIRED (2 blocking: write order and error masking; Phase 7/8 markers; tests), all fixed. Branch `claude/p6-no-citation-fix` on 2de53ec. Not merged.
 - Date: 16 December 2026
 
 ## Context
@@ -19,6 +19,8 @@ In the reference profile, the job's audited model provider (`web/assessment.py`,
 This one hook covers every re-ask path that goes through the job's provider: `run_with_reask` and `run_step_reask`, the native recovery of `AlphaSemanticRunner`, and the research-plan re-asks.
 
 ## Safety
+
+- The journal is best effort: it is written after the `model-results.jsonl` row, and a write failure (disk, symlink) is counted in `journal_failures` and never fails the call or replaces an error.
 
 - The note is application-authored by design: fixed notes, schema paths, positions, enum values and fixed phrases (ADR-073 to ADR-075).
 - Only trusted instruction blocks are read. The rejected proposal travels in an untrusted context block and is never journaled.

@@ -63,3 +63,68 @@ async def test_journal_changes_no_request_or_result_bytes(tmp_path):
     assert not (tmp_path / "off" / "reask-notes.jsonl").exists()
     results = [(tmp_path / d / "model-results.jsonl").read_text() for d in ("on", "off")]
     assert results[0] == results[1]
+
+
+class _Raising:
+    name = "raising"
+
+    async def generate_structured(self, **kwargs):
+        raise RuntimeError("provider failed")
+
+
+def _block(text, trusted):
+    from novelty_harness.ports.models import ContextBlock
+
+    return ContextBlock(
+        label="system_instruction" if trusted else "x", text=text, trusted_instruction=trusted
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_raising_call_is_journaled_and_keeps_its_error(tmp_path):
+    audited = _AuditedModelProvider(
+        _Raising(), tmp_path / "model-results.jsonl", journal_notes=True
+    )  # type: ignore[arg-type]
+    context = [_block("Task.\nRecovery policy p: fixed note.", True), _block("model text", False)]
+    with pytest.raises(RuntimeError, match="provider failed"):
+        await audited.generate_structured(task="t", schema={}, context=context, config=None)  # type: ignore[arg-type]
+    [row] = [json.loads(x) for x in (tmp_path / "reask-notes.jsonl").read_text().splitlines()]
+    assert row["request_hash"] is None and row["note"] == "\nRecovery policy p: fixed note."
+
+
+@pytest.mark.asyncio
+async def test_a_broken_journal_never_fails_the_call_or_loses_the_result(tmp_path):
+    (tmp_path / "elsewhere").write_text("")
+    (tmp_path / "reask-notes.jsonl").symlink_to(tmp_path / "elsewhere")  # O_NOFOLLOW refuses it
+    provider = await run(tmp_path, True)
+    assert len(provider.requests) == 2
+    assert len((tmp_path / "model-results.jsonl").read_text().splitlines()) == 2
+    assert (tmp_path / "elsewhere").read_text() == ""
+
+
+@pytest.mark.asyncio
+async def test_the_request_hash_matches_model_results(tmp_path):
+    await run(tmp_path, True)
+    [row] = [json.loads(x) for x in (tmp_path / "reask-notes.jsonl").read_text().splitlines()]
+    results = [json.loads(x) for x in (tmp_path / "model-results.jsonl").read_text().splitlines()]
+    assert row["request_hash"] == results[1]["result"]["call"]["request_hash"]
+
+
+@pytest.mark.parametrize(
+    "marker",
+    [
+        "\nRecovery policy alpha-step-reask-v1: fixed.",
+        "\nThe previous response failed strict validation. Return one exact schema "
+        "object using only the same supplied packet references.\nRejected rule: R.",
+        "\nReturn a schema-valid proposal for the same task using only the unchanged "
+        "authority context. Do not expand permissions or evidence. This is the single "
+        "schema recovery invocation.",
+    ],
+)
+def test_every_reask_family_is_recognised_and_untrusted_text_is_ignored(tmp_path, marker):
+    audited = _AuditedModelProvider(None, tmp_path / "model-results.jsonl", journal_notes=True)  # type: ignore[arg-type]
+    audited._journal_note(
+        "t", [_block("Task." + marker, True), _block(marker + " model", False)], "h"
+    )  # pyright: ignore[reportPrivateUsage]
+    [row] = [json.loads(x) for x in (tmp_path / "reask-notes.jsonl").read_text().splitlines()]
+    assert row["note"] == marker
