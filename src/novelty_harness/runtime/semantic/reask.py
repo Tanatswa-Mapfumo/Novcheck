@@ -607,10 +607,12 @@ async def run_step_reask[T: BaseModel, R](
     guard: StepGuard[Any] | None = None,
     error_types: tuple[type[Exception], ...] = (ValueError,),
     truncation: TruncationRetry[R] | None = None,
+    detail: Callable[[T, str], str] | None = None,
 ) -> tuple[T, R]:
     """ADR-056: one guarded fixed-note re-ask of a step, journaled in ``reask``.
 
-    ADR-060: ``truncation`` opts the step into one retry of an unreadable answer."""
+    ADR-060: ``truncation`` opts the step into one retry of an unreadable answer.
+    ADR-074: ``detail`` names the items at fault, as in ``run_with_reask``."""
 
     def record(category: str, message: str, attempt: int, will_retry: bool) -> None:
         reask.record(
@@ -640,4 +642,5 @@ async def run_step_reask[T: BaseModel, R](
         error_types=error_types,
         schema_reask=True,
         truncation=truncation,
+        detail=detail,
     )
