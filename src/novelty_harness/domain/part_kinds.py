@@ -1,0 +1,49 @@
+"""ADR-071 (Proposed): unknowns that say the kind of a named part is not stated.
+
+The unknown is ordinary CIR text in one fixed sentence form, so no schema changes.
+It is recognised only in a CIR produced under the normalization prompt that asks for
+it; under any other prompt the same sentence is a plain unknown, as before.
+"""
+
+import re
+
+from novelty_harness.domain.idea import CanonicalIdeaRepresentation
+
+PART_KIND_NORMALIZATION_VERSION = "normalization-v2"
+PART_KIND_SUFFICIENCY_VERSION = "sufficiency-v2"
+PART_KIND_LIMITATION = "unstated_part_kind"
+MAX_PART_WORDS = 4
+
+_SENTENCE = re.compile(r"The kind of (?P<part>[^\s.](?:[^.\n]*[^\s.])?) is not stated\.")
+
+
+def part_kind_name(unknown: str) -> str | None:
+    """The user's word for the part, when ``unknown`` has the exact sentence form."""
+    match = _SENTENCE.fullmatch(unknown)
+    if match is None:
+        return None
+    part = match.group("part")
+    if len(part.split()) > MAX_PART_WORDS:
+        return None
+    return part
+
+
+def part_named_in(part: str, text: str) -> bool:
+    """Whole-word, case-insensitive occurrence of the part's words in ``text``."""
+    pattern = r"(?<!\w)" + r"\s+".join(re.escape(w) for w in part.split()) + r"(?!\w)"
+    return re.search(pattern, text, re.IGNORECASE) is not None
+
+
+def part_kind_rule_applies(cir: CanonicalIdeaRepresentation) -> bool:
+    """True only for a CIR whose recorded normalization prompt carries the rule."""
+    return (
+        cir.provenance.component == "FaithfulIdeaNormalizer"
+        and f"prompt {PART_KIND_NORMALIZATION_VERSION};" in cir.provenance.detail
+    )
+
+
+def part_kind_unknowns(cir: CanonicalIdeaRepresentation) -> tuple[str, ...]:
+    """The CIR's unstated-part-kind unknowns, verbatim; empty unless the rule applies."""
+    if not part_kind_rule_applies(cir):
+        return ()
+    return tuple(u for u in cir.unknowns if part_kind_name(u) is not None)

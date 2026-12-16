@@ -8,10 +8,17 @@ from novelty_harness.domain.idea import (
     NonBlankText,
     SufficiencyAssessment,
 )
+from novelty_harness.domain.part_kinds import PART_KIND_SUFFICIENCY_VERSION, part_kind_unknowns
 from novelty_harness.intake.models import InputSpanAttribution, NormalizationResult
-from novelty_harness.intake.prompts import SUFFICIENCY_INSTRUCTION, SUFFICIENCY_VERSION
+from novelty_harness.intake.prompts import (
+    INTAKE_PROMPTS,
+    SUFFICIENCY_VERSION,
+    IntakePrompts,
+)
 from novelty_harness.ports.models import ContextBlock
 from novelty_harness.runtime.semantic.structured import SemanticRunner, SemanticTaskSpec
+
+PART_KIND_CONSEQUENCE = "Findings depend on the kind of a part the description does not state."
 
 RESOLUTION_ORDER = (
     SufficiencyState.INSUFFICIENT,
@@ -100,6 +107,11 @@ def apply_sufficiency_ceiling(
         unassessable.append("comparison_scope")
         missing.append("Comparison scope")
     missing.extend(signals.critical_unknowns)
+    # ADR-071: only a CIR normalized under normalization-v2 yields these (else empty).
+    part_kinds = part_kind_unknowns(cir)
+    missing.extend(part_kinds)
+    if part_kinds:
+        consequences.append(PART_KIND_CONSEQUENCE)
     if normalization is not None and normalization.mechanism is None:
         missing.extend(normalization.explicit_unknowns)
     if signals.contradictory_specification:
@@ -108,6 +120,11 @@ def apply_sufficiency_ceiling(
     if state != SufficiencyState.HIGH_RESOLUTION:
         consequences.append("Specification limits resolution; missing detail is not novelty.")
     assessable = tuple(d for d in reasoning.assessable_dimensions if d not in unassessable)
+    version = (
+        PART_KIND_SUFFICIENCY_VERSION
+        if reasoning.prompt_version == PART_KIND_SUFFICIENCY_VERSION
+        else SUFFICIENCY_VERSION
+    )
     return SufficiencyAssessment(
         idea_id=cir.idea_id,
         state=state,
@@ -118,25 +135,33 @@ def apply_sufficiency_ceiling(
         provenance=ArtifactProvenance(
             kind="implemented",
             component="StructuralSufficiencyAnalyzer",
-            detail=f"Structural ceiling; prompt {SUFFICIENCY_VERSION}; no length thresholds.",
+            detail=f"Structural ceiling; prompt {version}; no length thresholds.",
         ),
     )
 
 
 class StructuralSufficiencyAnalyzer:
     def __init__(
-        self, runner: SemanticRunner, *, normalization: NormalizationResult | None = None
+        self,
+        runner: SemanticRunner,
+        *,
+        normalization: NormalizationResult | None = None,
+        intake_prompts: IntakePrompts = "intake-v1",
     ) -> None:
+        if intake_prompts not in INTAKE_PROMPTS:
+            raise ValueError("unsupported intake prompts")
         self.runner = runner
         self.normalization = normalization
+        self.intake_prompts: IntakePrompts = intake_prompts
 
     async def analyze_reasoning(self, idea: CanonicalIdeaRepresentation) -> SufficiencyReasoning:
+        _, _, version, instruction = INTAKE_PROMPTS[self.intake_prompts]
         result = await self.runner.run(
-            SemanticTaskSpec("assess_sufficiency", SUFFICIENCY_VERSION, SufficiencyReasoning),
-            SUFFICIENCY_INSTRUCTION + f"\nprompt_version: {SUFFICIENCY_VERSION}",
+            SemanticTaskSpec("assess_sufficiency", version, SufficiencyReasoning),
+            instruction + f"\nprompt_version: {version}",
             [ContextBlock(label="canonical_idea", text=idea.model_dump_json())],
         )
-        if result.prompt_version != SUFFICIENCY_VERSION:
+        if result.prompt_version != version:
             raise ValueError("sufficiency prompt version mismatch")
         return result
 

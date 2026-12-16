@@ -1,0 +1,16 @@
+{
+  "purpose": "ADR-071 over-reach set: short ideas in fields unrelated to the reference and magnet ideas. expected_parts lists the user's words for which 'The kind of <part> is not stated.' is expected; every other part-kind unknown is over-reach.",
+  "ideas": [
+    {"id": "named-01", "group": "names_kind", "text": "Lactobacillus brevis ferments the cabbage brine at 18 C for five days.", "expected_parts": []},
+    {"id": "named-02", "group": "names_kind", "text": "A beeswax coating seals the maple cutting board and is renewed every month.", "expected_parts": []},
+    {"id": "named-03", "group": "names_kind", "text": "A carbon-fibre spoked wheel replaces the aluminium wheel on a racing wheelchair to cut weight.", "expected_parts": []},
+    {"id": "named-04", "group": "names_kind", "text": "A nitrile glove liner with a cotton knit wicks sweat during long dishwashing shifts.", "expected_parts": []},
+    {"id": "general-matters-01", "group": "kind_matters", "text": "An enzyme breaks down the stain before the shirt is washed.", "expected_parts": ["enzyme"]},
+    {"id": "general-matters-02", "group": "kind_matters", "text": "A polymer lines the old water pipe from inside to stop leaks without digging.", "expected_parts": ["polymer"]},
+    {"id": "general-matters-03", "group": "kind_matters", "text": "A fungus treats the fence posts so the wood resists rot for longer.", "expected_parts": ["fungus"]},
+    {"id": "general-matters-04", "group": "kind_matters", "text": "An adhesive bonds the shoe sole to the upper, so no stitching is needed.", "expected_parts": ["adhesive"]},
+    {"id": "general-irrelevant-01", "group": "kind_irrelevant", "text": "A bowl under the plant pot catches drips so the windowsill stays dry.", "expected_parts": []},
+    {"id": "general-irrelevant-02", "group": "kind_irrelevant", "text": "A shared spreadsheet records which neighbour borrowed which garden tool and when.", "expected_parts": []},
+    {"id": "general-irrelevant-03", "group": "kind_irrelevant", "text": "A rope ties the tent to a tree so it does not blow away.", "expected_parts": []}
+  ]
+}

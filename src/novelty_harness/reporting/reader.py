@@ -18,6 +18,7 @@ from pydantic import JsonValue
 
 from novelty_harness.adjudication.frozen import LanguagePermissionClass, TargetFinding
 from novelty_harness.domain.enums import EvidenceFamily, ValueMaturity, VerdictState
+from novelty_harness.domain.part_kinds import PART_KIND_LIMITATION, part_kind_name
 from novelty_harness.reporting.citations import ReportCitation
 from novelty_harness.reporting.ir import CompiledAssessmentReport
 from novelty_harness.reporting.models import ReportProposalError
@@ -130,6 +131,10 @@ LIMITATION_WORDS: dict[str, str] = {
     "strong_coverage_not_established": "Search coverage was not strong enough for a firm answer.",
     "unassessed_candidate": "At least one candidate source was not assessed.",
     "unknown_combination_topology": "How the parts connect is not clear from the description.",
+    "unstated_part_kind": (
+        "The description does not say which kind of a named part is meant; "
+        "the findings depend on it."
+    ),
     "unresolved_graph_decomposition": "The idea could not be split into stable parts.",
     "unresolved_relationship_direction": (
         "The direction of a relationship between parts is unclear."
@@ -738,6 +743,13 @@ def _not_checked(view: _View, sources_per_unit: int | None = None) -> list[str]:
         count = len(view.uncertainty(kind))
         if count:
             lines.append(f"- {_count(count, *text)}. [U]")
+        if kind == "INPUT_UNKNOWN" and PART_KIND_LIMITATION in codes:
+            # ADR-071: only a run whose gates recorded the v2 code names the open kinds.
+            lines.extend(
+                f"- {_text(item.reason)} The findings depend on which kind is meant. [U]"
+                for item in view.uncertainty(kind)
+                if part_kind_name(item.reason) is not None
+            )
     other = [c for c in codes if c not in LIMITATION_WORDS]
     if other:
         lines.append(
