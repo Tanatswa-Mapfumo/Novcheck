@@ -1,7 +1,6 @@
 """Independent scoped structural review; construction is never model-rewritten."""
 
 import json
-import re
 from collections.abc import Callable, Sequence
 from typing import Any, Literal, get_args
 
@@ -9,6 +8,8 @@ from pydantic import JsonValue
 
 from novelty_harness.domain.base import ContractModel
 from novelty_harness.domain.idea import CanonicalIdeaRepresentation, NonBlankText
+from novelty_harness.intake.excerpt_faults import EXCERPT_REASONS as SUPPORT_REASONS
+from novelty_harness.intake.excerpt_faults import excerpt_fault as _excerpt_fault
 from novelty_harness.mcu.alignment import DecompositionAlignment
 from novelty_harness.mcu.critic import (
     ReconciliationProposal,
@@ -217,45 +218,11 @@ def structural_verdict_facts(data: Any) -> list[StructuralVerdict] | None:
 
 SUPPORT_MESSAGE = "meaning-level structural judgment requires input support"
 
-# ADR-073: the fixed reasons a structural test's support can fail, in check order.
-# The re-ask names each failing test by its schema enum name with one of these
-# phrases; no excerpt or other model text ever enters the instruction.
-SUPPORT_REASONS: dict[str, str] = {
-    "NO_EXCERPT": "it has no excerpt",
-    "ELLIPSIS": "an excerpt uses an ellipsis",
-    "JOINED": "an excerpt joins separate parts of the input or skips text between them",
-    "CASE": "an excerpt changes letter case",
-    "SPACING": "an excerpt changes spacing or line breaks",
-    "NOT_COPIED": "an excerpt is not copied exactly from the input",
-}
 SUPPORT_RULE = (
     " Each excerpt must be one unbroken span of original_input, copied character for "
     "character; the whole input, or any one sentence of it copied exactly, is always a valid "
     "excerpt."
 )
-_SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
-
-
-def _excerpt_fault(excerpt: str, original: str) -> str | None:
-    """The fixed reason an excerpt fails the support check, or ``None`` if it passes
-    (critic.py:83-87: every excerpt must be a substring of the original input).
-
-    Spacing and case are tested first, so a span that is unbroken apart from its
-    whitespace or letter case is never called joined or elided."""
-    if excerpt in original:
-        return None
-    spaced = " ".join(excerpt.split())
-    whole = " ".join(original.split())
-    if spaced in whole or "".join(excerpt.split()) in "".join(original.split()):
-        return "SPACING"
-    if spaced.casefold() in whole.casefold():
-        return "CASE"
-    if any(mark in excerpt and mark not in original for mark in ("...", "\u2026")):
-        return "ELLIPSIS"
-    parts = [part for part in _SENTENCE_END.split(spaced) if part]
-    if len(parts) > 1 and all(part in whole for part in parts):
-        return "JOINED"
-    return "NOT_COPIED"
 
 
 def structural_support_faults(
