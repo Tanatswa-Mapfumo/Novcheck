@@ -80,6 +80,13 @@ def test_shipped_registry_holds_exactly_todays_methods():
         ("JUDGE_RUN", "p7-judge-rubric-v4"),
         ("BATCH_PROSECUTION", "p7-batch-prosecution-v3"),
         ("BATCH_DEFENSE", "p7-batch-defense-v3"),
+        # Stated output rules (test_output_rules.py): the compact set's current methods.
+        ("PROSECUTION_CASE", "p7-prosecutor-v5"),
+        ("DEFENSE_CASE", "p7-defender-v5"),
+        ("REBUTTAL", "p7-rebuttal-v5"),
+        ("JUDGE_RUN", "p7-judge-rubric-v5"),
+        ("BATCH_PROSECUTION", "p7-batch-prosecution-v4"),
+        ("BATCH_DEFENSE", "p7-batch-defense-v4"),
     }
     assert dict(PHASE7_METHODS.current_versions) == {
         "PROSECUTION_CASE": prompts.PROSECUTOR_PROMPT_VERSION,

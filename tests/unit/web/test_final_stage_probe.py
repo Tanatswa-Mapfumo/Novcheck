@@ -13,6 +13,7 @@ import httpx
 import pytest
 
 from novelty_harness.adjudication import prompts
+from novelty_harness.adjudication.output_rules import rules_section
 from scripts import final_stage_probe as probe
 from scripts import live_smoke
 
@@ -90,8 +91,9 @@ class _NoNetwork(httpx.AsyncBaseTransport):
 
 
 class _Saved(httpx.AsyncBaseTransport):
-    """Answers each role's n-th request with run 11's n-th saved answer, restated v4,
-    and records how many ledger rows existed when each request arrived."""
+    """Answers each role's n-th request with run 11's n-th saved answer, restated as
+    the current role version, and records how many ledger rows existed when each
+    request arrived."""
 
     def __init__(self, ledger: Path | None = None) -> None:
         self.calls: list[tuple[str, dict[str, str]]] = []
@@ -278,7 +280,9 @@ def test_render_captures_both_first_requests_without_a_credential(tmp_path):
     for task, version in probe.V4.items():
         body = json.loads((tmp_path / "out" / "rendered" / f"{task}.json").read_bytes())
         instruction = body["messages"][0]["content"]
-        assert prompts.ADR065_RULE_TEXT in instruction
+        assert prompts.COMPACT_DISPLAY_LEGEND in instruction
+        role = "PROSECUTION" if task == "phase7_batch_prosecution" else "DEFENSE"
+        assert rules_section(role) in instruction  # the stated output rules (p7-*-v5)
         assert f"Set prompt_version to {version}" in instruction
         assert body["model"] == probe.MODEL and body["max_tokens"] == probe.MAX_OUTPUT_TOKENS
         assert probe.PLACEHOLDER_KEY not in json.dumps(body)

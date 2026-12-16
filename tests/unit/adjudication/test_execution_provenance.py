@@ -378,7 +378,8 @@ def test_model_roles_persist_their_own_runtime_audit_on_shared_runner(tmp_path):
 
 
 def test_model_cannot_claim_the_other_method_sets_version(packet):
-    """ADR-065: a default-set call refuses a v4 case, and a compact call a v3 case."""
+    """ADR-065: a default-set call refuses a v4 case, and a compact call (now asking
+    for v5, the stated-rules version) a v3 case."""
     from novelty_harness.ports.models import LLMCallConfig
 
     v4 = valid_case(packet).model_copy(update={"prompt_version": "p7-prosecutor-v4"})
@@ -393,7 +394,7 @@ def test_model_cannot_claim_the_other_method_sets_version(packet):
     adapter = ProsecutionModelAdapter(SemanticRunner(provider, config=compact))
     with pytest.raises(Phase7ModelOutputError):
         asyncio.run(adapter.propose(packet))
-    assert all(a.prompt_version == "p7-prosecutor-v4" for a in adapter.audits)
+    assert all(a.prompt_version == "p7-prosecutor-v5" for a in adapter.audits)
 
 
 def test_protocol_port_cannot_return_a_new_version_case(tmp_path):

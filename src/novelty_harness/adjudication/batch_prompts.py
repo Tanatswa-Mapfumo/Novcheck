@@ -8,8 +8,10 @@ from pydantic import JsonValue, ValidationError
 from novelty_harness.adjudication.batch_models import (
     BatchDefenseResponseV1,
     BatchDefenseResponseV3,
+    BatchDefenseResponseV4,
     BatchProsecutionResponseV1,
     BatchProsecutionResponseV3,
+    BatchProsecutionResponseV4,
     RoleBatchAttemptOutcomeV1,
     RoleBatchConfigurationV1,
 )
@@ -46,12 +48,16 @@ BatchResponseModel = (
     | type[BatchDefenseResponseV1]
     | type[BatchProsecutionResponseV3]
     | type[BatchDefenseResponseV3]
+    | type[BatchProsecutionResponseV4]
+    | type[BatchDefenseResponseV4]
 )
 BatchResponse = (
     BatchProsecutionResponseV1
     | BatchDefenseResponseV1
     | BatchProsecutionResponseV3
     | BatchDefenseResponseV3
+    | BatchProsecutionResponseV4
+    | BatchDefenseResponseV4
 )
 # The batch response models, keyed by their schema hash: a registered batch method
 # names its model by ``output_schema_hash``. v3 differs from v1 only in the default
@@ -63,6 +69,8 @@ _RESPONSE_MODELS: dict[str, BatchResponseModel] = {
         BatchDefenseResponseV1,
         BatchProsecutionResponseV3,
         BatchDefenseResponseV3,
+        BatchProsecutionResponseV4,
+        BatchDefenseResponseV4,
     )
 }
 
@@ -80,7 +88,8 @@ def _batch_tuple(role: Role, method: Phase7Method) -> tuple[str, str, str, Batch
     assert method.task_name is not None
     response = _RESPONSE_MODELS[method.output_schema_hash]  # pinned per registered method
     if (role == "PROSECUTION") != (
-        response in (BatchProsecutionResponseV1, BatchProsecutionResponseV3)
+        response
+        in (BatchProsecutionResponseV1, BatchProsecutionResponseV3, BatchProsecutionResponseV4)
     ):
         raise ValueError("Batch output differs from its selected semantic role")
     return method.task_name, method.version, method.instruction, response
@@ -149,6 +158,35 @@ def recovery_note(configuration: dict[str, JsonValue]) -> BatchRecoveryNote:
     raise ValueError("unsupported batch recovery note")
 
 
+def shared_value_error(error: ValidationError) -> str | None:
+    """The one exact PHASE7_MESSAGES constant every error of ``error`` raised, when
+    there are several and all are the same model-validator ValueError (probe-02: six
+    research gaps broke one rule). Mixed or unknown errors stay unnamed."""
+    texts: set[str] = set()
+    for item in error.errors():
+        inner = item.get("ctx", {}).get("error") if item["type"] == "value_error" else None
+        if type(inner) is not ValueError:
+            return None
+        texts.add(str(inner))
+    if len(texts) != 1:
+        return None
+    (text,) = texts
+    return text if text in PHASE7_MESSAGES else None
+
+
+# The named re-ask of the stated-rules batch methods also says what a repair must keep
+# (the facts reask_guard.batch_guard compares) and what it may change. Older batch
+# methods keep their exact attempt-2 bytes: stored attempts are bound by request hash.
+NAMED_RULE_KEEP_VERSIONS = frozenset({"p7-batch-prosecution-v4", "p7-batch-defense-v4"})
+NAMED_RULE_KEEP = (
+    " Keep every case's target, each finding's effect or disposition and the "
+    "comparisons it cites, each input need's target and gate, and each research gap's "
+    "target, gap_type and requesting_stage. Repair only what the rule names, for "
+    "example a research gap's material_gate, external_fact_basis, "
+    "missing_prior_art_reference or links, or an ID list."
+)
+
+
 def rejected_rule(
     configuration: RoleBatchConfigurationV1,
     packet: AdjudicationCasePacket,
@@ -164,6 +202,9 @@ def rejected_rule(
         inner = native_value_error(error)
         if type(inner) is ValueError and str(inner) in PHASE7_MESSAGES:
             return str(inner)
+        shared = shared_value_error(error)
+        if shared is not None:
+            return shared
         return SCHEMA_RULE
     try:
         validate_role_batch_response(
@@ -199,11 +240,13 @@ def batch_instruction(
         raise ValueError("batch named recovery requires the observed rejection")
     if rule not in ALLOWED_RULES:
         raise ValueError("batch named recovery rule is not an allowed constant")
+    keep = NAMED_RULE_KEEP if configuration.prompt_version in NAMED_RULE_KEEP_VERSIONS else ""
     return (
         instruction
         + "\nRejected rule: "
         + rule
         + ". A retry may not add, remove or change any finding."
+        + keep
     )
 
 
@@ -354,7 +397,8 @@ def validate_role_batch_response(
     ):
         raise ValueError("Batch must cover each exact selected target once")
     if role == "PROSECUTION" and isinstance(
-        response, (BatchProsecutionResponseV1, BatchProsecutionResponseV3)
+        response,
+        (BatchProsecutionResponseV1, BatchProsecutionResponseV3, BatchProsecutionResponseV4),
     ):
         return BatchProsecutionResponseV1(
             items=tuple(
@@ -366,7 +410,9 @@ def validate_role_batch_response(
                 for item in response.items
             )
         )
-    if role == "DEFENSE" and isinstance(response, (BatchDefenseResponseV1, BatchDefenseResponseV3)):
+    if role == "DEFENSE" and isinstance(
+        response, (BatchDefenseResponseV1, BatchDefenseResponseV3, BatchDefenseResponseV4)
+    ):
         return BatchDefenseResponseV1(
             items=tuple(
                 validate_defense_case(

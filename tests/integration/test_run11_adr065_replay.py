@@ -18,6 +18,7 @@ import pytest
 from novelty_harness.adjudication import prompts
 from novelty_harness.adjudication.reask_guard import PHASE7_NATIVE_CATEGORY
 from novelty_harness.runtime.semantic.reask import STEP_VERDICT_CATEGORY, STEP_VERDICT_CHANGED
+from tests.fixtures.phase7_method_registry import substituted
 from tests.fixtures.run11_replay import (
     ATTEMPT_ONE,
     ATTEMPT_TWO,
@@ -38,6 +39,17 @@ SRC_9CF7 = "src_9cf7eec7b455ba470ce6617c41a6ea6e8b1bef059ce91e71e1533c1f1cd9d0f8
 NONE_CHALLENGE = "A target without a packet comparison permits only an unresolved challenge"
 UNCITED_DIRECT = "A direct challenge must cite exactly one packet comparison"
 Item = dict[str, Any]
+
+
+@pytest.fixture(autouse=True)
+def _adr065_set_current():
+    """Keep these proofs on the ADR-065 methods (v4 / batch-v3). The stated-rules
+    versions now current in the compact set share their rule set; see
+    tests/unit/adjudication/test_output_rules.py."""
+    from tests.unit.adjudication.test_phase7_adr065_rules import ADR065_REGISTRY
+
+    with substituted(ADR065_REGISTRY):
+        yield
 
 
 def _items(index: int) -> list[Item]:
