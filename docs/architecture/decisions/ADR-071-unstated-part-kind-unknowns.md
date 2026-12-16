@@ -1,6 +1,6 @@
 # ADR-071: Record an unstated part kind as an unknown
 
-- Status: **Proposed**. Built on branch `claude/unstated-part-unknowns` only. Not approved, not merged, not selected by any profile. Needs owner acceptance and an independent review.
+- Status: **Accepted**. Owner card cmsg_013vPvbKqECnSwXDG4Wp1FhmB6GF5PZw6vHNXiaKx5jYVV answered 2026-12-16T08:04:39Z (answer cmsg_013vPvbKqECnSwXDG4Wp1FhmWjXJ6WVuMh3y77efMhxoyG): "Record it and tell the reader". Accepted as designed at 20e8d74, with the limit `unstated_part_kind` (not a missing field); independently reviewed CONFORMING. Recorded in `docs/development/private-alpha-status.yaml` `unstated_part_decision_20261216`. Not covered: asking the user or pausing, searching each reading, the paid flooding check (own card), any paid run. Stays off main until run 12 has finished.
 - Date: 16 December 2026
 - Design note: [2026-12-16 unstated part kinds](../../superpowers/specs/2026-12-16-unstated-part-kind-unknowns-design.md)
 - Scope: intake prompts (`normalization-v2`, `sufficiency-v2`), the sufficiency ceiling, Gate A, the reader report. No schema change.
