@@ -18,7 +18,7 @@ Every re-ask before the final stage told the model which rule it broke but not w
    - Research planning, slice revision and plan-wide revision (`research/plan_faults.py`): all 15 plan-check messages and the plan-wide slices message.
    - Decomposition A and B (`mcu/decomposition_faults.py`): the six grounding messages and the seven graph messages.
    - Normalization (`intake/normalization_faults.py`): the attribution message and the per-field value message.
-   - Reconciliation plan (`mcu/reference_plan_faults.py`): 12 structural messages (resolution inventory, groups, context material and feature attachments, label, material bindings, statement). The other plan messages keep the fixed note alone.
+   - Reconciliation plan (`mcu/reference_plan_faults.py`): 14 structural messages (resolution inventory, duplicate and foreign groups, context discard, unrouted and unbound groups, context material, context feature attachments and their targets, label, duplicate material binding, literal span, material reference, statement). The other plan messages keep the fixed note alone.
    - The excerpt reasons of ADR-073 move to `intake/excerpt_faults.py`, unchanged.
 5. **Unchanged.** Prompts, schemas, validators, verdict and fact guards, call caps, time limits, journals and first-attempt requests. A locator error leaves the fixed note alone. Decomposition and normalization details are added only when `step_guards` is set (reference profile); the legacy profile's re-ask bytes are unchanged.
 

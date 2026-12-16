@@ -124,3 +124,81 @@ async def test_plan_reask_names_items_and_first_request_is_unchanged(tmp_path):
     assert "Items at fault" not in instruction(first)
     assert "Items at fault: CANDIDATE reference mcuref_" in instruction(retry)
     assert "has no resolution." in instruction(retry)
+
+
+def mutate_group(plan, k, **update):
+    groups = list(plan.groups)
+    groups[k] = groups[k].model_copy(update=update)
+    return change(plan, groups=tuple(groups))
+
+
+def mutate_material(plan, k, j, source):
+    materials = list(plan.groups[k].materials)
+    materials[j] = materials[j].model_copy(update={"source": source})
+    return mutate_group(plan, k, materials=tuple(materials))
+
+
+def mutate_resolution(plan, i, **update):
+    items = list(plan.resolutions)
+    items[i] = items[i].model_copy(update=update)
+    return change(plan, resolutions=tuple(items))
+
+
+def cases():
+    from novelty_harness.mcu.reference_models import LiteralInputSpanV1, SourceFieldBindingV1
+
+    idea, inventory, plan = valid()
+    feature = next(r.ref_id for r in inventory.references if r.kind == "FEATURE")
+    return [
+        (
+            mutate_resolution(
+                plan, 0, output_group_ids=(*plan.resolutions[0].output_group_ids, "g_nope")
+            ),
+            "resolution contains duplicate or foreign output groups",
+            ("resolutions[0]: output_group_ids repeats a group or names an undeclared one",),
+        ),
+        (
+            change(
+                plan,
+                groups=(*plan.groups, plan.groups[0].model_copy(update={"group_id": "g_extra"})),
+            ),
+            "unbound output group",
+            (f"groups[{len(plan.groups)}]: no REPRESENTED resolution selects it",),
+        ),
+        (
+            mutate_group(plan, 1, label_ref=plan.groups[0].label_ref),
+            "label source is foreign to its represented group",
+            ("groups[1].label_ref: not a LABEL reference of a source that selects this group",),
+        ),
+        (
+            mutate_material(plan, 0, 0, LiteralInputSpanV1(start=5, end=2)),
+            "literal source span is not a nonempty input interval",
+            ("groups[0].materials[0]: start and end are not 0 <= start < end <= input length",),
+        ),
+        (
+            mutate_material(plan, 0, 0, SourceFieldBindingV1(ref_id=feature)),
+            "material reference is missing or foreign to its group",
+            (
+                "groups[0].materials[0]: not a MATERIAL reference of a source that selects "
+                "this group",
+            ),
+        ),
+    ]
+
+
+@pytest.mark.parametrize("index", range(5))
+def test_each_group_and_resolution_rule_names_exactly_the_mutated_item(index):
+    idea, inventory, _ = valid()
+    bad, message, expected = cases()[index]
+    assert rejection(idea, inventory, bad) == message
+    assert plan_faults(message, idea, inventory, bad) == expected
+
+
+def test_run_2_rendering_caps_the_list():
+    from novelty_harness.mcu.reference_plan_faults import RULE
+    from novelty_harness.runtime.semantic.fault_text import describe
+
+    idea, inventory, plan = saved("live_smoke_03")
+    found = plan_faults(rejection(idea, inventory, plan), idea, inventory, plan)
+    assert len(found) == 46
+    assert describe(found, RULE).endswith("; and 34 more." + RULE)

@@ -247,3 +247,48 @@ async def test_reference_normalization_reask_names_the_path(tmp_path):
     path = draft()["source_attributions"][0]["field_path"]
     assert f"Items at fault: {path}: its supporting_excerpt is not equal to the value." in retry
     assert json.loads((tmp_path / "recovery-attempts.jsonl").read_text().splitlines()[0])
+
+
+@pytest.mark.asyncio
+async def test_legacy_retry_bytes_equal_the_reference_retry_without_detail(tmp_path, monkeypatch):
+    from novelty_harness.web import semantic
+
+    _, legacy = await run_decompose(tmp_path / "a", decomposition(set_mechanism), step_guards=False)
+    monkeypatch.setattr(semantic, "_native_detail", lambda *_args: "")
+    _, plain = await run_decompose(tmp_path / "b", decomposition(set_mechanism), step_guards=True)
+    assert legacy == plain
+
+
+def test_duplicate_attribution_and_value_not_in_input_are_named():
+    original = make_fixture().request.input_text
+
+    def duplicate(data):
+        data["source_attributions"].append(dict(data["source_attributions"][0]))
+
+    data = draft(duplicate)
+    message = grounding(data)
+    assert message == "material field attributions must match exactly"
+    last = len(data["source_attributions"]) - 1
+    found = normalization_faults(message, NormalizationDraft.model_validate(data), original)
+    assert found == (
+        "source_attributions[0]: repeats another entry's field_path",
+        f"source_attributions[{last}]: repeats another entry's field_path",
+    )
+
+    def invent(data):
+        path = data["source_attributions"][0]["field_path"]
+        key, _, index = path.partition(".")
+        value = "an invented value"
+        if index:
+            data[key][int(index)] = value
+        else:
+            data[key] = value
+        data["source_attributions"][0]["supporting_excerpt"] = value
+
+    data = draft(invent)
+    message = grounding(data)
+    path = data["source_attributions"][0]["field_path"]
+    assert message == f"unsupported material field: {path}"
+    assert normalization_faults(message, NormalizationDraft.model_validate(data), original) == (
+        f"{path}: the value is not copied exactly from original_input",
+    )

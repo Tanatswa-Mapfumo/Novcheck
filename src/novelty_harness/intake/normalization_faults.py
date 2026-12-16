@@ -12,7 +12,7 @@ from typing import cast
 
 from pydantic import JsonValue
 
-from novelty_harness.intake.excerpt_faults import EXCERPT_REASONS, excerpt_fault
+from novelty_harness.intake.excerpt_faults import excerpt_fault
 from novelty_harness.intake.models import NormalizationDraft
 
 MATERIAL_KEYS = (
@@ -75,7 +75,6 @@ def normalization_faults(message: str, draft: NormalizationDraft, original: str)
                 continue
             if attrs[path] != value:
                 found.append(f"{path}: its supporting_excerpt is not equal to the value")
-            reason = excerpt_fault(value, original)
-            if reason is not None:
-                found.append(f"{path}: {EXCERPT_REASONS[reason]}")
+            if excerpt_fault(value, original) is not None:
+                found.append(f"{path}: the value is not copied exactly from original_input")
     return tuple(found)

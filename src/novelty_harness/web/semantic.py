@@ -245,7 +245,9 @@ _GROUNDING_NOTES = {
 }
 
 
-def _native_detail(task: str, data: object, context: Sequence[ContextBlock], message: str) -> str:
+def _native_detail(
+    task: str, data: JsonValue, context: Sequence[ContextBlock], message: str
+) -> str:
     """ADR-074: positions and fixed reasons for a grounding rejection, or ''.
 
     Built only from schema paths, positions and fixed phrases (never model text). Any
@@ -255,7 +257,7 @@ def _native_detail(task: str, data: object, context: Sequence[ContextBlock], mes
             originals = [b.text for b in context if b.label == "original_input"]
             if len(originals) != 1:
                 return ""
-            draft = NormalizationDraft.model_validate(data)
+            draft = NormalizationDraft.model_validate_json(canonical_json(data), strict=True)
             return describe_faults(
                 normalization_faults(message, draft, originals[0]), NORMALIZATION_RULE
             )
@@ -264,7 +266,7 @@ def _native_detail(task: str, data: object, context: Sequence[ContextBlock], mes
             if len(ideas) != 1:
                 return ""
             idea = CanonicalIdeaRepresentation.model_validate_json(ideas[0])
-            result = MCUDecomposition.model_validate(data)
+            result = MCUDecomposition.model_validate_json(canonical_json(data), strict=True)
             return describe_faults(
                 decomposition_faults(message, result, idea.original_input), DECOMPOSITION_RULE
             )
