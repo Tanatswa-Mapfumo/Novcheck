@@ -43,6 +43,28 @@ def test_unknown_and_repeated_pairs_are_named():
     assert not any("mcu_nowhere" in item for item in faults(answer))
 
 
+def test_copies_with_different_feature_pairs_are_all_named():
+    from novelty_harness.web.semantic import _alignment_kept  # pyright: ignore[reportPrivateUsage]
+
+    answer = live_answer()
+    answer["mappings"] = [
+        m for m in answer["mappings"] if (m["left_mcu_id"], m["right_mcu_id"]) != EQUIVALENT_PAIR
+    ]
+    first = answer["mappings"][0]
+    assert first["feature_pairs"], "run 6's mapping has feature pairs"
+    other = {**first, "feature_pairs": first["feature_pairs"][:-1] or []}
+    other["feature_pairs"] = [{**first["feature_pairs"][0], "right_feature_id": "feat_other"}]
+    answer["mappings"].append(other)
+    n = len(answer["mappings"])
+    reason = "repeats a pair whose copies give different feature_pairs; remove every copy of it"
+    assert faults(answer) == (f"mappings[0]: {reason}", f"mappings[{n - 1}]: {reason}")
+    rejected = AlignmentProposal.model_validate(answer)
+    dropped = dict(answer, mappings=answer["mappings"][1:-1])
+    kept_first = dict(answer, mappings=answer["mappings"][:-1])
+    assert _alignment_kept(rejected, AlignmentProposal.model_validate(dropped))
+    assert not _alignment_kept(rejected, AlignmentProposal.model_validate(kept_first))
+
+
 def test_a_valid_answer_blames_nothing():
     answer = live_answer()
     answer["mappings"] = [

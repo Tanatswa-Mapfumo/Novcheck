@@ -747,7 +747,7 @@ class AlphaSemanticRunner(SemanticRunner):
                         if issues
                         else "Native extractive/decomposition grounding rejected the proposal."
                     )
-                    # ADR-074 (reference profile only): the items at fault, by path.
+                    # ADR-074/075 (reference profile only): the items at fault, by path.
                     + (
                         _native_detail(
                             spec.task_name, self.capture.result.data, context, str(error)
