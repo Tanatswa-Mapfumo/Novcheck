@@ -18,8 +18,14 @@ _SENTENCE = re.compile(r"The kind of (?P<part>[^\s.](?:[^.\n]*[^\s.])?) is not s
 
 
 def part_kind_name(unknown: str) -> str | None:
-    """The user's word for the part, when ``unknown`` has the exact sentence form."""
-    match = _SENTENCE.fullmatch(unknown)
+    """The user's word for the part, when ``unknown`` has the sentence form.
+
+    Runs of whitespace and a lower-case leading "the" are tolerated; nothing else is.
+    """
+    flat = " ".join(unknown.split())
+    if flat.startswith("the kind of "):
+        flat = "T" + flat[1:]
+    match = _SENTENCE.fullmatch(flat)
     if match is None:
         return None
     part = match.group("part")
@@ -42,8 +48,18 @@ def part_kind_rule_applies(cir: CanonicalIdeaRepresentation) -> bool:
     )
 
 
+def grounded_part_kind(unknown: str, original: str) -> bool:
+    """A recognised sentence whose part is named, as whole words, in the user's input."""
+    part = part_kind_name(unknown)
+    return part is not None and part_named_in(part, original)
+
+
 def part_kind_unknowns(cir: CanonicalIdeaRepresentation) -> tuple[str, ...]:
-    """The CIR's unstated-part-kind unknowns, verbatim; empty unless the rule applies."""
+    """The CIR's grounded part-kind unknowns, verbatim; empty unless the rule applies.
+
+    An ungrounded sentence (a plural, a paraphrase, a chosen kind) stays an ordinary
+    unknown and gets no part-kind handling.
+    """
     if not part_kind_rule_applies(cir):
         return ()
-    return tuple(u for u in cir.unknowns if part_kind_name(u) is not None)
+    return tuple(u for u in cir.unknowns if grounded_part_kind(u, cir.original_input))

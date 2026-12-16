@@ -5,6 +5,7 @@ from datetime import date
 
 import pytest
 
+from novelty_harness.adjudication.models import TargetRef
 from novelty_harness.domain.assessment import AssessmentRequest
 from novelty_harness.intake.normalization import FaithfulIdeaNormalizer
 from novelty_harness.reporting import reader
@@ -21,7 +22,6 @@ REFERENCE = (
     "Sensor controls relay. Timer controls lamp. Sensor enables Timer. Only indoors. "
     "The relay controller uses less energy than a fixed timer."
 )
-LINE = "- The kind of sensor is not stated. The findings depend on which kind is meant. [U]"
 
 
 @pytest.fixture(scope="module")
@@ -47,18 +47,39 @@ def stub_unknown() -> str:
     return result.cir.unknowns[0]
 
 
-def _with_part_kind(report, unknown: str, *, code: bool):
+TIMER = "The kind of timer is not stated."
+
+
+def _item(template, kind: str, reason: str, finding=None):
+    update = {
+        "upstream_kind": kind,
+        "state": "UNSPECIFIED" if kind == "INPUT_UNKNOWN" else "UNRESOLVED",
+        "reason": reason,
+        "uncertainty_id": f"p8unc_part_kind_{kind}_{reason}",
+    }
+    if finding is not None:
+        update["target"] = TargetRef(kind=finding.target_kind, id=finding.target_id)
+    return template.model_copy(update=update)
+
+
+def _with_part_kind(report, unknown: str, *, code: bool, other: str | None = None):
+    """Finding 0 carries the code and its gate recorded ``unknown``.
+
+    ``other`` is a second open kind recorded by finding 1's gate, whose finding does
+    not carry the code; the reader must not attach any finding to it.
+    """
     ir = report.ir
     template = next(iter(ir.uncertainty_summary))
-    item = template.model_copy(
-        update={
-            "upstream_kind": "INPUT_UNKNOWN",
-            "state": "UNSPECIFIED",
-            "reason": unknown,
-            "uncertainty_id": "p8unc_part_kind_fixture",
-        }
-    )
     findings = list(ir.target_findings)
+    items = [
+        _item(template, "INPUT_UNKNOWN", unknown),
+        _item(template, "GATE_LIMITATION", unknown, findings[0]),
+    ]
+    if other is not None:
+        items += [
+            _item(template, "INPUT_UNKNOWN", other),
+            _item(template, "GATE_LIMITATION", other, findings[1]),
+        ]
     if code:
         findings[0] = findings[0].model_copy(
             update={"limiting_factors": (*findings[0].limiting_factors, "unstated_part_kind")}
@@ -67,7 +88,7 @@ def _with_part_kind(report, unknown: str, *, code: bool):
         update={
             "ir": ir.model_copy(
                 update={
-                    "uncertainty_summary": (*ir.uncertainty_summary, item),
+                    "uncertainty_summary": (*ir.uncertainty_summary, *items),
                     "target_findings": tuple(findings),
                 }
             )
@@ -75,22 +96,37 @@ def _with_part_kind(report, unknown: str, *, code: bool):
     )
 
 
-def test_reader_names_the_open_part_kind_and_that_findings_depend_on_it(report_shape, stub_unknown):
+def _line(report, sentence: str) -> str:
+    scope = report.ir.target_findings[0].claim_scope.strip().rstrip(".")
+    return f'- {sentence} The findings for "{scope}" depend on which kind is meant. [U]'
+
+
+def test_reader_names_the_open_part_kind_and_the_parts_whose_findings_depend_on_it(
+    report_shape, stub_unknown
+):
     shown = _with_part_kind(report_shape, stub_unknown, code=True)
     renditions = reader.render_reader_report(shown, idea_text=REFERENCE)
     summary = renditions.summary
-    assert LINE in summary
+    line = _line(shown, stub_unknown)
+    assert line in summary
     # Listed under what the description leaves open, right after that count.
     lines = summary.splitlines()
-    index = lines.index(LINE)
-    assert "the description leaves open" in lines[index - 1]
+    assert "the description leaves open" in lines[lines.index(line) - 1]
     assert reader.LIMITATION_WORDS["unstated_part_kind"] in summary + renditions.evidence
     reader.validate_reader_renditions(shown, renditions, idea_text=REFERENCE)
+
+
+def test_reader_lists_only_kinds_carried_by_parts_with_the_limit(report_shape, stub_unknown):
+    shown = _with_part_kind(report_shape, stub_unknown, code=True, other=TIMER)
+    summary = reader.render_reader_report(shown, idea_text=REFERENCE).summary
+    assert _line(shown, stub_unknown) in summary
+    assert TIMER not in summary  # its part has no limit, so it is only counted
+    assert summary.count("depend on which kind is meant") == 1
 
 
 def test_reader_bytes_are_unchanged_without_the_v2_limitation(report_shape, stub_unknown):
     """A v1 run may hold the same sentence; without the v2 code it is only counted."""
     plain = _with_part_kind(report_shape, stub_unknown, code=False)
     summary = reader.render_reader_report(plain, idea_text=REFERENCE).summary
-    assert "The findings depend on which kind is meant" not in summary
+    assert "depend on which kind is meant" not in summary
     assert "The kind of sensor is not stated." not in summary

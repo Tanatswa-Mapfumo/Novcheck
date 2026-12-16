@@ -1,4 +1,8 @@
-"""ADR-071 over-reach set: the code side never floods ordinary ideas with unknowns."""
+"""ADR-071 over-reach set: scorer and grounding tests only.
+
+These feed stub answers, so they cannot show whether the v2 prompt floods ordinary
+ideas with unknowns. That stays unmeasured until the paid check (ADR-071).
+"""
 
 import json
 import re
@@ -10,7 +14,7 @@ import pytest
 from novelty_harness.domain.assessment import AssessmentRequest
 from novelty_harness.domain.part_kinds import part_kind_unknowns, part_named_in
 from novelty_harness.evaluation.part_kinds import score_part_kind_answer
-from novelty_harness.intake.normalization import FaithfulIdeaNormalizer, GroundingError
+from novelty_harness.intake.normalization import FaithfulIdeaNormalizer
 from novelty_harness.runtime.semantic.structured import SemanticRunner
 from tests.fixtures.phase2 import RecordedLLM, normalization_draft
 
@@ -63,12 +67,13 @@ async def test_expected_answer_passes_grounding_and_scores_clean(idea_id):
 
 
 @pytest.mark.parametrize("idea_id", sorted(BY_ID))
-async def test_a_kind_or_part_not_in_the_users_words_is_rejected_for_every_idea(idea_id):
+async def test_a_kind_or_part_not_in_the_users_words_gets_no_part_kind_handling(idea_id):
     text = BY_ID[idea_id]["text"]
-    for unknown in (sentence("widget"), sentence("thermoplastic resin")):
-        assert not part_named_in(unknown[12:-15], text)
-        with pytest.raises(GroundingError, match="part kind"):
-            await normalize(text, [unknown])
+    unknowns = [sentence("widget"), sentence("thermoplastic resin")]
+    assert not any(part_named_in(u[12:-15], text) for u in unknowns)
+    result = await normalize(text, unknowns)
+    assert part_kind_unknowns(result.cir) == ()
+    assert set(unknowns) <= set(result.cir.unknowns)
 
 
 def test_scorer_counts_misses_and_over_reach_and_ignores_other_unknowns():

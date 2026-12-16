@@ -1,3 +1,4 @@
+import logging
 from typing import cast
 
 from pydantic import JsonValue
@@ -10,11 +11,13 @@ from novelty_harness.domain.idea import (
     IdeaContext,
     ProblemDescription,
 )
-from novelty_harness.domain.part_kinds import part_kind_name, part_named_in
+from novelty_harness.domain.part_kinds import grounded_part_kind, part_kind_name
 from novelty_harness.intake.models import NormalizationDraft, NormalizationResult
 from novelty_harness.intake.prompts import INTAKE_PROMPTS, IntakePrompts
 from novelty_harness.ports.models import ContextBlock
 from novelty_harness.runtime.semantic.structured import SemanticRunner, SemanticTaskSpec
+
+PART_KIND_UNGROUNDED = "PART_KIND_UNGROUNDED"
 
 
 class GroundingError(ValueError):
@@ -51,12 +54,13 @@ def validate_extractive_grounding(draft: NormalizationDraft, original: str) -> N
             raise GroundingError(f"unsupported material field: {path}")
 
 
-def validate_part_kind_unknowns(draft: NormalizationDraft, original: str) -> None:
-    """ADR-071: a part-kind unknown names the part only in the user's own words."""
-    for unknown in draft.explicit_unknowns:
-        part = part_kind_name(unknown)
-        if part is not None and not part_named_in(part, original):
-            raise GroundingError("part kind unknown must name a part in the user's own words")
+def ungrounded_part_kind_unknowns(draft: NormalizationDraft, original: str) -> tuple[str, ...]:
+    """ADR-071: part-kind sentences whose part is not in the user's own words."""
+    return tuple(
+        u
+        for u in draft.explicit_unknowns
+        if part_kind_name(u) is not None and not grounded_part_kind(u, original)
+    )
 
 
 class FaithfulIdeaNormalizer:
@@ -67,6 +71,7 @@ class FaithfulIdeaNormalizer:
             raise ValueError("unsupported intake prompts")
         self.runner = runner
         self.intake_prompts: IntakePrompts = intake_prompts
+        self.diagnostics: tuple[str, ...] = ()
 
     async def normalize_result(self, request: AssessmentRequest) -> NormalizationResult:
         version, instruction, _, _ = INTAKE_PROMPTS[self.intake_prompts]
@@ -80,7 +85,14 @@ class FaithfulIdeaNormalizer:
             raise GroundingError("normalization prompt version mismatch")
         validate_extractive_grounding(draft, snapshot.input_text)
         if self.intake_prompts == "intake-v2":
-            validate_part_kind_unknowns(draft, snapshot.input_text)
+            # Never aborts the run: an ungrounded sentence stays an ordinary unknown,
+            # gets no part-kind handling downstream, and is recorded here.
+            self.diagnostics = tuple(
+                f"{PART_KIND_UNGROUNDED}: {u}"
+                for u in ungrounded_part_kind_unknowns(draft, snapshot.input_text)
+            )
+            for diagnostic in self.diagnostics:
+                logging.getLogger(__name__).warning(diagnostic)
         unknowns = (*draft.explicit_unknowns, *draft.ambiguities)
         if draft.problem is None:
             unknowns += ("Problem unspecified in supplied input.",)

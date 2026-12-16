@@ -40,9 +40,8 @@ NORMALIZATION_V2_INSTRUCTION = NORMALIZATION_INSTRUCTION + (
 )
 SUFFICIENCY_V2_VERSION = PART_KIND_SUFFICIENCY_VERSION
 SUFFICIENCY_V2_INSTRUCTION = SUFFICIENCY_INSTRUCTION + (
-    "An unknown 'The kind of <part> is not stated.' is a critical unknown: copy it verbatim\n"
-    "into critical_unknowns. It bounds comparison to the part's general kind; never choose\n"
-    "a kind, and never read it as novelty.\n"
+    "An unknown 'The kind of <part> is not stated.' bounds comparison to that part's\n"
+    "general kind; never choose a kind, and never read it as novelty.\n"
 )
 
 IntakePrompts = Literal["intake-v1", "intake-v2"]

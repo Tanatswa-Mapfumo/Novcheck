@@ -136,7 +136,11 @@ def evaluate_gate_a(
     sufficiency = packet.manifest.sufficiency
     graph = packet.manifest.mcu_graph
     disagreements = graph.unresolved_disagreements if isinstance(graph, MCUGraph) else ()
-    unresolved = " ".join((*packet.manifest.cir.unknowns, *disagreements)).casefold()
+    # ADR-071: a recognised part-kind sentence ("The kind of drive mechanism is not
+    # stated.") is not a statement about mechanism, topology or direction.
+    kinds = set(part_kind_unknowns(packet.manifest.cir))
+    unknowns = tuple(u for u in packet.manifest.cir.unknowns if u not in kinds)
+    unresolved = " ".join((*unknowns, *disagreements)).casefold()
     missing: list[str] = []
     clarification: list[str] = []
     limits: list[str] = []
