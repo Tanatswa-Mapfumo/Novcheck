@@ -33,13 +33,7 @@ Then:
 
 A v1 CIR that happens to hold the same sentence is therefore treated exactly as before. The reader needs no switch, because it acts only for parts whose finding carries `unstated_part_kind`, and no v1 run can carry that code.
 
-**Ungrounded sentences never abort a run.** Examples are a plural ("sensors"), a paraphrase, or a chosen kind ("occupancy sensor"). Such a sentence:
-
-- stays an ordinary unknown;
-- gets no part-kind handling;
-- is recorded as a `PART_KIND_UNGROUNDED` diagnostic on the normalizer and in a log warning.
-
-The diagnostic is not persisted, because persisting it would be a schema change.
+**Ungrounded sentences never abort a run, and never enter the record.** Examples are a plural ("sensors"), a paraphrase, or a chosen kind ("occupancy sensor"). The native normalization flow has no re-ask for grounding failures; the alpha re-proposal loop is outside it. So the second option was chosen: the sentence is removed from `explicit_unknowns` and from the CIR unknowns. No kind the model chose itself enters the idea record (FR-IN-006). The removal is recorded as a `PART_KIND_UNGROUNDED` diagnostic on the normalizer. That diagnostic is only logged, as a warning, until a schema change persists it.
 
 **Sufficiency-v2 does not ask the model to copy the unknown.** The ceiling already adds it to `missing_information` and removes duplicates. The v2 text only says the unknown bounds comparison and is not novelty. Dropping the word "verbatim" also keeps the DeepSeek adapter from appending its verbatim-extraction block to this task.
 
@@ -49,7 +43,7 @@ The diagnostic is not persisted, because persisting it would be a schema change.
 |---|---|---|
 | Sentence and gating helpers | `part_kind_name` (`:20`), `part_named_in`, `part_kind_rule_applies`, `grounded_part_kind` (`:51`), `part_kind_unknowns` (`:57`) | `src/novelty_harness/domain/part_kinds.py` |
 | Prompts | v2 texts and the `INTAKE_PROMPTS` switch table | `src/novelty_harness/intake/prompts.py:29-62` |
-| Normalizer | Switch at `normalization.py:68`, version chosen at `:78`. Under v2 (`:88-96`), `ungrounded_part_kind_unknowns` (`:58`) finds sentences whose part is not in the input. Examples: "occupancy sensor" when the input says only "sensor", "sensors", or "thermistor". These are recorded as diagnostics and kept as ordinary unknowns. This is the FR-IN-006 guard: a chosen kind never becomes a part-kind unknown. | `src/novelty_harness/intake/normalization.py` |
+| Normalizer | Switch at `normalization.py:68`, version chosen at `:78`. Under v2 (`:88-96`), `ungrounded_part_kind_unknowns` (`:58`) finds sentences whose part is not in the input. Examples: "occupancy sensor" when the input says only "sensor", "sensors", or "thermistor". These are removed from the unknowns and logged as diagnostics. This is the FR-IN-006 guard: a chosen kind never becomes a part-kind unknown. | `src/novelty_harness/intake/normalization.py` |
 | Sufficiency | Ceiling at `sufficiency.py:111-114`: adds the unknowns to `missing_information` and adds the consequence. The existing rule that any CIR unknown caps the state at ASSESSABLE (`:96`) still applies. Provenance names the actual prompt version (`:123`). Analyzer switch at `:158`. | `src/novelty_harness/intake/sufficiency.py` |
 | Pipeline | `UnderstandingComponents(intake_prompts=...)` at `pipeline.py:80-87`, passed to both steps at `:111` and `:120` | `src/novelty_harness/intake/pipeline.py` |
 | Gate A | `_unstated_part_kinds` (`gates.py:89`) matches the part against the target profile's own text: label, statement, purpose, object, mechanism, context, effect, features and relationships. `gates.py:177-179` adds the limit; `:215` adds the open question. Nothing is added to `missing_fields`, so no `InputClarificationNeed` is created (`:220`). Recognised part-kind sentences are left out of the keyword checks for "mechanism", "topology" and "relationship direction" (`:141`). For example, "The kind of drive mechanism is not stated." does not make a target INSUFFICIENT. | `src/novelty_harness/adjudication/gates.py` |

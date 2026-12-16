@@ -85,14 +85,21 @@ class FaithfulIdeaNormalizer:
             raise GroundingError("normalization prompt version mismatch")
         validate_extractive_grounding(draft, snapshot.input_text)
         if self.intake_prompts == "intake-v2":
-            # Never aborts the run: an ungrounded sentence stays an ordinary unknown,
-            # gets no part-kind handling downstream, and is recorded here.
-            self.diagnostics = tuple(
-                f"{PART_KIND_UNGROUNDED}: {u}"
-                for u in ungrounded_part_kind_unknowns(draft, snapshot.input_text)
-            )
+            # Never aborts the run. An ungrounded sentence (a chosen kind, a plural, a
+            # paraphrase) is removed, so no invented kind enters the record (FR-IN-006),
+            # and is only logged here until a schema change persists the diagnostic.
+            ungrounded = ungrounded_part_kind_unknowns(draft, snapshot.input_text)
+            self.diagnostics = tuple(f"{PART_KIND_UNGROUNDED}: {u}" for u in ungrounded)
             for diagnostic in self.diagnostics:
                 logging.getLogger(__name__).warning(diagnostic)
+            if ungrounded:
+                draft = draft.model_copy(
+                    update={
+                        "explicit_unknowns": tuple(
+                            u for u in draft.explicit_unknowns if u not in ungrounded
+                        )
+                    }
+                )
         unknowns = (*draft.explicit_unknowns, *draft.ambiguities)
         if draft.problem is None:
             unknowns += ("Problem unspecified in supplied input.",)

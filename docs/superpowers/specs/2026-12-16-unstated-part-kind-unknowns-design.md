@@ -32,7 +32,7 @@ Each idea lists the part words for which an unknown is expected. Every other par
 
 - The set is balanced and uses no contamination words.
 - For every idea, the expected answer passes v2 grounding and scores clean.
-- For every idea, a part not in the user's words, or a kind the user did not write, gets no part-kind handling. It stays an ordinary unknown, and the run is not aborted.
+- For every idea, a part not in the user's words, or a kind the user did not write, is removed from the unknowns and logged, and the run is not aborted.
 - The scorer counts misses and over-reach, and ignores other unknowns.
 
 Code cannot judge whether a kind matters; only the prompt can. **Flooding goes unmeasured until a paid check.**

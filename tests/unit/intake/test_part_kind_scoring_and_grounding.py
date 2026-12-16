@@ -67,13 +67,13 @@ async def test_expected_answer_passes_grounding_and_scores_clean(idea_id):
 
 
 @pytest.mark.parametrize("idea_id", sorted(BY_ID))
-async def test_a_kind_or_part_not_in_the_users_words_gets_no_part_kind_handling(idea_id):
+async def test_a_kind_or_part_not_in_the_users_words_is_dropped_not_recorded(idea_id):
     text = BY_ID[idea_id]["text"]
     unknowns = [sentence("widget"), sentence("thermoplastic resin")]
     assert not any(part_named_in(u[12:-15], text) for u in unknowns)
     result = await normalize(text, unknowns)
     assert part_kind_unknowns(result.cir) == ()
-    assert set(unknowns) <= set(result.cir.unknowns)
+    assert not set(unknowns) & set(result.cir.unknowns)  # dropped, run not aborted
 
 
 def test_scorer_counts_misses_and_over_reach_and_ignores_other_unknowns():

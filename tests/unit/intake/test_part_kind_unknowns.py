@@ -203,12 +203,15 @@ async def test_v2_normalizer_records_the_unknown_in_the_users_own_word():
         "The kind of sensors is not stated.",  # plural of the user's word
     ],
 )
-async def test_v2_keeps_an_ungrounded_sentence_as_a_plain_unknown_and_never_aborts(unknown):
+async def test_v2_drops_an_ungrounded_sentence_records_it_and_never_aborts(unknown):
     llm = RecordedLLM({"normalize_idea": draft("normalization-v2", [unknown, UNKNOWN])})
     normalizer = FaithfulIdeaNormalizer(SemanticRunner(llm), intake_prompts="intake-v2")
     result = await normalizer.normalize_result(request())
-    assert unknown in result.cir.unknowns  # kept as an ordinary unknown
-    assert part_kind_unknowns(result.cir) == (UNKNOWN,)  # no part-kind handling
+    # Removed, not kept: no kind the model chose enters the record (FR-IN-006).
+    assert unknown not in result.cir.unknowns
+    assert unknown not in result.explicit_unknowns
+    assert unknown not in result.model_dump_json()
+    assert part_kind_unknowns(result.cir) == (UNKNOWN,)
     assert normalizer.diagnostics == (f"PART_KIND_UNGROUNDED: {unknown}",)
     assessment = apply_sufficiency_ceiling(
         reasoning("sufficiency-v2"), result.cir, normalization=result

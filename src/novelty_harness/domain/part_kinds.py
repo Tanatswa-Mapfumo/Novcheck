@@ -57,8 +57,8 @@ def grounded_part_kind(unknown: str, original: str) -> bool:
 def part_kind_unknowns(cir: CanonicalIdeaRepresentation) -> tuple[str, ...]:
     """The CIR's grounded part-kind unknowns, verbatim; empty unless the rule applies.
 
-    An ungrounded sentence (a plural, a paraphrase, a chosen kind) stays an ordinary
-    unknown and gets no part-kind handling.
+    The v2 normalizer already drops ungrounded sentences (a plural, a paraphrase, a
+    chosen kind); this check keeps any that reach a CIR from part-kind handling.
     """
     if not part_kind_rule_applies(cir):
         return ()
