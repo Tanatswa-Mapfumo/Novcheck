@@ -431,6 +431,6 @@ compatibility_decisions:
     development_note: docs/development/p7-prompt-rules-20261216.md
     branch: claude/p7-prompt-rules (from cb26ec0, unmerged)
     scope: Phase 7 compact-role-display-v1 methods move to p7-*-v5 / p7-batch-*-v4 (stated output rules) and the named batch re-ask names a shared rule; no validator, guard or store change
-    independent_review: CHANGES_REQUIRED_FIXED_RE_REVIEW_PENDING
+    independent_review: RE_REVIEW_FINDINGS_FIXED (judge ID prefix by first listed label, gate wording)
     user_approval: REQUIRED_OWNER_DECISION_CARD
     paid_calls: NONE

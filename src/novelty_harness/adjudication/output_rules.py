@@ -67,7 +67,8 @@ OUTPUT_RULES: tuple[OutputRule, ...] = (
         "same target are joined with yours and an ID they use with different content is "
         "rejected, so begin every need_id and request_id with this answer's stage and role "
         "(prosecution, defense, rebuttal-prosecutor, rebuttal-defender, or judge followed "
-        "by the argument_id shown as Argument A) and then the full target_id, for example "
+        "by the label and argument_id of the first entry in blinded_arguments) and then "
+        "the full target_id, for example "
         "prosecution-<target_id>-gap-1.",
         frozenset(
             {
@@ -252,10 +253,13 @@ OUTPUT_RULES: tuple[OutputRule, ...] = (
         "NOT_APPLICABLE_TO_DIRECT, only when the target has a comparison classified "
         "DIRECT_PRECEDENT and decisive, whose support is SUPPORTED with COMPLETE context, "
         "whose chronology is PREDATES_CUTOFF, that cites passages of its own source "
-        "version and has an authorized DIRECT_PRECEDENT relation. "
-        "SUBSTANTIALLY_REPRODUCED_WITH_RESIDUAL_DELTA needs the same for a comparison "
-        "classified STRONG_PARTIAL_PRECEDENT with a missing element, missing relationship "
-        "or configuration gap (support may be PARTIALLY_SUPPORTED) and an authorized "
+        "version and has an authorized DIRECT_PRECEDENT relation; NOT_APPLICABLE_TO_DIRECT "
+        "also needs proposed_gate_c DIRECT_ESTABLISHED or null. "
+        "SUBSTANTIALLY_REPRODUCED_WITH_RESIDUAL_DELTA needs a comparison classified "
+        "STRONG_PARTIAL_PRECEDENT (decisive or not) with a missing element, missing "
+        "relationship or configuration gap, support SUPPORTED or PARTIALLY_SUPPORTED with "
+        "COMPLETE context, chronology PREDATES_CUTOFF, cited passages of its own source "
+        "version and an authorized "
         "STRONG_PARTIAL_PRECEDENT relation. Otherwise leave them null or use DISPUTED, "
         "UNASSESSABLE or UNRESOLVED.",
         frozenset(
