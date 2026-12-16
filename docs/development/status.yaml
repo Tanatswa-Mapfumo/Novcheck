@@ -448,6 +448,6 @@ compatibility_decisions:
     artifact: docs/architecture/decisions/ADR-074-named-reask-items.md
     branch: claude/named-reasks (on fbee712, unmerged)
     scope: research-plan, decomposition, normalization and reconciliation-plan re-asks name the items at fault (positions, enums, fixed phrases); no prompt, validator, guard or limit change
-    independent_review: PENDING
+    independent_review: CONFORMING (two reviews; test asks added)
     user_approval: REQUIRED_OWNER_DECISION_CARD
     paid_calls: NONE
