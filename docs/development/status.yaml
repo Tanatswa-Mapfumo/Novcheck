@@ -451,3 +451,11 @@ compatibility_decisions:
     independent_review: CONFORMING (two reviews; test asks added)
     user_approval: REQUIRED_OWNER_DECISION_CARD
     paid_calls: NONE
+  ADR-075:
+    status: PROPOSED_NOT_ACCEPTED
+    artifact: docs/architecture/decisions/ADR-075-named-reask-items-later-steps.md
+    branch: claude/named-reasks-2 (on e3d26e8, unmerged)
+    scope: alignment, critique, family-applicability, sufficiency and review copy-rule re-asks name the items at fault (positions, enums, fixed phrases); no prompt, validator, guard or limit change
+    independent_review: PENDING
+    user_approval: REQUIRED_OWNER_DECISION_CARD
+    paid_calls: NONE
