@@ -25,6 +25,8 @@ from novelty_harness.mcu.reference_models import (
     ReferenceContract,
     ResolvedContextBindingV1,
 )
+from novelty_harness.mcu.reference_plan_faults import RULE as PLAN_FAULT_RULE
+from novelty_harness.mcu.reference_plan_faults import plan_faults
 from novelty_harness.mcu.reference_prompts import (
     REFERENCE_PLAN_INSTRUCTION,
     REFERENCE_PLAN_VERSION,
@@ -40,6 +42,7 @@ from novelty_harness.mcu.reference_reask import (
 from novelty_harness.mcu.reference_reconciliation import construct_reconciliation
 from novelty_harness.mcu.source_inventory import MCUSourceInventoryV1, build_source_inventory
 from novelty_harness.ports.models import ContextBlock
+from novelty_harness.runtime.semantic.fault_text import describe as describe_faults
 from novelty_harness.runtime.semantic.reask import FactsUnreadable, json_rows, json_text
 from novelty_harness.runtime.semantic.structured import (
     SemanticCallAudit,
@@ -352,6 +355,10 @@ async def reconcile_reference_decompositions(
         notes=PLAN_NOTES,
         judge="constructor",
         on_proposal=emitter("mcu_reconciliation_plan_v1.json"),
+        # ADR-074: the plan items at fault, by position or inventory reference ID.
+        detail=lambda proposal, message: describe_faults(
+            plan_faults(message, idea, inventory, proposal), PLAN_FAULT_RULE
+        ),
     )
     emit("mcu_reconciliation_construction_v1.json", construction)
     review, native = await run_with_reask(

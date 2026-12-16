@@ -28,8 +28,9 @@ from novelty_harness.research.query_validation import (
     normalized_query_text,
     terms_add_perspective,
 )
+from novelty_harness.runtime.semantic.fault_text import MAX_ITEMS as MAX_ITEMS
+from novelty_harness.runtime.semantic.fault_text import describe as _describe
 
-MAX_ITEMS = 12
 RULE = (
     " Fix only these items; keep every other intent and omission unchanged unless a fix "
     "requires it."
@@ -254,9 +255,4 @@ def unit_faults(
 
 def describe(items: Sequence[str], rule: str = RULE) -> str:
     """The fixed sentence listing ``items`` (at most ``MAX_ITEMS``), or ''."""
-    if not items:
-        return ""
-    shown = list(items[:MAX_ITEMS])
-    more = len(items) - len(shown)
-    tail = f"; and {more} more" if more else ""
-    return " Items at fault: " + "; ".join(shown) + tail + "." + rule
+    return _describe(items, rule)

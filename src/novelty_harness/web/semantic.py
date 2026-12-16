@@ -41,7 +41,7 @@ from novelty_harness.mcu.reference_critic import (
 from novelty_harness.mcu.reference_prompts import REFERENCE_A_VERSION, REFERENCE_B_VERSION
 from novelty_harness.ports.llm import LLMProvider
 from novelty_harness.ports.models import ContextBlock, LLMCallConfig, StructuredResult
-from novelty_harness.research.plan_faults import describe as describe_faults
+from novelty_harness.runtime.semantic.fault_text import describe as describe_faults
 from novelty_harness.runtime.semantic.reask import (
     STEP_POLICY,
     STEP_VERDICT_CATEGORY,
