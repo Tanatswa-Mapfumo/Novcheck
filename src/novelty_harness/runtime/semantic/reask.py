@@ -612,7 +612,7 @@ async def run_step_reask[T: BaseModel, R](
     """ADR-056: one guarded fixed-note re-ask of a step, journaled in ``reask``.
 
     ADR-060: ``truncation`` opts the step into one retry of an unreadable answer.
-    ADR-074: ``detail`` names the items at fault, as in ``run_with_reask``."""
+    ADR-075: ``detail`` names the items at fault, as in ``run_with_reask``."""
 
     def record(category: str, message: str, attempt: int, will_retry: bool) -> None:
         reask.record(

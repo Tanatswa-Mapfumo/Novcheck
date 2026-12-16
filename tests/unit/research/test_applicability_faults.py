@@ -1,4 +1,4 @@
-"""ADR-074 rank 8: the family-matrix re-ask names the rows at fault."""
+"""ADR-075 rank 8: the family-matrix re-ask names the rows at fault."""
 
 from novelty_harness.domain.enums import EvidenceFamily
 from novelty_harness.research import applicability as module
@@ -67,3 +67,17 @@ async def test_a_raising_locator_keeps_the_fixed_note(monkeypatch):
     _, provider, _ = await assess(missing_row())
     text = instruction(provider.requests[1])
     assert module.FAMILY_NOTES[MATRIX][1] in text and "Items at fault" not in text
+
+
+async def test_first_request_bytes_are_unchanged(monkeypatch):
+    _, with_detail, _ = await assess(missing_row())
+    original = module.run_step_reask
+
+    async def without_detail(*args, **kwargs):
+        kwargs.pop("detail", None)
+        return await original(*args, **kwargs)
+
+    monkeypatch.setattr(module, "run_step_reask", without_detail)
+    _, plain, _ = await assess(missing_row())
+    assert repr(with_detail.requests[0]) == repr(plain.requests[0])
+    assert "Items at fault" not in instruction(plain.requests[1])

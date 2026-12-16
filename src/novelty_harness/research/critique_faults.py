@@ -1,4 +1,4 @@
-"""ADR-074 rank 7: name the issues a search-plan critique check rejected.
+"""ADR-075 rank 7: name the issues a search-plan critique check rejected.
 
 ``critique._check_proposal`` and the ``SearchPlanReview`` validator stay the only
 judges and raise one constant message per rule. When one rejects a critic answer,
@@ -10,7 +10,6 @@ never copies model text: no issue_id, query_id, mcu_id, explanation or correctio
 
 from collections.abc import Sequence
 
-from novelty_harness.domain.enums import EvidenceFamily
 from novelty_harness.research.contract_demands import RESERVED_PREFIXES_V5
 from novelty_harness.research.models import ResearchPlan, SearchPlanIssue
 from novelty_harness.research.models import SearchPlanIssueCategory as Category
@@ -77,10 +76,8 @@ def critique_faults(
         known = {q.query_id for q in plan.intents}
         found = []
         for k, issue in enumerate(issues):
-            if issue.mcu_id is not None and issue.mcu_id not in plan.mcu_ids:
-                found.append(f"issues[{k}].mcu_id: not an MCU ID of the plan")
-            if issue.evidence_family is not None and issue.evidence_family not in EvidenceFamily:
-                found.append(f"issues[{k}].evidence_family: not an evidence family")
+            # mcu_id and evidence_family are pinned by the note and the retry guard, so
+            # only query_ids are named; a fault there alone leaves the fixed note.
             found.extend(
                 f"issues[{k}].query_ids[{j}]: not a query ID of the plan or plan_context"
                 for j, query_id in enumerate(issue.query_ids)
@@ -88,6 +85,8 @@ def critique_faults(
             )
         return tuple(found)
     if message == DUPLICATE_IDS:
+        # Only repeats among the critic's own issues; a clash with an application issue
+        # (guard_ or carried_) is not located, so the fixed note stands alone.
         found = []
         first: dict[str, int] = {}
         for k, issue in enumerate(issues):
@@ -95,7 +94,5 @@ def critique_faults(
                 found.append(f"issues[{k}].issue_id: repeats issues[{first[issue.issue_id]}]")
             else:
                 first[issue.issue_id] = k
-            if issue.issue_id.startswith(("guard_", "carried_")):
-                found.append(f"issues[{k}].issue_id: starts with a reserved prefix")
         return tuple(found)
     return ()

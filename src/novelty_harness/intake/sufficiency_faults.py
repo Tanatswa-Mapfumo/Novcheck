@@ -1,4 +1,4 @@
-"""ADR-074 rank 9: name the attributions a sufficiency check rejected.
+"""ADR-075 rank 9: name the attributions a sufficiency check rejected.
 
 ``apply_sufficiency_ceiling`` stays the only judge. On its duplicate-attribution
 rejection this module names each repeated ``source_attributions`` entry by position

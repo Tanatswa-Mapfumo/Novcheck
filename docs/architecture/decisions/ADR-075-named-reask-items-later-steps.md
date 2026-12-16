@@ -1,6 +1,6 @@
 # ADR-075: Name the items at fault in the remaining fixed-note re-asks (ranks 6 to 10)
 
-- Status: **Proposed**. Branch `claude/named-reasks-2` on top of `e3d26e8` (ADR-074, frozen for its decision card). Not approved, not merged. Needs owner acceptance and an independent review.
+- Status: **Proposed**. First independent review CHANGES REQUIRED (8 findings), all fixed. Branch `claude/named-reasks-2` on top of `e3d26e8` (ADR-074, frozen for its decision card). Not approved, not merged. Needs owner acceptance and an independent review.
 - Date: 16 December 2026
 - Extends: ADR-074 (same pattern, same `fault_text.describe`) to alignment, search-plan critique, family applicability, sufficiency and the copy-from-context review notes. Amends ADR-056 only in the text of a re-ask.
 - Development note: [review-named-support-20261216](../../development/review-named-support-20261216.md) (ranks 6 to 10 of the audit).
@@ -13,8 +13,8 @@ After ADR-074 five re-asks still told the model which rule it broke but not wher
 
 1. **Same pattern as ADR-074.** A locator re-runs the rule the check raised, item by item, with the same predicate, and lists " Items at fault: ...; ... ." plus a fixed rule line. Only positions, schema field names, schema enum values and fixed phrases; never model text or a model-authored ID. A locator error leaves the fixed note alone.
 2. **Steps.**
-   - Rank 6, `align_mcus` (`mcu/alignment_faults.py`, native recovery, reference profile only): `mappings[k]` whose pair is already settled, not in `unresolved_pairs`, or repeated.
-   - Rank 7, search-plan critique (`research/critique_faults.py`, all critic versions in the reference profile): checklist categories missing or repeated (enum), the issue count against the cap, `issues[k].explanation` or `.required_correction` lengths, `issues[k]` out of severity order, reserved issue_id prefixes (application constants), `issues[k].mcu_id`, `.evidence_family` and `.query_ids[j]` unknown, repeated issue IDs by position. `run_step_reask` gains the same optional `detail` pass-through as `run_with_reask`.
+   - Rank 6, `align_mcus` (`mcu/alignment_faults.py`, native recovery, reference profile only): `mappings[k]` whose pair is already settled or not in `unresolved_pairs`, and later copies of a repeated pair (the first copy is never named). The rule line says to remove only those mappings, because the retry guard refuses any newly mapped pair.
+   - Rank 7, search-plan critique (`research/critique_faults.py`, all critic versions in the reference profile): checklist categories missing or repeated (enum), the issue count against the cap, `issues[k].explanation` or `.required_correction` lengths, `issues[k]` out of severity order, reserved issue_id prefixes (application constants), unknown `issues[k].query_ids[j]`, and later repeats of an issue ID among the critic's own issues. An unknown mcu_id or evidence_family is not named (the note and the guard pin both), and a clash with an application issue ID is not located; the fixed note stands alone then. `run_step_reask` gains the same optional `detail` pass-through as `run_with_reask`.
    - Rank 8, family applicability (`research/applicability_faults.py`): repeated or foreign `assessments[k]` rows and `mcus[i]` (position in the supplied block) with no row for an evidence family. The exclusion-reason rule is a schema validator; in the reference profile native recovery already names its paths.
    - Rank 9, sufficiency (`intake/sufficiency_faults.py`, native recovery, reference profile only): `source_attributions[k]` repeating the field_path of an earlier entry.
    - Rank 10, structural review copy rules (`reference_critic.review_faults`): which digest field was not copied, `context_binding_reviews[k]` repeated or foreign, construction bindings with no entry, missing or repeated test names (the six fixed names), `structural_tests[k].mcu_ids[j]` unknown or repeated. The ADR-073 support detail is unchanged.
@@ -27,7 +27,7 @@ After ADR-074 five re-asks still told the model which rule it broke but not wher
 
 ## Known limits
 
-- Critique: an unknown `mcu_id` on a WARNING or MATERIAL issue is named, but the retry guard pins `mcu_id`, so that answer still ends the step (unchanged behaviour; the fixed note already says to correct only the query_ids).
+- Critique: an unknown `mcu_id` on a WARNING or MATERIAL issue cannot be repaired, because the note and the retry guard pin it; nothing is named for it and the step ends as before (owner decision if this should change).
 - Family applicability: an unknown `mcu_id` or a row assessed two ways makes the guard's facts unreadable, so no re-ask happens; the locator only matters for missing rows and identical repeats.
 
 ## Consequences

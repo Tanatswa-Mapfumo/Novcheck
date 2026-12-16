@@ -1,4 +1,4 @@
-"""ADR-074 rank 8: name the rows a family-applicability check rejected.
+"""ADR-075 rank 8: name the rows a family-applicability check rejected.
 
 ``applicability._check`` stays the only judge. When it rejects the matrix, this
 module re-runs the same comparison row by row and names each fault by its position

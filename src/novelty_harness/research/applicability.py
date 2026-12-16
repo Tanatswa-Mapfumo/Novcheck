@@ -118,7 +118,7 @@ class EvidenceFamilyApplicabilityAssessor:
             judge="family applicability check",
             scope="all_mcus",
             guard=_keep_applicability(mcus),
-            # ADR-074: name the rows at fault (positions, enums, fixed phrases only).
+            # ADR-075: name the rows at fault (positions, enums, fixed phrases only).
             detail=lambda proposal, message: describe_faults(
                 matrix_faults(message, proposal.assessments, mcus), MATRIX_RULE
             ),

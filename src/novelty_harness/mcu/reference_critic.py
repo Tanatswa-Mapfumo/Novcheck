@@ -275,7 +275,7 @@ REVIEW_FAULT_RULE = " Change only these items; keep every structural test verdic
 def review_faults(
     message: str, review: StructuralReviewV2, construction: ReconciliationConstructionV1
 ) -> tuple[str, ...]:
-    """ADR-074 rank 10: the copy-from-context items a review check rejected, by field
+    """ADR-075 rank 10: the copy-from-context items a review check rejected, by field
     name, position and test name (a fixed enum), never a digest, ID or excerpt."""
     found: list[str] = []
     if message == DIGEST_MESSAGE:
@@ -335,7 +335,7 @@ def review_faults(
 def review_detail(
     original: str, construction: ReconciliationConstructionV1
 ) -> Callable[[StructuralReviewV2, str], str]:
-    """ADR-073 support detail, plus the ADR-074 rank 10 items for the other notes."""
+    """ADR-073 support detail, plus the ADR-075 rank 10 items for the other notes."""
     support = structural_support_detail(original)
 
     def detail(review: StructuralReviewV2, message: str) -> str:

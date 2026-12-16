@@ -1,4 +1,4 @@
-"""ADR-074 rank 10: the copy-from-context review re-asks name the items at fault."""
+"""ADR-075 rank 10: the copy-from-context review re-asks name the items at fault."""
 
 from types import SimpleNamespace
 
@@ -54,7 +54,8 @@ def test_digests_tests_and_references_are_named_without_model_text():
     assert rc.review_faults(rc.TEST_REFERENCE_MESSAGE, foreign, construction) == (
         f"structural_tests[1].mcu_ids[{n}]: not an MCU ID of the construction",
     )
-    if tests[1].mcu_ids:
+    assert tests[1].mcu_ids, "live_04's second test names at least one MCU"
+    if True:
         repeated = with_tests(
             saved,
             lambda i, t: (
@@ -109,3 +110,19 @@ async def test_the_digest_reask_names_the_field(tmp_path):
     assert expected in instruction(second)
     assert "Items at fault" not in instruction(first)
     assert SECRET not in instruction(second).split("Native rejection category")[1]
+
+
+@pytest.mark.asyncio
+async def test_a_raising_review_locator_keeps_the_fixed_note(tmp_path, monkeypatch):
+    def boom(*args, **kwargs):
+        raise RuntimeError("locator failed")
+
+    def bad_digest(data):
+        data["construction_digest"] = SECRET
+
+    monkeypatch.setattr(rc, "review_faults", boom)
+    provider = ReferenceLLM(review_change=review_sequence(bad_digest, None))
+    await reconcile(provider, alpha(provider, tmp_path))
+    _, second = calls(provider, "review_mcu_structure")
+    text = instruction(second)
+    assert rr.REVIEW_NOTES[rc.DIGEST_MESSAGE][1] in text and "Items at fault" not in text

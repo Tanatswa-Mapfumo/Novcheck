@@ -1,4 +1,4 @@
-"""ADR-074 rank 6: the alignment re-ask names the mappings at fault (run 6 replay)."""
+"""ADR-075 rank 6: the alignment re-ask names the mappings at fault (run 6 replay)."""
 
 import pytest
 
@@ -28,18 +28,19 @@ def test_run_6_answer_names_only_the_settled_pair():
 
 def test_unknown_and_repeated_pairs_are_named():
     answer = live_answer()
-    first = answer["mappings"][0]
-    k = next(i for i, m in enumerate(answer["mappings"]) if m != first)
     answer["mappings"] = [
         m for m in answer["mappings"] if (m["left_mcu_id"], m["right_mcu_id"]) != EQUIVALENT_PAIR
     ]
+    assert answer["mappings"], "run 6 has an unresolved mapping to repeat"
+    first = answer["mappings"][0]
     answer["mappings"].append(dict(first))
     answer["mappings"].append({**first, "left_mcu_id": "mcu_nowhere"})
     n = len(answer["mappings"])
-    found = faults(answer)
-    assert found[-1] == f"mappings[{n - 1}]: its pair is not in unresolved_pairs"
-    assert f"mappings[{n - 2}]: repeats another mapping's pair" in found
-    assert k >= 0
+    assert faults(answer) == (
+        f"mappings[{n - 2}]: repeats the pair of mappings[0]",
+        f"mappings[{n - 1}]: its pair is not in unresolved_pairs",
+    )
+    assert not any("mcu_nowhere" in item for item in faults(answer))
 
 
 def test_a_valid_answer_blames_nothing():
@@ -74,9 +75,58 @@ async def test_run_6_reask_names_the_settled_mapping(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_a_raising_locator_keeps_the_fixed_note(tmp_path, monkeypatch):
+    from novelty_harness.web import semantic
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("locator failed")
+
+    monkeypatch.setattr(semantic, "alignment_faults", boom)
+    bad = live_answer()
+    good = live_answer()
+    good["mappings"] = [
+        m for m in good["mappings"] if (m["left_mcu_id"], m["right_mcu_id"]) != EQUIVALENT_PAIR
+    ]
+    provider = SequentialProvider([bad, good])
+    runner = AlphaSemanticRunner(provider, recovery_dir=tmp_path, step_guards=True)
+    await align_decompositions(*decompositions(), runner=runner)
+    retry = "\n".join(b.text for b in provider.requests[1]["context"] if b.trusted_instruction)
+    assert "Native rejection category" in retry and "Items at fault" not in retry
+
+
+@pytest.mark.asyncio
 async def test_legacy_profile_does_not_reask_alignment(tmp_path):
     provider = SequentialProvider([live_answer()])
     runner = AlphaSemanticRunner(provider, recovery_dir=tmp_path, step_guards=False)
     with pytest.raises(ValueError, match="invalid semantic alignment references"):
         await align_decompositions(*decompositions(), runner=runner)
     assert len(provider.requests) == 1
+
+
+@pytest.mark.asyncio
+async def test_first_request_bytes_are_unchanged(tmp_path, monkeypatch):
+    from novelty_harness.web import semantic
+
+    async def run(path):
+        bad = live_answer()
+        good = live_answer()
+        good["mappings"] = [
+            m for m in good["mappings"] if (m["left_mcu_id"], m["right_mcu_id"]) != EQUIVALENT_PAIR
+        ]
+        provider = SequentialProvider([bad, good])
+        runner = AlphaSemanticRunner(provider, recovery_dir=path, step_guards=True)
+        await align_decompositions(*decompositions(), runner=runner)
+        return provider
+
+    def text(request):
+        return "\n".join(b.text for b in request["context"] if b.trusted_instruction)
+
+    named = await run(tmp_path / "a")
+    monkeypatch.setattr(semantic, "_native_detail", lambda *args: "")
+    plain = await run(tmp_path / "b")
+    assert text(named.requests[0]) == text(plain.requests[0])
+    bad = live_answer()
+    keys = [(m["left_mcu_id"], m["right_mcu_id"]) for m in bad["mappings"]]
+    named_items = describe((f"mappings[{keys.index(EQUIVALENT_PAIR)}]: {SETTLED}",), RULE)
+    assert named_items in text(named.requests[1])
+    assert text(named.requests[1]).replace(named_items, "") == text(plain.requests[1])

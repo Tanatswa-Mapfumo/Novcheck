@@ -958,7 +958,7 @@ class SearchPlanCritic:
             if self.v3
             else _keep_findings,
             truncation=CRITIC_TRUNCATION,
-            # ADR-074: name the issues at fault (positions, enums, fixed phrases only).
+            # ADR-075: name the issues at fault (positions, enums, fixed phrases only).
             detail=lambda proposal, message: describe_faults(
                 critique_faults(
                     message,

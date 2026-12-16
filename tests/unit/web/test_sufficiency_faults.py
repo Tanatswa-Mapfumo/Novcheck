@@ -1,4 +1,4 @@
-"""ADR-074 rank 9: the sufficiency re-ask names repeated attributions (reference only)."""
+"""ADR-075 rank 9: the sufficiency re-ask names repeated attributions (reference only)."""
 
 from copy import deepcopy
 
@@ -66,3 +66,22 @@ async def test_a_raising_locator_keeps_the_fixed_note(tmp_path, monkeypatch):
     retry = text(provider.requests[1])
     assert module._SUFFICIENCY_NOTES[DUPLICATE][1] in retry  # pyright: ignore[reportPrivateUsage]
     assert "Items at fault" not in retry
+
+
+async def test_first_request_and_legacy_retry_bytes_are_unchanged(tmp_path, monkeypatch):
+    def run(guards, path):
+        provider = SequentialProvider([repeated(), valid()])
+        runner = AlphaSemanticRunner(provider, recovery_dir=path, step_guards=guards)
+        return provider, StructuralSufficiencyAnalyzer(runner).analyze(make_fixture().idea)
+
+    named, job = run(True, tmp_path / "a")
+    await job
+    legacy, job = run(False, tmp_path / "b")
+    await job
+    monkeypatch.setattr(module, "_native_detail", lambda *args: "")
+    plain, job = run(True, tmp_path / "c")
+    await job
+    assert text(named.requests[0]) == text(plain.requests[0])
+    # Legacy retry equals the reference retry without the named items.
+    assert text(legacy.requests[1]) == text(plain.requests[1])
+    assert "Items at fault" in text(named.requests[1])

@@ -1,8 +1,5 @@
-"""ADR-074 rank 7: the critique re-ask names the issues at fault."""
+"""ADR-075 rank 7: the critique re-ask names the issues at fault."""
 
-import json
-
-import pytest
 
 from novelty_harness.research import critique as module
 from novelty_harness.research.critique import MAX_ISSUE_TEXT, MAX_ISSUES
@@ -79,14 +76,10 @@ async def test_each_rule_names_only_the_issues_at_fault():
         issue("b", mcu_id="mcu_" + SECRET, query_ids=[query, "qry_" + SECRET]),
     ]
     assert items(REFERENCES, refs, plan) == (
-        "issues[1].mcu_id: not an MCU ID of the plan",
         "issues[1].query_ids[1]: not a query ID of the plan or plan_context",
     )
     dup = [issue(SECRET), issue("b"), issue(SECRET), issue("guard_" + SECRET)]
-    assert items(DUPLICATE_IDS, dup, plan) == (
-        "issues[2].issue_id: repeats issues[0]",
-        "issues[3].issue_id: starts with a reserved prefix",
-    )
+    assert items(DUPLICATE_IDS, dup, plan) == ("issues[2].issue_id: repeats issues[0]",)
     assert items(RESERVED_ID, [issue(), issue("contract_x")], plan, v5=True) == (
         "issues[1].issue_id: starts with the reserved prefix contract_",
     )
@@ -130,7 +123,43 @@ async def test_a_raising_locator_keeps_the_fixed_note(monkeypatch):
     assert [r.category for r in log.records] == ["CRITIC_SEVERITY_ORDER"]
 
 
-@pytest.mark.parametrize("reask_on", [True, False])
-async def test_first_request_bytes_are_unchanged(reask_on):
-    _, provider, _ = await critique(response(status="PASS"), reask_on=reask_on)
-    assert "Items at fault" not in json.dumps([b.text for b in provider.requests[0][2]])
+async def test_an_unknown_mcu_id_alone_names_nothing():
+    plan = await v2_plan()
+    assert items(REFERENCES, [issue("a", mcu_id="mcu_" + SECRET)], plan) == ()
+
+
+async def test_reference_and_duplicate_reasks_never_copy_model_ids():
+    plan = await v2_plan()
+    bad = issue(SECRET, query_ids=["qry_" + SECRET])
+    good = issue(SECRET, query_ids=[plan.intents[0].query_id])
+    _, provider, _ = await critique(response(issues=[bad]), response(issues=[good]), plan=plan)
+    text = instruction(provider.requests[1])
+    assert (
+        describe(("issues[0].query_ids[0]: not a query ID of the plan or plan_context",), RULE)
+        in text
+    )
+    assert SECRET not in text.split("Native rejection category")[1]
+    dup = response(issues=[issue(SECRET), issue(SECRET, "WARNING")])
+    fixed = response(issues=[issue(SECRET), issue("other", "WARNING")])
+    _, provider, _ = await critique(dup, fixed, plan=plan)
+    text = instruction(provider.requests[1])
+    assert describe(("issues[1].issue_id: repeats issues[0]",), RULE) in text
+    assert SECRET not in text.split("Native rejection category")[1]
+
+
+async def test_first_request_bytes_are_unchanged(monkeypatch):
+    reask_on = True
+    first = response(issues=[issue("w", "WARNING"), issue("m")])
+    retry = response(issues=[issue("m"), issue("w", "WARNING")])
+    _, with_detail, _ = await critique(first, retry, reask_on=reask_on)
+    original = module.run_step_reask
+
+    async def without_detail(*args, **kwargs):
+        kwargs.pop("detail", None)
+        return await original(*args, **kwargs)
+
+    monkeypatch.setattr(module, "run_step_reask", without_detail)
+    _, plain, _ = await critique(first, retry, reask_on=reask_on)
+    assert repr(with_detail.requests[0]) == repr(plain.requests[0])
+    assert "Items at fault" in instruction(with_detail.requests[1])
+    assert "Items at fault" not in instruction(plain.requests[1])
