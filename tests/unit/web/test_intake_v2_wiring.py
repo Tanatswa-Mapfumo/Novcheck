@@ -96,3 +96,65 @@ def test_alpha_grounding_guard_checks_the_instructed_v2_version_only():
     semantic._check_native_grounding(
         "normalize_idea", unsupported, context, prompt_version="normalization-v1"
     )
+
+
+async def _profile_intake_versions(tmp_path, profile, intake_prompts):
+    """Run the live web composition until intake is done; return the versions sent."""
+    from novelty_harness.web.assessment import run_live_assessment
+    from novelty_harness.web.config import AlphaSettings
+    from tests.fixtures.reference_alpha_transport import ReferenceHTTPRecording
+
+    # The strict recording answers only the version this profile must send.
+    recording = ReferenceHTTPRecording(intake_prompts=intake_prompts)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "api.deepseek.com":
+            system = json.loads(request.content)["messages"][0]["content"]
+            intake = ("Task: normalize_idea\n", "Task: assess_sufficiency\n")
+            if not any(task in system for task in intake):
+                return httpx.Response(400, json={"error": "offline after intake"})
+        return recording(request)
+
+    original = httpx.AsyncClient
+
+    def clients(**kwargs):
+        return original(transport=httpx.MockTransport(handler), **kwargs)
+
+    settings = AlphaSettings.model_validate(
+        {
+            "DEEPSEEK_API_KEY": "recorded-only-key",
+            "password": "recorded-only-owner-password",
+            "execution_profile": profile,
+            "model": "deepseek-v4-pro",
+            "max_model_calls": 33,
+            "max_report_calls": 0,
+        }
+    )
+    request = AssessmentRequest(
+        idea_id="idea_intake_wire", input_text=recording.input_text, as_of=date(2026, 11, 29)
+    )
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(httpx, "AsyncClient", clients)
+        with pytest.raises(Exception):  # noqa: B017 - the offline 400 after intake is terminal
+            await run_live_assessment(
+                request, settings=settings, data_dir=tmp_path, progress=lambda _: None
+            )
+    return recording.intake_versions
+
+
+async def test_reference_profile_end_to_end_sends_intake_v2(tmp_path):
+    sent = await _profile_intake_versions(
+        tmp_path, "private-alpha-reference-batch-v1", "intake-v2"
+    )
+    assert sent == [
+        ("normalize_idea", "normalization-v2"),
+        ("assess_sufficiency", "sufficiency-v2"),
+    ]
+
+
+async def test_product_profile_end_to_end_sends_intake_v1(tmp_path):
+    sent = await _profile_intake_versions(tmp_path, "legacy-v1", "intake-v1")
+    assert sent == [
+        ("normalize_idea", "normalization-v1"),
+        ("assess_sufficiency", "sufficiency-v1"),
+    ]

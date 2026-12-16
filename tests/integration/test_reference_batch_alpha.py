@@ -98,6 +98,14 @@ def open_repository(workflow):
     )
 
 
+def test_reference_workflow_request_bodies_name_intake_v2(reference_workflow):
+    # ADR-071: the strict recording answers only v2; this pins that v2 was actually sent.
+    assert reference_workflow.recording.intake_versions == [
+        ("normalize_idea", "normalization-v2"),
+        ("assess_sufficiency", "sufficiency-v2"),
+    ]
+
+
 def test_verified_context_binding_survives_research_and_sealed_case(reference_workflow):
     world = reference_workflow
     world.checkpoint("context_binding.start")

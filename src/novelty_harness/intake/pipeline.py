@@ -83,7 +83,7 @@ class UnderstandingComponents:
             raise ValueError("unsupported reconciliation profile")
         if intake_prompts not in INTAKE_PROMPTS:
             raise ValueError("unsupported intake prompts")
-        # ADR-071 (Proposed): no profile selects intake-v2 yet.
+        # ADR-071: web/assessment.py selects intake-v2 on the reference profile only.
         self.intake_prompts: IntakePrompts = intake_prompts
         self.reconciliation_profile = reconciliation_profile
         self.runner = runner
