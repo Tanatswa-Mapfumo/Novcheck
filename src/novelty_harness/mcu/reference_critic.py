@@ -1,6 +1,7 @@
 """Independent scoped structural review; construction is never model-rewritten."""
 
 import json
+import re
 from collections.abc import Callable, Sequence
 from typing import Any, Literal, get_args
 
@@ -214,6 +215,85 @@ def structural_verdict_facts(data: Any) -> list[StructuralVerdict] | None:
     return facts
 
 
+SUPPORT_MESSAGE = "meaning-level structural judgment requires input support"
+
+# ADR-073: the fixed reasons a structural test's support can fail, in check order.
+# The re-ask names each failing test by its schema enum name with one of these
+# phrases; no excerpt or other model text ever enters the instruction.
+SUPPORT_REASONS: dict[str, str] = {
+    "NO_EXCERPT": "it has no excerpt",
+    "ELLIPSIS": "an excerpt uses an ellipsis",
+    "JOINED": "an excerpt joins separate parts of the input or skips text between them",
+    "CASE": "an excerpt changes letter case",
+    "SPACING": "an excerpt changes spacing or line breaks",
+    "NOT_COPIED": "an excerpt is not copied exactly from the input",
+}
+SUPPORT_RULE = (
+    " Each excerpt must be one unbroken span of original_input, copied character for "
+    "character; the whole input, or any one sentence of it copied exactly, is always a valid "
+    "excerpt."
+)
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+
+
+def _excerpt_fault(excerpt: str, original: str) -> str | None:
+    """The fixed reason an excerpt fails the support check, or ``None`` if it passes
+    (critic.py:83-87: every excerpt must be a substring of the original input).
+
+    Spacing and case are tested first, so a span that is unbroken apart from its
+    whitespace or letter case is never called joined or elided."""
+    if excerpt in original:
+        return None
+    spaced = " ".join(excerpt.split())
+    whole = " ".join(original.split())
+    if spaced in whole or "".join(excerpt.split()) in "".join(original.split()):
+        return "SPACING"
+    if spaced.casefold() in whole.casefold():
+        return "CASE"
+    if any(mark in excerpt and mark not in original for mark in ("...", "\u2026")):
+        return "ELLIPSIS"
+    parts = [part for part in _SENTENCE_END.split(spaced) if part]
+    if len(parts) > 1 and all(part in whole for part in parts):
+        return "JOINED"
+    return "NOT_COPIED"
+
+
+def structural_support_faults(
+    review: StructuralReviewV2, original: str
+) -> tuple[tuple[str, str], ...]:
+    """(test_name, reason key) for every definite test the support check rejects, in
+    the review's order; the first failing excerpt's reason per test."""
+    faults: list[tuple[str, str]] = []
+    for test in review.structural_tests:
+        if test.passed is None:
+            continue
+        if not test.source_support:
+            faults.append((test.test_name, "NO_EXCERPT"))
+            continue
+        reason = next(
+            (r for r in (_excerpt_fault(e, original) for e in test.source_support) if r), None
+        )
+        if reason is not None:
+            faults.append((test.test_name, reason))
+    return tuple(faults)
+
+
+def structural_support_detail(original: str) -> Callable[[StructuralReviewV2, str], str]:
+    """The ADR-073 detail of the REVIEW_STRUCTURAL_SUPPORT re-ask: the failing tests
+    and fixed reasons, then the span rule. Empty for any other rejection."""
+
+    def detail(review: StructuralReviewV2, message: str) -> str:
+        if message != SUPPORT_MESSAGE:
+            return ""
+        faults = structural_support_faults(review, original)
+        if not faults:
+            return ""
+        named = "; ".join(f"{name}: {SUPPORT_REASONS[reason]}" for name, reason in faults)
+        return f" Tests at fault: {named}." + SUPPORT_RULE
+
+    return detail
+
+
 def _validate_review(
     idea: CanonicalIdeaRepresentation,
     left: MCUDecomposition,
@@ -321,6 +401,7 @@ async def reconcile_reference_decompositions(
         # replaces ADR-053 option (a), which guarded only the missing-evidence re-ask;
         # the owner's approvals make no category exception. Reference profile only.
         guard_categories=frozenset(category for category, _ in REVIEW_NOTES.values()),
+        detail=structural_support_detail(idea.original_input),
     )
     common = derive_reconciliation_result(left, right, alignment, native)
     return ReconciliationResultV2.model_validate(

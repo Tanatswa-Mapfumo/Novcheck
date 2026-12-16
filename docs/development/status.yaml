@@ -434,3 +434,12 @@ compatibility_decisions:
     independent_review: RE_REVIEW_FINDINGS_FIXED (judge ID prefix by first listed label, gate wording)
     user_approval: REQUIRED_OWNER_DECISION_CARD
     paid_calls: NONE
+  ADR-073:
+    status: PROPOSED_NOT_ACCEPTED
+    artifact: docs/architecture/decisions/ADR-073-named-structural-support-reask.md
+    development_note: docs/development/review-named-support-20261216.md
+    branch: claude/review-named-support (from a768bde, unmerged)
+    scope: the review_mcu_structure support re-ask names failing structural tests (enum) and a fixed reason; no prompt, validator, guard or limit change
+    independent_review: PENDING
+    user_approval: REQUIRED_OWNER_DECISION_CARD
+    paid_calls: NONE
