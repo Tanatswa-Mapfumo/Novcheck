@@ -1138,3 +1138,12 @@ whole_idea_test_decision_20261216:
   card_text: "One model call per idea writes searches for the whole system in the field's terms. At most 4 paid calls and 15 cents, up to 30 free searches. No change to any run without asking you."
   covers: "scripts/whole_idea_proof.py (branch claude/whole-idea-search-proto, ADR-070 Proposed) on the reference idea and the held-out magnet idea: at most 4 model calls including re-asks, 0.15 USD spend stop, deepseek-v4-pro off-peak, automatic resubmission off, overall ceiling 485; every returned query searched at 5 results on OpenAlex, at most 16 requests"
   not_covered: "any change to a run; merging into main; any other limit"
+unstated_part_decision_20261216:
+  decided_at: "2026-12-16T08:04:39Z"
+  card_id: "cmsg_013vPvbKqECnSwXDG4Wp1FhmB6GF5PZw6vHNXiaKx5jYVV"
+  answer_reference: "cmsg_013vPvbKqECnSwXDG4Wp1FhmWjXJ6WVuMh3y77efMhxoyG"
+  card: "Choose how the system should treat a key part the idea leaves unstated"
+  choice: "Record it and tell the reader"
+  card_text: "The report states what the idea leaves open (here: what the sensor detects) and that findings depend on it. The run does not pause. About 2 to 3 days, built beside run 12."
+  covers: "ADR-071 as designed in claude/unstated-part-unknowns 20e8d74: normalization-v2 records 'The kind of <part> is not stated.' for a part named only by a general word whose kind changes prior art; Gate A limit unstated_part_kind (not a missing field); reader shows it under details the description leaves open and that findings depend on it; wiring intake-v2 into the reference profile only, product default intake-v1; merge to main only after run 12 has finished"
+  not_covered: "asking the user or pausing; searching each reading; the paid flooding check (needs its own card); any paid run"
