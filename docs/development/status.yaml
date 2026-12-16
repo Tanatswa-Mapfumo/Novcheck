@@ -443,3 +443,11 @@ compatibility_decisions:
     independent_review: PENDING
     user_approval: REQUIRED_OWNER_DECISION_CARD
     paid_calls: NONE
+  ADR-074:
+    status: PROPOSED_NOT_ACCEPTED
+    artifact: docs/architecture/decisions/ADR-074-named-reask-items.md
+    branch: claude/named-reasks (on fbee712, unmerged)
+    scope: research-plan, decomposition, normalization and reconciliation-plan re-asks name the items at fault (positions, enums, fixed phrases); no prompt, validator, guard or limit change
+    independent_review: CONFORMING (two reviews; test asks added)
+    user_approval: REQUIRED_OWNER_DECISION_CARD
+    paid_calls: NONE

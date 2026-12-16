@@ -12,6 +12,8 @@ from pydantic import BaseModel, JsonValue, ValidationError
 from novelty_harness.domain.idea import CanonicalIdeaRepresentation
 from novelty_harness.intake.models import NormalizationDraft
 from novelty_harness.intake.normalization import GroundingError, validate_extractive_grounding
+from novelty_harness.intake.normalization_faults import RULE as NORMALIZATION_RULE
+from novelty_harness.intake.normalization_faults import normalization_faults
 from novelty_harness.intake.prompts import NORMALIZATION_VERSION, SUFFICIENCY_VERSION
 from novelty_harness.intake.sufficiency import SufficiencyReasoning, apply_sufficiency_ceiling
 from novelty_harness.mcu.alignment import (
@@ -23,6 +25,8 @@ from novelty_harness.mcu.alignment import (
 )
 from novelty_harness.mcu.critic import ReconciliationProposal, validate_criticism
 from novelty_harness.mcu.decomposition import validate_decomposition
+from novelty_harness.mcu.decomposition_faults import RULE as DECOMPOSITION_RULE
+from novelty_harness.mcu.decomposition_faults import decomposition_faults
 from novelty_harness.mcu.models import MCUDecomposition
 from novelty_harness.mcu.prompts import (
     CRITIC_VERSION,
@@ -37,6 +41,7 @@ from novelty_harness.mcu.reference_critic import (
 from novelty_harness.mcu.reference_prompts import REFERENCE_A_VERSION, REFERENCE_B_VERSION
 from novelty_harness.ports.llm import LLMProvider
 from novelty_harness.ports.models import ContextBlock, LLMCallConfig, StructuredResult
+from novelty_harness.runtime.semantic.fault_text import describe as describe_faults
 from novelty_harness.runtime.semantic.reask import (
     STEP_POLICY,
     STEP_VERDICT_CATEGORY,
@@ -238,6 +243,36 @@ _GROUNDING_NOTES = {
         "uncertainty to satisfy attribution validation.",
     ),
 }
+
+
+def _native_detail(
+    task: str, data: JsonValue, context: Sequence[ContextBlock], message: str
+) -> str:
+    """ADR-074: positions and fixed reasons for a grounding rejection, or ''.
+
+    Built only from schema paths, positions and fixed phrases (never model text). Any
+    failure here leaves the fixed note alone."""
+    try:
+        if task == "normalize_idea":
+            originals = [b.text for b in context if b.label == "original_input"]
+            if len(originals) != 1:
+                return ""
+            draft = NormalizationDraft.model_validate_json(canonical_json(data), strict=True)
+            return describe_faults(
+                normalization_faults(message, draft, originals[0]), NORMALIZATION_RULE
+            )
+        if task in {"decompose_a", "decompose_b"}:
+            ideas = [b.text for b in context if b.label == "canonical_idea"]
+            if len(ideas) != 1:
+                return ""
+            idea = CanonicalIdeaRepresentation.model_validate_json(ideas[0])
+            result = MCUDecomposition.model_validate_json(canonical_json(data), strict=True)
+            return describe_faults(
+                decomposition_faults(message, result, idea.original_input), DECOMPOSITION_RULE
+            )
+    except Exception:  # the fixed note alone still holds
+        return ""
+    return ""
 
 
 class _Capture:
@@ -692,6 +727,14 @@ class AlphaSemanticRunner(SemanticRunner):
                         "Schema rejection paths: " + canonical_json(issues)
                         if issues
                         else "Native extractive/decomposition grounding rejected the proposal."
+                    )
+                    # ADR-074 (reference profile only): the items at fault, by path.
+                    + (
+                        _native_detail(
+                            spec.task_name, self.capture.result.data, context, str(error)
+                        )
+                        if self.step_guards and isinstance(error, (GroundingError, _GraphRejection))
+                        else ""
                     )
                 )
         raise AssertionError("finite recovery loop must return or fail")

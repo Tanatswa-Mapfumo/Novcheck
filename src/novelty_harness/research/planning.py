@@ -19,6 +19,7 @@ from novelty_harness.research.models import (
     SearchIntent,
     searchable_scope,
 )
+from novelty_harness.research.plan_faults import describe, unit_faults
 from novelty_harness.research.plan_reask import PlanRecovery, native_value_error, reask_unit
 from novelty_harness.research.prompts import (
     STRATEGIST,
@@ -394,6 +395,22 @@ class SearchStrategist:
                 check=check,
                 mcu_id=batch.mcu.mcu_id,
                 recoveries=self.recoveries,
+                detail=lambda proposal, message, batch=batch: describe(
+                    unit_faults(
+                        message,
+                        proposal.intents,
+                        proposal.omissions,
+                        idea=idea,
+                        index=batch.index,
+                        mcu_id=batch.mcu.mcu_id,
+                        mcu=batch.mcu,
+                        combination_ids=[c.combination_id for c in batch.combinations],
+                        applicability=batch.applicability,
+                        keep_prefixed=False,
+                        searchable_families=searchable_families,
+                        query_contract=self.query_contract,
+                    )
+                ),
             )
             intents.extend(unit_intents)
             omissions.extend(unit_omissions)

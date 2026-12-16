@@ -1,7 +1,6 @@
 """Independent scoped structural review; construction is never model-rewritten."""
 
 import json
-import re
 from collections.abc import Callable, Sequence
 from typing import Any, Literal, get_args
 
@@ -9,6 +8,8 @@ from pydantic import JsonValue
 
 from novelty_harness.domain.base import ContractModel
 from novelty_harness.domain.idea import CanonicalIdeaRepresentation, NonBlankText
+from novelty_harness.intake.excerpt_faults import EXCERPT_REASONS as SUPPORT_REASONS
+from novelty_harness.intake.excerpt_faults import excerpt_fault as _excerpt_fault
 from novelty_harness.mcu.alignment import DecompositionAlignment
 from novelty_harness.mcu.critic import (
     ReconciliationProposal,
@@ -24,6 +25,8 @@ from novelty_harness.mcu.reference_models import (
     ReferenceContract,
     ResolvedContextBindingV1,
 )
+from novelty_harness.mcu.reference_plan_faults import RULE as PLAN_FAULT_RULE
+from novelty_harness.mcu.reference_plan_faults import plan_faults
 from novelty_harness.mcu.reference_prompts import (
     REFERENCE_PLAN_INSTRUCTION,
     REFERENCE_PLAN_VERSION,
@@ -39,6 +42,7 @@ from novelty_harness.mcu.reference_reask import (
 from novelty_harness.mcu.reference_reconciliation import construct_reconciliation
 from novelty_harness.mcu.source_inventory import MCUSourceInventoryV1, build_source_inventory
 from novelty_harness.ports.models import ContextBlock
+from novelty_harness.runtime.semantic.fault_text import describe as describe_faults
 from novelty_harness.runtime.semantic.reask import FactsUnreadable, json_rows, json_text
 from novelty_harness.runtime.semantic.structured import (
     SemanticCallAudit,
@@ -217,45 +221,11 @@ def structural_verdict_facts(data: Any) -> list[StructuralVerdict] | None:
 
 SUPPORT_MESSAGE = "meaning-level structural judgment requires input support"
 
-# ADR-073: the fixed reasons a structural test's support can fail, in check order.
-# The re-ask names each failing test by its schema enum name with one of these
-# phrases; no excerpt or other model text ever enters the instruction.
-SUPPORT_REASONS: dict[str, str] = {
-    "NO_EXCERPT": "it has no excerpt",
-    "ELLIPSIS": "an excerpt uses an ellipsis",
-    "JOINED": "an excerpt joins separate parts of the input or skips text between them",
-    "CASE": "an excerpt changes letter case",
-    "SPACING": "an excerpt changes spacing or line breaks",
-    "NOT_COPIED": "an excerpt is not copied exactly from the input",
-}
 SUPPORT_RULE = (
     " Each excerpt must be one unbroken span of original_input, copied character for "
     "character; the whole input, or any one sentence of it copied exactly, is always a valid "
     "excerpt."
 )
-_SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
-
-
-def _excerpt_fault(excerpt: str, original: str) -> str | None:
-    """The fixed reason an excerpt fails the support check, or ``None`` if it passes
-    (critic.py:83-87: every excerpt must be a substring of the original input).
-
-    Spacing and case are tested first, so a span that is unbroken apart from its
-    whitespace or letter case is never called joined or elided."""
-    if excerpt in original:
-        return None
-    spaced = " ".join(excerpt.split())
-    whole = " ".join(original.split())
-    if spaced in whole or "".join(excerpt.split()) in "".join(original.split()):
-        return "SPACING"
-    if spaced.casefold() in whole.casefold():
-        return "CASE"
-    if any(mark in excerpt and mark not in original for mark in ("...", "\u2026")):
-        return "ELLIPSIS"
-    parts = [part for part in _SENTENCE_END.split(spaced) if part]
-    if len(parts) > 1 and all(part in whole for part in parts):
-        return "JOINED"
-    return "NOT_COPIED"
 
 
 def structural_support_faults(
@@ -385,6 +355,10 @@ async def reconcile_reference_decompositions(
         notes=PLAN_NOTES,
         judge="constructor",
         on_proposal=emitter("mcu_reconciliation_plan_v1.json"),
+        # ADR-074: the plan items at fault, by position or inventory reference ID.
+        detail=lambda proposal, message: describe_faults(
+            plan_faults(message, idea, inventory, proposal), PLAN_FAULT_RULE
+        ),
     )
     emit("mcu_reconciliation_construction_v1.json", construction)
     review, native = await run_with_reask(
