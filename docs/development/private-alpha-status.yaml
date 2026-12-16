@@ -1129,3 +1129,12 @@ field_terms_test_decision_20261215:
   card_text: "Queries may add terms like 'occupancy sensor' that the idea never uses. Test: up to 6 paid calls, at most 30 cents, and 13 free searches. It joins the run after run 12 only if results improve."
   covers: "planner search-strategist-mcu-batch-v5 with critic v7, reviser slice v5 and plan-wide v3 (ADR-069, reference profile only; branch claude/planner-v5-wording); one paid test of at most 6 model calls including re-asks and a 0.30 USD spend stop, deepseek-v4-pro off-peak, on run 11 units U0 and U4 and held-out magnet unit mcu_recon_magnet_uses_attraction, planner only, automatic resubmission off, overall ceiling 485; at most 13 OpenAlex requests at 5 results each on queries chosen by the pre-registered rule in ADR-069; use in the run after run 12 only if the pre-registered success test in ADR-069 is met"
   not_covered: "use in run 12; any other limit; use if the success test is not met"
+whole_idea_test_decision_20261216:
+  decided_at: "2026-12-16T05:44:21Z"
+  card_id: "cmsg_013vPvbKqECnSwXDG4Wp1FhmTNZ4oRcjKvxtbEiH2rdxZT"
+  answer_reference: "cmsg_013vPvbKqECnSwXDG4Wp1FhmM8Hf19hY7StVSB7RM1f5XV"
+  card: "Test whether whole-idea searches find the closest papers, for under 15 cents?"
+  choice: "Yes, run the small test"
+  card_text: "One model call per idea writes searches for the whole system in the field's terms. At most 4 paid calls and 15 cents, up to 30 free searches. No change to any run without asking you."
+  covers: "scripts/whole_idea_proof.py (branch claude/whole-idea-search-proto, ADR-070 Proposed) on the reference idea and the held-out magnet idea: at most 4 model calls including re-asks, 0.15 USD spend stop, deepseek-v4-pro off-peak, automatic resubmission off, overall ceiling 485; every returned query searched at 5 results on OpenAlex, at most 16 requests"
+  not_covered: "any change to a run; merging into main; any other limit"
