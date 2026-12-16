@@ -4,6 +4,7 @@ from typing import Literal
 from pydantic import JsonValue
 
 from novelty_harness.domain.base import ContractModel
+from novelty_harness.domain.enums import EvidenceFamily
 from novelty_harness.domain.idea import CanonicalIdeaRepresentation
 from novelty_harness.domain.ids import MCUId
 from novelty_harness.domain.mcu import MCU, MCUCombination
@@ -23,6 +24,7 @@ from novelty_harness.research.models import (
     SearchPlanIssue,
     SearchPlanReview,
 )
+from novelty_harness.research.plan_faults import describe, unit_faults
 from novelty_harness.research.plan_reask import (
     PLAN_CHECK_NOTES,
     PLAN_WIDE_FOREIGN_MCU_NOTE,
@@ -450,6 +452,32 @@ class SearchPlanReviser:
                     raise ValueError(UNADDRESSED_MESSAGE)
                 return result
 
+            def slice_detail(
+                proposal: SliceRevisionProposal | SliceRevisionProposalV2 | SliceRevisionProposalV3,
+                message: str,
+                mcu_id: str = mcu_id,
+                index: int = index,
+                mcu: MCU | None = mcu,
+                allowed: list[str] = allowed,
+            ) -> str:
+                """ADR-074: the items at fault in this slice (positions and enums only)."""
+                return describe(
+                    unit_faults(
+                        message,
+                        proposal.intents,
+                        proposal.omissions,
+                        idea=idea,
+                        index=index,
+                        mcu_id=mcu_id,
+                        mcu=mcu,
+                        combination_ids=allowed,
+                        applicability=[a for a in plan.family_assessments if a.mcu_id == mcu_id],
+                        keep_prefixed=True,
+                        searchable_families=searchable,
+                        query_contract=contract,
+                    )
+                )
+
             # ADR-055: at most one fixed-note re-ask of this slice's call.
             reason: KeptReason | None = None
             contract_kept = False
@@ -501,6 +529,7 @@ class SearchPlanReviser:
                     check=check,
                     mcu_id=mcu_id,
                     recoveries=self.recoveries,
+                    detail=slice_detail,
                     extra_notes=(
                         {
                             UNADDRESSED_MESSAGE: (
@@ -700,6 +729,9 @@ class SearchPlanReviser:
                 mcu_id=PLAN_WIDE_UNIT,
                 recoveries=self.recoveries,
                 extra_notes=notes,
+                detail=lambda proposal, message: _plan_wide_detail(
+                    proposal, message, plan, idea, members, by_id, allowed, searchable, contract
+                ),
             )
         except SemanticOutputValidationError as error:
             # The must-act re-ask's answer failed the schema: keep the valid first answer.
@@ -782,3 +814,49 @@ async def review_and_revise(
             idea=idea, plan=plan, review=review, mcus=mcus, combinations=combinations
         )
     raise AssertionError("bounded review loop must return")
+
+
+def _plan_wide_detail(
+    proposal: PlanWideRevisionProposal,
+    message: str,
+    plan: ResearchPlan,
+    idea: CanonicalIdeaRepresentation,
+    members: set[str],
+    by_id: dict[str, MCU],
+    allowed: dict[str, list[str]],
+    searchable: Sequence[EvidenceFamily] | None,
+    contract: ProviderQueryContract | None,
+) -> str:
+    """ADR-074: the items at fault in a plan-wide revision, by slice position."""
+    ids = [s.mcu_id for s in proposal.slices]
+    if message == PLAN_WIDE_SLICES_MESSAGE:
+        return describe(
+            tuple(
+                f"slices[{k}]: its mcu_id is not in planning_scope or repeats another slice's"
+                for k, m in enumerate(ids)
+                if m not in members or ids.count(m) > 1
+            )
+        )
+    items: list[str] = []
+    for k, piece in enumerate(proposal.slices):
+        m = piece.mcu_id
+        if m not in members or m not in plan.mcu_ids:
+            continue
+        items += [
+            f"slices[{k}].{item}"
+            for item in unit_faults(
+                message,
+                piece.intents,
+                piece.omissions,
+                idea=idea,
+                index=plan.mcu_ids.index(m),
+                mcu_id=m,
+                mcu=by_id.get(m),
+                combination_ids=allowed[m],
+                applicability=[a for a in plan.family_assessments if a.mcu_id == m],
+                keep_prefixed=True,
+                searchable_families=searchable,
+                query_contract=contract,
+            )
+        ]
+    return describe(items)

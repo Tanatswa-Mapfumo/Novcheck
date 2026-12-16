@@ -292,6 +292,7 @@ async def reask_unit[T: BaseModel, R](
     mcu_id: str,
     recoveries: list[PlanRecovery],
     extra_notes: Mapping[str, tuple[str, str]] | None = None,
+    detail: Callable[[T, str], str] | None = None,
 ) -> tuple[T, R]:
     task = spec.task_name
     if task not in ("plan_research", "revise_search"):
@@ -325,4 +326,6 @@ async def reask_unit[T: BaseModel, R](
         # ADR-060: so does an answer the provider kept as cut off or unparsable (only
         # the reference profile's provider keeps one). No verdict: a plain retry.
         truncation=PLAIN_RETRY,
+        # ADR-074: name the items at fault (positions, enums, fixed phrases only).
+        detail=detail,
     )
