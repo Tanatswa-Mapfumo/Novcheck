@@ -55,6 +55,69 @@ def test_excerpt_fault_reasons(excerpt, reason):
     assert rc._excerpt_fault(excerpt, TEXT) == reason
 
 
+@pytest.mark.parametrize(
+    ("excerpt", "original", "reason"),
+    [
+        # Review finding 1: an unbroken span that differs only by a line break.
+        (
+            "Sensor controls relay. Timer controls lamp.",
+            "Sensor controls relay.\nTimer controls lamp.",
+            "SPACING",
+        ),
+        # Review finding 2: an ellipsis copied from the input is not the fault.
+        ("Only indoors... Really.", "Only indoors...  Really.", "SPACING"),
+        # Review finding 3: a dropped space between sentences.
+        ("Sensor controls relay.Timer controls lamp.", TEXT, "SPACING"),
+        ("SENSOR CONTROLS RELAY.  Timer controls lamp.", TEXT, "CASE"),
+        ("Sensor controls relay.\nOnly indoors.", TEXT, "JOINED"),
+    ],
+)
+def test_spacing_and_case_win_over_joined_and_ellipsis(excerpt, original, reason):
+    assert rc._excerpt_fault(excerpt, original) == reason
+
+
+def test_a_test_is_named_when_any_of_its_excerpts_fails():
+    idea, *_, saved = live_04()
+    original = idea.original_input
+    review = with_tests(
+        saved,
+        lambda i, t: t.model_copy(
+            update={"source_support": (original, SHORT_SPLICE) if i == 1 else (original,)}
+        ),
+    )
+    assert rc.structural_support_faults(review, original) == (
+        (review.structural_tests[1].test_name, "JOINED"),
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_failing_detail_leaves_the_fixed_note_and_the_retry():
+    idea, left, right, construction, saved = live_04()
+    original = idea.original_input
+    first = with_tests(saved, lambda i, t: t.model_copy(update={"source_support": (original,)}))
+    first = with_tests(first, spliced(2, SPLICE))
+    repaired = with_tests(first, spliced(2, original))
+
+    def broken(_review, _message):
+        raise RuntimeError("detail failed")
+
+    runner = QueuedRunner(first, repaired)
+    review, _ = await rr.run_with_reask(
+        runner,
+        rc._REVIEW_SPEC,
+        "review",
+        (),
+        check=lambda p: rc._validate_review(idea, left, right, construction, p),
+        notes=rr.REVIEW_NOTES,
+        judge="validator",
+        guard=rc.preserve_structural_verdicts,
+        detail=broken,
+    )
+    assert review is repaired
+    assert rr.REVIEW_NOTES[SUPPORT][1] in runner.requests[1][0]
+    assert "Tests at fault" not in runner.requests[1][0]
+
+
 def test_every_reason_has_a_fixed_phrase_without_quotes_or_braces():
     assert set(rc.SUPPORT_REASONS) == {
         "NO_EXCERPT",

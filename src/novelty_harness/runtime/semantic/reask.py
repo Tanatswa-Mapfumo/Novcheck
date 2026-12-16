@@ -506,6 +506,11 @@ async def run_with_reask[T: BaseModel, R](
             if on_proposal is not None:
                 on_proposal(proposal, final)
             category, note = entry
+            if detail is not None and not final:
+                try:
+                    note += detail(proposal, str(error))
+                except Exception:  # the fixed note alone still holds (ADR-073)
+                    pass
             journal(category, error)
             pending = None
             if step_guard is not None and not final:
@@ -524,8 +529,6 @@ async def run_with_reask[T: BaseModel, R](
                     label=rejected_label, text=canonical_json(proposal.model_dump(mode="json"))
                 ),
             )
-            if detail is not None:
-                note += detail(proposal, str(error))
             feedback = _feedback(policy, judge, rejected_label, category, note, rejected=True)
             continue
         if refuse_favourable and truncation is not None and truncation.favourable is not None:

@@ -230,25 +230,31 @@ SUPPORT_REASONS: dict[str, str] = {
 }
 SUPPORT_RULE = (
     " Each excerpt must be one unbroken span of original_input, copied character for "
-    "character; the whole input, or any one sentence of it, is always a valid excerpt."
+    "character; the whole input, or any one sentence of it copied exactly, is always a valid "
+    "excerpt."
 )
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 
 
 def _excerpt_fault(excerpt: str, original: str) -> str | None:
     """The fixed reason an excerpt fails the support check, or ``None`` if it passes
-    (critic.py:83-87: every excerpt must be a substring of the original input)."""
+    (critic.py:83-87: every excerpt must be a substring of the original input).
+
+    Spacing and case are tested first, so a span that is unbroken apart from its
+    whitespace or letter case is never called joined or elided."""
     if excerpt in original:
         return None
-    if "..." in excerpt or "\u2026" in excerpt:
-        return "ELLIPSIS"
-    parts = [part for part in _SENTENCE_END.split(excerpt) if part]
-    if len(parts) > 1 and all(part in original for part in parts):
-        return "JOINED"
-    if excerpt.casefold() in original.casefold():
-        return "CASE"
-    if " ".join(excerpt.split()) in " ".join(original.split()):
+    spaced = " ".join(excerpt.split())
+    whole = " ".join(original.split())
+    if spaced in whole or "".join(excerpt.split()) in "".join(original.split()):
         return "SPACING"
+    if spaced.casefold() in whole.casefold():
+        return "CASE"
+    if any(mark in excerpt and mark not in original for mark in ("...", "\u2026")):
+        return "ELLIPSIS"
+    parts = [part for part in _SENTENCE_END.split(spaced) if part]
+    if len(parts) > 1 and all(part in whole for part in parts):
+        return "JOINED"
     return "NOT_COPIED"
 
 
