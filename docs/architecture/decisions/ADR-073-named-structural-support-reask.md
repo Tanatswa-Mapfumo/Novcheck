@@ -1,6 +1,7 @@
 # ADR-073: Name the tests at fault in the structural-support re-ask
 
-- Status: **Proposed**. Built on branch `claude/review-named-support` from `a768bde`. Not approved, not merged. Needs owner acceptance (decision card) and an independent review.
+- Status: **Accepted**. Owner card cmsg_013vPvbKqECnSwXDG4Wp1FhmX2Rioo5GmuPXoTf3JG5jsK answered 2026-12-16T21:56:06Z (answer cmsg_013vPvbKqECnSwXDG4Wp1FhmDjLmdYVu11aWNKE19K3K9F): "Fixes downloaded, use them in run 13" (the Mac reviews the retry fixes and adopts each part that passes, then run 13 starts). Independent review on the Mac: CONFORMING; run 12 replay names only RELATIONSHIP_PRESERVATION (JOINED), the re-ask holds no 12-character run of the input, the repaired answer is accepted. Merged into main as a9d37ab.
+- Follow-ups (low, wording only): spacing plus case faults are reported as CASE only (reference_critic.py:252-255); the note's 'add one where a test has no excerpt' does not say 'definite test' (reference_reask.py:265).
 - Date: 16 December 2026
 - Amends: ADR-053 (fixed-note re-ask for the reference plan and review) and ADR-056 (shared step retry), for the `REVIEW_STRUCTURAL_SUPPORT` category only.
 - Scope: `runtime/semantic/reask.py` (optional `detail` hook), `mcu/reference_reask.py` (note text, hook pass-through), `mcu/reference_critic.py` (fault classifier and the hook on the review step). No prompt, schema, validator, verdict guard, call cap or time-limit change. First-attempt request bytes are unchanged.

@@ -1160,3 +1160,11 @@ final_stage_rules_decision_20261216:
   covers: "ADR-072 (claude/p7-prompt-rules a768bde, merged f02afb7): p7-*-v5 and p7-batch-*-v4 under compact-role-display-v1 stating every enforced output rule, re-ask naming a shared rule; one new final-stage probe of at most 6 calls and 0.60 USD off-peak; run 12 if both first answers are accepted"
   review: "Mac independent review CONFORMING; minor findings 2-5 deferred to after run 12; set name kept (coordinator decision 14:48Z, documented in ADR-072)"
   render: "packet 4b5e4a260165da1ed0f8973423248b416cd89657a145e7fb5e31d2155f6b9c01; prosecution 248435 B 2f6989d2608c7d90ac14e37bea426f5159249c23516151f6b4d83c9a7bc42a1e; defence 247528 B 011888167e08af3cf39d76d67f2fccfc7ab76e1c47b97ba4c3d6976b7c805476"
+retry_fixes_decision_20261216:
+  decided_at: "2026-12-16T21:56:06Z"
+  card_id: "cmsg_013vPvbKqECnSwXDG4Wp1FhmX2Rioo5GmuPXoTf3JG5jsK"
+  answer_reference: "cmsg_013vPvbKqECnSwXDG4Wp1FhmDjLmdYVu11aWNKE19K3K9F"
+  choice: "Fixes downloaded, use them in run 13"
+  part1_adr073: "claude/review-named-support fbee712, independent Mac review CONFORMING (two low wording findings), merged a9d37ab"
+  part2_adr074: "claude/named-reasks e3d26e8, review in progress at the time of this entry"
+  bundle: "novcheck-retry-fixes-e3d26e8.bundle 44802 B sha256 cfd519ae1f08dd76ef8d390454c936eab4f5e1cb15599917528d7df5324960a0"
