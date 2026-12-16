@@ -849,6 +849,8 @@ async def _run_with_clients(
                 reconciliation_profile="mcu-reference-plan-v1"
                 if reference_profile
                 else "legacy-v1",
+                # ADR-071 (Accepted): unstated part kinds, reference profile only.
+                intake_prompts="intake-v2" if reference_profile else "intake-v1",
             ),
             failure_dir=data_dir / "preparation",
         )

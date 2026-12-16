@@ -291,6 +291,8 @@ async def test_explicit_profile_composes_native_inputs_without_claiming_a_report
         assert understanding[0].reconciliation_profile == (
             "mcu-reference-plan-v1" if reference else "legacy-v1"
         )
+        # ADR-071: intake-v2 on the reference profile only; the product stays on v1.
+        assert understanding[0].intake_prompts == ("intake-v2" if reference else "intake-v1")
     elif boundary == "batch":
         ports = call["phase7"]
         if reference:

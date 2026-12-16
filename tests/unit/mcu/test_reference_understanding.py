@@ -98,6 +98,10 @@ class ReferenceLLM(RecordedLLM):
             self.responses[task] = data
         elif task in {"decompose_a", "decompose_b"}:
             self.responses[task]["prompt_version"] = config.metadata["prompt_version"]
+        elif task in {"normalize_idea", "assess_sufficiency"}:
+            # ADR-071: the reference profile instructs intake-v2; answer the instructed
+            # version (same contents, no part-kind unknown in this fixture).
+            self.responses[task]["prompt_version"] = config.metadata["prompt_version"]
         return await super().generate_structured(
             task=task, schema=schema, context=context, config=config
         )

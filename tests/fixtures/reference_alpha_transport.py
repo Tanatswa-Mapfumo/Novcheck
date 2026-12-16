@@ -305,6 +305,12 @@ class ReferenceHTTPRecording:
         self.tasks.append(task)
         if task in self.responses:
             response = deepcopy(self.responses[task])
+            if task in {"normalize_idea", "assess_sufficiency"}:
+                # ADR-071: the reference profile instructs intake-v2; answer the
+                # instructed version (same contents, no part-kind unknown here).
+                response["prompt_version"] = re.search(
+                    r"\nprompt_version: ([a-z0-9.-]+)\n", payload["messages"][0]["content"]
+                ).group(1)
             if task in {"decompose_a", "decompose_b"}:
                 response["prompt_version"] = re.search(
                     r"prompt_version=([^; .]+)", payload["messages"][0]["content"]

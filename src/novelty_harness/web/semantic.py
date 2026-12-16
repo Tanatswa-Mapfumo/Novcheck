@@ -12,7 +12,12 @@ from pydantic import BaseModel, JsonValue, ValidationError
 from novelty_harness.domain.idea import CanonicalIdeaRepresentation
 from novelty_harness.intake.models import NormalizationDraft
 from novelty_harness.intake.normalization import GroundingError, validate_extractive_grounding
-from novelty_harness.intake.prompts import NORMALIZATION_VERSION, SUFFICIENCY_VERSION
+from novelty_harness.intake.prompts import (
+    NORMALIZATION_V2_VERSION,
+    NORMALIZATION_VERSION,
+    SUFFICIENCY_V2_VERSION,
+    SUFFICIENCY_VERSION,
+)
 from novelty_harness.intake.sufficiency import SufficiencyReasoning, apply_sufficiency_ceiling
 from novelty_harness.mcu.alignment import (
     ALIGNMENT_NOTES,
@@ -312,7 +317,13 @@ def _check_native_grounding(
     step_guards: bool = False,
 ) -> None:
     if task == "normalize_idea" and type(model) is NormalizationDraft:
-        if model.prompt_version != NORMALIZATION_VERSION:
+        # ADR-071: the instructed v2 version is checked like v1; nothing else changes.
+        expected = (
+            NORMALIZATION_V2_VERSION
+            if prompt_version == NORMALIZATION_V2_VERSION
+            else NORMALIZATION_VERSION
+        )
+        if model.prompt_version != expected:
             return  # The actual native component owns its terminal version check.
         originals = [block.text for block in context if block.label == "original_input"]
         if len(originals) != 1:
@@ -337,7 +348,12 @@ def _check_native_grounding(
                 raise _GraphRejection(str(error)) from error
             raise
     elif task == "assess_sufficiency" and type(model) is SufficiencyReasoning:
-        if model.prompt_version != SUFFICIENCY_VERSION:
+        expected = (
+            SUFFICIENCY_V2_VERSION
+            if prompt_version == SUFFICIENCY_V2_VERSION
+            else SUFFICIENCY_VERSION
+        )
+        if model.prompt_version != expected:
             return  # Preserve the native analyzer's terminal prompt check first.
         originals = [block.text for block in context if block.label == "canonical_idea"]
         if len(originals) != 1:
