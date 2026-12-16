@@ -351,8 +351,13 @@ async def run_with_reask[T: BaseModel, R](
     schema_reask: bool = False,
     step_guard: StepGuard[Any] | None = None,
     truncation: TruncationRetry[R] | None = None,
+    detail: Callable[[T, str], str] | None = None,
 ) -> tuple[T, R]:
     """Return the proposal and ``check``'s result; at most one fixed-note re-ask.
+
+    - ``detail(rejected, message)``, when given, returns text appended to the note
+      of a noted ``check`` rejection. It must build that text only from fixed
+      phrases and schema enum values, never from model or runtime text (ADR-073).
 
     - A rejection is noted only if ``type(error)`` is exactly one of ``error_types``
       (or the ``ValueError`` unwrapped from a single pydantic ``value_error``) and
@@ -519,6 +524,8 @@ async def run_with_reask[T: BaseModel, R](
                     label=rejected_label, text=canonical_json(proposal.model_dump(mode="json"))
                 ),
             )
+            if detail is not None:
+                note += detail(proposal, str(error))
             feedback = _feedback(policy, judge, rejected_label, category, note, rejected=True)
             continue
         if refuse_favourable and truncation is not None and truncation.favourable is not None:

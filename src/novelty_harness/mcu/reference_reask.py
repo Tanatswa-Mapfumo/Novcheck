@@ -261,7 +261,8 @@ REVIEW_NOTES: Mapping[str, tuple[str, str]] = {
         "Every structural test whose passed is true or false must carry source_support "
         "excerpts copied character-for-character from the original_input context block. "
         "Keep every structural test's passed value and severity exactly as in the rejected "
-        "proposal; only add the literal excerpts.",
+        "proposal and change only source_support: remove or replace every excerpt that is "
+        "not one unbroken span of original_input, and add one where a test has no excerpt.",
     ),
 }
 
@@ -302,6 +303,7 @@ async def run_with_reask[T: BaseModel, R](
     policy: str = POLICY,
     rejected_label: str = REJECTED_LABEL,
     on_rejection: Callable[[str, int, bool], None] | None = None,
+    detail: Callable[[T, str], str] | None = None,
 ) -> tuple[T, R]:
     """ADR-053's entry point with its defaults; the mechanism lives in ADR-056's
     ``runtime.semantic.reask`` (moved unchanged, so request bytes are identical).
@@ -325,4 +327,5 @@ async def run_with_reask[T: BaseModel, R](
         guard=guard,
         guard_categories=guard_categories,
         on_rejection=on_rejection,
+        detail=detail,
     )
