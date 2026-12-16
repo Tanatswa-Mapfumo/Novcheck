@@ -1,5 +1,7 @@
 # Phase 7 role prompts against their enforced rules (ADR-072, offline audit, 16 Dec 2026)
 
+Built on `claude/p7-prompt-rules` (from `cb26ec0`, unmerged).
+
 Branch `claude/p7-prompt-rules` from `cb26ec0`, unmerged, no validator or guard change.
 No paid call, nothing pushed, nothing run on the Mac. Probe-02 evidence was read only
 in the cloud container; no idea or case text is quoted here (IDs and rule texts only).
@@ -89,11 +91,11 @@ Legend: S = stated, P = partly stated, X = silent, C = contradicted.
 
 - Offline render on the branch (no credential, no network): packet digest unchanged
   `4b5e4a260165da1ed0f8973423248b416cd89657a145e7fb5e31d2155f6b9c01`.
-  - prosecution request 248,060 bytes, sha256 `148f05100eea5e126094a13f6f5b8d407a124fd9dd071f2fd838397dac97e31d`
-    (probe-02 sent 246,579; +1,481 bytes, about +350 tokens)
-  - defence request 247,153 bytes, sha256 `15653f9020341468acb84165be9c173b77f0671065d4c4943d66976f88721e7f`
-    (probe-02 sent 245,808; +1,345 bytes)
-  - Instruction length: prosecution 2,972 → 4,590 characters (defence 4,445, rebuttal 4,164, judge 4,778).
+  - prosecution request 248,435 bytes, sha256 `2f6989d2608c7d90ac14e37bea426f5159249c23516151f6b4d83c9a7bc42a1e`
+    (probe-02 sent 246,579; +1,856 bytes, about +450 tokens)
+  - defence request 247,528 bytes, sha256 `011888167e08af3cf39d76d67f2fccfc7ab76e1c47b97ba4c3d6976b7c805476`
+    (probe-02 sent 245,808; +1,720 bytes)
+  - Instruction length: prosecution 2,972 → 4,828 characters (defence 4,683, rebuttal 4,404, judge 5,555).
   - Cost change per call well under 0.1 US cent; probe-02's 3 calls cost 0.2045 dollars.
 - A re-probe needs: the branch merged on the Mac; a new owner card and approval record
   (new probe_permission; the record pins packet digest and method set, both unchanged,
@@ -114,6 +116,48 @@ Legend: S = stated, P = partly stated, X = silent, C = contradicted.
    new rule-set id would be a registry change.
 5. Rebuttal and judge rules are untested live; the probe covers first passes only.
 
-## 7. Checks run on the branch
+## 7. Answers to the build thread's review points
 
-See SHA256SUMS and the build-thread message for the test results of this delivery.
+1. Governance: ADR-072 (Proposed) and a status.yaml entry (PROPOSED_NOT_ACCEPTED, owner
+   card required) are on the branch. Note: status.yaml did not parse as YAML already at
+   cb26ec0 (line 8, an unquoted ": " in the long source line); the new entry parses.
+2. IDs: need_id and request_id are plain str, no length or pattern check anywhere, and
+   SQLite does not enforce String(n). The retry guard compares need (target, gate) and gap
+   (target, gap_type, stage), never IDs. Tested with 8d2b, a longest run 11 target_id.
+   After review the prefix names stage and role (rebuttal-prosecutor, rebuttal-defender,
+   judge plus the label and argument_id of the first entry in blinded_arguments, which
+   differ between the two counterbalanced orders), because all answers of a target are
+   joined (needs.py:603-636). Residual: two judge runs in the same order (alternate
+   model) can share a prefix; they clash only if their content differs.
+3. A gate C gap with no linked comparison on a comparisons=NONE target passes every check
+   (tested). v5 still says gate B there (C means a comparison stays unresolved), unless
+   the GATE D line lists a basis for that target.
+4. Nothing ADR-065 asked of rebuttal or judge is lost: no-comparison-target now applies
+   to all four roles (rebuttal cites nothing for such a target; judge puts none of its
+   IDs in phase6_basis_ids and gives no counterfactual). The v4 rebuttal sentence "may
+   only be UNRESOLVED" was never enforceable (no field) and is dropped.
+5. A v5-compliant answer cannot reach clarify_unproved_gate_d's conversion: the GATE D
+   line lists only bases that already pass validate_research_gap_request
+   (needs.py:240-327), so a copied basis validates. The terminal store check can still be
+   met across roles: one role's input need plus another role's valid Gate D gap on a
+   target with a listed basis. Fixing that is a store decision.
+6. Only batches name rules. Rebuttal and judge retries append the fixed recovery text,
+   bound by adjudication/execution.py:149. Naming there needs a recorded-rule binding
+   like ADR-056's batch amendment plus the 14 judge messages in PHASE7_MESSAGES: about one
+   day, five source files, an ADR amendment.
+7. Independent review: see section 8.
+
+## 8. Independent review
+
+- Review 1 (fresh agent, range cb26ec0..23fd47a): CHANGES REQUIRED, 2 major, 6 minor,
+  3 nits. Major: the judge counterfactual rule allowed a null nearest comparison, which
+  judge.py:328 always rejects; the role+target ID prefix made judge and rebuttal IDs
+  collide deterministically. All fixed in 720b593.
+- Review 2 (fresh agent, 23fd47a..720b593): CHANGES REQUIRED on one point, judge IDs
+  still collided because the adapter keeps Argument A fixed and only changes listing
+  order; plus two wording points on Gate C/D eligibility. Fixed in d1b9db7 (prefix by
+  the first listed label and its ID; NOT_APPLICABLE_TO_DIRECT needs gate C
+  DIRECT_ESTABLISHED or null; partial state needs no decisive comparison).
+- Both reviews confirmed: no change to validators, reask_guard.py, phase7_store.py or
+  phase7_batch_store.py; default set bytes unchanged; v4/batch-v3 still reverify;
+  not-model-facing classification correct. The last fix was not re-reviewed a third time.

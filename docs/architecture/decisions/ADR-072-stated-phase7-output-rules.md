@@ -31,7 +31,7 @@ An audit of every check a role answer meets (schemas, `needs.py`, `roles.py` cit
 
 ## Consequences
 
-- Each role request grows by about 1,300 to 1,500 bytes (about 350 tokens); cost per call rises by well under 0.1 US cent.
+- Each role request grows by about 1,700 to 1,900 bytes (about 450 tokens); cost per call rises by well under 0.1 US cent.
 - A model that follows the rules can no longer be sent toward a Gate D gap that the packet cannot support.
 - Run 11's packet digest is unchanged; the probe's request digests change, so a re-probe needs a new owner approval record.
 - If rejected: point the compact set back at v4 / batch-v3 and remove the v5 entries, `output_rules.py`, `shared_value_error` and the keep sentence. No stored record depends on them.
