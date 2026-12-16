@@ -459,3 +459,11 @@ compatibility_decisions:
     independent_review: CONFORMING (wording fixes applied)
     user_approval: REQUIRED_OWNER_DECISION_CARD
     paid_calls: NONE
+  ADR-077:
+    status: PROPOSED_NOT_ACCEPTED
+    artifact: docs/architecture/decisions/ADR-077-journal-reask-notes.md
+    branch: claude/p6-no-citation-fix (on 2de53ec, unmerged)
+    scope: reference profile journals each re-ask note (reask-notes.jsonl); no request, result or hash change
+    independent_review: PENDING
+    user_approval: REQUIRED_OWNER_DECISION_CARD
+    paid_calls: NONE

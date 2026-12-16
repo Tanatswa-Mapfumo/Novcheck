@@ -519,6 +519,11 @@ class _ReferenceBatchRolesFactory:
         )
 
 
+REASK_MARKER = "\nRecovery policy "
+REASK_NOTE_POLICY = "alpha-reask-note-journal-v1"
+REASK_NOTE_CAP = 8000
+
+
 class _AuditedModelProvider:
     """Persist the already credential-checked provider result before native validation.
 
@@ -526,8 +531,43 @@ class _AuditedModelProvider:
     Native schema and grounding validators still decide whether it is usable.
     """
 
-    def __init__(self, provider: DeepSeekProvider, path: Path) -> None:
+    def __init__(
+        self, provider: DeepSeekProvider, path: Path, *, journal_notes: bool = False
+    ) -> None:
         self.provider, self.path = provider, path
+        # Reference profile only: journal the full re-ask note of every retry request.
+        self.journal_notes = journal_notes
+
+    def _journal_note(
+        self, task: str, context: Sequence[ContextBlock], request_hash: str | None
+    ) -> None:
+        """Append the re-ask note a request carries (its trusted instruction from the
+        first REASK_MARKER on). The note is application-authored by design (fixed
+        notes, schema paths, positions, enum values); the rejected proposal travels in
+        an untrusted context block and is never read here. Request bytes are unchanged."""
+        notes = [
+            b.text[b.text.index(REASK_MARKER) :]
+            for b in context
+            if b.trusted_instruction and REASK_MARKER in b.text
+        ]
+        if not notes:
+            return
+        note = "\n".join(notes)
+        row = {
+            "policy": REASK_NOTE_POLICY,
+            "task": task,
+            "request_hash": request_hash,
+            "note_sha256": hashlib.sha256(note.encode()).hexdigest(),
+            "note_characters": len(note),
+            "note": note[:REASK_NOTE_CAP],
+            "truncated": len(note) > REASK_NOTE_CAP,
+        }
+        target = self.path.parent / "reask-notes.jsonl"
+        fd = os.open(target, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "a") as stream:
+            stream.write(json.dumps(row) + "\n")
+            stream.flush()
+            os.fsync(stream.fileno())
 
     @property
     def name(self) -> str:
@@ -545,9 +585,16 @@ class _AuditedModelProvider:
         context: Sequence[ContextBlock],
         config: LLMCallConfig,
     ) -> StructuredResult:
-        result = await self.provider.generate_structured(
-            task=task, schema=schema, context=context, config=config
-        )
+        try:
+            result = await self.provider.generate_structured(
+                task=task, schema=schema, context=context, config=config
+            )
+        except BaseException:
+            if self.journal_notes:
+                self._journal_note(task, context, None)
+            raise
+        if self.journal_notes:
+            self._journal_note(task, context, result.call.request_hash)
         fd = os.open(self.path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, "a") as stream:
             stream.write(
@@ -810,7 +857,9 @@ async def _run_with_clients(
         else None,
     )
     runners: list[SemanticRunner] = []
-    audited_provider = _AuditedModelProvider(provider, data_dir / "model-results.jsonl")
+    audited_provider = _AuditedModelProvider(
+        provider, data_dir / "model-results.jsonl", journal_notes=reference_profile
+    )
 
     def runner(
         *, thinking: bool = False, batch: bool = False, compact_role: bool = False
