@@ -114,8 +114,8 @@ def verified_comparison(chain: VerifiedEvidenceChain) -> VerifiedComparison:
         claim_id=chain.bundle.claim.claim_id,
         verification_id=chain.verification.verification_id,
         # ADR-076: the comparison cites only the verifier's own passages, as the validator
-        # above and the Phase 6 assessment view require. The edge may still carry the
-        # mapper passages it examined when the verifier cited none (non-support-bearing).
+        # above requires. The edge may still carry the mapper passages it examined when
+        # the verifier cited none (non-support-bearing states only).
         passage_ids=canonical_verifier_citations(chain.verification),
         chronology=chain.edge.chronology,
         context_completeness=chain.verification.context_completeness,
