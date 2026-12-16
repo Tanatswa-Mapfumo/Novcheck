@@ -1,6 +1,7 @@
 # ADR-074: Name the items at fault in the fixed-note re-asks before the final stage
 
-- Status: **Proposed**. Branch `claude/named-reasks` on top of `fbee712` (ADR-073). Not approved, not merged. Needs owner acceptance (decision card) and an independent review.
+- Status: **Accepted**. Owner card cmsg_013vPvbKqECnSwXDG4Wp1FhmX2Rioo5GmuPXoTf3JG5jsK answered 2026-12-16T21:56:06Z (answer cmsg_013vPvbKqECnSwXDG4Wp1FhmDjLmdYVu11aWNKE19K3K9F): "Fixes downloaded, use them in run 13". Independent review on the Mac: CONFORMING (every printed mcuref_ ID traced to the application's inventory, source_inventory.py:55 / hashing.py:34-36; no model text reaches a re-ask; legacy bytes unchanged). Merged into main as 0665877.
+- Follow-ups (minor, docs and wording): the status scope line omits the mcuref_ IDs; the decomposition excerpt RULE is also appended to the seven graph messages (decomposition_faults.py:25); the plan_faults.py:4 docstring names unit_detail for unit_faults.
 - Date: 16 December 2026
 - Extends: ADR-073 (the `detail` hook of `run_with_reask`) to four more steps. Amends ADR-053 (reconciliation plan), ADR-055 (research-plan re-ask) and ADR-056 (shared step retry) only in the text of a re-ask; the native recovery of `AlphaSemanticRunner` gets the same addition for the reference profile only.
 - Development note: [review-named-support-20261216](../../development/review-named-support-20261216.md) (ranking).

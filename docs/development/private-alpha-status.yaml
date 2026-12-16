@@ -1166,5 +1166,5 @@ retry_fixes_decision_20261216:
   answer_reference: "cmsg_013vPvbKqECnSwXDG4Wp1FhmDjLmdYVu11aWNKE19K3K9F"
   choice: "Fixes downloaded, use them in run 13"
   part1_adr073: "claude/review-named-support fbee712, independent Mac review CONFORMING (two low wording findings), merged a9d37ab"
-  part2_adr074: "claude/named-reasks e3d26e8, review in progress at the time of this entry"
+  part2_adr074: "claude/named-reasks e3d26e8, independent Mac review CONFORMING (three minor doc and wording findings), merged 0665877"
   bundle: "novcheck-retry-fixes-e3d26e8.bundle 44802 B sha256 cfd519ae1f08dd76ef8d390454c936eab4f5e1cb15599917528d7df5324960a0"
