@@ -23,6 +23,8 @@ from novelty_harness.mcu.alignment import (
     candidate_pairs,
     check_alignment_references,
 )
+from novelty_harness.mcu.alignment_faults import RULE as ALIGNMENT_RULE
+from novelty_harness.mcu.alignment_faults import alignment_faults
 from novelty_harness.mcu.critic import ReconciliationProposal, validate_criticism
 from novelty_harness.mcu.decomposition import validate_decomposition
 from novelty_harness.mcu.decomposition_faults import RULE as DECOMPOSITION_RULE
@@ -269,6 +271,18 @@ def _native_detail(
             result = MCUDecomposition.model_validate_json(canonical_json(data), strict=True)
             return describe_faults(
                 decomposition_faults(message, result, idea.original_input), DECOMPOSITION_RULE
+            )
+        if task == "align_mcus":
+            sides: list[MCUDecomposition] = []
+            for label in ("left", "right"):
+                values = [b.text for b in context if b.label == label]
+                if len(values) != 1:
+                    return ""
+                sides.append(MCUDecomposition.model_validate_json(values[0]))
+            proposal = AlignmentProposal.model_validate_json(canonical_json(data), strict=True)
+            return describe_faults(
+                alignment_faults(message, proposal, candidate_pairs(sides[0], sides[1])),
+                ALIGNMENT_RULE,
             )
     except Exception:  # the fixed note alone still holds
         return ""
@@ -733,7 +747,10 @@ class AlphaSemanticRunner(SemanticRunner):
                         _native_detail(
                             spec.task_name, self.capture.result.data, context, str(error)
                         )
-                        if self.step_guards and isinstance(error, (GroundingError, _GraphRejection))
+                        if self.step_guards
+                        and isinstance(
+                            error, (GroundingError, _GraphRejection, _AlignmentRejection)
+                        )
                         else ""
                     )
                 )
