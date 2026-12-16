@@ -16,6 +16,8 @@ from novelty_harness.intake.normalization_faults import RULE as NORMALIZATION_RU
 from novelty_harness.intake.normalization_faults import normalization_faults
 from novelty_harness.intake.prompts import NORMALIZATION_VERSION, SUFFICIENCY_VERSION
 from novelty_harness.intake.sufficiency import SufficiencyReasoning, apply_sufficiency_ceiling
+from novelty_harness.intake.sufficiency_faults import RULE as SUFFICIENCY_RULE
+from novelty_harness.intake.sufficiency_faults import sufficiency_faults
 from novelty_harness.mcu.alignment import (
     ALIGNMENT_NOTES,
     ALIGNMENT_VERSION,
@@ -272,6 +274,9 @@ def _native_detail(
             return describe_faults(
                 decomposition_faults(message, result, idea.original_input), DECOMPOSITION_RULE
             )
+        if task == "assess_sufficiency":
+            reasoning = SufficiencyReasoning.model_validate_json(canonical_json(data), strict=True)
+            return describe_faults(sufficiency_faults(message, reasoning), SUFFICIENCY_RULE)
         if task == "align_mcus":
             sides: list[MCUDecomposition] = []
             for label in ("left", "right"):
@@ -749,7 +754,13 @@ class AlphaSemanticRunner(SemanticRunner):
                         )
                         if self.step_guards
                         and isinstance(
-                            error, (GroundingError, _GraphRejection, _AlignmentRejection)
+                            error,
+                            (
+                                GroundingError,
+                                _GraphRejection,
+                                _AlignmentRejection,
+                                _SufficiencyRejection,
+                            ),
                         )
                         else ""
                     )
