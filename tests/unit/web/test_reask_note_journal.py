@@ -128,3 +128,11 @@ def test_every_reask_family_is_recognised_and_untrusted_text_is_ignored(tmp_path
     )  # pyright: ignore[reportPrivateUsage]
     [row] = [json.loads(x) for x in (tmp_path / "reask-notes.jsonl").read_text().splitlines()]
     assert row["note"] == marker
+
+
+def test_markers_are_the_live_recovery_constants():
+    from novelty_harness.adjudication.prompts import RECOVERY_INSTRUCTION as P7
+    from novelty_harness.reporting.prompts import RECOVERY_INSTRUCTION as P8
+    from novelty_harness.web.assessment import REASK_MARKERS
+
+    assert REASK_MARKERS[1] is P7 and REASK_MARKERS[2] is P8

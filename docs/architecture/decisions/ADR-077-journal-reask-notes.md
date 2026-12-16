@@ -1,6 +1,6 @@
 # ADR-077: Journal the full re-ask note in the reference profile
 
-- Status: **Proposed**. Independent review CHANGES REQUIRED (2 blocking: write order and error masking; Phase 7/8 markers; tests), all fixed. Branch `claude/p6-no-citation-fix` on 2de53ec. Not merged.
+- Status: **Proposed**. Independent review CHANGES REQUIRED (2 blocking: write order and error masking; Phase 7/8 markers; tests), all fixed; re-review CONFORMING. Branch `claude/p6-no-citation-fix` on 2de53ec. Not merged.
 - Date: 16 December 2026
 
 ## Context
@@ -20,8 +20,7 @@ The markers are "\nRecovery policy " (`run_with_reask` and `run_step_reask` incl
 
 ## Safety
 
-- The journal is best effort: it is written after the `model-results.jsonl` row, and a write failure (disk, symlink) is counted in `journal_failures` and never fails the call or replaces an error.
-
+- The journal is best effort: it is written after the `model-results.jsonl` row, and a write failure (disk, symlink) is counted in the in-memory `journal_failures` attribute (not yet surfaced) and never fails the call or replaces an error.
 - The note is application-authored by design: fixed notes, schema paths, positions, enum values and fixed phrases (ADR-073 to ADR-075).
 - Only trusted instruction blocks are read. The rejected proposal travels in an untrusted context block and is never journaled.
 - Request bytes, `model-results.jsonl` and every existing journal and hash binding are unchanged. The legacy profile writes nothing new.
