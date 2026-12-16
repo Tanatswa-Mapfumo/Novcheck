@@ -1,6 +1,8 @@
 # ADR-072: State every enforced Phase 7 output rule in the role prompts
 
-- Status: **Proposed**. Built on branch `claude/p7-prompt-rules` from `cb26ec0` only. Not approved, not merged. Needs owner acceptance (decision card) and an independent review.
+- Status: **Accepted**. Owner card cmsg_013vPvbKqECnSwXDG4Wp1FhmSWwnX4cQt6Uv7d6S1wfFuw answered 2026-12-16T14:17:00Z: "Done, and yes to the test calls" (the Mac reviews the fix; if it passes, the new instructions are adopted and up to 6 test calls, at most 60 cents, run, then run 12 if both answers are accepted). Independent review on the Mac: CONFORMING. Render on the Mac: packet digest 4b5e4a26...9c01 unchanged; prosecution request 248,435 bytes sha256 2f6989d2..., defence 247,528 bytes sha256 011888167e.... Merged into main as f02afb7.
+- Method set name: compact-role-display-v1 names the display projection, which is unchanged. Its current methods advanced on 16 Dec 2026 from p7-*-v4 and p7-batch-*-v3 to p7-*-v5 and p7-batch-*-v4. Probe-01 and probe-02 evidence under this set name used v4.
+- Follow-ups after run 12 (review findings 2-5): rule naming for rebuttal and judge re-asks; the two store checks the prompts do not state (phase7_store.py:960, :977-980); the NO_JUDGE_RUBRIC_LABELS v2 label.
 - Date: 16 December 2026
 - Development note: [p7-prompt-rules-20261216](../../development/p7-prompt-rules-20261216.md)
 - Amends: the ADR-065 method set `compact-role-display-v1` (its current methods move from v4 / batch-v3 to v5 / batch-v4) and the ADR-056 named batch re-ask (`named-rule-v1`).
