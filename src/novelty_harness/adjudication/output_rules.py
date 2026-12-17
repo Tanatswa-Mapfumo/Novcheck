@@ -264,7 +264,6 @@ OUTPUT_RULES: tuple[OutputRule, ...] = (
         "UNASSESSABLE or UNRESOLVED.",
         frozenset(
             {
-                "Judge cannot declare direct applicability without a Phase 6 direct chain",
             }
         ),
     ),
