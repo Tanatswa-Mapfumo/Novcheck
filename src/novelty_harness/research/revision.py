@@ -487,7 +487,10 @@ class SearchPlanReviser:
                 return result
 
             def slice_detail(
-                proposal: SliceRevisionProposal | SliceRevisionProposalV2 | SliceRevisionProposalV3,
+                proposal: SliceRevisionProposal
+                | SliceRevisionProposalV2
+                | SliceRevisionProposalV3
+                | SliceRevisionProposalV4,
                 message: str,
                 mcu_id: str = mcu_id,
                 index: int = index,
@@ -869,7 +872,7 @@ async def review_and_revise(
 
 
 def _plan_wide_detail(
-    proposal: PlanWideRevisionProposal,
+    proposal: PlanWideRevisionProposal | PlanWideRevisionProposalV2,
     message: str,
     plan: ResearchPlan,
     idea: CanonicalIdeaRepresentation,
