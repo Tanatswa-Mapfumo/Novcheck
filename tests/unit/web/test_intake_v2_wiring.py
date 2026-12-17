@@ -143,9 +143,7 @@ async def _profile_intake_versions(tmp_path, profile, intake_prompts):
 
 
 async def test_reference_profile_end_to_end_sends_intake_v2(tmp_path):
-    sent = await _profile_intake_versions(
-        tmp_path, "private-alpha-reference-batch-v1", "intake-v2"
-    )
+    sent = await _profile_intake_versions(tmp_path, "private-alpha-reference-batch-v1", "intake-v2")
     assert sent == [
         ("normalize_idea", "normalization-v2"),
         ("assess_sufficiency", "sufficiency-v2"),

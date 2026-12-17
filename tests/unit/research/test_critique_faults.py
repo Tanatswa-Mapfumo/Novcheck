@@ -1,6 +1,5 @@
 """ADR-075 rank 7: the critique re-ask names the issues at fault."""
 
-
 from novelty_harness.research import critique as module
 from novelty_harness.research.critique import MAX_ISSUE_TEXT, MAX_ISSUES
 from novelty_harness.research.critique_faults import (
