@@ -451,3 +451,31 @@ compatibility_decisions:
     independent_review: CONFORMING (two reviews; test asks added)
     user_approval: REQUIRED_OWNER_DECISION_CARD
     paid_calls: NONE
+  ADR-076:
+    status: PROPOSED_NOT_ACCEPTED
+    artifact: docs/architecture/decisions/ADR-076-uncited-verification-comparison.md
+    branch: claude/p6-no-citation-fix (on 2de53ec, unmerged)
+    scope: verified_comparison takes passage_ids from the verifier's citations (run 13 Phase 6 stop); no validator, guard or limit change
+    independent_review: CONFORMING (wording fixes applied)
+    user_approval: REQUIRED_OWNER_DECISION_CARD
+    paid_calls: NONE
+  ADR-077:
+    status: PROPOSED_NOT_ACCEPTED
+    artifact: docs/architecture/decisions/ADR-077-journal-reask-notes.md
+    branch: claude/p6-no-citation-fix (on 2de53ec, unmerged)
+    scope: reference profile journals each re-ask note (reask-notes.jsonl); no request, result or hash change
+    independent_review: CONFORMING (re-review after fixes)
+  ADR-075:
+    status: PROPOSED_NOT_ACCEPTED
+    artifact: docs/architecture/decisions/ADR-075-named-reask-items-later-steps.md
+    branch: claude/named-reasks-2 (on e3d26e8, unmerged)
+    scope: alignment, critique, family-applicability, sufficiency and review copy-rule re-asks name the items at fault (positions, enums, fixed phrases); no prompt, validator, guard or limit change
+    independent_review: CONFORMING (third review; first two CHANGES REQUIRED, all fixed)
+  ADR-079:
+    status: PROPOSED_NOT_ACCEPTED
+    artifact: docs/architecture/decisions/ADR-079-uncited-passage-display-mark.md
+    branch: claude/display-uncited-mark (unmerged)
+    scope: compact display marks a passage no comparison cites NOT CITABLE (existing mark); run 11 display and probe request bytes unchanged; no prompt, validator, guard or limit change
+    independent_review: CONFORMING (re-review after one fix round)
+    user_approval: REQUIRED_OWNER_DECISION_CARD
+    paid_calls: NONE

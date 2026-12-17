@@ -205,10 +205,10 @@ def aggregate_verification(
 
     state = derive_support_state(records)
 
+    # The contract fixes reliance as the citation union in record (commitment_id) order;
+    # the answer's own judgment order is free, so it must not decide it.
     relied_on = tuple(
-        dict.fromkeys(
-            passage_id for judgment in proposal.judgments for passage_id in judgment.passage_ids
-        )
+        dict.fromkeys(passage_id for record in records for passage_id in record.passage_ids)
     )
     identity = canonical_hash(
         {

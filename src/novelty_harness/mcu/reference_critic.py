@@ -12,6 +12,7 @@ from novelty_harness.intake.excerpt_faults import EXCERPT_REASONS as SUPPORT_REA
 from novelty_harness.intake.excerpt_faults import excerpt_fault as _excerpt_fault
 from novelty_harness.mcu.alignment import DecompositionAlignment
 from novelty_harness.mcu.critic import (
+    STRUCTURAL_TESTS,
     ReconciliationProposal,
     StructuralTestResult,
     validate_criticism,
@@ -264,6 +265,87 @@ def structural_support_detail(original: str) -> Callable[[StructuralReviewV2, st
     return detail
 
 
+DIGEST_MESSAGE = "structural review is bound to foreign source/plan/construction"
+BINDING_MESSAGE = "every context binding requires exactly one independent scope judgment"
+TEST_INVENTORY_MESSAGE = "all six structural tests required exactly once"
+TEST_REFERENCE_MESSAGE = "invalid structural test MCU reference"
+REVIEW_FAULT_RULE = " Change only these items; keep every structural test verdict unchanged."
+
+
+def review_faults(
+    message: str, review: StructuralReviewV2, construction: ReconciliationConstructionV1
+) -> tuple[str, ...]:
+    """ADR-075 rank 10: the copy-from-context items a review check rejected, by field
+    name, position and test name (a fixed enum), never a digest, ID or excerpt."""
+    found: list[str] = []
+    if message == DIGEST_MESSAGE:
+        for field, ok in (
+            ("inventory_digest", review.inventory_digest == construction.inventory_digest),
+            ("plan_digest", review.plan_digest == construction.plan_digest),
+            ("construction_digest", review.construction_digest == canonical_hash(construction)),
+        ):
+            if not ok:
+                found.append(f"{field}: not copied exactly from the context")
+    elif message == BINDING_MESSAGE:
+        expected = [b.binding_id for b in construction.context_bindings]
+        seen: dict[str, int] = {}
+        for k, judgment in enumerate(review.context_binding_reviews):
+            if judgment.binding_id not in expected:
+                found.append(
+                    f"context_binding_reviews[{k}]: its binding_id is not in the construction"
+                )
+            elif judgment.binding_id in seen:
+                found.append(
+                    f"context_binding_reviews[{k}]: repeats context_binding_reviews"
+                    f"[{seen[judgment.binding_id]}]"
+                )
+            else:
+                seen[judgment.binding_id] = k
+        found.extend(
+            f"context_bindings[{i}] of the construction: no review entry"
+            for i, identity in enumerate(expected)
+            if identity not in seen
+        )
+    elif message == TEST_INVENTORY_MESSAGE:
+        names = [t.test_name for t in review.structural_tests]
+        found.extend(f"{name}: missing" for name in STRUCTURAL_TESTS if name not in names)
+        found.extend(
+            f"{name}: listed {names.count(name)} times"
+            for name in STRUCTURAL_TESTS
+            if names.count(name) > 1
+        )
+        found.extend(
+            f"structural_tests[{k}]: not one of the six tests"
+            for k, name in enumerate(names)
+            if name not in STRUCTURAL_TESTS
+        )
+    elif message == TEST_REFERENCE_MESSAGE:
+        outputs = {c.mcu.mcu_id for c in construction.candidates}
+        for k, test in enumerate(review.structural_tests):
+            for j, mcu_id in enumerate(test.mcu_ids):
+                if mcu_id not in outputs:
+                    found.append(
+                        f"structural_tests[{k}].mcu_ids[{j}]: not an MCU ID of the construction"
+                    )
+                elif mcu_id in test.mcu_ids[:j]:
+                    found.append(f"structural_tests[{k}].mcu_ids[{j}]: repeated")
+    return tuple(found)
+
+
+def review_detail(
+    original: str, construction: ReconciliationConstructionV1
+) -> Callable[[StructuralReviewV2, str], str]:
+    """ADR-073 support detail, plus the ADR-075 rank 10 items for the other notes."""
+    support = structural_support_detail(original)
+
+    def detail(review: StructuralReviewV2, message: str) -> str:
+        if message == SUPPORT_MESSAGE:
+            return support(review, message)
+        return describe_faults(review_faults(message, review, construction), REVIEW_FAULT_RULE)
+
+    return detail
+
+
 def _validate_review(
     idea: CanonicalIdeaRepresentation,
     left: MCUDecomposition,
@@ -375,7 +457,7 @@ async def reconcile_reference_decompositions(
         # replaces ADR-053 option (a), which guarded only the missing-evidence re-ask;
         # the owner's approvals make no category exception. Reference profile only.
         guard_categories=frozenset(category for category, _ in REVIEW_NOTES.values()),
-        detail=structural_support_detail(idea.original_input),
+        detail=review_detail(idea.original_input, construction),
     )
     common = derive_reconciliation_result(left, right, alignment, native)
     return ReconciliationResultV2.model_validate(

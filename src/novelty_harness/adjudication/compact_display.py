@@ -238,6 +238,8 @@ class _Renderer:
         self._provenance: dict[str, str] = {}
         self._folded: set[int] = set()
         self._passages_seen: dict[str, tuple[JsonObj, list[Json]]] = {}
+        # ADR-079: passages some comparison cites; any other shown passage is NOT CITABLE.
+        self._cited_passage_ids: set[str] = set()
         self._extra_passages: list[JsonObj] = []
         self._comparison_sources: dict[str, JsonObj] = {}
 
@@ -633,6 +635,7 @@ class _Renderer:
         cited_other: list[Json] = []
         for cited in _objs(committed.get("cited_passages")):
             passage = _obj(cited["passage"])
+            self._cited_passage_ids.add(_str(passage["passage_id"]))
             self._note_passage(passage, cited.get("commitment_ids"))
             rest = self._clean(_without(cited, ("passage", "commitment_ids")))
             if rest not in _EMPTY:
@@ -805,6 +808,10 @@ class _Renderer:
         self, passage: JsonObj, commitment_ids: Json, variants: list[Json] | None = None
     ) -> None:
         meta = _obj(self._clean(passage, ("text", "attestation")))
+        if _str(passage["passage_id"]) not in self._cited_passage_ids:
+            # ADR-079: a passage no verifier cited (examined by the mapper only) carries
+            # the mark the citation rule already names; roles.py rejects citing it.
+            meta = {"citable": "NOT CITABLE", **meta}
         if commitment_ids is not None:
             meta["commitment_ids"] = commitment_ids
         if variants is not None:
