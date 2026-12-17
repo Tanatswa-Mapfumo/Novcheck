@@ -18,6 +18,7 @@ from pydantic import JsonValue
 
 from novelty_harness.adjudication.frozen import LanguagePermissionClass, TargetFinding
 from novelty_harness.domain.enums import EvidenceFamily, ValueMaturity, VerdictState
+from novelty_harness.domain.part_kinds import PART_KIND_LIMITATION, part_kind_name
 from novelty_harness.reporting.citations import ReportCitation
 from novelty_harness.reporting.ir import CompiledAssessmentReport
 from novelty_harness.reporting.models import ReportProposalError
@@ -130,6 +131,10 @@ LIMITATION_WORDS: dict[str, str] = {
     "strong_coverage_not_established": "Search coverage was not strong enough for a firm answer.",
     "unassessed_candidate": "At least one candidate source was not assessed.",
     "unknown_combination_topology": "How the parts connect is not clear from the description.",
+    "unstated_part_kind": (
+        "The description does not say which kind of a named part is meant; "
+        "the findings depend on it."
+    ),
     "unresolved_graph_decomposition": "The idea could not be split into stable parts.",
     "unresolved_relationship_direction": (
         "The direction of a relationship between parts is unclear."
@@ -371,6 +376,30 @@ class _View:
             if isinstance(value, dict):
                 cells.append({**value, "_state": item.state})
         return tuple(cells)
+
+    def open_part_kinds(self) -> dict[str, tuple[str, ...]]:
+        """ADR-071: open part kinds, each with the parts whose own gate carried it.
+
+        Only a part whose finding carries ``unstated_part_kind`` counts, and only a
+        sentence its gate recorded that is also a recorded input unknown; so a run
+        without the v2 code renders exactly as before.
+        """
+        limited = {
+            p.finding.target_id
+            for p in self.parts
+            if PART_KIND_LIMITATION in p.finding.limiting_factors
+        }
+        recorded = {u.reason for u in self.uncertainty("INPUT_UNKNOWN")}
+        kinds: dict[str, dict[str, None]] = {}
+        for item in self.uncertainty("GATE_LIMITATION"):
+            if (
+                item.target is not None
+                and item.target.id in limited
+                and item.reason in recorded
+                and part_kind_name(item.reason) is not None
+            ):
+                kinds.setdefault(item.reason, {})[self.scope_label(item.target.id)] = None
+        return {sentence: tuple(scopes) for sentence, scopes in kinds.items()}
 
     def all_codes(self) -> tuple[str, ...]:
         codes = dict.fromkeys(code for part in self.parts for code in part.finding.limiting_factors)
@@ -738,6 +767,14 @@ def _not_checked(view: _View, sources_per_unit: int | None = None) -> list[str]:
         count = len(view.uncertainty(kind))
         if count:
             lines.append(f"- {_count(count, *text)}. [U]")
+        if kind == "INPUT_UNKNOWN":
+            # ADR-071: each open kind, with only the parts whose gate recorded it.
+            for sentence, scopes in view.open_part_kinds().items():
+                names = ", ".join(_quote(scope) for scope in scopes)
+                lines.append(
+                    f"- {_text(sentence)} The findings for {names} depend on which kind "
+                    "is meant. [U]"
+                )
     other = [c for c in codes if c not in LIMITATION_WORDS]
     if other:
         lines.append(

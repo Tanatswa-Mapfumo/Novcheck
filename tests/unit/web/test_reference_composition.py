@@ -200,7 +200,9 @@ async def test_explicit_profile_composes_native_inputs_without_claiming_a_report
         observations = ()
         diagnostics = ()
 
-    provider = RecordedProvider()
+    provider = RecordedProvider(
+        intake_prompts="intake-v2" if profile == "private-alpha-reference-batch-v1" else "intake-v1"
+    )
     monkeypatch.setattr(assessment, "DeepSeekProvider", lambda *args, **kwargs: provider)
     original_understanding = assessment.UnderstandingComponents
     understanding = []
@@ -300,6 +302,8 @@ async def test_explicit_profile_composes_native_inputs_without_claiming_a_report
         assert understanding[0].reconciliation_profile == (
             "mcu-reference-plan-v1" if reference else "legacy-v1"
         )
+        # ADR-071: intake-v2 on the reference profile only; the product stays on v1.
+        assert understanding[0].intake_prompts == ("intake-v2" if reference else "intake-v1")
     elif boundary == "batch":
         ports = call["phase7"]
         if reference:
@@ -451,7 +455,15 @@ async def _phase6_composition(tmp_path, monkeypatch, settings):
         observations = ()
         diagnostics = ()
 
-    monkeypatch.setattr(assessment, "DeepSeekProvider", lambda *a, **k: RecordedProvider())
+    monkeypatch.setattr(
+        assessment,
+        "DeepSeekProvider",
+        lambda *a, **k: RecordedProvider(
+            intake_prompts="intake-v2"
+            if settings.execution_profile == "private-alpha-reference-batch-v1"
+            else "intake-v1"
+        ),
+    )
     observed = []
 
     class CompositionObserved(Exception):
@@ -555,7 +567,11 @@ async def test_unreadable_answers_are_journaled_on_the_reference_profile_only(
 
     def capture_kwargs(*args, **kwargs):
         constructed.append(kwargs)
-        return RecordedProvider()
+        return RecordedProvider(
+            intake_prompts="intake-v2"
+            if profile == "private-alpha-reference-batch-v1"
+            else "intake-v1"
+        )
 
     observed = []
 
