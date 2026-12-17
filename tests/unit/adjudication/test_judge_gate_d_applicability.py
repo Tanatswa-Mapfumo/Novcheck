@@ -102,8 +102,4 @@ def test_same_outcome_as_a_null_gate_d_proposal(tmp_path) -> None:
     for (target, a), (_, b) in zip(unproved, plain, strict=True):
         da = evaluate_gate_d(packet, target, a, a.counterfactual)
         db = evaluate_gate_d(packet, target, b, b.counterfactual)
-        assert (da.state, da.limiting_factors, da.accepted_judge_finding_ids) == (
-            db.state,
-            db.limiting_factors,
-            db.accepted_judge_finding_ids,
-        )
+        assert da == db

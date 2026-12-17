@@ -1,6 +1,6 @@
 # ADR-078: A judge's unproved NOT_APPLICABLE_TO_DIRECT is unresolved, not fatal
 
-- Status: **Proposed**. Needs the owner's decision card: it changes what the Gate D pass does with an answer it used to refuse. Branch `claude/judge-gate-d-unresolved` on 454ea22. Not merged.
+- Status: **Proposed**. Independent review CONFORMING. Needs the owner's decision card: it changes what the Gate D pass does with an answer it used to refuse. Branch `claude/judge-gate-d-unresolved` on 454ea22. Not merged.
 - Date: 17 December 2026
 - Found by: the Phase 6-8 crash sweep of 16-17 Dec (rank 1). No live run has hit it.
 
