@@ -64,6 +64,7 @@ from novelty_harness.evidence.mapping.prompts import (
     MAPPER_PROMPT_VERSION,
     MAPPER_REFERENCE_PROMPT_VERSION,
 )
+from novelty_harness.evidence.phase6_pipeline import DISCOVERY_HASH_V1, UNIT_RRF_V1
 from novelty_harness.evidence.verification.prompts import (
     VERIFIER_PROMPT_VERSION,
     VERIFIER_REFERENCE_PROMPT_VERSION,
@@ -90,14 +91,18 @@ from novelty_harness.ports.models import (
 from novelty_harness.ports.reporting import ReportPorts
 from novelty_harness.ports.retrieval_audit import BudgetExhausted
 from novelty_harness.providers.crossref_pagination import CrossrefRetrievalProvider
-from novelty_harness.providers.deepseek import DeepSeekObservation, DeepSeekProvider
+from novelty_harness.providers.deepseek import (
+    DeepSeekObservation,
+    DeepSeekProvider,
+    observation_record,
+)
 from novelty_harness.providers.http import HTTPRuntime
 from novelty_harness.providers.openalex_semantic import OpenAlexRetrievalProvider
 from novelty_harness.providers.registry import ProviderRegistry
 from novelty_harness.reporting.models import ReportGenerationLimits, ReportOptions
 from novelty_harness.reporting.prompts import RECOVERY_INSTRUCTION as REPORT_RECOVERY_INSTRUCTION
 from novelty_harness.reporting.reader import ReviewFailureIssue, ReviewFailureNotice
-from novelty_harness.research.adaptive.scheduling import UNIT_ROUND_ROBIN_V1
+from novelty_harness.research.adaptive.scheduling import UNIT_ROUND_ROBIN_V1, UNIT_ROUND_ROBIN_V2
 from novelty_harness.research.adaptive.stopping import StoppingPolicy
 from novelty_harness.research.applicability import EvidenceFamilyApplicabilityAssessor
 from novelty_harness.research.coverage import CoveragePolicy
@@ -407,7 +412,7 @@ class LiveUsageJournal:
     def __call__(self, observation: DeepSeekObservation) -> None:
         fd = os.open(self.path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, "a") as stream:
-            stream.write(json.dumps(asdict(observation)) + "\n")
+            stream.write(json.dumps(observation_record(observation)) + "\n")
             stream.flush()
             os.fsync(stream.fileno())
 
@@ -750,6 +755,12 @@ def provider_query_contract(execution_profile: str) -> ProviderQueryContract | N
     return None
 
 
+def search_context_rule(execution_profile: str) -> bool:
+    """ADR-066: only the explicit reference profile states the idea-context rule
+    (strategist batch v4, reviser slice v4 and plan-wide v2, critic v6)."""
+    return execution_profile == "private-alpha-reference-batch-v1"
+
+
 def phase3_known_tail(
     mcu_count: int, *, per_mcu_planning: bool
 ) -> tuple[tuple[WorkStage, str], ...]:
@@ -839,6 +850,10 @@ async def _run_with_clients(
     review_permission = settings.search_review_failure_permission if reference_profile else None
     # ADR-064: the owner's one-run peak-hours permission and the peak prices it ran at.
     peak_permission = settings.peak_hours_permission if reference_profile else None
+    # ADR-068: per-run search documents and page floor (reference profile, marked live
+    # smoke run only; the settings validator enforces both). Absent: 12 and v1 paging.
+    search_documents = settings.search_max_documents if reference_profile else None
+    search_page_floor = settings.search_page_floor if search_documents is not None else None
     run_settings: dict[str, object] = {}
     if per_run_sources is not None:
         run_settings |= {
@@ -857,6 +872,14 @@ async def _run_with_clients(
             "peak_price_input_per_mtok": settings.peak_price_input_per_mtok,
             "peak_price_output_per_mtok": settings.peak_price_output_per_mtok,
             "peak_hours_permission_source": "live-smoke one-run owner permission (ADR-064)",
+        }
+    if search_documents is not None:
+        run_settings |= {
+            "search_max_documents": search_documents,
+            "search_default_max_documents": settings.max_documents,
+            "search_page_floor": search_page_floor,
+            "search_scheduling": UNIT_ROUND_ROBIN_V2,
+            "search_documents_source": "live-smoke per-run owner approval (ADR-068)",
         }
     if run_settings:
         (data_dir / "run-settings.json").write_text(json.dumps(run_settings) + "\n")
@@ -963,7 +986,7 @@ async def _run_with_clients(
         policy = CoveragePolicy.standard()
         limits = BudgetLimits(
             max_provider_calls=settings.max_provider_calls,
-            max_retrieved_documents=settings.max_documents,
+            max_retrieved_documents=search_documents or settings.max_documents,
             max_deep_search_rounds=settings.max_deep_rounds,
             max_full_text_fetches=0,
             max_elapsed_seconds=settings.deadline_seconds,
@@ -1018,25 +1041,30 @@ async def _run_with_clients(
                 EvidenceFamilyApplicabilityAssessor(runner(), reask=step_reask),
                 # ADR-054: only the explicit reference profile plans and revises per MCU.
                 # ADR-061: and only it states and checks the provider query contract.
+                # ADR-066: and only it states the idea-context rule (batch v4).
                 SearchStrategist(
                     runner(thinking=True),
                     per_mcu_batches=per_mcu_planning,
                     query_contract=provider_query_contract(settings.execution_profile),
+                    context_rule=search_context_rule(settings.execution_profile),
                 ),
                 # ADR-058/ADR-060/ADR-063: only the reference profile uses the critic's
-                # design rules and set-aside (v3), the bounded answer (v4) and the
-                # provider query contract with its demand set-aside (v5).
+                # design rules and set-aside (v3), the bounded answer (v4), the
+                # provider query contract with its demand set-aside (v5) and, ADR-066,
+                # the idea-context rule (v6).
                 SearchPlanCritic(
                     runner(),
                     reask=step_reask,
-                    critic_version="search-critic-v5" if reference_profile else "search-critic-v2",
+                    critic_version="search-critic-v6" if reference_profile else "search-critic-v2",
                 ),
                 # ADR-063 fix 3: plan-wide issues are revised in one call (reference).
+                # ADR-066: slice v4 and plan-wide v2 restate the idea-context rule.
                 SearchPlanReviser(
                     runner(),
                     per_mcu_batches=per_mcu_planning,
                     query_contract=provider_query_contract(settings.execution_profile),
                     plan_wide=reference_profile,
+                    context_rule=search_context_rule(settings.execution_profile),
                 ),
                 ScreeningExecutor(registry, policy),
                 # ADR-058 part 2: only the reference profile plans searchable branches.
@@ -1052,7 +1080,15 @@ async def _run_with_clients(
                 ),
                 # ADR-058: only the explicit reference profile interleaves units and
                 # caps each initial request at a fair share of the document budget.
-                initial_scheduling=UNIT_ROUND_ROBIN_V1 if reference_profile else None,
+                initial_scheduling=(
+                    None
+                    if not reference_profile
+                    else UNIT_ROUND_ROBIN_V1
+                    if search_documents is None
+                    else UNIT_ROUND_ROBIN_V2
+                ),
+                # ADR-068: v2's page floor, only with per-run search documents.
+                initial_page_floor=search_page_floor,
             ),
             evidence=Phase5EvidenceComponents(),
             phase6=Phase6EvidenceComponents(
@@ -1067,6 +1103,8 @@ async def _run_with_clients(
                 mapper_prompt_version=MAPPER_REFERENCE_PROMPT_VERSION
                 if reference_profile
                 else MAPPER_PROMPT_VERSION,
+                # ADR-067: only the reference profile picks each unit's best-ranked sources.
+                source_selection_rule=UNIT_RRF_V1 if reference_profile else DISCOVERY_HASH_V1,
             ),
             phase7=phase7,
             phase8=ReportCompilationRequest(
@@ -1174,7 +1212,7 @@ async def _run_with_clients(
                     stream.write(audit.model_dump_json() + "\n")
         with (data_dir / "model-observations.jsonl").open("w") as stream:
             for observation in provider.observations:
-                stream.write(json.dumps(asdict(observation)) + "\n")
+                stream.write(json.dumps(observation_record(observation)) + "\n")
         descriptor = os.open(
             data_dir / "model-diagnostics.jsonl",
             os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW,

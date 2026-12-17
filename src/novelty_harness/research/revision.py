@@ -12,7 +12,9 @@ from novelty_harness.ports.models import ContextBlock
 from novelty_harness.research.contract_demands import CONTRACT_PREFIX
 from novelty_harness.research.critique import (
     CRITIC_SCOPED_V5_VERSION,
+    CRITIC_SCOPED_V6_VERSION,
     CRITIC_V5_VERSION,
+    CRITIC_V6_VERSION,
     SearchPlanCritic,
     bind_review,
 )
@@ -50,12 +52,16 @@ from novelty_harness.research.planning import (
 from novelty_harness.research.prompts import (
     REVISER,
     REVISER_PLAN_WIDE,
+    REVISER_PLAN_WIDE_V2,
+    REVISER_PLAN_WIDE_V2_VERSION,
     REVISER_PLAN_WIDE_VERSION,
     REVISER_SLICE,
     REVISER_SLICE_V2,
     REVISER_SLICE_V2_VERSION,
     REVISER_SLICE_V3,
     REVISER_SLICE_V3_VERSION,
+    REVISER_SLICE_V4,
+    REVISER_SLICE_V4_VERSION,
     REVISER_SLICE_VERSION,
     REVISER_VERSION,
 )
@@ -92,6 +98,12 @@ class SliceRevisionProposalV3(ContractModel):
     omissions: tuple[QueryOmission, ...]
 
 
+class SliceRevisionProposalV4(ContractModel):
+    prompt_version: Literal["search-reviser-mcu-slice-v4"]
+    intents: tuple[SearchIntent, ...]
+    omissions: tuple[QueryOmission, ...]
+
+
 class RevisedSlice(ContractModel):
     mcu_id: MCUId
     intents: tuple[SearchIntent, ...]
@@ -102,6 +114,13 @@ class PlanWideRevisionProposal(ContractModel):
     """ADR-063 fix 3: the slices a plan-wide revision changes (others are kept)."""
 
     prompt_version: Literal["search-reviser-plan-wide-v1"]
+    slices: tuple[RevisedSlice, ...]
+
+
+class PlanWideRevisionProposalV2(ContractModel):
+    """ADR-066: plan-wide v1 plus the idea-context rule; same shape."""
+
+    prompt_version: Literal["search-reviser-plan-wide-v2"]
     slices: tuple[RevisedSlice, ...]
 
 
@@ -120,9 +139,16 @@ def issue_scope(plan: ResearchPlan, issue: SearchPlanIssue) -> set[str]:
 def routes_revision(review: SearchPlanReview, issue: SearchPlanIssue) -> bool:
     """Whether a non-INFO issue widens what is revised and re-critiqued. ADR-063 review
     finding 4: a v5 ``contract_`` WARNING asks only for what the services cannot take,
-    so no revision can act on it; it is recorded but routes nothing."""
+    so no revision can act on it; it is recorded but routes nothing. ADR-066: the same
+    for v6, which keeps v5's set-aside unchanged."""
     return issue.severity != "INFO" and not (
-        review.critic_prompt_version in (CRITIC_V5_VERSION, CRITIC_SCOPED_V5_VERSION)
+        review.critic_prompt_version
+        in (
+            CRITIC_V5_VERSION,
+            CRITIC_SCOPED_V5_VERSION,
+            CRITIC_V6_VERSION,
+            CRITIC_SCOPED_V6_VERSION,
+        )
         and issue.issue_id.startswith(CONTRACT_PREFIX)
     )
 
@@ -303,6 +329,7 @@ class SearchPlanReviser:
         per_mcu_batches: bool = False,
         query_contract: ProviderQueryContract | None = None,
         plan_wide: bool = False,
+        context_rule: bool = False,
     ) -> None:
         # ADR-054: per_mcu_batches is opt-in; the default whole-plan call is unchanged.
         if query_contract is not None and not per_mcu_batches:
@@ -310,6 +337,10 @@ class SearchPlanReviser:
         # ADR-063 fix 3 (reference profile): one call for plan-wide issues.
         if plan_wide and query_contract is None:
             raise ValueError("plan-wide revision requires the provider query contract")
+        # ADR-066 (reference profile): slice v4 and plan-wide v2 state the context rule.
+        if context_rule and query_contract is None:
+            raise ValueError("the context rule requires the provider query contract")
+        self.context_rule = context_rule
         self.plan_wide = plan_wide
         self.runner = runner
         self.per_mcu_batches = per_mcu_batches
@@ -416,7 +447,10 @@ class SearchPlanReviser:
             reasked: list[bool] = []
 
             def check(
-                proposal: SliceRevisionProposal | SliceRevisionProposalV2 | SliceRevisionProposalV3,
+                proposal: SliceRevisionProposal
+                | SliceRevisionProposalV2
+                | SliceRevisionProposalV3
+                | SliceRevisionProposalV4,
                 mcu_id: str = mcu_id,
                 index: int = index,
                 mcu: MCU | None = mcu,
@@ -485,6 +519,7 @@ class SearchPlanReviser:
                 SemanticTaskSpec[SliceRevisionProposal]
                 | SemanticTaskSpec[SliceRevisionProposalV2]
                 | SemanticTaskSpec[SliceRevisionProposalV3]
+                | SemanticTaskSpec[SliceRevisionProposalV4]
             )
             if searchable is None:
                 spec = SemanticTaskSpec(
@@ -496,11 +531,16 @@ class SearchPlanReviser:
                     "revise_search", REVISER_SLICE_V2_VERSION, SliceRevisionProposalV2
                 )
                 prompt = REVISER_SLICE_V2
-            else:
+            elif not self.context_rule:
                 spec = SemanticTaskSpec(
                     "revise_search", REVISER_SLICE_V3_VERSION, SliceRevisionProposalV3
                 )
                 prompt = REVISER_SLICE_V3
+            else:
+                spec = SemanticTaskSpec(
+                    "revise_search", REVISER_SLICE_V4_VERSION, SliceRevisionProposalV4
+                )
+                prompt = REVISER_SLICE_V4
             try:
                 _, replaced[mcu_id] = await reask_unit(
                     self.runner,
@@ -630,7 +670,9 @@ class SearchPlanReviser:
         def stuck(result: dict[str, Slice]) -> list[str]:
             return [m for m in together if material[m] and result[m] == before[m]]
 
-        def check(proposal: PlanWideRevisionProposal) -> dict[str, Slice]:
+        def check(
+            proposal: PlanWideRevisionProposal | PlanWideRevisionProposalV2,
+        ) -> dict[str, Slice]:
             try:
                 ids = [s.mcu_id for s in proposal.slices]
                 if len(set(ids)) != len(ids) or not set(ids) <= members:
@@ -686,13 +728,23 @@ class SearchPlanReviser:
         reason: KeptReason | None = None
         contract_kept = False
         result: dict[str, Slice]
+        spec: (
+            SemanticTaskSpec[PlanWideRevisionProposal]
+            | SemanticTaskSpec[PlanWideRevisionProposalV2]
+        ) = (
+            SemanticTaskSpec(
+                "revise_search", REVISER_PLAN_WIDE_V2_VERSION, PlanWideRevisionProposalV2
+            )
+            if self.context_rule
+            else SemanticTaskSpec(
+                "revise_search", REVISER_PLAN_WIDE_VERSION, PlanWideRevisionProposal
+            )
+        )
         try:
             _, result = await reask_unit(
                 self.runner,
-                SemanticTaskSpec(
-                    "revise_search", REVISER_PLAN_WIDE_VERSION, PlanWideRevisionProposal
-                ),
-                REVISER_PLAN_WIDE,
+                spec,
+                REVISER_PLAN_WIDE_V2 if self.context_rule else REVISER_PLAN_WIDE,
                 [
                     ContextBlock(label="idea", text=idea.model_dump_json()),
                     ContextBlock(

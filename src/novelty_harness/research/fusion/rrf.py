@@ -9,6 +9,10 @@ from novelty_harness.ports.models import SourceRef
 from novelty_harness.research.retrieval.models import RetrievalCandidate, RetrievalStrategy
 from novelty_harness.runtime.tracing.hashing import canonical_hash
 
+# The reciprocal-rank-fusion constant shared by Phase 4 fusion and the Phase 6
+# unit-rrf-v1 source order (one value, so the two ranks agree).
+RRF_K = 60
+
 
 class FusedCandidate(ContractModel):
     model_config = ConfigDict(frozen=True)
@@ -35,7 +39,7 @@ def stream_identity(candidate: RetrievalCandidate) -> tuple[str, ...]:
 
 
 def reciprocal_rank_fusion(
-    ranked_lists: Mapping[str, Sequence[RetrievalCandidate]], *, k: int = 60
+    ranked_lists: Mapping[str, Sequence[RetrievalCandidate]], *, k: int = RRF_K
 ) -> list[FusedCandidate]:
     if type(k) is not int or k <= 0:
         raise ValueError("RRF constant must be a positive integer")

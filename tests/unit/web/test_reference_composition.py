@@ -254,17 +254,26 @@ async def test_explicit_profile_composes_native_inputs_without_claiming_a_report
     assert (step is not None) == reference
     assert call["research"].critic.reask is step
     # ADR-063: the critic is told the provider query contract on the reference profile.
+    # ADR-066: and the idea-context rule (critic v6) on the reference profile only.
     assert call["research"].critic.critic_version == (
-        "search-critic-v5" if reference else "search-critic-v2"
+        "search-critic-v6" if reference else "search-critic-v2"
     )
     # ADR-063 fix 3: plan-wide issues are revised in one call on the reference profile.
     assert call["research"].reviser.plan_wide == reference
+    # ADR-066: planner batch v4 and reviser slice v4 / plan-wide v2 on the reference
+    # profile only; the product path keeps its prompts.
+    assert call["research"].strategist.context_rule == reference
+    assert call["research"].reviser.context_rule == reference
     assert call["phase6"].reask is step
     assert call["phase6"].verifier_prompt_version == (
         "support-verifier-v2" if reference else "support-verifier-v1"
     )
     assert call["phase6"].mapper_prompt_version == (
         "evidence-mapper-v2" if reference else "evidence-mapper-v1"
+    )
+    # ADR-067: only the reference profile ranks each unit's sources by fused rank.
+    assert call["phase6"].source_selection_rule == (
+        "unit-rrf-v1" if reference else "discovery-hash-v1"
     )
     for port in ("prosecutor_rebuttal", "defender_rebuttal", "judge"):
         assert getattr(call["phase7"], port).reask is step

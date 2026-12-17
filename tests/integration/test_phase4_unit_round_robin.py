@@ -9,6 +9,7 @@ import json
 from datetime import UTC, date, datetime
 
 import httpx
+import pytest
 
 from novelty_harness.domain.enums import EvidenceFamily
 from novelty_harness.providers.crossref_pagination import CrossrefRetrievalProvider
@@ -16,7 +17,7 @@ from novelty_harness.providers.http import HTTPRuntime, RetryPolicy
 from novelty_harness.providers.openalex_semantic import OpenAlexRetrievalProvider
 from novelty_harness.providers.registry import ProviderRegistry
 from novelty_harness.research.adaptive.pipeline import run_adaptive_research
-from novelty_harness.research.adaptive.scheduling import UNIT_ROUND_ROBIN_V1
+from novelty_harness.research.adaptive.scheduling import UNIT_ROUND_ROBIN_V1, UNIT_ROUND_ROBIN_V2
 from novelty_harness.research.coverage import CoveragePolicy
 from novelty_harness.research.critique import bind_review
 from novelty_harness.research.models import (
@@ -318,3 +319,45 @@ async def test_budget_exhausted_under_round_robin_is_budget_stopped_never_satura
         for c in result.coverage_matrix
         if c.screening.mcu_id in stopped
     )
+
+
+THIRTY_SIX = REFERENCE_LIMITS.model_copy(update={"max_retrieved_documents": 36})
+
+
+async def test_v2_with_36_documents_takes_three_per_request_and_reaches_more_queries(tmp_path):
+    # ADR-068: A = 40 initial actions, D = 36, floor 3: twelve three-document requests,
+    # so 12 query/provider pairs are screened (v1 at 12 documents also sends 12, at
+    # one document each); every request stays within 24 provider calls.
+    result, requests, sink = await run_five(
+        limits=THIRTY_SIX,
+        initial_scheduling=UNIT_ROUND_ROBIN_V2,
+        initial_page_floor=3,
+        writer=RunArtifactWriter(tmp_path),
+    )
+    assert wire_pages(requests) == [3] * 12
+    assert [len(b.candidates) for b in result.batches] == [3] * 12
+    assert result.budget_usage.retrieved_documents == 36
+    assert result.budget_usage.provider_calls == len(requests) <= 24
+    assert screened_pairs(result) == {(u, p) for u in UNITS for p in ("openalex", "crossref")}
+    (schedule,) = [e for e in sink.events if e.reason_code == "RESEARCH_SCHEDULING"]
+    assert schedule.data["artifact"]["scheduling"] == UNIT_ROUND_ROBIN_V2
+    assert "max(3," in schedule.data["artifact"]["page_rule"]
+    stored = json.loads((tmp_path / "asm_research" / "phase4" / "research_result.json").read_text())
+    assert any(UNIT_ROUND_ROBIN_V2 in item and "max(3," in item for item in stored["limitations"])
+
+
+async def test_v1_schedule_record_is_unchanged_by_the_v2_rule():
+    _, _, sink = await run_five(initial_scheduling=UNIT_ROUND_ROBIN_V1)
+    (schedule,) = [e for e in sink.events if e.reason_code == "RESEARCH_SCHEDULING"]
+    assert schedule.data["artifact"]["page_rule"] == (
+        "page = max(1, remaining_documents // remaining_initial_actions)"
+    )
+
+
+@pytest.mark.parametrize(
+    ("scheduling", "floor"),
+    [(None, 3), (UNIT_ROUND_ROBIN_V1, 3), (UNIT_ROUND_ROBIN_V2, None), (UNIT_ROUND_ROBIN_V2, 5)],
+)
+async def test_page_floor_and_schedule_must_agree(scheduling, floor):
+    with pytest.raises(ValueError):
+        await run_five(initial_scheduling=scheduling, initial_page_floor=floor)
