@@ -240,3 +240,51 @@ def test_verification_contract_has_no_verdict_quality_or_rank_fields() -> None:
     assert not set(SupportVerification.model_fields) & forbidden
     parameters = set(inspect.signature(IndependentSupportVerifier.verify).parameters)
     assert parameters == {"self", "bundle", "clock"}
+
+
+async def test_reliance_order_follows_commitment_records_not_answer_order() -> None:
+    """Sweep (P6): the verifier may answer commitments in input order, which need not be
+    sorted; reliance must still equal the canonical record-order citation union."""
+
+    from novelty_harness.evidence.verification.models import PassageSupportClaim
+
+    first = make_passage("src_1", text="A threshold drives a coil.", source_version_id=VERSION)
+    second = make_passage("src_1", text="The load switches by itself.", source_version_id=VERSION)
+    claim = PassageSupportClaim(
+        claim_id="claim_1",
+        mapping_id="map_1",
+        source_id="src_1",
+        source_version_id=VERSION,
+        mcu_id="mcu_1",
+        proposition_id="prop_1",
+        proposition_statement="A sensor controls a relay",
+        commitments=(OUTCOME, MECHANISM),  # input order is not sorted by commitment_id
+        passage_ids=(first.passage_id, second.passage_id),
+    )
+    unsorted = {
+        "prompt_version": VERIFIER_PROMPT_VERSION,
+        "judgments": [
+            {
+                "commitment_id": "outcome",
+                "state": "SUPPORTED",
+                "rationale": "the load switches",
+                "passage_ids": [second.passage_id],
+            },
+            {
+                "commitment_id": "mech",
+                "state": "SUPPORTED",
+                "rationale": "the coil is driven",
+                "passage_ids": [first.passage_id],
+            },
+        ],
+        "context_needed": [],
+    }
+    verification = await verifier(unsorted).verify(
+        SupportEvidenceBundle(claim=claim, passages=(first, second)), clock=lambda: NOW
+    )
+    assert verification.state == SupportVerificationState.SUPPORTED
+    assert [record.commitment_id for record in verification.commitment_states] == [
+        "mech",
+        "outcome",
+    ]
+    assert verification.relied_on_passage_ids == (first.passage_id, second.passage_id)
