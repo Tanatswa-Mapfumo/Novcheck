@@ -1,6 +1,6 @@
 # ADR-077: Journal the full re-ask note in the reference profile
 
-- Status: **Proposed**. Independent review CHANGES REQUIRED (2 blocking: write order and error masking; Phase 7/8 markers; tests), all fixed; re-review CONFORMING. Branch `claude/p6-no-citation-fix` on 2de53ec. Not merged.
+- Status: **Accepted**. Owner cards: cmsg_013vPvbKqECnSwXDG4Wp1FhmD7qu39mSiHcFhhDnVz2Mny answered 2026-12-16T23:44:05Z ("At 4 AM, normal price") and cmsg_013vPvbKqECnSwXDG4Wp1FhmTtypQqeyrVXUMaLeR8JWRE answered 2026-12-17T05:26:46Z ("Done, the file is downloaded"): the Mac reviews the fix file and run 14 uses what passes. Independent Mac review 17 Dec: CONFORMING WITH FINDINGS (minor: journal_failures never surfaced; no test of the reference-profile wiring; broad except counts programming bugs). 107 focused tests passed. Merged into main as 72879cc (with ADR-078 excluded). Earlier history: Independent review CHANGES REQUIRED (2 blocking: write order and error masking; Phase 7/8 markers; tests), all fixed; re-review CONFORMING. Branch `claude/p6-no-citation-fix` on 2de53ec. Not merged.
 - Date: 16 December 2026
 
 ## Context

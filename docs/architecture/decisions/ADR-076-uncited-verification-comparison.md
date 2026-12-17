@@ -1,6 +1,6 @@
 # ADR-076: A comparison cites only the verifier's passages, also when there are none
 
-- Status: **Proposed**. Independent review CONFORMING (wording fixes applied). Branch `claude/p6-no-citation-fix` on Mac main 2de53ec. Not merged.
+- Status: **Accepted**. Owner cards: cmsg_013vPvbKqECnSwXDG4Wp1FhmD7qu39mSiHcFhhDnVz2Mny answered 2026-12-16T23:44:05Z ("At 4 AM, normal price") and cmsg_013vPvbKqECnSwXDG4Wp1FhmTtypQqeyrVXUMaLeR8JWRE answered 2026-12-17T05:26:46Z ("Done, the file is downloaded"): the Mac reviews the fix file and run 14 uses what passes. Independent Mac review 17 Dec: CONFORMING WITH FINDINGS (minor: 'sweep notes' reference has no target; no test of Phase 7 display of an empty comparison passage list). Regression test fails on 2de53ec and passes with the fix; offline replay of run 13's saved answers: old code raises at the same point, fixed code classifies the uncited source NO_DIRECT_PRECEDENT_IDENTIFIED. 389 tests passed. Merged into main as 72879cc (with ADR-078 excluded). Earlier history: Independent review CONFORMING (wording fixes applied). Branch `claude/p6-no-citation-fix` on Mac main 2de53ec. Not merged.
 - Date: 16 December 2026
 - Fixes: live run 13 (job 665d0b6d, 16 Dec 2026), which ended in Phase 6 with "Verified comparison identities differ from its chain".
 

@@ -1188,3 +1188,10 @@ run_13_20261216:
   totals_after: "ledger 375 of 485; about 5.548 of 10 USD"
   evidence: "novcheck-wip-backup-20261212/novcheck-run13-evidence-20261216.tgz sha256 757d08adad987ba8c4e330e954db71d3863657b0528426be66880c9aed414718"
   next: "fix (integrity identity from chain.edge.passage_ids, or drop the gates.py:524 fallback) is the owner's decision; no run 14 without a new card"
+run14_fixes_decision_20261217:
+  cards: "timing card cmsg_013vPvbKqECnSwXDG4Wp1FhmD7qu39mSiHcFhhDnVz2Mny answered 2026-12-16T23:44:05Z ('At 4 AM, normal price'); download card cmsg_013vPvbKqECnSwXDG4Wp1FhmTtypQqeyrVXUMaLeR8JWRE answered 2026-12-17T05:26:46Z ('Done, the file is downloaded'), after 03:30 so run 14 is for 10:00:30 UTC"
+  bundle: "novcheck-run15-fixes-3160fc5.bundle, 70409 bytes, sha256 50baaaf17dff767195c62811f4396260a3c583f8696c5dec7f55127708fc3f90"
+  reviews: "independent Mac reviews, one per part, all CONFORMING WITH FINDINGS (minor): ADR-076 b38b584, ADR-077 1c7233f, ADR-075 b256e35, reliance-order ffe6fcf (reviewer: the bug can fire on today's inputs when judgments are out of sorted order; previously valid output byte-identical), ADR-079 391b47c (run 11 packet byte-identical)"
+  merged: "claude/run15-all-but-078 ab592e5 into main as 72879cc"
+  adr078: "2031f88 reviewed CONFORMING WITH FINDINGS (a self-contradicting judge can set Gate C; report wording hides the unproved direct claim); NOT merged: a gate relaxation that is the owner's decision"
+  web_unit_tests_note: "41 failures in tests/unit/web supervision/macos_supervision/worker/report_export_handoff occur identically on 2de53ec (environment: Linux supervisor expected); not caused by these parts"

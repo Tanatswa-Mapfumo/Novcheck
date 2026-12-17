@@ -1,6 +1,6 @@
 # ADR-079: The compact display marks a passage no verifier cited NOT CITABLE
 
-- Status: **Proposed**. Independent review: CONFORMING after one fix round (version argument narrowed). Branch `claude/display-uncited-mark`. Not merged. Needs the owner's card, with ADR-076.
+- Status: **Accepted**. Owner cards: cmsg_013vPvbKqECnSwXDG4Wp1FhmD7qu39mSiHcFhhDnVz2Mny answered 2026-12-16T23:44:05Z ("At 4 AM, normal price") and cmsg_013vPvbKqECnSwXDG4Wp1FhmTtypQqeyrVXUMaLeR8JWRE answered 2026-12-17T05:26:46Z ("Done, the file is downloaded"): the Mac reviews the fix file and run 14 uses what passes. Independent Mac review 17 Dec: CONFORMING WITH FINDINGS (minor: the mark is global across comparisons; a passage metadata 'citable' key would override it). Run 11's packet renders byte-identically at 2de53ec and with the change (packet 4b5e4a26...9c01, prosecution 2f6989d2...2a1e, defence 011888167e...5476); reviewer's view: keep compact-role-display-v1. 381 tests passed. Merged into main as 72879cc (with ADR-078 excluded). Earlier history: Independent review: CONFORMING after one fix round (version argument narrowed). Branch `claude/display-uncited-mark`. Not merged. Needs the owner's card, with ADR-076.
 - Date: 17 December 2026
 - Follows: ADR-076 (an uncited verification no longer ends Phase 6).
 
