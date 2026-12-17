@@ -16,6 +16,8 @@ from novelty_harness.intake.normalization_faults import RULE as NORMALIZATION_RU
 from novelty_harness.intake.normalization_faults import normalization_faults
 from novelty_harness.intake.prompts import NORMALIZATION_VERSION, SUFFICIENCY_VERSION
 from novelty_harness.intake.sufficiency import SufficiencyReasoning, apply_sufficiency_ceiling
+from novelty_harness.intake.sufficiency_faults import RULE as SUFFICIENCY_RULE
+from novelty_harness.intake.sufficiency_faults import sufficiency_faults
 from novelty_harness.mcu.alignment import (
     ALIGNMENT_NOTES,
     ALIGNMENT_VERSION,
@@ -23,6 +25,8 @@ from novelty_harness.mcu.alignment import (
     candidate_pairs,
     check_alignment_references,
 )
+from novelty_harness.mcu.alignment_faults import RULE as ALIGNMENT_RULE
+from novelty_harness.mcu.alignment_faults import alignment_faults
 from novelty_harness.mcu.critic import ReconciliationProposal, validate_criticism
 from novelty_harness.mcu.decomposition import validate_decomposition
 from novelty_harness.mcu.decomposition_faults import RULE as DECOMPOSITION_RULE
@@ -269,6 +273,21 @@ def _native_detail(
             result = MCUDecomposition.model_validate_json(canonical_json(data), strict=True)
             return describe_faults(
                 decomposition_faults(message, result, idea.original_input), DECOMPOSITION_RULE
+            )
+        if task == "assess_sufficiency":
+            reasoning = SufficiencyReasoning.model_validate_json(canonical_json(data), strict=True)
+            return describe_faults(sufficiency_faults(message, reasoning), SUFFICIENCY_RULE)
+        if task == "align_mcus":
+            sides: list[MCUDecomposition] = []
+            for label in ("left", "right"):
+                values = [b.text for b in context if b.label == label]
+                if len(values) != 1:
+                    return ""
+                sides.append(MCUDecomposition.model_validate_json(values[0]))
+            proposal = AlignmentProposal.model_validate_json(canonical_json(data), strict=True)
+            return describe_faults(
+                alignment_faults(message, proposal, candidate_pairs(sides[0], sides[1])),
+                ALIGNMENT_RULE,
             )
     except Exception:  # the fixed note alone still holds
         return ""
@@ -728,12 +747,21 @@ class AlphaSemanticRunner(SemanticRunner):
                         if issues
                         else "Native extractive/decomposition grounding rejected the proposal."
                     )
-                    # ADR-074 (reference profile only): the items at fault, by path.
+                    # ADR-074/075 (reference profile only): the items at fault, by path.
                     + (
                         _native_detail(
                             spec.task_name, self.capture.result.data, context, str(error)
                         )
-                        if self.step_guards and isinstance(error, (GroundingError, _GraphRejection))
+                        if self.step_guards
+                        and isinstance(
+                            error,
+                            (
+                                GroundingError,
+                                _GraphRejection,
+                                _AlignmentRejection,
+                                _SufficiencyRejection,
+                            ),
+                        )
                         else ""
                     )
                 )

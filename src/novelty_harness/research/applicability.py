@@ -6,8 +6,11 @@ from novelty_harness.domain.enums import EvidenceFamily
 from novelty_harness.domain.idea import CanonicalIdeaRepresentation, NonBlankText
 from novelty_harness.domain.mcu import MCU
 from novelty_harness.ports.models import ContextBlock
+from novelty_harness.research.applicability_faults import RULE as MATRIX_RULE
+from novelty_harness.research.applicability_faults import matrix_faults
 from novelty_harness.research.models import EvidenceFamilyAssessment, FamilyApplicability
 from novelty_harness.research.prompts import APPLICABILITY, APPLICABILITY_VERSION
+from novelty_harness.runtime.semantic.fault_text import describe as describe_faults
 from novelty_harness.runtime.semantic.reask import (
     FactsUnreadable,
     StepGuard,
@@ -115,6 +118,10 @@ class EvidenceFamilyApplicabilityAssessor:
             judge="family applicability check",
             scope="all_mcus",
             guard=_keep_applicability(mcus),
+            # ADR-075: name the rows at fault (positions, enums, fixed phrases only).
+            detail=lambda proposal, message: describe_faults(
+                matrix_faults(message, proposal.assessments, mcus), MATRIX_RULE
+            ),
         )
         return result
 

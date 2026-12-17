@@ -465,5 +465,11 @@ compatibility_decisions:
     branch: claude/p6-no-citation-fix (on 2de53ec, unmerged)
     scope: reference profile journals each re-ask note (reask-notes.jsonl); no request, result or hash change
     independent_review: CONFORMING (re-review after fixes)
+  ADR-075:
+    status: PROPOSED_NOT_ACCEPTED
+    artifact: docs/architecture/decisions/ADR-075-named-reask-items-later-steps.md
+    branch: claude/named-reasks-2 (on e3d26e8, unmerged)
+    scope: alignment, critique, family-applicability, sufficiency and review copy-rule re-asks name the items at fault (positions, enums, fixed phrases); no prompt, validator, guard or limit change
+    independent_review: CONFORMING (third review; first two CHANGES REQUIRED, all fixed)
     user_approval: REQUIRED_OWNER_DECISION_CARD
     paid_calls: NONE

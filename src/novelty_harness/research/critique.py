@@ -16,6 +16,8 @@ from novelty_harness.research.contract_demands import (
     contract_demand,
     set_aside_contract_demands,
 )
+from novelty_harness.research.critique_faults import RULE as CRITIQUE_FAULT_RULE
+from novelty_harness.research.critique_faults import critique_faults
 from novelty_harness.research.models import (
     EvidenceFamilyAssessment,
     FamilyApplicability,
@@ -40,6 +42,7 @@ from novelty_harness.research.scope_set_aside import (
     set_aside,
     unsearchable_scope,
 )
+from novelty_harness.runtime.semantic.fault_text import describe as describe_faults
 from novelty_harness.runtime.semantic.reask import (
     FactsUnreadable,
     StepGuard,
@@ -955,6 +958,19 @@ class SearchPlanCritic:
             if self.v3
             else _keep_findings,
             truncation=CRITIC_TRUNCATION,
+            # ADR-075: name the issues at fault (positions, enums, fixed phrases only).
+            detail=lambda proposal, message: describe_faults(
+                critique_faults(
+                    message,
+                    proposal.checked_categories,
+                    proposal.issues,
+                    plan,
+                    max_issues=MAX_ISSUES,
+                    max_text=MAX_ISSUE_TEXT,
+                    v5=self.v5,
+                ),
+                CRITIQUE_FAULT_RULE,
+            ),
         )
         self._rounds += 1
         return review

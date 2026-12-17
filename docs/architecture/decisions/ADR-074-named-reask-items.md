@@ -38,4 +38,4 @@ Every re-ask before the final stage told the model which rule it broke but not w
 ## Not decided here
 
 - Review context-binding format slips stay terminal (options note `/mnt/project-files/named-reasks/RANK1-OPTIONS.md`, needs the owner).
-- Alignment, critique, family applicability and sufficiency re-asks keep fixed notes (ranks 6 to 9).
+- Alignment, critique, family applicability and sufficiency re-asks keep fixed notes (ranks 6 to 9); see ADR-075.
