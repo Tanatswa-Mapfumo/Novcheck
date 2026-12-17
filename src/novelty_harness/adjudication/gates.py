@@ -26,6 +26,7 @@ from novelty_harness.domain.enums import (
     SupportVerificationState,
 )
 from novelty_harness.domain.mcu import MCUGraph
+from novelty_harness.domain.part_kinds import part_kind_name, part_kind_unknowns, part_named_in
 from novelty_harness.evidence.graph.assessment_view import CommittedComparisonView
 from novelty_harness.evidence.graph.models import GraphEdgeKind
 from novelty_harness.research.adaptive.stopping import StopReason
@@ -36,6 +37,8 @@ from novelty_harness.runtime.tracing.hashing import canonical_hash
 
 if TYPE_CHECKING:
     from novelty_harness.adjudication.judge import JudgeFinding
+    from novelty_harness.domain.idea import CanonicalIdeaRepresentation
+    from novelty_harness.evidence.mapping.dimensions import MCUComparisonProfile
 
 GateBPermission = Literal[
     "CLAIM_SPECIFIC_NEGATIVE_SUPPORTED_BY_DECISIVE_EVIDENCE",
@@ -83,6 +86,36 @@ class GateDFinding(GateFinding):
     counterfactual_id: str | None = None
 
 
+def _unstated_part_kinds(
+    cir: CanonicalIdeaRepresentation, profile: MCUComparisonProfile
+) -> tuple[str, ...]:
+    """ADR-071: the CIR's open part kinds whose part this target's own text names."""
+    unknowns = part_kind_unknowns(cir)
+    if not unknowns:
+        return ()
+    flows = (*profile.relationships, *profile.control_flow, *profile.combination_relationships)
+    text = "\n".join(
+        (
+            profile.label,
+            profile.statement,
+            *(
+                value
+                for value in (
+                    profile.purpose,
+                    profile.object_or_target,
+                    profile.mechanism,
+                    profile.context,
+                    profile.intended_effect,
+                )
+                if value is not None
+            ),
+            *profile.features,
+            *(flow.describe() for flow in flows),
+        )
+    )
+    return tuple(u for u in unknowns if part_named_in(part_kind_name(u) or "", text))
+
+
 def evaluate_gate_a(
     packet: AdjudicationCasePacket, target: TargetRef
 ) -> tuple[GateAFinding, tuple[InputClarificationNeed, ...]]:
@@ -103,7 +136,11 @@ def evaluate_gate_a(
     sufficiency = packet.manifest.sufficiency
     graph = packet.manifest.mcu_graph
     disagreements = graph.unresolved_disagreements if isinstance(graph, MCUGraph) else ()
-    unresolved = " ".join((*packet.manifest.cir.unknowns, *disagreements)).casefold()
+    # ADR-071: a recognised part-kind sentence ("The kind of drive mechanism is not
+    # stated.") is not a statement about mechanism, topology or direction.
+    kinds = set(part_kind_unknowns(packet.manifest.cir))
+    unknowns = tuple(u for u in packet.manifest.cir.unknowns if u not in kinds)
+    unresolved = " ".join((*unknowns, *disagreements)).casefold()
     missing: list[str] = []
     clarification: list[str] = []
     limits: list[str] = []
@@ -134,6 +171,12 @@ def evaluate_gate_a(
             limits.append("unresolved_relationship_direction")
         if disagreements and not missing:
             limits.append("unresolved_graph_decomposition")
+    # ADR-071 (Proposed): a part whose kind the input leaves open limits only the
+    # targets that name it. A limit and an open question, never a missing field, so
+    # the run is not paused, nothing is asked, and no research is added.
+    open_kinds = _unstated_part_kinds(packet.manifest.cir, profile)
+    if open_kinds:
+        limits.append("unstated_part_kind")
     state: Literal["ASSESSABLE", "LIMITED", "INSUFFICIENT"] = (
         "INSUFFICIENT" if missing else "LIMITED" if limits else "ASSESSABLE"
     )
@@ -169,7 +212,7 @@ def evaluate_gate_a(
         basis_ids=basis_ids,
         limiting_factors=limiting_factors,
         missing_fields=missing_fields,
-        unresolved_questions=missing_fields,
+        unresolved_questions=(*missing_fields, *open_kinds),
         provenance="SEALED_PHASE2_INPUT_AND_TARGET_PROFILE",
     )
     if not missing_fields:

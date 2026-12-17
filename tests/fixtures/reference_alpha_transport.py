@@ -295,9 +295,28 @@ def research_plan(blocks):
     return {"prompt_version": version, "intents": intents, "omissions": omissions}
 
 
+# ADR-071: the intake prompt versions each profile must name. Literal on purpose:
+# a recorded answer exists only for the version the profile is expected to send.
+EXPECTED_INTAKE_VERSIONS = {
+    "intake-v1": {"normalize_idea": "normalization-v1", "assess_sufficiency": "sufficiency-v1"},
+    "intake-v2": {"normalize_idea": "normalization-v2", "assess_sufficiency": "sufficiency-v2"},
+}
+
+
+def expected_intake_version(intake_prompts, task, sent):
+    """Answer only the version the profile must send; fail loudly on any other."""
+    expected = EXPECTED_INTAKE_VERSIONS[intake_prompts][task]
+    if sent != expected:
+        raise AssertionError(f"{task} named prompt_version {sent!r}; expected {expected!r}")
+    return expected
+
+
 class ReferenceHTTPRecording:
-    def __init__(self):
+    def __init__(self, *, intake_prompts="intake-v2"):
         self.input_text, self.responses = small_reference_recording()
+        # The reference profile sends intake-v2; the product (legacy-v1) path intake-v1.
+        self.intake_prompts = intake_prompts
+        self.intake_versions = []
         self.tasks = []
         self.requests = []
         self.model_observations = []
@@ -345,6 +364,16 @@ class ReferenceHTTPRecording:
         self.tasks.append(task)
         if task in self.responses:
             response = deepcopy(self.responses[task])
+            if task in {"normalize_idea", "assess_sufficiency"}:
+                # ADR-071: answer only the version this profile must instruct (same
+                # contents, no part-kind unknown here); any other version fails loudly.
+                sent = re.search(
+                    r"\nprompt_version: ([^\n]+)\n", payload["messages"][0]["content"]
+                ).group(1)
+                self.intake_versions.append((task, sent))
+                response["prompt_version"] = expected_intake_version(
+                    self.intake_prompts, task, sent
+                )
             if task in {"decompose_a", "decompose_b"}:
                 response["prompt_version"] = re.search(
                     r"prompt_version=([^; .]+)", payload["messages"][0]["content"]

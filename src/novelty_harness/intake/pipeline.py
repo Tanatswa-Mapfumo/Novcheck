@@ -15,6 +15,7 @@ from novelty_harness.domain.ids import AssessmentId
 from novelty_harness.domain.mcu import MCU, MCUGraph
 from novelty_harness.intake.models import NormalizationResult
 from novelty_harness.intake.normalization import FaithfulIdeaNormalizer
+from novelty_harness.intake.prompts import INTAKE_PROMPTS, IntakePrompts
 from novelty_harness.intake.sufficiency import StructuralSufficiencyAnalyzer, lower_resolution
 from novelty_harness.mcu.alignment import align_decompositions
 from novelty_harness.mcu.context_retention import validate_context_retention
@@ -76,9 +77,14 @@ class UnderstandingComponents:
         *,
         clock: Callable[[], datetime] = utc_now,
         reconciliation_profile: Literal["legacy-v1", "mcu-reference-plan-v1"] = "legacy-v1",
+        intake_prompts: IntakePrompts = "intake-v1",
     ) -> None:
         if reconciliation_profile not in {"legacy-v1", "mcu-reference-plan-v1"}:
             raise ValueError("unsupported reconciliation profile")
+        if intake_prompts not in INTAKE_PROMPTS:
+            raise ValueError("unsupported intake prompts")
+        # ADR-071: web/assessment.py selects intake-v2 on the reference profile only.
+        self.intake_prompts: IntakePrompts = intake_prompts
         self.reconciliation_profile = reconciliation_profile
         self.runner = runner
         self.clock = clock
@@ -101,7 +107,9 @@ class UnderstandingComponents:
     async def normalize(self, request: AssessmentRequest) -> CanonicalIdeaRepresentation:
         if self.normalization is not None:
             raise ValueError("create a new understanding session for each request")
-        self.normalization = await FaithfulIdeaNormalizer(self.runner).normalize_result(request)
+        self.normalization = await FaithfulIdeaNormalizer(
+            self.runner, intake_prompts=self.intake_prompts
+        ).normalize_result(request)
         self._pending.append(("normalization.json", self.normalization))
         return self.normalization.cir
 
@@ -109,7 +117,7 @@ class UnderstandingComponents:
         self._require_idea(idea)
         if self.sufficiency is not None:
             raise ValueError("sufficiency already analyzed")
-        analyzer = StructuralSufficiencyAnalyzer(self.runner)
+        analyzer = StructuralSufficiencyAnalyzer(self.runner, intake_prompts=self.intake_prompts)
         reasoning = await analyzer.analyze_reasoning(idea)
         from novelty_harness.intake.sufficiency import apply_sufficiency_ceiling
 
