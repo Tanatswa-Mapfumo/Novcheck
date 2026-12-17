@@ -314,8 +314,6 @@ def test_adr079_uncited_passage_is_marked_not_citable() -> None:
     }
     assert marked == {row["passage_id"] for row in rows} - still_cited
     assert uncited not in still_cited and marked == {uncited}
-    # The mark agrees with the role rule: roles.py allows a comparison's cited passages only.
-    allowed = {
-        str(p.passage.passage_id) for item in packet.comparisons for p in item.cited_passages
-    }
-    assert {row["passage_id"] for row in rows if "citable" not in row} <= allowed
+    # The mark agrees with the role rule: roles.py allows only cited passages, here
+    # those of the edited view.
+    assert {row["passage_id"] for row in rows if "citable" not in row} <= still_cited

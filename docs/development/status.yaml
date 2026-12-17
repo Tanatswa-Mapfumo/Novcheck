@@ -478,6 +478,6 @@ compatibility_decisions:
     artifact: docs/architecture/decisions/ADR-079-uncited-passage-display-mark.md
     branch: claude/display-uncited-mark (unmerged)
     scope: compact display marks a passage no comparison cites NOT CITABLE (existing mark); run 11 display and probe request bytes unchanged; no prompt, validator, guard or limit change
-    independent_review: PENDING
+    independent_review: CHANGES REQUIRED (version argument), fixed; re-review pending
     user_approval: REQUIRED_OWNER_DECISION_CARD
     paid_calls: NONE

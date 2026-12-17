@@ -1,6 +1,6 @@
 # ADR-079: The compact display marks a passage no verifier cited NOT CITABLE
 
-- Status: **Proposed**. Branch `claude/display-uncited-mark`. Not merged. Needs the owner's card, with ADR-076.
+- Status: **Proposed**. Independent review: CHANGES REQUIRED (version argument), fixed. Branch `claude/display-uncited-mark`. Not merged. Needs the owner's card, with ADR-076.
 - Date: 17 December 2026
 - Follows: ADR-076 (an uncited verification no longer ends Phase 6).
 
@@ -14,18 +14,24 @@ Since ADR-076, a comparison whose verifier cited nothing reaches Phase 7. Its bu
 
 ## Version
 
-The display keeps the name `compact-role-display-v1`. AGENTS.md requires versioning when a change would reinterpret persisted data. ADR-008 asks for a separate versioned decision for incompatible artifact shapes. Neither applies, for these reasons:
+The display keeps the name `compact-role-display-v1`. The owner may choose `compact-role-display-v2` instead. That would mean a new method-set entry and a new paid probe.
 
-- The mark appears only on a passage no comparison cites.
-- No stored packet holds one. Before ADR-076, an uncited verification ended the run in Phase 6, and Phase 5 stores one passage per source.
-- Run 11's packet renders byte-identically. On 17 Dec, the display digest stayed 2c85266c…; prosecution request 2f6989d2…2a1e and defence request 01188816…5476 reproduced through `scripts/final_stage_probe.py --render`.
-- So every display that any stored run or recorded request was made from is unchanged, and probe-03's evidence still stands.
+AGENTS.md requires versioning when a change would reinterpret persisted data. ADR-008 asks for a separate versioned decision for incompatible artifact shapes. The argument for keeping v1:
+- The mark appears only on a shown bundle passage that no comparison's verifier cites.
+- Every Phase 7 packet a live run has produced is unchanged. That is only run 11's packet: runs 1 to 10 and 12 never reached Phase 7, and run 13 ended in Phase 6.
+- Run 11's packet renders byte-identically. On 17 Dec, the display digest stayed 2c85266c…, and prosecution request 2f6989d2…2a1e and defence request 01188816…5476 reproduced through `scripts/final_stage_probe.py --render`. So probe-03's evidence still stands.
+- `display_digest` is not stored or rechecked outside the renderer. The version is bound only as the projection and method-set name.
 
-This ADR records the rule for the newly reachable case. If the owner prefers a new name, it would be `compact-role-display-v2`. That would mean a new method-set entry and a new paid probe.
+What is not true: that no older packet could ever hold such a passage. A verifier may cite only an expansion (context) passage (`integrity.py:218`, `phase6_pipeline.py:598-614`). Its comparison then shows an uncited bundle passage, and code from before this ADR would render it without the mark. No live run produced that shape. Synthetic test fixtures are covered by the existing display tests.
+
+## Known limits
+
+- Inline `context_passages` that the verifier did not cite are not marked. They appear inside the comparison row, not in PASSAGES. The role validator already rejects citing them.
+- The mark is global. A passage cited by one comparison is unmarked everywhere, while the validator allows it only in a record that cites that comparison. The v5 citations rule states this: "cited passages … of a comparison the same record cites".
 
 ## Consequences
 
 - A rule-following role no longer cites the passage. If one does, the existing rule rejects it and the named re-ask says so.
 - Tests:
-  - `tests/unit/adjudication/test_compact_display.py::test_adr079_*` pins run 11's digest and checks the mark on an uncited comparison. It also checks that every unmarked passage is one the role validator allows. The mark test fails without the change.
+  - `tests/unit/adjudication/test_compact_display.py::test_adr079_*` pins run 11's digest and checks the mark on an uncited comparison. It also checks that every unmarked passage is cited by some comparison in the edited view. The mark test fails without the change.
   - Reference end-to-end sweeps with uncited verifications: see the bundle REPORT.
