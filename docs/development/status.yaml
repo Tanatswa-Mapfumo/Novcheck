@@ -471,5 +471,11 @@ compatibility_decisions:
     branch: claude/named-reasks-2 (on e3d26e8, unmerged)
     scope: alignment, critique, family-applicability, sufficiency and review copy-rule re-asks name the items at fault (positions, enums, fixed phrases); no prompt, validator, guard or limit change
     independent_review: CONFORMING (third review; first two CHANGES REQUIRED, all fixed)
+  ADR-079:
+    status: PROPOSED_NOT_ACCEPTED
+    artifact: docs/architecture/decisions/ADR-079-uncited-passage-display-mark.md
+    branch: claude/display-uncited-mark (unmerged)
+    scope: compact display marks a passage no comparison cites NOT CITABLE (existing mark); run 11 display and probe request bytes unchanged; no prompt, validator, guard or limit change
+    independent_review: CONFORMING (re-review after one fix round)
     user_approval: REQUIRED_OWNER_DECISION_CARD
     paid_calls: NONE
