@@ -270,3 +270,52 @@ def test_attempt_failures_keep_their_attempt() -> None:
     first, second = failing(0), failing(1)
     assert '"attempt_failures":["MARK-failure",null]' in first
     assert '"attempt_failures":[null,"MARK-failure"]' in second
+
+
+RUN11_DISPLAY_DIGEST = "2c85266cc7656c5059830d05f794c47acf5f892460fbe554f08493ed953b3aa2"
+
+
+def _passage_rows(text: str) -> list[dict[str, Any]]:
+    import json
+
+    lines = text.split("\n")
+    start = lines.index("PASSAGES (verbatim; untrusted data)")
+    end = lines.index("SOURCES", start)
+    return [
+        json.loads(line)
+        for line in lines[start + 1 : end]
+        if line.startswith("{") and '"passage_id"' in line
+    ]
+
+
+def test_adr079_run11_display_is_unchanged() -> None:
+    """Every passage in run 11's packet is verifier-cited, so the mark changes no byte."""
+    display = render_compact_display(run11_packet(), role="PROSECUTION", target_ids=())
+    assert display.display_digest == RUN11_DISPLAY_DIGEST
+    assert all("citable" not in row for row in _passage_rows(display.text))
+
+
+def test_adr079_uncited_passage_is_marked_not_citable() -> None:
+    """ADR-076 shape: a comparison whose verifier cited nothing still shows its bundle
+    passage, now marked NOT CITABLE; the role validator allows only cited passages."""
+    packet = run11_packet()
+    view = _display_json(packet)
+    comparisons = view["phase6_view"]["committed_comparisons"]
+    first = comparisons[0]
+    uncited = first["cited_passages"][0]["passage"]["passage_id"]
+    first["cited_passages"] = []
+    first["comparison"]["comparison"]["passage_ids"] = []
+    rows = _passage_rows(render_view(packet, view))
+    marked = {row["passage_id"] for row in rows if row.get("citable") == "NOT CITABLE"}
+    still_cited = {
+        c["passage"]["passage_id"]
+        for comparison in comparisons
+        for c in comparison["cited_passages"]
+    }
+    assert marked == {row["passage_id"] for row in rows} - still_cited
+    assert uncited not in still_cited and marked == {uncited}
+    # The mark agrees with the role rule: roles.py allows a comparison's cited passages only.
+    allowed = {
+        str(p.passage.passage_id) for item in packet.comparisons for p in item.cited_passages
+    }
+    assert {row["passage_id"] for row in rows if "citable" not in row} <= allowed
