@@ -1,6 +1,6 @@
 # ADR-079: The compact display marks a passage no verifier cited NOT CITABLE
 
-- Status: **Proposed**. Independent review: CHANGES REQUIRED (version argument), fixed. Branch `claude/display-uncited-mark`. Not merged. Needs the owner's card, with ADR-076.
+- Status: **Proposed**. Independent review: CONFORMING after one fix round (version argument narrowed). Branch `claude/display-uncited-mark`. Not merged. Needs the owner's card, with ADR-076.
 - Date: 17 December 2026
 - Follows: ADR-076 (an uncited verification no longer ends Phase 6).
 
