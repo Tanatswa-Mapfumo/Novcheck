@@ -419,6 +419,13 @@ def _main_reason(view: _View, part: _Part) -> str:
     ]
     if finding.verdict == VerdictState.NOT_NOVEL_AT_CLAIMED_LEVEL and decisive:
         return "Earlier work was judged to cover this part"
+    # ADR-082: an unproved judge claim is the part's main reason whenever it is recorded,
+    # so the summary states it rather than a baseline limitation recorded before it.
+    if "judge_gate_c_claim_unproved" in finding.limiting_factors:
+        return (
+            view.words("judge_gate_c_claim_unproved")
+            or LIMITATION_WORDS["judge_gate_c_claim_unproved"]
+        ).rstrip(".")
     for code in finding.limiting_factors:
         if code in LIMITATION_WORDS and code not in {
             "budget_stopped",

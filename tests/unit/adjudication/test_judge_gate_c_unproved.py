@@ -116,33 +116,44 @@ def _baseline_view(gate):
     return (gate.state, gate.comparison_ids, gate.passage_ids, gate.residual_delta)
 
 
+NO_CHAIN = ("NO_MATCH", "CONTRADICTS", "UNRESOLVED", "COMPONENT_PRECEDENT", "SCOPED_PARTIAL")
+
+
 @pytest.mark.parametrize("case", CASES)
 def test_an_unproved_gate_c_claim_is_recorded_and_unused(tmp_path, case) -> None:
     packet = _matrix_packet(tmp_path, case)
     target = _target(packet)
     baseline = evaluate_gate_c(packet, target, None)
+    no_chain = baseline.state not in POSITIVE
+    assert no_chain == (case in NO_CHAIN), baseline.state
     seen = 0
     for gate_c in POSITIVE:
-        if gate_c == baseline.state:
-            continue  # a proved claim (the chain exists): unchanged behaviour
         for gate_d in GATE_D:
             for finding in _accepted(packet, gate_c, gate_d):
                 gate = evaluate_gate_c(packet, target, finding)
-                if JUDGE_GATE_C_UNPROVED not in gate.limiting_factors:
-                    continue  # e.g. SUBSTANTIALLY_REPRODUCED where a partial chain exists
+                gate_d_finding = evaluate_gate_d(packet, target, finding, finding.counterfactual)
+                if not no_chain:
+                    # A chain exists: a matching claim is proved, the other positive claim
+                    # disagrees with it (DISPUTED, as before ADR-082); never "unproved".
+                    assert JUDGE_GATE_C_UNPROVED not in gate.limiting_factors
+                    if gate_c != baseline.state:
+                        assert gate.state == "DISPUTED"
+                        assert "judge_scope_disagrees_with_phase6_chain" in gate.limiting_factors
+                        assert gate_d_finding.state != "NOT_APPLICABLE_TO_DIRECT"
+                    continue
                 seen += 1
+                assert JUDGE_GATE_C_UNPROVED in gate.limiting_factors
                 # The Phase 6 baseline, as for a judge with no Gate C proposal.
                 assert _baseline_view(gate) == _baseline_view(baseline)
                 assert gate.accepted_judge_finding_ids == ()
-                # Nothing else the judge proposed is used for this target.
-                gate_d_finding = evaluate_gate_d(packet, target, finding, finding.counterfactual)
+                # No gate takes anything else from this judge for this target.
                 assert gate_d_finding.accepted_judge_finding_ids == ()
-                assert gate_d_finding.state in {"UNRESOLVED", "NOT_APPLICABLE_TO_DIRECT"}
-    if case != "DIRECT_PRECEDENT" or seen:
+                assert gate_d_finding.state == "UNRESOLVED"
+    if no_chain:
         assert seen > 0, case
 
 
-@pytest.mark.parametrize("case", ["STRONG_PARTIAL_PRECEDENT", "SCOPED_PARTIAL"])
+@pytest.mark.parametrize("case", ["SCOPED_PARTIAL"])
 def test_gate_d_takes_nothing_from_a_judge_with_an_unproved_gate_c(tmp_path, case) -> None:
     """On packets where Gate A is sufficient, a judge whose Gate C claim lacks its chain
     gets judge_contribution_unresolved for Gate D, whatever its counterfactual says."""
@@ -180,3 +191,4 @@ def test_the_report_states_the_unproved_claim_and_the_rule_text_is_kept() -> Non
     (rule,) = (r for r in OUTPUT_RULES if r.rule_id == "judge-gates")
     assert "DIRECT_ESTABLISHED" in rule.text  # the prompt still states the rule
     assert not any("Judge cannot establish" in m for m in rule.messages)
+

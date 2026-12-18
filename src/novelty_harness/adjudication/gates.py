@@ -459,9 +459,14 @@ JUDGE_GATE_C_UNPROVED = "judge_gate_c_claim_unproved"
 
 
 def judge_gate_c_unproved(proposed: GateCState | None, direct: bool, partial: bool) -> bool:
-    """ADR-082: a judge's positive Gate C claim that its Phase 6 chain does not support."""
-    return (proposed == "DIRECT_ESTABLISHED" and not direct) or (
-        proposed == "SUBSTANTIALLY_REPRODUCED_WITH_RESIDUAL_DELTA" and not partial
+    """ADR-082: a judge's positive Gate C claim (DIRECT_ESTABLISHED or
+    SUBSTANTIALLY_REPRODUCED_WITH_RESIDUAL_DELTA) on a target with no qualifying Phase 6
+    chain of either kind. Where the other positive chain exists, the claim is a
+    disagreement with that chain and takes the existing DISPUTED branch instead."""
+    return (
+        proposed in {"DIRECT_ESTABLISHED", "SUBSTANTIALLY_REPRODUCED_WITH_RESIDUAL_DELTA"}
+        and not direct
+        and not partial
     )
 
 
