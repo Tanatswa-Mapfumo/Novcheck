@@ -77,6 +77,42 @@ class RoleBatchConfigurationV1(Phase7Scoped):
     packet_digest: Digest
 
 
+class RecoveryItemsRejected(ValueError):
+    """ADR-080: persisted recovery items failed a system check. Never model-facing (no
+    model answer is judged by it), so it is kept apart from the Phase 7 rule messages."""
+
+
+class RecoveryCitationItemV1(BudgetRecord):
+    """ADR-080: one finding attempt 1 rejected under the role passage rule, named by
+    position and by app-generated IDs only (no model text). ``passage_ids`` are the
+    finding's passage IDs the packet holds but its comparisons do not allow (empty
+    when none of the rejected IDs is a packet passage); ``unknown_positions`` are the
+    positions in the finding's passage_ids of IDs the packet does not hold at all;
+    ``allowed_passage_ids`` is the exact set its cited comparisons allow (may be
+    empty)."""
+
+    item_index: Annotated[int, Field(ge=0)]
+    finding_field: Literal["challenges", "points"]
+    finding_index: Annotated[int, Field(ge=0)]
+    comparison_ids: tuple[NonBlankText, ...] = Field(min_length=1)
+    passage_ids: tuple[NonBlankText, ...] = ()
+    unknown_positions: tuple[Annotated[int, Field(ge=0)], ...] = ()
+    allowed_passage_ids: tuple[NonBlankText, ...] = ()
+
+    @model_validator(mode="after")
+    def _names_something(self) -> "RecoveryCitationItemV1":
+        if not self.passage_ids and not self.unknown_positions:
+            raise RecoveryItemsRejected("A recovery citation item must name a rejected passage")
+        for values in (self.comparison_ids, self.passage_ids, self.allowed_passage_ids):
+            if tuple(sorted(set(values))) != values:
+                raise RecoveryItemsRejected("Recovery citation IDs must be sorted and unique")
+        if tuple(sorted(set(self.unknown_positions))) != self.unknown_positions:
+            raise RecoveryItemsRejected("Recovery citation positions must be sorted and unique")
+        if set(self.passage_ids) & set(self.allowed_passage_ids):
+            raise RecoveryItemsRejected("A rejected passage cannot be an allowed passage")
+        return self
+
+
 class RoleBatchAttemptV1(Phase7Scoped):
     contract_kind: Literal["phase7-role-batch-attempt-v1"] = "phase7-role-batch-attempt-v1"
     invocation_id: NonBlankText
@@ -90,6 +126,12 @@ class RoleBatchAttemptV1(Phase7Scoped):
     # named-rule-v1 attempt 2 only: the rule chosen once at creation. Omitted from
     # serialization when absent, so legacy and attempt-1 records keep their bytes.
     recovery_rule: NonBlankText | None = Field(default=None, exclude_if=lambda v: v is None)
+    # ADR-080, named-rule-v1 attempt 2 of the stated-rules (v4) batch methods under
+    # the role passage rule only: the rejected findings, derived once at creation.
+    # Omitted when absent, so every earlier record keeps its bytes and request hash.
+    recovery_items: tuple[RecoveryCitationItemV1, ...] | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
 
 
 class RoleBatchGuardDifferenceV1(BudgetRecord):

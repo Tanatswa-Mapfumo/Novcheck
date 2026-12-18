@@ -1,0 +1,840 @@
+"""Continue a real job's saved store from Phase 7 to an accepted report (run 15 first).
+
+    python scripts/job_continuation.py --job <jobs>/<job id> \
+        --expect-packet-digest <digest> --render --out <dir>
+    python scripts/job_continuation.py --job <jobs>/<job id> \
+        --expect-packet-digest <digest> --i-approve-paid-continuation \
+        --rendered <dir>/render.json --approval-record <record.json> --probe-permission <id>
+
+Tooling only: no product code changes. The job folder is only read. Its evidence graph
+is copied with SQLite's online backup into a fresh work directory (every Phase 1 to 7
+row kept), with the wire journal's rows before the failed run's Phase 7 reservations.
+A NEW Phase 7 run is opened beside the job's failed one, with a fixed attempt token, so
+nothing is deleted and Phases 1 to 6 are not repeated.
+
+The continuation is the production composition of the reference profile from the
+sealed Phase 7 context on (``web.assessment._run_with_clients`` and
+``application.vertical_slice``): batched first passes, rebuttals, judges, gates and
+freezing (``application.phase7``), the zero-call report (p8-bundle-v3, p8-fallback-v2,
+SHORT, 0 report calls) and its exports, including the reader report. It uses the same
+runner metadata, step re-ask journal, execution budget check and audited model results
+as a live job; ``tests/unit/web/test_job_continuation.py`` checks its requests against
+a recorded full workflow byte for byte.
+
+``--render`` sends nothing: each role's first request is answered in process with the
+job's saved first answer, minus any passage ID the role rule refuses under its
+comparison (the repair ADR-080's note asks for). The first request that depends on a
+model answer (a rebuttal or judge) is recorded and the render stops there, or the render
+runs to a report if no further call is needed. It writes ``render.json``.
+
+Paid mode needs ``--rendered`` of the same job and packet, and refuses before sending
+any first-pass request whose body differs from the render. Every gate of
+``final_stage_probe.py`` applies with this tool's own record kind (job-continuation-v1)
+and hard caps (at most 24 calls and 2.00 dollars): the owner's approval record, one use
+only, the kit's execution lock, off-peak only, the ledger rows and the spend stop before
+every call. The credential is read only after every gate passes. A failure is recorded
+as the summary's stop; the summary and every sent body are written in every case, and
+the exit status is 1 if the continuation stopped.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ast
+import asyncio
+import contextlib
+import fcntl
+import hashlib
+import json
+import os
+import sqlite3
+import sys
+import tempfile
+from collections.abc import Callable, Sequence
+from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any, cast
+
+import httpx
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from scripts import final_stage_probe as fsp  # noqa: E402
+from scripts import job_final_stage_probe as jfsp  # noqa: E402
+from scripts import live_smoke  # noqa: E402
+
+KIND = "job-continuation-v1"
+HARD_CALL_CAP = 24  # sized at 16 to 22 calls for run 15 (18 Dec 2026)
+HARD_MAX_SPEND_USD = 2.00  # sized at 1.2 to 1.7 dollars for run 15 (18 Dec 2026)
+LIMITS = fsp.ApprovalLimits(KIND, HARD_CALL_CAP, HARD_MAX_SPEND_USD)
+ATTEMPT_TOKEN = "job-continuation-v1"
+FIRST_PASS_TASKS = jfsp.TASKS
+# The reference profile's report request (web.assessment, live smoke MAX_REPORT_CALLS 0).
+REPORT_DETAIL = "SHORT"
+REPORT_CALLS = 0
+REPORT_REPAIRS = 2
+BUNDLE_VERSION = "p8-bundle-v3"
+FALLBACK_VERSION = "p8-fallback-v2"
+PROFILE = "private-alpha-reference-batch-v1"
+
+
+class ContinuationRefused(RuntimeError):
+    """Nothing was sent: the job, the render or a gate refused the continuation."""
+
+
+class RequestNotRendered(RuntimeError):
+    """A first-pass request differs from the rendered one; it was not sent."""
+
+
+def first_answers(path: Path) -> dict[str, str]:
+    """Each role's first saved answer, as the exact raw text the model returned. Render
+    only: it needs no version check of its own, since a render is complete only when the
+    production path accepts both answers (``render_complete``)."""
+    answers: dict[str, str] = {}
+    try:
+        for line in path.read_text().splitlines():
+            if not line.strip():
+                continue
+            row: Any = json.loads(line)
+            task = cast(dict[str, Any], row).get("task") if isinstance(row, dict) else None
+            if task not in FIRST_PASS_TASKS or task in answers:
+                continue
+            value: Any = cast(dict[str, Any], row)["result"]
+            result: Any = ast.literal_eval(value) if isinstance(value, str) else value
+            raw: Any = cast(dict[str, Any], result)["raw_text"]
+            if not isinstance(raw, str):
+                raise TypeError("raw_text")
+            answers[str(task)] = raw
+    except (OSError, ValueError, SyntaxError, KeyError, TypeError, RecursionError) as error:
+        raise ContinuationRefused(
+            f"saved model results unreadable: {type(error).__name__}"
+        ) from error
+    return answers
+
+
+@dataclass(frozen=True)
+class Job:
+    """A real job folder: its single saved graph and root Phase 7 context, the idea text
+    and per-run settings the reader report needs, and its saved first answers."""
+
+    path: Path
+    asm_dir: Path
+    context_id: str
+    assessment_id: str
+    packet_digest: str
+    idea_text: str
+    settings: dict[str, Any]
+    answers: dict[str, str]
+
+    @classmethod
+    def load(cls, job: Path, *, expect_packet_digest: str, need_answers: bool) -> Job:
+        runs = sorted((job / "runs").glob("asm_*")) if (job / "runs").is_dir() else []
+        if len(runs) != 1 or not (runs[0] / "phase5" / "evidence_graph.sqlite3").is_file():
+            raise ContinuationRefused("job folder has no single saved evidence graph")
+        source = runs[0] / "phase5" / "evidence_graph.sqlite3"
+        try:
+            with contextlib.closing(sqlite3.connect(f"file:{source}?mode=ro", uri=True)) as db:
+                contexts = list(
+                    db.execute(
+                        "select context_id, assessment_id from phase7_assessment_contexts "
+                        "where parent_context_id is null"
+                    )
+                )
+            request: Any = json.loads((job / "request.json").read_text())
+            settings_path = job / "run-settings.json"
+            settings: Any = json.loads(settings_path.read_text()) if settings_path.exists() else {}
+        except (OSError, ValueError, sqlite3.Error) as error:
+            raise ContinuationRefused(f"job folder unreadable: {type(error).__name__}") from error
+        if len(contexts) != 1:
+            raise ContinuationRefused("job graph must hold exactly one root Phase 7 context")
+        if not isinstance(request, dict) or not isinstance(
+            cast(dict[str, Any], request).get("idea"), str
+        ):
+            raise ContinuationRefused("job request has no idea text")
+        if not isinstance(settings, dict):
+            raise ContinuationRefused("job run settings unreadable")
+        ((context_id, assessment_id),) = contexts
+        answers: dict[str, str] = {}
+        if need_answers:
+            answers = first_answers(job / "model-results.jsonl")
+            if set(answers) != set(FIRST_PASS_TASKS):
+                raise ContinuationRefused("job has no saved first answer for both roles")
+        return cls(
+            job,
+            runs[0],
+            str(context_id),
+            str(assessment_id),
+            expect_packet_digest,
+            str(cast(dict[str, Any], request)["idea"]),
+            cast(dict[str, Any], settings),
+            answers,
+        )
+
+    def restore(self, workdir: Path) -> tuple[Path, Path]:
+        """The loader's restore: a backup copy of the graph and the journal prefix."""
+        state = jfsp.JobState(self.path, {}, {})
+        return state.restore(workdir)
+
+
+@dataclass
+class Continued:
+    packet_digest: str = ""
+    run_id: str = ""
+    sent: list[fsp.Sent] = field(default_factory=list[fsp.Sent])
+    stop: str | None = None
+    adjudication_id: str | None = None
+    report_id: str | None = None
+    outputs: dict[str, str] = field(default_factory=dict[str, str])
+    first_pass_outcomes: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
+
+
+# Refusals whose messages are this tool's own fixed text (IDs, task names, caps).
+_OWN_TEXT: tuple[type[BaseException], ...] = (
+    ContinuationRefused,
+    RequestNotRendered,
+    fsp.RenderStop,
+    fsp.ProbeCallCap,
+    fsp.ProbeSpendStop,
+    fsp.ProbeRefused,
+)
+
+
+def stop_text(error: BaseException, detail: Path | None = None) -> str:
+    """The summary's stop: the exception types of the chain, and the message only for
+    this tool's own refusals. Other messages can quote the idea or model text (as the
+    web job, which logs only the type), so the full text goes to ``detail`` in the work
+    directory only."""
+    chain: list[BaseException] = []
+    current: BaseException | None = error
+    while current is not None and current not in chain and len(chain) < 8:
+        chain.append(current)
+        # ``raise ... from None`` hides its context on purpose (the settings reader does
+        # so to never surface input values): a suppressed context is not followed.
+        current = current.__cause__ or (
+            None if current.__suppress_context__ else current.__context__
+        )
+    own = next((e for e in chain if isinstance(e, _OWN_TEXT)), None)
+    if detail is not None:
+        with contextlib.suppress(OSError):
+            detail.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            descriptor = os.open(
+                detail, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600
+            )
+            with os.fdopen(descriptor, "a") as stream:
+                stream.write("".join(f"{type(e).__name__}: {e}\n" for e in chain))
+    names = " <- ".join(type(e).__name__ for e in chain)
+    return names if own is None else f"{names} | {type(own).__name__}: {own}"
+
+
+class _Trace:
+    """Stage names only (no event data, which can quote the idea), as the web sink."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+    def emit(self, event: Any) -> None:
+        with self.path.open("a") as stream:
+            stream.write(json.dumps({"stage": str(event.stage.value)}) + "\n")
+
+
+async def continue_job(
+    job: Job,
+    workdir: Path,
+    *,
+    transport: httpx.AsyncBaseTransport | None,
+    api_key: str,
+    call_limit: int,
+    guard: Callable[[httpx.Request], Any] | None = None,
+    usage_journal: Path | None = None,
+    result: Continued | None = None,
+) -> Continued:
+    """Phase 7 to an exported report on a copy of the job's store. ``transport`` None is
+    the real network (paid mode only). ``result`` is filled as the work proceeds, so a
+    caller that cuts the work at its deadline still has every sent body."""
+    from novelty_harness.adjudication.packet import build_adjudication_case
+    from novelty_harness.adjudication.step_recovery import STEP_RECOVERY_KEY
+    from novelty_harness.application import phase7
+    from novelty_harness.application.phase7_model_adapter import (
+        EvidenceJudgeModelAdapter,
+        RebuttalModelAdapter,
+    )
+    from novelty_harness.application.phase8 import compile_assessment_report
+    from novelty_harness.application.phase8_exports import (
+        export_compiled_report,
+        export_reader_report,
+    )
+    from novelty_harness.evidence.graph.sqlalchemy_repository import (
+        SqlAlchemyEvidenceGraphRepository,
+    )
+    from novelty_harness.ports.adjudication import Phase7Ports
+    from novelty_harness.ports.models import LLMCallConfig
+    from novelty_harness.ports.reporting import ReportPorts
+    from novelty_harness.providers.deepseek import DeepSeekProvider
+    from novelty_harness.reporting.minimal import summarize_frozen_phase7
+    from novelty_harness.reporting.models import ReportGenerationLimits, ReportOptions
+    from novelty_harness.research.review_failure import REVIEW_FAILURE_PATH
+    from novelty_harness.runtime.artifacts.writer import RunArtifactWriter
+    from novelty_harness.runtime.semantic.reask import StepReask
+    from novelty_harness.runtime.semantic.structured import SemanticRunner
+    from novelty_harness.web import assessment
+    from novelty_harness.web.assessment import (
+        COMPACT_DISPLAY_VERSION,
+        ROLE_PACKET_PROJECTION_KEY,
+        ExecutionBudgetPlanRecorder,
+        LiveUsageJournal,
+        UnreadableAnswerJournal,
+        WireBudget,
+    )
+
+    result = result if result is not None else Continued()
+    database, journal = job.restore(workdir)
+    prefix = sum(1 for line in journal.read_text().splitlines() if line.strip())
+    repository = SqlAlchemyEvidenceGraphRepository(database)
+    try:
+        run = repository.begin_phase7_run(job.context_id, attempt_token=ATTEMPT_TOKEN)
+        context = repository.load_phase7_context(
+            run.assessment_id, context_id=run.assessment_context_id
+        )
+        packet = build_adjudication_case(
+            context,
+            repository.load_phase6_assessment(run.assessment_id, snapshot_id=context.snapshot_id),
+        )
+        if packet.digest != job.packet_digest:
+            raise ContinuationRefused("rebuilt packet differs from --expect-packet-digest")
+        result.packet_digest, result.run_id = packet.digest, run.run_id
+        # The production wire hook reserves each attempt; prefix + cap is its limit.
+        budget = WireBudget(journal, limit=prefix + call_limit, category="model")
+
+        async def gate(request: httpx.Request) -> None:
+            if guard is not None:
+                guard(request)  # spend stop, call cap and ledger row, before the wire hook
+
+        async def record(request: httpx.Request) -> None:  # after the wire hook reserved it
+            body = request.content
+            result.sent.append(
+                fsp.Sent(fsp.task_of(json.loads(body)), hashlib.sha256(body).hexdigest(), body)
+            )
+
+        async with httpx.AsyncClient(
+            transport=transport,
+            follow_redirects=False,
+            timeout=httpx.Timeout(fsp.CALL_TIMEOUT.total_seconds(), connect=30.0),
+            event_hooks={"request": [gate, budget.before_request, record]},
+        ) as client:
+            provider = DeepSeekProvider(
+                client,
+                api_key=api_key,
+                model=fsp.MODEL,
+                max_calls=call_limit,
+                max_output_tokens=fsp.MAX_OUTPUT_TOKENS,
+                on_observation=None if usage_journal is None else LiveUsageJournal(usage_journal),
+                on_unreadable=UnreadableAnswerJournal(workdir / "model-unreadable.jsonl"),
+            )
+            audited = assessment._AuditedModelProvider(  # pyright: ignore[reportPrivateUsage]
+                provider, workdir / "model-results.jsonl", journal_notes=True
+            )
+
+            runners: list[SemanticRunner] = []
+
+            def runner(*, batch: bool = False, compact_role: bool = False) -> SemanticRunner:
+                # As web.assessment's runner() on the reference profile.
+                metadata: dict[str, Any] = {}
+                if compact_role:
+                    metadata[ROLE_PACKET_PROJECTION_KEY] = COMPACT_DISPLAY_VERSION
+                    metadata[STEP_RECOVERY_KEY] = "named-rule-v1"
+                if batch:
+                    metadata["batch_packet_projection"] = COMPACT_DISPLAY_VERSION
+                    metadata["batch_recovery_note"] = "named-rule-v1"
+                made = SemanticRunner(
+                    audited,
+                    config=LLMCallConfig(model=fsp.MODEL, temperature=0, metadata=metadata),
+                )
+                runners.append(made)
+                return made
+
+            step_reask = StepReask(workdir / "step-recoveries.jsonl")
+            sink = _Trace(workdir / "trace-stages.jsonl")
+            only_batch = assessment._BatchOnlyRolePort()  # pyright: ignore[reportPrivateUsage]
+            ports = Phase7Ports(
+                prosecutor=only_batch,  # pyright: ignore[reportArgumentType]
+                defender=only_batch,  # pyright: ignore[reportArgumentType]
+                prosecutor_rebuttal=RebuttalModelAdapter(
+                    runner(compact_role=True), reask=step_reask
+                ),
+                defender_rebuttal=RebuttalModelAdapter(runner(compact_role=True), reask=step_reask),
+                judge=EvidenceJudgeModelAdapter(runner(compact_role=True), reask=step_reask),
+                target_roles={},
+                trace_sink=sink,  # pyright: ignore[reportArgumentType]
+                batch_roles_factory=assessment._ReferenceBatchRolesFactory(  # pyright: ignore[reportPrivateUsage]
+                    lambda: runner(batch=True), budget, step_reask
+                ),
+                execution_budget=ExecutionBudgetPlanRecorder(workdir),
+            )
+            try:
+                frozen = await phase7._run_phase7_attempt(  # pyright: ignore[reportPrivateUsage]
+                    run.assessment_id,
+                    context_id=run.assessment_context_id,
+                    repository=repository,
+                    ports=ports,
+                    existing_run_id=run.run_id,
+                )
+                result.adjudication_id = frozen.adjudication_id
+                summary = summarize_frozen_phase7(
+                    assessment_id=run.assessment_id,
+                    adjudication_id=frozen.adjudication_id,
+                    repository=repository,
+                )
+                writer = RunArtifactWriter(workdir / "runs")
+                writer.write_json(
+                    run.assessment_id,
+                    "phase7/frozen-export.json",
+                    {
+                        "authority": "repository_revalidation_required",
+                        "frozen": frozen.model_dump(mode="json"),
+                    },
+                )
+                writer.write_json(run.assessment_id, "assessment.json", summary)
+                report = await compile_assessment_report(
+                    run.assessment_id,
+                    adjudication_id=frozen.adjudication_id,
+                    repository=repository,
+                    ports=ReportPorts(trace_sink=sink),  # pyright: ignore[reportArgumentType]
+                    options=ReportOptions(
+                        detail=REPORT_DETAIL,
+                        limits=ReportGenerationLimits(
+                            max_calls=REPORT_CALLS, max_repairs_total=REPORT_REPAIRS
+                        ),
+                    ),
+                    bundle_version=BUNDLE_VERSION,
+                    fallback_version=FALLBACK_VERSION,
+                )
+                result.report_id = report.report_id
+                # As the web job: no report is claimed or exported after a denied call.
+                if budget.exhausted or any(
+                    o.outcome == "DEEPSEEK_CALL_BUDGET" for o in provider.observations
+                ):
+                    raise ContinuationRefused("a model call was denied by the call budget")
+                permission = job.settings.get("search_review_failure_permission")
+                failure = (
+                    assessment.bound_review_failure(
+                        job.asm_dir,
+                        repository,
+                        assessment_id=run.assessment_id,
+                        assessment_context_id=report.scope.assessment_context_id,
+                        permission_id=permission if isinstance(permission, str) else None,
+                    )
+                    if (job.asm_dir / REVIEW_FAILURE_PATH).exists()
+                    or (job.asm_dir / REVIEW_FAILURE_PATH).is_symlink()
+                    else None
+                )
+                notice = None if failure is None else assessment.review_failure_notice(failure)
+                json_path, yaml_path, md_path = export_compiled_report(
+                    run.assessment_id,
+                    report_id=report.report_id,
+                    repository=repository,
+                    artifact_writer=writer,
+                    trace_sink=sink,  # pyright: ignore[reportArgumentType]
+                    review_failure=notice,
+                )
+                outputs = {"md": md_path, "json": json_path, "yaml": yaml_path}
+                if failure is not None:
+                    outputs[assessment.REVIEW_FAILURE_FORMAT] = writer.write_json(
+                        run.assessment_id,
+                        f"reports/{report.report_id}/{assessment.REVIEW_FAILURE_FORMAT}",
+                        failure,
+                    )
+                sources = job.settings.get("phase6_max_sources_per_mcu")
+                result.outputs = {k: str(v) for k, v in outputs.items()}
+                summary_path, evidence_path = export_reader_report(
+                    run.assessment_id,
+                    report_id=report.report_id,
+                    repository=repository,
+                    artifact_writer=writer,
+                    idea_text=job.idea_text,
+                    sources_per_unit=sources if isinstance(sources, int) else None,
+                    review_failure=notice,
+                )
+                outputs |= {"summary.md": summary_path, "evidence.md": evidence_path}
+                result.outputs = {k: str(v) for k, v in outputs.items()}
+            except Exception as error:  # the continuation's own stop, recorded, never hidden
+                result.stop = stop_text(error, workdir / "stop-detail.txt")
+            finally:
+                _closure(repository, result)
+                _journals(workdir, runners, provider)
+        return result
+    finally:
+        repository.close()
+
+
+def _journals(workdir: Path, runners: Sequence[Any], provider: Any) -> None:
+    """As the web job's ``finally``: semantic call audits, observations, diagnostics."""
+    with contextlib.suppress(OSError):
+        with (workdir / "semantic-calls.jsonl").open("w") as stream:
+            for scoped in runners:
+                for audit in scoped.audits:
+                    stream.write(audit.model_dump_json() + "\n")
+        with (workdir / "model-observations.jsonl").open("w") as stream:
+            for observation in provider.observations:
+                stream.write(json.dumps(asdict(observation)) + "\n")
+        descriptor = os.open(
+            workdir / "model-diagnostics.jsonl",
+            os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW,
+            0o600,
+        )
+        with os.fdopen(descriptor, "w") as stream:
+            for diagnostic in provider.diagnostics:
+                stream.write(json.dumps(asdict(diagnostic)) + "\n")
+
+
+def _closure(repository: Any, result: Continued) -> None:
+    """The first-pass outcomes (IDs, enums and counts only); best effort, as a run that
+    stopped before its first passes has none."""
+    with contextlib.suppress(Exception):
+        closure = repository.load_role_batch_closure(result.run_id)
+        result.first_pass_outcomes = [
+            o.model_dump(
+                mode="json",
+                include={
+                    "invocation_id",
+                    "status",
+                    "failure_code",
+                    "guard_difference",
+                    "input_tokens",
+                    "output_tokens",
+                    "cost_usd",
+                },
+            )
+            for o in closure.outcomes
+        ]
+
+
+# --- render mode -------------------------------------------------------------------------
+
+
+@dataclass
+class RenderFirstPasses(httpx.AsyncBaseTransport):
+    """Answers each role's first request with the job's repaired saved answer; the first
+    other request is recorded by the client hook and then stops the render."""
+
+    job: Job
+    allowed: dict[str, frozenset[str]]
+    answered: set[str] = field(default_factory=set[str])
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        if str(request.url) != fsp.ENDPOINT or request.method != "POST":
+            raise fsp.RenderStop(f"render refuses {request.url}")
+        task = fsp.task_of(json.loads(request.content))
+        if task in FIRST_PASS_TASKS and task not in self.answered:
+            self.answered.add(task)
+            return jfsp._stream(  # pyright: ignore[reportPrivateUsage]
+                jfsp.repaired(self.job.answers[task], self.allowed)
+            )
+        raise fsp.RenderStop(f"render stops at {task}: it depends on a model answer")
+
+
+def _allowed(job: Job, workdir: Path) -> dict[str, frozenset[str]]:
+    state = jfsp.JobState(
+        job.path,
+        {
+            "assessment_context_id": job.context_id,
+            "assessment_id": job.assessment_id,
+            "packet_digest": job.packet_digest,
+        },
+        {},
+    )
+    return jfsp._allowed_by_comparison(  # pyright: ignore[reportPrivateUsage]
+        jfsp._packet(state, workdir)  # pyright: ignore[reportPrivateUsage]
+    )
+
+
+def _outcome(result: Continued) -> dict[str, Any]:
+    return {
+        "packet_digest": result.packet_digest,
+        "run_id": result.run_id,
+        "requests": [
+            {"task": s.task, "body_sha256": s.body_sha256, "bytes": len(s.body)}
+            for s in result.sent
+        ],
+        "first_pass_outcomes": result.first_pass_outcomes,
+        "adjudication_id": result.adjudication_id,
+        "report_id": result.report_id,
+        "outputs": sorted(result.outputs),
+        "stop": result.stop,
+    }
+
+
+def render(job: Job, out: Path) -> dict[str, Any]:
+    """Nothing is sent and no credential is read."""
+    if out.exists() and any(out.iterdir()):
+        raise ContinuationRefused(f"render directory is not empty: {out}")
+    out.mkdir(parents=True, exist_ok=True, mode=0o700)
+    transport = RenderFirstPasses(job, _allowed(job, out / "scratch"))
+    result = asyncio.run(
+        continue_job(
+            job,
+            out / "work",
+            transport=transport,
+            api_key=fsp.PLACEHOLDER_KEY,
+            call_limit=HARD_CALL_CAP,
+        )
+    )
+    rendered = out / "rendered"
+    rendered.mkdir(mode=0o700)
+    for index, item in enumerate(result.sent, start=1):
+        (rendered / f"{index:02d}-{item.task}.json").write_bytes(item.body)
+    summary = {
+        "mode": "render",
+        "kind": KIND,
+        "job": job.path.name,
+        "packet_digest": job.packet_digest,
+        **_outcome(result),
+        "first_pass_pins": first_pass_pins(result),
+        "complete": render_complete(result),
+    }
+    live_smoke.dump(out / "render.json", summary)
+    return summary
+
+
+def first_pass_pins(result: Continued) -> dict[str, str]:
+    """Each role's first request body: the bytes a paid run must send unchanged."""
+    pins: dict[str, str] = {}
+    for sent in result.sent:
+        if sent.task in FIRST_PASS_TASKS and sent.task not in pins:
+            pins[sent.task] = sent.body_sha256
+    return pins
+
+
+def render_complete(result: Continued) -> bool:
+    """Both first passes rendered and accepted, and the render then either stopped at a
+    request that depends on a model answer or ran on to a report."""
+    pins = first_pass_pins(result)
+    accepted = sum(1 for o in result.first_pass_outcomes if o.get("status") == "ACCEPTED")
+    # A stop at a first-pass task (a second batch group) is not a complete render: its
+    # first request would go unpinned.
+    # The RenderStop must be what ended the render (the chain's outermost link).
+    stopped_later = (
+        result.stop is not None
+        and result.stop.startswith("RenderStop")
+        and "| RenderStop: render stops at " in result.stop
+        and not any(f"stops at {t}:" in result.stop for t in FIRST_PASS_TASKS)
+    )
+    return (
+        set(pins) == set(FIRST_PASS_TASKS)
+        and accepted == len(FIRST_PASS_TASKS)
+        and (stopped_later or result.report_id is not None)
+    )
+
+
+# --- paid mode -------------------------------------------------------------------------
+
+
+def _rendered_pins(args: argparse.Namespace, job: Job) -> dict[str, str]:
+    if args.rendered is None:
+        raise ContinuationRefused("paid mode needs --rendered <render.json>")
+    try:
+        rendered: Any = json.loads(Path(args.rendered).read_text())
+    except (OSError, ValueError) as error:
+        raise ContinuationRefused(f"render unreadable: {type(error).__name__}") from error
+    if (
+        not isinstance(rendered, dict)
+        or cast(dict[str, Any], rendered).get("kind") != KIND
+        or cast(dict[str, Any], rendered).get("job") != job.path.name
+        or cast(dict[str, Any], rendered).get("packet_digest") != job.packet_digest
+        or cast(dict[str, Any], rendered).get("complete") is not True
+    ):
+        raise ContinuationRefused("render is of another job or packet, or incomplete")
+    pins: Any = cast(dict[str, Any], rendered).get("first_pass_pins")
+    if not isinstance(pins, dict) or set(cast(dict[str, Any], pins)) != set(FIRST_PASS_TASKS):
+        raise ContinuationRefused("render has no first-pass pins")
+    return {str(k): str(v) for k, v in cast(dict[str, Any], pins).items()}
+
+
+def paid(
+    args: argparse.Namespace,
+    job: Job,
+    *,
+    transport: httpx.AsyncBaseTransport | None = None,
+    read_key: Callable[[Path], str] | None = None,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Refused (nothing sent, no credential read) unless the render and every gate pass.
+    ``transport`` None is the real network; tests inject a mock."""
+    if not args.i_approve_paid_continuation:
+        raise ContinuationRefused("a paid continuation requires --i-approve-paid-continuation")
+    # The packet digest check, before any gate or credential, on a scratch copy of the
+    # graph that is deleted at once.
+    scratch: Path | None = args.scratch_dir
+    if scratch is not None:
+        scratch.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with tempfile.TemporaryDirectory(prefix="job-continuation-", dir=scratch) as copy_dir:
+        _ = _allowed(job, Path(copy_dir))
+    pins = _rendered_pins(args, job)
+
+    def refuse(checks: list[fsp.Gate]) -> ContinuationRefused:
+        failed = "; ".join(f"{c.name}: {c.detail}" for c in checks if not c.ok)
+        return ContinuationRefused("pre-flight failed: " + failed)
+
+    checks, approved = fsp.gates(args, packet_digest=job.packet_digest, now=now, limits=LIMITS)
+    if approved is None:
+        raise refuse(checks)
+    jobs_dir: Path = args.jobs_dir
+    try:
+        lock = fsp._execution_lock(jobs_dir)  # pyright: ignore[reportPrivateUsage]
+    except fsp.ProbeRefused as error:
+        raise ContinuationRefused(str(error)) from error
+    try:
+        checks, locked = fsp.gates(
+            args, packet_digest=job.packet_digest, now=now, locked=True, limits=LIMITS
+        )
+        if locked is None or locked != approved:
+            raise (
+                refuse(checks) if locked is None else ContinuationRefused("approval record changed")
+            )
+        record, approval_bytes = locked.record, locked.data
+        started = now or datetime.now(UTC)
+        evidence = fsp.next_probe_dir(args.evidence_root, started.strftime("%Y%m%d"))
+        evidence.mkdir(parents=True, mode=0o700)
+        (evidence / "probe-approval.json").write_bytes(approval_bytes)  # uses the permission
+        live_smoke.dump(evidence / "preflight.json", {"checks": [asdict(c) for c in checks]})
+        ledger_dir = jobs_dir / f"probe-{args.probe_permission}"
+        ledger_dir.mkdir(mode=0o700)  # exists only after a use; a second use is refused
+        price_in = float(record["price_input_per_mtok"])
+        price_out = float(record["price_output_per_mtok"])
+        clock = (lambda: now) if now is not None else (lambda: datetime.now(UTC))
+        ledger = fsp.ProbeLedger(
+            directory=ledger_dir,
+            permission=args.probe_permission,
+            cap=int(record["probe_call_cap"]),
+            max_spend=float(record["probe_max_spend_usd"]),
+            worst_call=live_smoke.worst_call_cost(
+                args.assumed_input_tokens_per_call, price_in, price_out
+            ),
+            price_in=price_in,
+            price_out=price_out,
+            overall_cap=args.overall_cap,
+            jobs_dir=jobs_dir,
+            ends_at=started + timedelta(seconds=args.deadline_seconds),
+            clock=clock,
+        )
+        seen: set[str] = set()
+
+        def guard(request: httpx.Request) -> None:
+            task = fsp.task_of(json.loads(request.content))
+            if task in FIRST_PASS_TASKS and task not in seen:
+                seen.add(task)
+                digest = hashlib.sha256(request.content).hexdigest()
+                if pins.get(task) != digest:
+                    raise RequestNotRendered(
+                        f"{task} request {digest[:16]} differs from the render"
+                    )
+            ledger(request)
+
+        result = Continued()
+        key = ""
+        try:
+            # Only after every gate passed; a failure here is recorded like any other.
+            key = (read_key or fsp._read_key)(args.config)  # pyright: ignore[reportPrivateUsage]
+            asyncio.run(
+                asyncio.wait_for(
+                    continue_job(
+                        job,
+                        evidence / "work",
+                        transport=transport,
+                        api_key=key,
+                        call_limit=ledger.cap,
+                        guard=guard,
+                        usage_journal=ledger_dir / "model-usage-live.jsonl",
+                        result=result,
+                    ),
+                    timeout=args.deadline_seconds,
+                )
+            )
+        except TimeoutError:
+            result.stop = "TimeoutError: deadline"
+        except Exception as error:  # recorded; the summary below is still written
+            result.stop = result.stop or stop_text(error, evidence / "work" / "stop-detail.txt")
+        finally:
+            del key
+        sent = evidence / "sent"
+        sent.mkdir(mode=0o700)
+        for index, item in enumerate(result.sent, start=1):
+            (sent / f"{index:02d}-{item.task}.json").write_bytes(item.body)
+        total, _jobs = live_smoke.ledger_total(jobs_dir)
+        summary = {
+            "mode": "paid-continuation",
+            "kind": KIND,
+            "job": job.path.name,
+            "probe_permission": args.probe_permission,
+            "owner_card_id": record["owner_card_id"],
+            "approval_sha256": hashlib.sha256(approval_bytes).hexdigest(),
+            "method_set": fsp.METHOD_SET,
+            **_outcome(result),
+            "spend": live_smoke.running_spend(
+                ledger_dir, price_in=price_in, price_out=price_out, worst_call=ledger.worst_call
+            ),
+            "ledger_calls_before": record["prior_actual_calls"],
+            "ledger_calls_after": total,
+            "started_at": started.isoformat(),
+            "finished_at": datetime.now(UTC).isoformat(),
+            "novelty_verdict_claimed": False,
+        }
+        live_smoke.dump(evidence / "summary.json", summary)
+        return summary
+    finally:
+        fcntl.flock(lock, fcntl.LOCK_UN)
+        os.close(lock)
+
+
+def parse(argv: Sequence[str] | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--job", type=Path, required=True)
+    parser.add_argument("--expect-packet-digest", required=True)
+    parser.add_argument("--out", type=Path, help="render output directory")
+    parser.add_argument("--rendered", type=Path, help="render.json of the same job (paid mode)")
+    parser.add_argument("--scratch-dir", type=Path, help="scratch for the packet check")
+    parser.add_argument(
+        "--config", type=Path, default=ROOT / ".novelty-harness/alpha-private/alpha.env"
+    )
+    parser.add_argument(
+        "--jobs-dir", type=Path, default=ROOT / ".novelty-harness/alpha-private/data/jobs"
+    )
+    parser.add_argument(
+        "--evidence-root", type=Path, default=ROOT / ".novelty-harness/alpha-evidence"
+    )
+    parser.add_argument("--approval-record", type=Path)
+    parser.add_argument("--probe-permission")
+    parser.add_argument(
+        "--assumed-input-tokens-per-call", type=int, default=fsp.DEFAULT_ASSUMED_INPUT_TOKENS
+    )
+    parser.add_argument("--deadline-seconds", type=int, default=3600)
+    parser.add_argument("--overall-cap", type=int, default=live_smoke.OVERALL_CALL_CAP)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--render", action="store_true")
+    mode.add_argument("--i-approve-paid-continuation", action="store_true")
+    return parser.parse_args(argv)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = parse(argv)
+    try:
+        job = Job.load(args.job, expect_packet_digest=args.expect_packet_digest, need_answers=True)
+        if args.render:
+            if args.out is None:
+                print("REFUSED: --render needs --out")
+                return 2
+            summary = render(job, args.out)
+            print(json.dumps(summary, indent=2))
+            return 0 if summary["complete"] else 1
+        summary = paid(args, job)
+    except (ContinuationRefused, jfsp.JobRefused, fsp.ProbeRefused) as error:
+        print(f"REFUSED: {error}")
+        return 2
+    print(json.dumps(summary, indent=2))
+    return 0 if summary["stop"] is None else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

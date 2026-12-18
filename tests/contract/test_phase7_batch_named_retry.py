@@ -45,6 +45,8 @@ async def two_attempts(world, tmp_path, second, *, metadata, first_case=None):
             first_case(value)
         elif count == 1:
             with_case(value["items"], first_case or fabricated(world))
+        elif callable(second):
+            second(value)
         elif second is not None:
             with_case(value["items"], second)
         return value
@@ -258,3 +260,65 @@ async def test_legacy_attempts_carry_no_rule_field(world, tmp_path):
         value = RoleBatchAttemptV1.model_validate_json(json.dumps(document), strict=True)
         assert value.recovery_rule is None
         assert json.loads(value.model_dump_json()) == document
+
+
+# ADR-080: the stated-rules (batch-v4) methods under the compact display.
+NAMED_V4 = NAMED | {"batch_packet_projection": "compact-role-display-v1"}
+
+
+def _v5(case_for_target=None):
+    """Every item at the batch-v4 item version; optionally one target's case replaced."""
+    from novelty_harness.adjudication.prompts import PROSECUTOR_PROMPT_VERSION_V5
+
+    def apply(value):
+        if case_for_target is not None:
+            with_case(value["items"], case_for_target)
+        for item in value["items"]:
+            item["prompt_version"] = PROSECUTOR_PROMPT_VERSION_V5
+
+    return apply
+
+
+async def _v4_attempts(world, tmp_path):
+    first = _v5(fabricated(world))
+    second = _v5(valid_case(world[2]).model_dump(mode="json"))
+    return await two_attempts(world, tmp_path, second, metadata=NAMED_V4, first_case=first)
+
+
+@pytest.mark.asyncio
+async def test_v4_attempt_two_names_the_refused_passage_and_persists_it(world, tmp_path):
+    result, t, log, config = await _v4_attempts(world, tmp_path)
+    assert config.prompt_version == "p7-batch-prosecution-v4"
+    assert log.records[0].message == batch_prompts.PASSAGE_RULE
+    assert result.outcome.status == "ACCEPTED"
+    rows = _attempt_rows(world)
+    assert "recovery_items" not in rows[1]
+    (item,) = rows[2]["recovery_items"]
+    assert item["finding_field"] == "challenges" and item["unknown_positions"] == [0]
+    assert item["passage_ids"] == []
+    sent = instruction(t.seen[1])
+    assert "passage_ids has entries at positions 0 that are not packet passage IDs" in sent
+    assert "pass_fabricated" not in sent
+    assert "Rejected findings" not in instruction(t.seen[0])
+    # The stored items are bound by the request digest the closure re-verifies.
+    assert len(world[0].load_role_batch_closure(world[1].run_id).attempts) == 2
+
+
+@pytest.mark.asyncio
+async def test_v4_forged_recovery_items_are_refused(world, tmp_path):
+    from sqlalchemy import update
+
+    from novelty_harness.adjudication.repository import Phase7AuthorityError
+    from novelty_harness.evidence.graph.phase7_batch_models import RoleBatchAttemptRow
+
+    await _v4_attempts(world, tmp_path)
+    row = _attempt_rows(world)[2]
+    row["recovery_items"][0]["allowed_passage_ids"] = ["pass_forged"]
+    with world[0].engine.begin() as connection:
+        connection.execute(
+            update(RoleBatchAttemptRow)
+            .where(RoleBatchAttemptRow.attempt_number == 2)
+            .values(document_json=json.dumps(row, sort_keys=True, separators=(",", ":")))
+        )
+    with pytest.raises(Phase7AuthorityError):
+        world[0].load_role_batch_closure(world[1].run_id)

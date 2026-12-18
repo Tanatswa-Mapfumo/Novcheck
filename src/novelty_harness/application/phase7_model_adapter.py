@@ -47,6 +47,12 @@ from novelty_harness.adjudication.roles import (
     validate_prosecution_case,
     validate_rebuttal_case,
 )
+from novelty_harness.adjudication.step_recovery import (
+    NAMED_TASKS,
+    named_step_note,
+    step_recovery_note,
+    step_rejected_rule,
+)
 from novelty_harness.domain.base import ContractModel
 from novelty_harness.ports.models import ContextBlock, LLMCallConfig
 from novelty_harness.runtime.semantic.reask import (
@@ -210,10 +216,24 @@ class Phase7ModelAdapter:
         guarded = guard if self.reask is not None else None
         first_data: Any = None
         first_facts: Any = None
+        # ADR-083: under named-rule-v1 a rebuttal or judge attempt 2 names attempt
+        # 1's rule (an exact constant or a fixed phrase) and what the guard keeps.
+        keep = (
+            NAMED_TASKS.get(spec.task_name)
+            if step_recovery_note(self._runner.config.metadata) == "named-rule-v1"
+            else None
+        )
+        rule: str | None = None
         for attempt in range(2):
             current_instruction = instruction
             if attempt:
                 current_instruction += RECOVERY_INSTRUCTION
+                if keep is not None:
+                    if rule is None:
+                        raise Phase7ModelOutputError(
+                            "Phase 7 named recovery lacks the observed rejection", self.audits
+                        )
+                    current_instruction += named_step_note(keep, rule)
             try:
                 config_id = self.model_config_id
                 call_config = LLMCallConfig.model_validate(
@@ -305,6 +325,7 @@ class Phase7ModelAdapter:
                     )
                     if not attempt and readable is not False:
                         first_facts = readable
+                        rule = step_rejected_rule(error, schema=True)
                         continue
                     if readable is False:
                         raise Phase7ModelOutputError(UNREADABLE_MESSAGE, self.audits) from error
@@ -324,6 +345,7 @@ class Phase7ModelAdapter:
                     raise Phase7ModelOutputError(UNREADABLE_MESSAGE, self.audits) from error
                 if not attempt:
                     first_facts = readable
+                    rule = step_rejected_rule(error, schema=False)
                 if attempt:
                     raise Phase7ModelOutputError(
                         "Phase 7 proposal failed packet membership validation", self.audits

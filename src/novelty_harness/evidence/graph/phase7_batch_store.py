@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from novelty_harness.adjudication.batch_models import (
     Phase7ArtifactV3,
+    RecoveryCitationItemV1,
     RoleBatchAttemptOutcomeV1,
     RoleBatchAttemptV1,
     RoleBatchClosureV1,
@@ -21,11 +22,15 @@ from novelty_harness.adjudication.batch_models import (
 )
 from novelty_harness.adjudication.batch_prompts import (
     ALLOWED_RULES,
+    NAMED_RULE_KEEP_VERSIONS,
+    PASSAGE_RULE,
     batch_method,
     batch_method_for,
     batch_method_set,
+    check_citation_items,
     packet_projection,
     recovery_note,
+    rejected_citation_items,
     rejected_rule,
     role_batch_request,
     validate_role_batch_response,
@@ -230,6 +235,14 @@ def _attempt(
     # The persisted rule is checked against the allowed set, never re-derived.
     if (value.recovery_rule not in ALLOWED_RULES) if named else (value.recovery_rule is not None):
         raise Phase7AuthorityError("Batch attempt recovery rule is not an allowed constant")
+    if value.recovery_items is not None:
+        # ADR-080: checked against the packet, never re-derived from the response.
+        try:
+            if not named:
+                raise ValueError("unnamed attempt")
+            check_citation_items(configuration, packet, value.recovery_rule, value.recovery_items)
+        except ValueError as error:
+            raise Phase7AuthorityError("Batch attempt recovery items are not permitted") from error
     if (
         value.invocation_id != invocation_id
         or value.configuration_id != configuration.configuration_id
@@ -239,7 +252,13 @@ def _attempt(
         or any(getattr(row, k) != v for k, v in scope_columns(value).items())
         or value.semantic_request_hash
         != canonical_hash(
-            role_batch_request(configuration, packet, value.attempt_number, value.recovery_rule)
+            role_batch_request(
+                configuration,
+                packet,
+                value.attempt_number,
+                value.recovery_rule,
+                value.recovery_items,
+            )
         )
     ):
         raise Phase7AuthorityError("Batch attempt scope/request identity differs")
@@ -548,6 +567,7 @@ def begin_role_batch_attempt(
         if len(prior) >= 2:
             raise Phase7AuthorityError("Batch attempt recovery is exhausted")
         rule: str | None = None
+        items: tuple[RecoveryCitationItemV1, ...] | None = None
         if prior:
             previous, _ = _attempt(session, run, packet, prior[0].invocation_id)
             row = session.scalar(
@@ -564,6 +584,12 @@ def begin_role_batch_attempt(
             if recovery_note(configuration.configuration) == "named-rule-v1":
                 # Re-derived once, here; the attempt record persists it.
                 rule = rejected_rule(configuration, packet, outcome)
+                if (
+                    rule == PASSAGE_RULE
+                    and configuration.prompt_version in NAMED_RULE_KEEP_VERSIONS
+                ):
+                    # ADR-080: the rejected findings, derived once, here.
+                    items = rejected_citation_items(configuration, packet, outcome.response) or None
         value = RoleBatchAttemptV1(
             assessment_id=run.assessment_id,
             assessment_context_id=run.assessment_context_id,
@@ -575,9 +601,10 @@ def begin_role_batch_attempt(
             attempt_number=len(prior) + 1,
             created_at=utc_now(),
             semantic_request_hash=canonical_hash(
-                role_batch_request(configuration, packet, len(prior) + 1, rule)
+                role_batch_request(configuration, packet, len(prior) + 1, rule, items)
             ),
             recovery_rule=rule,
+            recovery_items=items,
         )
         session.add(
             RoleBatchAttemptRow(

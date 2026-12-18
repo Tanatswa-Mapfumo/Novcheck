@@ -180,7 +180,11 @@ class _BatchModelAdapter:
             or attempt not in closure.attempts
             or canonical_hash(
                 role_batch_request(
-                    configuration, packet, attempt.attempt_number, attempt.recovery_rule
+                    configuration,
+                    packet,
+                    attempt.attempt_number,
+                    attempt.recovery_rule,
+                    attempt.recovery_items,
                 )
             )
             != attempt.semantic_request_hash
@@ -195,7 +199,11 @@ class _BatchModelAdapter:
         task, version, _, response_model = batch_method_for(self.role, configuration.prompt_version)
         # Legacy: the generic recovery; named-rule-v1 names the persisted rule (bound above).
         instruction = batch_instruction(
-            configuration, packet, attempt.attempt_number, attempt.recovery_rule
+            configuration,
+            packet,
+            attempt.attempt_number,
+            attempt.recovery_rule,
+            attempt.recovery_items,
         )
         guard = batch_guard(
             target_ids,

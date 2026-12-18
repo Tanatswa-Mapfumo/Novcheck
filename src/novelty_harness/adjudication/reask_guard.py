@@ -7,8 +7,10 @@ rejected by a nested validator is guarded too) and requires the retry to keep th
 Citation and link fields may change: the unchanged deterministic checks validate
 them. Unreadable facts are terminal; only a non-object answer retries unguarded.
 
-Rebuttal and judge retry requests are unchanged: their instruction bytes are bound by
-the ``adjudication/execution.py`` approved-recovery hashes. Batch attempt 2 names the
+Rebuttal and judge retry instruction bytes are bound by the
+``adjudication/execution.py`` approved-recovery hashes; under the ADR-083
+``phase7_step_recovery_note`` selector they also name attempt 1's rule
+(``step_recovery.approved_invocation_texts``). Batch attempt 2 names the
 rejected rule only under the ``named-rule-v1`` configuration selector (reference
 profile); that note is re-derived from the stored attempt-1 response, so it stays
 bound by the batch store's ``role_batch_request`` digest (ADR-056 amendment).
@@ -324,8 +326,9 @@ def judge_guard(arguments: frozenset[str], basis: frozenset[str]) -> StepGuard[F
     argument the first answer put in two groups may settle only as uncertain; one it
     left unclassified stays so; IDs that are not exactly a supplied argument are
     dropped), the same proposed Gate C and Gate D, exactly the same packet-held Phase
-    6 basis IDs, the counterfactual's presence, removed element, conclusion and (when
-    the packet holds it) nearest comparison, and the same needs. Only IDs the packet
+    6 basis IDs, the counterfactual's presence, removed element,
+    substantial_equivalence_after_removal and (when the packet holds it) nearest
+    comparison, and the same needs. Only IDs the packet
     does not hold may change."""
 
     def facts(data: Any) -> Facts | None:

@@ -494,6 +494,19 @@ class _Renderer:
         chronology = edge.get("chronology")
 
         row: JsonObj = {"classification": self._clean(cls, ("mapping_id", "verification_id"))}
+        # ADR-081: the passages this comparison contributes to a role record's allowed
+        # passage_ids, shown, even when empty, only where they differ from the edge's
+        # passage_ids, so a row whose cited and edge passages agree keeps its bytes.
+        cited_ids: list[Json] = []
+        for cited in _objs(committed.get("cited_passages")):
+            passage_id = _str(_obj(cited["passage"]).get("passage_id"))
+            if passage_id not in cited_ids:
+                cited_ids.append(passage_id)
+        edge_ids = edge.get("passage_ids")
+        if edge_ids is None:
+            edge_ids = []
+        if not isinstance(edge_ids, list) or set(map(str, cited_ids)) != set(map(str, edge_ids)):
+            row["cited_passage_ids"] = cited_ids
         row["chronology"] = self._clean(chronology)
         edge_row = _without(
             edge,

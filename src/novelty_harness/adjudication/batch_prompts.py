@@ -1,7 +1,8 @@
 """Pinned same-role batch method and complete provider-neutral request projection."""
 
 import json
-from typing import Literal, cast
+from collections.abc import Iterator, Mapping
+from typing import Any, Literal, cast
 
 from pydantic import JsonValue, ValidationError
 
@@ -12,6 +13,8 @@ from novelty_harness.adjudication.batch_models import (
     BatchProsecutionResponseV1,
     BatchProsecutionResponseV3,
     BatchProsecutionResponseV4,
+    RecoveryCitationItemV1,
+    RecoveryItemsRejected,
     RoleBatchAttemptOutcomeV1,
     RoleBatchConfigurationV1,
 )
@@ -223,11 +226,188 @@ def rejected_rule(
     return UNNAMED_RULE
 
 
+# ADR-080: the one rule whose rejected findings attempt 2 names item by item.
+PASSAGE_RULE = "Role passage ID is absent from its packet comparison"
+
+
+def _walk_passage_ids(value: Any) -> Iterator[str]:
+    if isinstance(value, dict):
+        for key, inner in cast(dict[str, Any], value).items():
+            if key == "passage_id" and isinstance(inner, str):
+                yield inner
+            elif key == "passage_ids" and isinstance(inner, list):
+                yield from (v for v in cast(list[Any], inner) if isinstance(v, str))
+            else:
+                yield from _walk_passage_ids(inner)
+    elif isinstance(value, list):
+        for inner in cast(list[Any], value):
+            yield from _walk_passage_ids(inner)
+
+
+def packet_passage_ids(packet: AdjudicationCasePacket) -> frozenset[str]:
+    """Every passage ID the packet itself carries (app-generated; never model text)."""
+    return frozenset(_walk_passage_ids(packet.model_dump(mode="json")))
+
+
+def comparison_passages(packet: AdjudicationCasePacket) -> dict[str, dict[str, frozenset[str]]]:
+    """Per target, per comparison ID, the passages the role citation rule allows under
+    it (mirror of ``roles._validate_citations``: the comparison's cited passages)."""
+    out: dict[str, dict[str, frozenset[str]]] = {}
+    for item in packet.comparisons:
+        target = str(item.comparison.comparison.chain.edge.mcu_id)
+        out.setdefault(target, {})[str(item.comparison.classification.classification_id)] = (
+            frozenset(str(p.passage.passage_id) for p in item.cited_passages)
+        )
+    return out
+
+
+def rejected_citation_items(
+    configuration: RoleBatchConfigurationV1,
+    packet: AdjudicationCasePacket,
+    response: JsonValue,
+) -> tuple[RecoveryCitationItemV1, ...]:
+    """ADR-080: from attempt 1's stored response, every finding whose passage_ids the
+    role passage rule refuses, named by position and app-generated IDs only. A finding
+    is named only when its target is a selected packet target and every comparison it
+    cites is that target's packet comparison (otherwise an earlier rule applies and
+    nothing is named). Positions and IDs are copied only when the packet holds them."""
+    if not isinstance(response, dict):
+        return ()
+    rows = cast(dict[str, Any], response).get("items")
+    if not isinstance(rows, list):
+        return ()
+    field: Literal["challenges", "points"] = (
+        "challenges" if configuration.role == "PROSECUTION" else "points"
+    )
+    held = packet_passage_ids(packet)
+    by_target = comparison_passages(packet)
+    named: list[RecoveryCitationItemV1] = []
+    for i, row in enumerate(cast(list[Any], rows)):
+        if not isinstance(row, Mapping):
+            continue
+        record = cast(Mapping[str, Any], row)
+        target = record.get("target_id")
+        if not isinstance(target, str) or target not in configuration.target_ids:
+            continue
+        comparisons = by_target.get(target, {})
+        findings = record.get(field)
+        if not isinstance(findings, list):
+            continue
+        for j, finding in enumerate(cast(list[Any], findings)):
+            if not isinstance(finding, Mapping):
+                continue
+            entry = cast(Mapping[str, Any], finding)
+            cids, pids = entry.get("comparison_ids"), entry.get("passage_ids")
+            if not isinstance(cids, list) or not isinstance(pids, list) or not cids:
+                continue
+            cid_list = cast(list[Any], cids)
+            if not all(isinstance(c, str) and c in comparisons for c in cid_list):
+                continue
+            if len(set(cast(list[str], cid_list))) != len(cid_list):
+                continue  # the uniqueness rule owns it; the note could not match it
+            allowed = frozenset[str]().union(*(comparisons[c] for c in cid_list))
+            bad: set[str] = set()
+            unknown: list[int] = []
+            for k, pid in enumerate(cast(list[Any], pids)):
+                if isinstance(pid, str) and pid in allowed:
+                    continue
+                if isinstance(pid, str) and pid in held:
+                    bad.add(pid)
+                else:
+                    unknown.append(k)
+            if bad or unknown:
+                named.append(
+                    RecoveryCitationItemV1(
+                        item_index=i,
+                        finding_field=field,
+                        finding_index=j,
+                        comparison_ids=tuple(sorted(set(cast(list[str], cid_list)))),
+                        passage_ids=tuple(sorted(bad)),
+                        unknown_positions=tuple(unknown),
+                        allowed_passage_ids=tuple(sorted(allowed)),
+                    )
+                )
+    return tuple(named)
+
+
+def check_citation_items(
+    configuration: RoleBatchConfigurationV1,
+    packet: AdjudicationCasePacket,
+    rule: str | None,
+    items: tuple[RecoveryCitationItemV1, ...],
+) -> None:
+    """Persisted items name only packet IDs, under the passage rule of a stated-rules
+    batch method, with exactly the allowed set the packet gives (ADR-080)."""
+    if (
+        rule != PASSAGE_RULE
+        or configuration.prompt_version not in NAMED_RULE_KEEP_VERSIONS
+        or not items
+    ):
+        raise RecoveryItemsRejected("batch recovery citation items are not permitted here")
+    field = "challenges" if configuration.role == "PROSECUTION" else "points"
+    held = packet_passage_ids(packet)
+    by_target = comparison_passages(packet)
+    for item in items:
+        if item.finding_field != field or item.item_index >= len(configuration.target_ids):
+            raise RecoveryItemsRejected("batch recovery citation item is out of place")
+        # One target's comparisons only, as the validator computes it (review R1).
+        owners = [
+            by_target[t]
+            for t in configuration.target_ids
+            if t in by_target and set(item.comparison_ids) <= set(by_target[t])
+        ]
+        if len(owners) != 1:
+            raise RecoveryItemsRejected(
+                "batch recovery citation item names a non-packet comparison"
+            )
+        comparisons = owners[0]
+        allowed = frozenset[str]().union(*(comparisons[c] for c in item.comparison_ids))
+        if frozenset(item.allowed_passage_ids) != allowed or not set(item.passage_ids) <= held:
+            raise RecoveryItemsRejected("batch recovery citation item differs from the packet")
+    keys = [(i.item_index, i.finding_index) for i in items]
+    if keys != sorted(set(keys)):
+        raise RecoveryItemsRejected("batch recovery citation items must be ordered and unique")
+
+
+def _ids_phrase(ids: tuple[str, ...]) -> str:
+    return ", ".join(ids) if ids else "none"
+
+
+def citation_items_note(role: Role, items: tuple[RecoveryCitationItemV1, ...]) -> str:
+    """ADR-080 fixed text: each rejected finding by position, its comparison IDs, the
+    refused passage IDs and the allowed set (named even when empty)."""
+    lines = ["\nRejected findings (fix exactly these lists):"]
+    for item in items:
+        path = f"items[{item.item_index}].{item.finding_field}[{item.finding_index}].passage_ids"
+        parts: list[str] = []
+        if item.passage_ids:
+            parts.append(f"names {_ids_phrase(item.passage_ids)}")
+        if item.unknown_positions:
+            positions = ", ".join(str(k) for k in item.unknown_positions)
+            parts.append(f"has entries at positions {positions} that are not packet passage IDs")
+        noun = "comparison" if len(item.comparison_ids) == 1 else "comparisons"
+        verb = "allows" if len(item.comparison_ids) == 1 else "allow"
+        lines.append(
+            f"- {path} {' and '.join(parts)}; it cites {noun} "
+            f"{_ids_phrase(item.comparison_ids)}, which {verb} only these passage IDs: "
+            f"{_ids_phrase(item.allowed_passage_ids)}."
+        )
+    kind = "effect" if role == "PROSECUTION" else "disposition"
+    lines.append(
+        "Change only each passage_ids list named above: remove every passage ID it "
+        "does not allow, or use only allowed passage IDs; an empty list is valid. "
+        f"Return every other field of every item exactly as before: every input_need, "
+        f"every research_gap, and each finding's {kind} and comparison_ids."
+    )
+    return "\n".join(lines)
+
+
 def batch_instruction(
     configuration: RoleBatchConfigurationV1,
     packet: AdjudicationCasePacket,
     attempt_number: int,
     rule: str | None = None,
+    items: tuple[RecoveryCitationItemV1, ...] | None = None,
 ) -> str:
     """The exact attempt instruction; ``rule`` (the persisted rule) is read only under
     named-rule-v1. It is never re-derived here, so validator edits cannot move it."""
@@ -244,13 +424,17 @@ def batch_instruction(
     if rule not in ALLOWED_RULES:
         raise ValueError("batch named recovery rule is not an allowed constant")
     keep = NAMED_RULE_KEEP if configuration.prompt_version in NAMED_RULE_KEEP_VERSIONS else ""
-    return (
+    named = (
         instruction
         + "\nRejected rule: "
         + rule
         + ". A retry may not add, remove or change any finding."
         + keep
     )
+    if items is None:  # every record before ADR-080 keeps its exact bytes
+        return named
+    check_citation_items(configuration, packet, rule, items)
+    return named + citation_items_note(configuration.role, items)
 
 
 def batch_context(
@@ -295,12 +479,13 @@ def role_batch_request(
     packet: AdjudicationCasePacket,
     attempt_number: int,
     rule: str | None = None,
+    items: tuple[RecoveryCitationItemV1, ...] | None = None,
 ) -> dict[str, JsonValue]:
     # The configuration's own registered method reproduces its own request bytes.
     task, version, _, response_model = batch_method_for(
         configuration.role, configuration.prompt_version
     )
-    instruction = batch_instruction(configuration, packet, attempt_number, rule)
+    instruction = batch_instruction(configuration, packet, attempt_number, rule, items)
     config = LLMCallConfig.model_validate(configuration.configuration["config"])
     actual_config = config.model_copy(
         update={"metadata": {**config.metadata, "task_name": task, "prompt_version": version}}
