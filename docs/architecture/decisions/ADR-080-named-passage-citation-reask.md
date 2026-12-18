@@ -1,6 +1,6 @@
 # ADR-080: A batch role re-ask names each finding the passage rule refused
 
-- Status: **Proposed**. Needs the owner's card. Independent review 18 Dec: CONFORMING WITH FINDINGS (load check pooled comparisons across targets; unbounded item index; duplicate-comparison findings); all fixed, with tests that check the items against the validator finding by finding. Branch `claude/p7-named-citation` on main 23ce483.
+- Status: **Proposed**. Needs the owner's card. Independent review 18 Dec: CONFORMING WITH FINDINGS (load check pooled comparisons across targets; unbounded item index; duplicate-comparison findings); all fixed, with tests that check the items against the validator finding by finding. Re-review of the fixes and of RecoveryItemsRejected (a ValueError subclass for system checks, kept out of the rule messages): CONFORMING WITH FINDINGS (info only). Branch `claude/p7-named-citation` on main 23ce483.
 - Date: 18 December 2026
 - Follows: ADR-072 (stated rules, named-rule-v1 batch re-ask), ADR-073 to ADR-075 (named re-asks before Phase 7), ADR-076 and ADR-079.
 
@@ -40,5 +40,6 @@ There is no change to any validator, the retry guard, limits, the prompt of atte
 
 - The note asks; it cannot force. Run 15's attempt 2 already carried the NAMED_RULE_KEEP sentence and still dropped input needs. Naming the exact list should narrow the rewrite, but a whole-answer re-ask can still drift, and the guard will still end the run if it does. The patch-style option (the model returns only the corrected lists) is sized separately and is not built.
 - A finding that also breaks an earlier rule (for example duplicate comparison IDs) is not named, because the note's "return comparison_ids exactly as before" would keep that violation.
+- The item index is range-checked only; an item stores no target, so the load check cannot tie row i to its comparison's target. The note still names only packet-held comparisons and passages.
 - Only the passage rule is itemised. The source and source-version rules have the same shape and could follow.
 - Older batch methods (v1 to v3) keep their exact attempt-2 bytes.
