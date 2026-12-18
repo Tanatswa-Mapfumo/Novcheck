@@ -218,7 +218,8 @@ class DeepSeekProvider:
         self._unreadable: dict[str, UnreadableAnswer] = {}
         # ADR-085 (opt-in, reference profile): one resend of the identical payload
         # after a fixed wait, only for a transport failure (timeout, connection error,
-        # 429 or 5xx), never after a 200 and never for a call bound to a native batch
+        # 429 or 5xx, or a 200 whose stream breaks before it is read in full), never after
+        # a fully read 200 and never for a call bound to a native batch
         # dispatch intent (one wire reservation per invocation). None: no resend.
         if transport_retry_wait_seconds is not None and not (
             0 < transport_retry_wait_seconds <= 120

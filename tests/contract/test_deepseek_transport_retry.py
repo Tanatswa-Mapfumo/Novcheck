@@ -71,6 +71,8 @@ async def run(*steps, wait=TRANSPORT_RETRY_WAIT_SECONDS, max_calls=5, hooks=None
     [
         (503, "DEEPSEEK_HTTP_503"),
         (500, "DEEPSEEK_HTTP_500"),
+        (502, "DEEPSEEK_HTTP_502"),
+        (504, "DEEPSEEK_HTTP_504"),
         (429, "DEEPSEEK_HTTP_429"),
         (httpx.ReadTimeout, "DEEPSEEK_TIMEOUT"),
         (httpx.ConnectError, "DEEPSEEK_TRANSPORT_FAILURE"),
@@ -95,7 +97,7 @@ async def test_a_second_failure_is_final_and_there_is_no_third_send():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("status", [400, 401, 402, 404, 422])
+@pytest.mark.parametrize("status", [400, 401, 402, 404, 422, 600])
 async def test_a_client_error_is_never_resent(status):
     result, _, sent, waits = await run(status, OK)
     assert result.call.failure_code == f"DEEPSEEK_HTTP_{status}"
@@ -171,3 +173,45 @@ async def test_a_wire_budget_refusal_of_the_resend_is_not_swallowed(tmp_path):
 def test_the_wait_is_bounded(wait):
     with pytest.raises(ValueError, match="transport retry wait"):
         DeepSeekProvider(httpx.AsyncClient(), api_key="k", transport_retry_wait_seconds=wait)
+
+
+class BrokenStream(httpx.AsyncByteStream):
+    async def __aiter__(self):
+        yield b": keep-alive\r\n\r\n"
+        raise httpx.ReadTimeout("stalled")
+
+
+@pytest.mark.asyncio
+async def test_a_200_whose_stream_breaks_is_resent_once_and_everything_is_observed():
+    sent: list[bytes] = []
+    observed = []
+    waits: list[float] = []
+
+    def wire(request):
+        sent.append(request.content)
+        if len(sent) == 1:
+            return httpx.Response(
+                200, headers={"content-type": "text/event-stream"}, stream=BrokenStream()
+            )
+        return ok_response()
+
+    async def sleep(seconds):
+        waits.append(seconds)
+        moments.append(deepseek.utc_now())
+
+    moments = []
+    async with httpx.AsyncClient(transport=httpx.MockTransport(wire)) as client:
+        provider = DeepSeekProvider(
+            client,
+            api_key="recorded-key",
+            transport_retry_wait_seconds=20.0,
+            sleep=sleep,
+            on_observation=observed.append,
+        )
+        result = await provider.generate_structured(
+            task="t", schema={}, context=[], config=LLMCallConfig()
+        )
+    assert result.call.failure_code is None and len(sent) == 2 and waits == [20.0]
+    assert [o.outcome for o in observed] == ["DEEPSEEK_TIMEOUT", "SUCCESS"]
+    assert [d.outcome for d in provider.diagnostics] == ["DEEPSEEK_TIMEOUT", "SUCCESS"]
+    assert result.call.started_at >= moments[0]  # the answer's own send, after the wait
