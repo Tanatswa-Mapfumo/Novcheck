@@ -82,6 +82,7 @@ from novelty_harness.adjudication.models import (
     Phase7RunState,
     Phase7RunTransition,
     SemanticConfiguration,
+    StepRecoveryItemsRejected,
     TargetRef,
     TargetScoped,
 )
@@ -111,6 +112,7 @@ from novelty_harness.adjudication.roles import (
     validate_prosecution_case,
     validate_rebuttal_case,
 )
+from novelty_harness.adjudication.step_recovery import check_step_items
 from novelty_harness.domain.enums import VerdictState
 from novelty_harness.domain.ids import AssessmentId
 from novelty_harness.evidence.graph.assessment_view import Phase6AssessmentView
@@ -718,6 +720,17 @@ def load_phase7_artifacts_in_session(
     return artifacts
 
 
+def _check_step_items(artifact: Phase7Artifact, packet: AdjudicationCasePacket) -> None:
+    """ADR-084: a stored execution's step recovery items must fit the packet."""
+    execution = artifact.execution
+    if execution is None or execution.recovery_items is None:
+        return
+    try:
+        check_step_items(artifact.kind, execution.recovery_items, packet, artifact.target_id)
+    except StepRecoveryItemsRejected as error:
+        raise Phase7AuthorityError(str(error)) from error
+
+
 def record_phase7_artifact(
     engine: Engine,
     load_context: Callable[..., SealedAssessmentContext],
@@ -1099,6 +1112,7 @@ def record_phase7_artifact(
         or artifact.document_json != canonical_json(proposal)
     ):
         raise Phase7AuthorityError("Artifact document differs from its scoped proposal")
+    _check_step_items(artifact, packet)
     validate_semantic_execution(artifact, committed)
     with Session(engine) as session, session.begin():
         in_session = load_phase7_artifacts_in_session(session, run_id)
@@ -1778,6 +1792,7 @@ def _validate_phase7_freeze_in_session(
                 frozen=frozen,
             )
         if isinstance(artifact, Phase7Artifact):
+            _check_step_items(artifact, packet)
             validate_semantic_execution(artifact, artifacts, frozen=frozen)
         elif artifact.kind not in {"PROSECUTION_CASE", "DEFENSE_CASE"}:
             raise Phase7AuthorityError("Unsupported batch artifact kind")

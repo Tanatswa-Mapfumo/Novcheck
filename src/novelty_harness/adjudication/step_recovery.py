@@ -11,8 +11,8 @@ Prosecution and defence single-target calls keep their generic bytes; absent the
 selector every task keeps its exact attempt-2 bytes.
 """
 
-from collections.abc import Mapping
-from typing import Literal
+from collections.abc import Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 from pydantic import JsonValue, ValidationError
 
@@ -22,12 +22,22 @@ from novelty_harness.adjudication.batch_prompts import (
     UNNAMED_RULE,
     shared_value_error,
 )
+from novelty_harness.adjudication.models import (
+    CITATION_FIELDS,
+    GROUP_FIELDS,
+    StepRecoveryItemsRejected,
+    StepRecoveryItemV1,
+)
 from novelty_harness.adjudication.prompts import RECOVERY_INSTRUCTION, UNTRUSTED_CONTEXT_SUFFIX
 from novelty_harness.adjudication.rejection_messages import PHASE7_MESSAGES
 from novelty_harness.runtime.semantic.reask import native_value_error
 
+if TYPE_CHECKING:
+    from novelty_harness.adjudication.packet import AdjudicationCasePacket
+    from novelty_harness.evidence.graph.assessment_view import CommittedComparisonView
+
 STEP_RECOVERY_KEY = "phase7_step_recovery_note"
-StepRecoveryNote = Literal["generic-v1", "named-rule-v1"]
+StepRecoveryNote = Literal["generic-v1", "named-rule-v1", "named-items-v1"]
 
 # The facts each task's retry guard compares (reask_guard.rebuttal_guard and
 # judge_guard). A keep line never invites a change the guard refuses.
@@ -57,6 +67,8 @@ def step_recovery_note(metadata: Mapping[str, JsonValue]) -> StepRecoveryNote:
         return "generic-v1"
     if selected == "named-rule-v1":
         return "named-rule-v1"
+    if selected == "named-items-v1":  # ADR-084: named-rule-v1 plus the refused entries
+        return "named-items-v1"
     raise ValueError("unsupported Phase 7 step recovery note")
 
 
@@ -91,24 +103,360 @@ def named_step_note(keep: str, rule: str) -> str:
 
 
 def approved_invocation_texts(
-    instruction: str, semantic_kind: str, metadata: Mapping[str, JsonValue]
+    instruction: str,
+    semantic_kind: str,
+    metadata: Mapping[str, JsonValue],
+    items: Sequence[StepRecoveryItemV1] | None = None,
 ) -> frozenset[str]:
     """Every system text a stored execution of this configuration may carry: the
     first instruction and the generic recovery; for a named rebuttal or judge
     configuration the first instruction and one named recovery per allowed rule
-    instead (the generic recovery is then refused)."""
+    instead (the generic recovery is then refused). Stored ``items`` (ADR-084, only
+    under named-items-v1) admit instead exactly one named recovery per list rule of
+    the kind, followed by the items' fixed text."""
     first = instruction + UNTRUSTED_CONTEXT_SUFFIX
     note = step_recovery_note(metadata)  # an unknown value is refused for every kind
     keep = NAMED_KINDS.get(semantic_kind)
+    if items is not None:
+        if keep is None or note != ITEMS_NOTE:
+            raise StepRecoveryItemsRejected("Step recovery items need a named-items configuration")
+        suffix = items_note(items) + UNTRUSTED_CONTEXT_SUFFIX
+        return frozenset(
+            "".join((instruction, RECOVERY_INSTRUCTION, named_step_note(keep, rule), suffix))
+            for rule in ITEM_RULES[semantic_kind]
+        )
+    trail = UNTRUSTED_CONTEXT_SUFFIX
     if keep is None or note == "generic-v1":
-        return frozenset({first, instruction + RECOVERY_INSTRUCTION + UNTRUSTED_CONTEXT_SUFFIX})
+        return frozenset({first, instruction + RECOVERY_INSTRUCTION + trail})
     return frozenset(
         {first}
         | {
-            instruction
-            + RECOVERY_INSTRUCTION
-            + named_step_note(keep, rule)
-            + UNTRUSTED_CONTEXT_SUFFIX
+            "".join(
+                (
+                    instruction,
+                    RECOVERY_INSTRUCTION,
+                    named_step_note(keep, rule),
+                    UNTRUSTED_CONTEXT_SUFFIX,
+                )
+            )
             for rule in ALLOWED_RULES
         }
     )
+
+
+# --- ADR-084: named entries for ID-list rules (selector value named-items-v1) ---
+
+ITEMS_NOTE = "named-items-v1"
+CITATION_RULES: Mapping[str, str] = {
+    "Role comparison ID is absent from the packet target": "comparison_ids",
+    "Role source ID is absent from its packet comparison": "source_ids",
+    "Role source version ID is absent from its packet comparison": "source_version_ids",
+    "Role passage ID is absent from its packet comparison": "passage_ids",
+    "Role graph relation ID is absent from authorized packet relations": "graph_relation_ids",
+}
+UNIQUE_CITATIONS_RULE = "Role citation IDs must be unique"
+UNIQUE_LINKS_RULE = "Rebuttal links must be unique"
+BASIS_RULE = "Judge proposal cites Phase 6 ID absent from target packet"
+ARGUMENT_RULE = "Judge proposal cites an absent or contradictory argument"
+ITEM_RULES: Mapping[str, frozenset[str]] = {
+    "REBUTTAL": frozenset({*CITATION_RULES, UNIQUE_CITATIONS_RULE, UNIQUE_LINKS_RULE}),
+    "JUDGE_RUN": frozenset({BASIS_RULE, ARGUMENT_RULE}),
+}
+_GROUPS = ("accepted_challenge_ids", "rejected_challenge_ids", "uncertain_challenge_ids")
+_NOUNS = {
+    "comparison_ids": "comparison IDs",
+    "source_ids": "source IDs",
+    "source_version_ids": "source version IDs",
+    "passage_ids": "passage IDs",
+    "graph_relation_ids": "graph relation IDs",
+}
+
+
+def _ids(ids: Sequence[str]) -> str:
+    return ", ".join(ids) if ids else "none"
+
+
+def items_note(items: Sequence[StepRecoveryItemV1]) -> str:
+    """ADR-084 fixed text: each refused entry set by field and position, the packet IDs
+    among them, and, where the guard lets the list change freely, the allowed set."""
+    lines = ["\nRejected entries (fix exactly these lists):"]
+    for item in items:
+        positions = ", ".join(str(p) for p in item.positions)
+        line = f"- {item.field} entries at positions {positions}"
+        named = f" (packet IDs among them: {_ids(item.named_ids)})" if item.named_ids else ""
+        if item.reason == "NOT_ALLOWED":
+            allowed = _ids(item.allowed_ids or ())
+            if item.field == "comparison_ids":
+                line += f" are not this target's comparisons{named}; this target allows only "
+                line += f"these comparison IDs: {allowed}."
+            else:
+                line += f" are not allowed by the cited comparisons{named}; comparisons "
+                line += f"{_ids(item.comparison_ids)} allow only these {_NOUNS[item.field]}: "
+                line += f"{allowed}."
+        elif item.reason == "REPEATED":
+            line += " repeat an earlier entry; remove the repeats."
+        elif item.reason == "NOT_HELD":
+            line += f" are not Phase 6 IDs of this target's packet{named}; remove exactly "
+            line += "these entries."
+        elif item.reason == "NOT_SUPPLIED":
+            line += " are not supplied argument IDs; remove exactly these entries."
+        else:
+            line += " name an argument that is also listed in another group; list that "
+            line += "argument only in uncertain_challenge_ids."
+        lines.append(line)
+    lines.append("Change only the lists named above. Return every other field exactly as before.")
+    return "\n".join(lines)
+
+
+def _target_comparisons(
+    packet: "AdjudicationCasePacket", target_id: str, *, judge: bool
+) -> "dict[str, CommittedComparisonView]":
+    return {
+        str(item.comparison.classification.classification_id): item
+        for item in packet.comparisons
+        if (
+            item.comparison.classification.mcu_id
+            if judge
+            else item.comparison.comparison.chain.edge.mcu_id
+        )
+        == target_id
+    }
+
+
+def allowed_citations(
+    packet: "AdjudicationCasePacket", target_id: str, field: str, comparison_ids: Sequence[str]
+) -> tuple[str, ...]:
+    """The IDs a rebuttal citation field allows (mirror of roles._validate_citations;
+    a test checks every field against it)."""
+    comparisons = _target_comparisons(packet, target_id, judge=False)
+    if field == "comparison_ids":
+        return tuple(sorted(comparisons))
+    selected = [comparisons[c] for c in comparison_ids if c in comparisons]
+    if field == "source_ids":
+        found = {str(i.comparison.comparison.chain.source.source_id) for i in selected}
+    elif field == "source_version_ids":
+        found = {
+            str(i.comparison.comparison.chain.version.version_id)
+            for i in selected
+            if i.comparison.comparison.chain.version is not None
+        }
+    elif field == "passage_ids":
+        found = {str(p.passage.passage_id) for i in selected for p in i.cited_passages}
+    else:
+        found = {
+            str(r.edge.edge_id)
+            for r in packet.authorized_relations
+            if str(r.classification_id) in comparison_ids
+            and any(
+                r.verified_edge_id == i.comparison.comparison.chain.edge.edge_id for i in selected
+            )
+        }
+    return tuple(sorted(found))
+
+
+def packet_ids(packet: "AdjudicationCasePacket") -> frozenset[str]:
+    """Every app-generated ID the packet carries that a list entry may name."""
+    found: set[str] = set()
+    for item in packet.comparisons:
+        chain = item.comparison.comparison.chain
+        found.add(str(item.comparison.classification.classification_id))
+        found.add(str(chain.source.source_id))
+        if chain.version is not None:
+            found.add(str(chain.version.version_id))
+        found.update(str(p.passage.passage_id) for p in item.cited_passages)
+    found.update(str(r.edge.edge_id) for r in packet.authorized_relations)
+    return frozenset(found)
+
+
+def _texts(data: Mapping[str, Any], field: str) -> list[str]:
+    value: object = data.get(field, [])
+    if not isinstance(value, list):
+        raise _Unreadable()
+    entries = cast(list[object], value)
+    if not all(isinstance(entry, str) for entry in entries):
+        raise _Unreadable()
+    return cast(list[str], entries)
+
+
+class _Unreadable(Exception):
+    pass
+
+
+def _repeats(values: Sequence[str]) -> tuple[int, ...]:
+    seen: set[str] = set()
+    found: list[int] = []
+    for position, value in enumerate(values):
+        if value in seen:
+            found.append(position)
+        seen.add(value)
+    return tuple(found)
+
+
+def rebuttal_items(
+    rule: str, data: Any, packet: "AdjudicationCasePacket", target_id: str
+) -> tuple[StepRecoveryItemV1, ...] | None:
+    """The entries a rebuttal's attempt 1 broke under ``rule``; None when the rule is
+    not a list rule or the answer cannot be read plainly (the ADR-083 note then
+    stands alone)."""
+    if not isinstance(data, Mapping):
+        return None
+    record = cast(Mapping[str, Any], data)
+    held = packet_ids(packet)
+    items: list[StepRecoveryItemV1] = []
+    try:
+        if rule in (UNIQUE_CITATIONS_RULE, UNIQUE_LINKS_RULE):
+            fields = (
+                sorted(CITATION_FIELDS)
+                if rule == UNIQUE_CITATIONS_RULE
+                else ["argument_ids", "dispute_ids"]
+            )
+            for field in fields:
+                repeats = _repeats(_texts(record, field))
+                if repeats:
+                    items.append(
+                        StepRecoveryItemV1(
+                            field=cast(Any, field), reason="REPEATED", positions=repeats
+                        )
+                    )
+        elif rule in CITATION_RULES:
+            field = CITATION_RULES[rule]
+            comparisons = (
+                ()
+                if field == "comparison_ids"
+                else tuple(sorted(set(_texts(record, "comparison_ids"))))
+            )
+            allowed = allowed_citations(packet, target_id, field, comparisons)
+            values = _texts(record, field)
+            refused = tuple(p for p, v in enumerate(values) if v not in allowed)
+            if refused:
+                items.append(
+                    StepRecoveryItemV1(
+                        field=cast(Any, field),
+                        reason="NOT_ALLOWED",
+                        positions=refused,
+                        named_ids=tuple(sorted({values[p] for p in refused} & held)),
+                        comparison_ids=comparisons,
+                        allowed_ids=allowed,
+                    )
+                )
+        else:
+            return None
+    except (_Unreadable, ValueError):
+        return None
+    return tuple(items) or None
+
+
+def judge_items(
+    rule: str,
+    data: Any,
+    packet: "AdjudicationCasePacket",
+    target_id: str,
+    supplied: frozenset[str],
+) -> tuple[StepRecoveryItemV1, ...] | None:
+    """The entries a judge's attempt 1 broke under ``rule`` (argument IDs are named by
+    position only: they are model-written text)."""
+    if not isinstance(data, Mapping):
+        return None
+    record = cast(Mapping[str, Any], data)
+    items: list[StepRecoveryItemV1] = []
+    try:
+        if rule == BASIS_RULE:
+            basis = judge_basis(packet, target_id)
+            values = _texts(record, "phase6_basis_ids")
+            refused = tuple(p for p, v in enumerate(values) if v not in basis)
+            if refused:
+                items.append(
+                    StepRecoveryItemV1(
+                        field="phase6_basis_ids",
+                        reason="NOT_HELD",
+                        positions=refused,
+                        named_ids=tuple(sorted({values[p] for p in refused} & packet_ids(packet))),
+                    )
+                )
+        elif rule == ARGUMENT_RULE:
+            groups = {group: _texts(record, group) for group in _GROUPS}
+            listed: dict[str, set[str]] = {}
+            for group, values in groups.items():
+                for value in values:
+                    if value in supplied:
+                        listed.setdefault(value, set()).add(group)
+            for group, values in groups.items():
+                repeats = set(_repeats(values))
+                absent = tuple(p for p, v in enumerate(values) if v not in supplied)
+                twice = tuple(
+                    p
+                    for p, v in enumerate(values)
+                    if v in supplied
+                    and len(listed[v]) > 1
+                    and group != "uncertain_challenge_ids"
+                    and p not in repeats
+                )
+                kept_repeats = tuple(sorted(p for p in repeats if values[p] in supplied))
+                for reason, positions in (
+                    ("NOT_SUPPLIED", absent),
+                    ("REPEATED", kept_repeats),
+                    ("IN_TWO_GROUPS", twice),
+                ):
+                    if positions:
+                        items.append(
+                            StepRecoveryItemV1(
+                                field=cast(Any, group),
+                                reason=cast(Any, reason),
+                                positions=positions,
+                            )
+                        )
+        else:
+            return None
+    except (_Unreadable, ValueError):
+        return None
+    return tuple(items) or None
+
+
+def judge_basis(packet: "AdjudicationCasePacket", target_id: str) -> frozenset[str]:
+    """The Phase 6 IDs a judge finding may cite (mirror of validate_judge_finding)."""
+    comparisons = _target_comparisons(packet, target_id, judge=True)
+    return frozenset(
+        set(comparisons)
+        | {str(p.passage.passage_id) for item in comparisons.values() for p in item.cited_passages}
+        | {
+            r.edge.edge_id
+            for r in packet.authorized_relations
+            if str(r.classification_id) in comparisons
+        }
+    )
+
+
+def check_step_items(
+    kind: str,
+    items: Sequence[StepRecoveryItemV1],
+    packet: "AdjudicationCasePacket",
+    target_id: str,
+) -> None:
+    """Store check of persisted items against the packet: the fields fit the kind,
+    every named ID is a packet ID that the field refuses, and every allowed set is
+    exactly what the validator computes."""
+    if not items:
+        raise StepRecoveryItemsRejected("Stored step recovery items are empty")
+    fields: frozenset[str] = frozenset()
+    if kind == "REBUTTAL":
+        fields = CITATION_FIELDS | {"dispute_ids", "argument_ids"}
+    elif kind == "JUDGE_RUN":
+        fields = GROUP_FIELDS | {"phase6_basis_ids"}
+    keys = [(item.field, item.reason) for item in items]
+    if len(set(keys)) != len(keys):
+        raise StepRecoveryItemsRejected("Stored step recovery items repeat a list")
+    held = packet_ids(packet)
+    for item in items:
+        if item.field not in fields:
+            raise StepRecoveryItemsRejected("Stored step recovery item field differs")
+        if not set(item.named_ids) <= held:
+            raise StepRecoveryItemsRejected("Stored step recovery item names a foreign ID")
+        if item.reason == "NOT_ALLOWED":
+            comparisons = _target_comparisons(packet, target_id, judge=False)
+            if not set(item.comparison_ids) <= set(comparisons):
+                raise StepRecoveryItemsRejected("Stored step recovery comparisons differ")
+            expected = allowed_citations(packet, target_id, item.field, item.comparison_ids)
+            if item.allowed_ids != expected:
+                raise StepRecoveryItemsRejected("Stored step recovery allowed set differs")
+        if item.reason == "NOT_HELD" and set(item.named_ids) & judge_basis(packet, target_id):
+            raise StepRecoveryItemsRejected("Stored step recovery item names a held ID")

@@ -1,9 +1,9 @@
 """Shared identities and run vocabulary for real Phase 7 artifacts."""
 
 from enum import StrEnum
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import ConfigDict, JsonValue
+from pydantic import ConfigDict, Field, JsonValue, model_validator
 
 from novelty_harness.domain.base import ContractModel
 from novelty_harness.domain.ids import AssessmentId
@@ -68,6 +68,77 @@ class SemanticConfiguration(TargetScoped):
     configuration: dict[str, JsonValue]
 
 
+class StepRecoveryItemsRejected(ValueError):
+    """ADR-084: stored step recovery items failed a system check. Never model-facing,
+    so it is kept apart from the Phase 7 rule messages."""
+
+
+StepItemField = Literal[
+    "comparison_ids",
+    "source_ids",
+    "source_version_ids",
+    "passage_ids",
+    "graph_relation_ids",
+    "dispute_ids",
+    "argument_ids",
+    "phase6_basis_ids",
+    "accepted_challenge_ids",
+    "rejected_challenge_ids",
+    "uncertain_challenge_ids",
+]
+StepItemReason = Literal["NOT_ALLOWED", "REPEATED", "NOT_HELD", "NOT_SUPPLIED", "IN_TWO_GROUPS"]
+CITATION_FIELDS = frozenset(
+    {"comparison_ids", "source_ids", "source_version_ids", "passage_ids", "graph_relation_ids"}
+)
+GROUP_FIELDS = frozenset(
+    {"accepted_challenge_ids", "rejected_challenge_ids", "uncertain_challenge_ids"}
+)
+_REASON_FIELDS: dict[str, frozenset[str]] = {
+    "NOT_ALLOWED": CITATION_FIELDS,
+    "REPEATED": CITATION_FIELDS | {"dispute_ids", "argument_ids"} | GROUP_FIELDS,
+    "NOT_HELD": frozenset({"phase6_basis_ids"}),
+    "NOT_SUPPLIED": GROUP_FIELDS,
+    "IN_TWO_GROUPS": GROUP_FIELDS - {"uncertain_challenge_ids"},
+}
+
+
+def _sorted_unique(values: tuple[object, ...]) -> bool:
+    return list(values) == sorted(set(values))  # type: ignore[type-var]
+
+
+class StepRecoveryItemV1(ContractModel):
+    """ADR-084: one list entry set attempt 1 broke, named by position and by packet
+    IDs only (never model text). ``named_ids`` are refused entries the packet itself
+    holds; ``allowed_ids`` (NOT_ALLOWED only) is the exact set the field allows, which
+    for a citation under comparisons is computed from ``comparison_ids``."""
+
+    model_config = ConfigDict(frozen=True)
+    field: StepItemField
+    reason: StepItemReason
+    positions: tuple[Annotated[int, Field(ge=0, le=999)], ...] = Field(min_length=1)
+    named_ids: tuple[str, ...] = ()
+    comparison_ids: tuple[str, ...] = ()
+    allowed_ids: tuple[str, ...] | None = None
+
+    @model_validator(mode="after")
+    def _consistent(self) -> "StepRecoveryItemV1":
+        if self.field not in _REASON_FIELDS[self.reason]:
+            raise StepRecoveryItemsRejected("Step recovery item field and reason differ")
+        for values in (self.positions, self.named_ids, self.comparison_ids, self.allowed_ids or ()):
+            if not _sorted_unique(values):
+                raise StepRecoveryItemsRejected("Step recovery item lists must be sorted")
+        allowed = self.reason == "NOT_ALLOWED"
+        if allowed != (self.allowed_ids is not None):
+            raise StepRecoveryItemsRejected("Only a NOT_ALLOWED item names an allowed set")
+        if bool(self.comparison_ids) != (allowed and self.field != "comparison_ids"):
+            raise StepRecoveryItemsRejected("Only a cited-comparison item names comparisons")
+        if self.reason in {"REPEATED", "NOT_SUPPLIED", "IN_TWO_GROUPS"} and self.named_ids:
+            raise StepRecoveryItemsRejected("This step recovery item names no IDs")
+        if set(self.named_ids) & set(self.allowed_ids or ()):
+            raise StepRecoveryItemsRejected("A refused ID cannot be an allowed ID")
+        return self
+
+
 class SemanticExecutionRecord(ContractModel):
     """Actual invocation and validated output; never model-proposed authority."""
 
@@ -86,6 +157,11 @@ class SemanticExecutionRecord(ContractModel):
     model_name: str | None = None
     provider_version: str | None = None
     latency_ms: float | None = None
+    # ADR-084: the entries a named-items-v1 attempt 2 named. Omitted when absent, so
+    # every earlier record keeps its bytes and artifact ID.
+    recovery_items: tuple[StepRecoveryItemV1, ...] | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
 
 
 class Phase7Artifact(TargetScoped):
