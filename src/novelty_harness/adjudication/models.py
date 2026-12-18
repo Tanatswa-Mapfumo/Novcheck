@@ -160,7 +160,7 @@ class SemanticExecutionRecord(ContractModel):
     # ADR-084: the entries a named-items-v1 attempt 2 named. Omitted when absent, so
     # every earlier record keeps its bytes and artifact ID.
     recovery_items: tuple[StepRecoveryItemV1, ...] | None = Field(
-        default=None, exclude_if=lambda v: v is None
+        default=None, min_length=1, exclude_if=lambda v: v is None
     )
 
 

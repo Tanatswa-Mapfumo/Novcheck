@@ -102,6 +102,27 @@ def named_step_note(keep: str, rule: str) -> str:
     )
 
 
+def rule_of_items(items: Sequence[StepRecoveryItemV1]) -> str:
+    """The one list rule stored items answer; items of two rules are refused."""
+    rules: set[str] = set()
+    for item in items:
+        if item.reason == "NOT_ALLOWED":
+            rules.add(next(r for r, f in CITATION_RULES.items() if f == item.field))
+        elif item.reason == "NOT_HELD":
+            rules.add(BASIS_RULE)
+        elif item.field in GROUP_FIELDS:
+            rules.add(ARGUMENT_RULE)
+        elif item.field in CITATION_FIELDS:
+            rules.add(UNIQUE_CITATIONS_RULE)
+        else:
+            rules.add(UNIQUE_LINKS_RULE)
+    if len(rules) != 1:
+        raise StepRecoveryItemsRejected("Step recovery items answer more than one rule")
+    if sum(item.reason == "NOT_ALLOWED" for item in items) > 1:
+        raise StepRecoveryItemsRejected("Step recovery items name one refused citation list")
+    return rules.pop()
+
+
 def approved_invocation_texts(
     instruction: str,
     semantic_kind: str,
@@ -112,18 +133,20 @@ def approved_invocation_texts(
     first instruction and the generic recovery; for a named rebuttal or judge
     configuration the first instruction and one named recovery per allowed rule
     instead (the generic recovery is then refused). Stored ``items`` (ADR-084, only
-    under named-items-v1) admit instead exactly one named recovery per list rule of
-    the kind, followed by the items' fixed text."""
+    under named-items-v1) admit instead exactly one named recovery: the one list rule
+    the items answer, followed by the items' fixed text."""
     first = instruction + UNTRUSTED_CONTEXT_SUFFIX
     note = step_recovery_note(metadata)  # an unknown value is refused for every kind
     keep = NAMED_KINDS.get(semantic_kind)
     if items is not None:
         if keep is None or note != ITEMS_NOTE:
             raise StepRecoveryItemsRejected("Step recovery items need a named-items configuration")
+        rule = rule_of_items(items)
+        if rule not in ITEM_RULES[semantic_kind]:
+            raise StepRecoveryItemsRejected("Step recovery items answer another task's rule")
         suffix = items_note(items) + UNTRUSTED_CONTEXT_SUFFIX
         return frozenset(
-            "".join((instruction, RECOVERY_INSTRUCTION, named_step_note(keep, rule), suffix))
-            for rule in ITEM_RULES[semantic_kind]
+            {"".join((instruction, RECOVERY_INSTRUCTION, named_step_note(keep, rule), suffix))}
         )
     trail = UNTRUSTED_CONTEXT_SUFFIX
     if keep is None or note == "generic-v1":
@@ -162,6 +185,14 @@ ITEM_RULES: Mapping[str, frozenset[str]] = {
     "REBUTTAL": frozenset({*CITATION_RULES, UNIQUE_CITATIONS_RULE, UNIQUE_LINKS_RULE}),
     "JUDGE_RUN": frozenset({BASIS_RULE, ARGUMENT_RULE}),
 }
+# The order roles._validate_citations checks the lists for repeats.
+_CITATION_ORDER = (
+    "comparison_ids",
+    "graph_relation_ids",
+    "source_ids",
+    "source_version_ids",
+    "passage_ids",
+)
 _GROUPS = ("accepted_challenge_ids", "rejected_challenge_ids", "uncertain_challenge_ids")
 _NOUNS = {
     "comparison_ids": "comparison IDs",
@@ -204,7 +235,15 @@ def items_note(items: Sequence[StepRecoveryItemV1]) -> str:
             line += " name an argument that is also listed in another group; list that "
             line += "argument only in uncertain_challenge_ids."
         lines.append(line)
-    lines.append("Change only the lists named above. Return every other field exactly as before.")
+    closing = "Change only the lists named above"
+    if any(item.reason == "IN_TWO_GROUPS" for item in items):
+        closing += " and uncertain_challenge_ids"
+    if any(item.field == "comparison_ids" and item.reason == "NOT_ALLOWED" for item in items):
+        closing += (
+            ", and any source, source version, passage or graph relation list that must "
+            "change to match the allowed comparisons"
+        )
+    lines.append(closing + ". Return every other field exactly as before.")
     return "\n".join(lines)
 
 
@@ -301,14 +340,16 @@ def rebuttal_items(
     if not isinstance(data, Mapping):
         return None
     record = cast(Mapping[str, Any], data)
+    if record.get("target_id") != target_id:
+        return None  # citations are checked against the answer's own target
     held = packet_ids(packet)
     items: list[StepRecoveryItemV1] = []
     try:
         if rule in (UNIQUE_CITATIONS_RULE, UNIQUE_LINKS_RULE):
             fields = (
-                sorted(CITATION_FIELDS)
+                _CITATION_ORDER
                 if rule == UNIQUE_CITATIONS_RULE
-                else ["argument_ids", "dispute_ids"]
+                else ("dispute_ids", "argument_ids")
             )
             for field in fields:
                 repeats = _repeats(_texts(record, field))

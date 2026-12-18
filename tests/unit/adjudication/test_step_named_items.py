@@ -5,7 +5,11 @@ import pytest
 from pydantic import ValidationError
 
 from novelty_harness.adjudication.execution import validate_semantic_execution
-from novelty_harness.adjudication.models import StepRecoveryItemsRejected, StepRecoveryItemV1
+from novelty_harness.adjudication.models import (
+    SemanticExecutionRecord,
+    StepRecoveryItemsRejected,
+    StepRecoveryItemV1,
+)
 from novelty_harness.adjudication.prompts import (
     JUDGE_RUBRIC_VERSION,
     RECOVERY_INSTRUCTION,
@@ -262,8 +266,6 @@ async def test_the_store_binds_the_items_to_the_instruction(packet):
 
 
 def test_items_absent_keep_the_record_bytes(packet):
-    from novelty_harness.adjudication.models import SemanticExecutionRecord
-
     record = SemanticExecutionRecord(
         invocation_prompt_hash="h",
         prompt_version="v",
@@ -343,7 +345,98 @@ def test_the_approved_items_text_needs_the_items_selector():
     item = StepRecoveryItemV1(field="argument_ids", reason="REPEATED", positions=(1,))
     approved = approved_invocation_texts("I", "REBUTTAL", ITEMS, (item,))
     assert all(text.endswith(items_note((item,)) + UNTRUSTED_CONTEXT_SUFFIX) for text in approved)
-    assert len(approved) == 7  # one per rebuttal list rule
+    assert len(approved) == 1  # only the rule the items answer
     for kind, metadata in (("REBUTTAL", RULE_ONLY), ("PROSECUTION_CASE", ITEMS)):
         with pytest.raises(StepRecoveryItemsRejected):
             approved_invocation_texts("I", kind, metadata, (item,))
+
+
+def test_stored_items_must_answer_one_rule_of_the_kind():
+    repeat = StepRecoveryItemV1(field="argument_ids", reason="REPEATED", positions=(1,))
+    cited = StepRecoveryItemV1(field="comparison_ids", reason="REPEATED", positions=(1,))
+    basis = StepRecoveryItemV1(field="phase6_basis_ids", reason="NOT_HELD", positions=(0,))
+    for items, kind in (((repeat, cited), "REBUTTAL"), ((basis,), "REBUTTAL")):
+        with pytest.raises(StepRecoveryItemsRejected, match="rule"):
+            approved_invocation_texts("I", kind, ITEMS, items)
+    (text,) = approved_invocation_texts("I", "REBUTTAL", ITEMS, (repeat,))
+    assert "Rejected rule: Rebuttal links must be unique." in text
+    with pytest.raises(ValidationError):
+        SemanticExecutionRecord(
+            invocation_prompt_hash="h",
+            prompt_version="v",
+            prompt_hash="p",
+            model_config_id="m",
+            provider_name="n",
+            execution_mode="SEMANTIC_RUNNER",
+            request_hash="r",
+            response_hash="s",
+            proposal_hash="q",
+            recovery_items=(),
+        )
+
+
+def test_the_closing_line_permits_what_the_items_ask(packet):
+    twice = StepRecoveryItemV1(
+        field="accepted_challenge_ids", reason="IN_TWO_GROUPS", positions=(0,)
+    )
+    assert "named above and uncertain_challenge_ids." in items_note((twice,))
+    t = target(packet)
+    foreign = rebuttal_items(
+        "Role comparison ID is absent from the packet target",
+        dumped(rebuttal_case(packet)) | {"comparison_ids": ["cls_model_written"]},
+        packet,
+        t,
+    )
+    assert foreign is not None
+    assert "graph relation list that must change to match" in items_note(foreign)
+
+
+def test_items_for_an_answer_about_another_target_are_not_derived(packet):
+    data = dumped(rebuttal_case(packet)) | {"target_id": "mcu_status", "passage_ids": ["x"]}
+    assert rebuttal_items(PASSAGE_RULE, data, packet, target(packet)) is None
+
+
+def test_an_argument_in_accepted_and_uncertain_moves_only_from_accepted(packet):
+    arguments, finding, _ = judge_setup(packet)
+    first_arg = arguments[0].argument_id
+    data = dumped(finding) | {
+        "accepted_challenge_ids": [first_arg],
+        "uncertain_challenge_ids": [first_arg],
+    }
+    supplied = frozenset(a.argument_id for a in arguments)
+    assert judge_items(ARGUMENT_RULE, data, packet, arguments[0].target_id, supplied) == (
+        StepRecoveryItemV1(field="accepted_challenge_ids", reason="IN_TWO_GROUPS", positions=(0,)),
+    )
+
+
+def test_repeats_are_named_in_the_validator_order(packet):
+    cmp = comparison(packet)
+    data = dumped(rebuttal_case(packet)) | {
+        "comparison_ids": [cmp, cmp],
+        "passage_ids": ["a", "a"],
+        "graph_relation_ids": ["b", "b"],
+    }
+    items = rebuttal_items("Role citation IDs must be unique", data, packet, target(packet))
+    assert [item.field for item in items] == [
+        "comparison_ids",
+        "graph_relation_ids",
+        "passage_ids",
+    ]
+
+
+def test_allowed_citations_mirror_the_validator_under_all_target_comparisons(packet):
+    base = rebuttal_case(packet)
+    every = allowed_citations(packet, target(packet), "comparison_ids", ())
+    assert len(every) > 1
+    relations = allowed_citations(packet, target(packet), "graph_relation_ids", every)
+    assert relations  # a non-empty relation set is exercised
+    for field in CITATION_FIELDS[1:]:
+        allowed = set(allowed_citations(packet, target(packet), field, every))
+        for identity in sorted(packet_ids(packet)):
+            case = base.model_copy(update={"comparison_ids": every, field: (identity,)})
+            try:
+                validate_rebuttal_case(case, packet)
+                accepted = True
+            except ValueError:
+                accepted = False
+            assert accepted == (identity in allowed), (field, identity)
