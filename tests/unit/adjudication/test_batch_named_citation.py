@@ -171,3 +171,82 @@ def test_without_items_attempt_two_keeps_its_bytes(packet) -> None:
     assert bp.role_batch_request(_config(), packet, 2, bp.PASSAGE_RULE) == bp.role_batch_request(
         _config(), packet, 2, bp.PASSAGE_RULE, None
     )
+
+
+def test_forged_cross_target_or_out_of_range_items_are_refused(packet) -> None:
+    """Review R1/R2: an item's comparisons come from one target; its index is bounded."""
+    c0279, own, c1053, other = _ids(packet)
+    mixed = RecoveryCitationItemV1(
+        item_index=0,
+        finding_field="challenges",
+        finding_index=0,
+        comparison_ids=tuple(sorted((c0279, c1053))),
+        unknown_positions=(0,),
+        allowed_passage_ids=tuple(sorted((own, other))),
+    )
+    far = RecoveryCitationItemV1(
+        item_index=len(RUN11_TARGET_IDS),
+        finding_field="challenges",
+        finding_index=0,
+        comparison_ids=(c0279,),
+        passage_ids=(other,),
+        allowed_passage_ids=(own,),
+    )
+    for item in (mixed, far):
+        with pytest.raises(ValueError):
+            bp.check_citation_items(_config(), packet, bp.PASSAGE_RULE, (item,))
+
+
+def test_a_finding_with_duplicate_comparisons_is_left_to_the_uniqueness_rule(packet) -> None:
+    c0279, _, _, other = _ids(packet)
+    response = _response("challenges", [{"comparison_ids": [c0279, c0279], "passage_ids": [other]}])
+    assert bp.rejected_citation_items(_config(), packet, response) == ()
+
+
+def test_plural_comparisons_read_allow() -> None:
+    item = RecoveryCitationItemV1(
+        item_index=0,
+        finding_field="challenges",
+        finding_index=2,
+        comparison_ids=("cls_a", "cls_b"),
+        passage_ids=("pass_c",),
+        allowed_passage_ids=(),
+    )
+    text = bp.citation_items_note("PROSECUTION", (item,))
+    assert "it cites comparisons cls_a, cls_b, which allow only these passage IDs: none." in text
+
+
+def test_named_findings_are_exactly_those_the_validator_refuses_by_this_rule(packet) -> None:
+    """Finding by finding, against roles._validate_citations on mixed answers."""
+    from novelty_harness.adjudication.roles import (
+        _validate_citations,  # pyright: ignore[reportPrivateUsage]
+    )
+
+    c0279, own, c1053, other = _ids(packet)
+    findings = [
+        {"comparison_ids": [c0279], "passage_ids": [own]},
+        {"comparison_ids": [c0279], "passage_ids": [other]},
+        {"comparison_ids": [c0279], "passage_ids": [own, own]},
+        {"comparison_ids": [c0279, c0279], "passage_ids": [other]},
+        {"comparison_ids": [c1053], "passage_ids": [other]},
+        {"comparison_ids": [], "passage_ids": [other]},
+        {"comparison_ids": [c0279], "passage_ids": []},
+        {"comparison_ids": [c0279], "passage_ids": ["pass_not_in_packet"]},
+    ]
+    named = {
+        i.finding_index
+        for i in bp.rejected_citation_items(_config(), packet, _response("challenges", findings))
+    }
+    refused = set()
+    for j, f in enumerate(findings):
+        try:
+            _validate_citations(
+                packet,
+                T_0279,
+                comparison_ids=tuple(f["comparison_ids"]),
+                passage_ids=tuple(f["passage_ids"]),
+            )
+        except ValueError as error:
+            if str(error) == bp.PASSAGE_RULE:
+                refused.add(j)
+    assert named == refused == {1, 7}

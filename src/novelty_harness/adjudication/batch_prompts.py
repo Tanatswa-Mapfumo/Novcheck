@@ -302,6 +302,8 @@ def rejected_citation_items(
             cid_list = cast(list[Any], cids)
             if not all(isinstance(c, str) and c in comparisons for c in cid_list):
                 continue
+            if len(set(cast(list[str], cid_list))) != len(cid_list):
+                continue  # the uniqueness rule owns it; the note could not match it
             allowed = frozenset[str]().union(*(comparisons[c] for c in cid_list))
             bad: set[str] = set()
             unknown: list[int] = []
@@ -344,14 +346,18 @@ def check_citation_items(
     field = "challenges" if configuration.role == "PROSECUTION" else "points"
     held = packet_passage_ids(packet)
     by_target = comparison_passages(packet)
-    comparisons = {
-        cid: p
-        for target in configuration.target_ids
-        for cid, p in by_target.get(target, {}).items()
-    }
     for item in items:
-        if item.finding_field != field or not set(item.comparison_ids) <= set(comparisons):
+        if item.finding_field != field or item.item_index >= len(configuration.target_ids):
+            raise ValueError("batch recovery citation item is out of place")
+        # One target's comparisons only, as the validator computes it (review R1).
+        owners = [
+            by_target[t]
+            for t in configuration.target_ids
+            if t in by_target and set(item.comparison_ids) <= set(by_target[t])
+        ]
+        if len(owners) != 1:
             raise ValueError("batch recovery citation item names a non-packet comparison")
+        comparisons = owners[0]
         allowed = frozenset[str]().union(*(comparisons[c] for c in item.comparison_ids))
         if frozenset(item.allowed_passage_ids) != allowed or not set(item.passage_ids) <= held:
             raise ValueError("batch recovery citation item differs from the packet")

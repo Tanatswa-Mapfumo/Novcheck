@@ -1,6 +1,6 @@
 # ADR-080: A batch role re-ask names each finding the passage rule refused
 
-- Status: **Proposed**. Needs the owner's card. Branch `claude/p7-named-citation` on main 23ce483.
+- Status: **Proposed**. Needs the owner's card. Independent review 18 Dec: CONFORMING WITH FINDINGS (load check pooled comparisons across targets; unbounded item index; duplicate-comparison findings); all fixed, with tests that check the items against the validator finding by finding. Branch `claude/p7-named-citation` on main 23ce483.
 - Date: 18 December 2026
 - Follows: ADR-072 (stated rules, named-rule-v1 batch re-ask), ADR-073 to ADR-075 (named re-asks before Phase 7), ADR-076 and ADR-079.
 
@@ -23,7 +23,7 @@ Change only each passage_ids list named above: remove every passage ID it does n
 (The defence text says `points` and `disposition`.)
 
 - **App-generated only.** A finding is named only if its target is a selected packet target and every comparison it cites is that target's packet comparison. Otherwise an earlier rule applies and nothing is named. A refused passage ID is copied only if the packet itself carries it. Any other entry is named by its position ("has entries at positions 2 that are not packet passage IDs"). The allowed set is computed from the packet as the validator does (the cited comparisons' `cited_passages`), and it is named even when empty ("none").
-- **Bound.** The items enter `role_batch_request`, so the attempt-2 request hash covers them. On load, the store checks them against the packet without re-deriving them from the response. They must come from a v4 configuration under named-rule-v1, carry the passage rule, use only the role's field and packet comparison IDs, give exactly the packet's allowed set, name only packet passages, and be ordered and unique. A forged list is refused (`Phase7AuthorityError`).
+- **Bound.** The items enter `role_batch_request`, so the attempt-2 request hash covers them. On load, the store checks them against the packet without re-deriving them from the response. They must come from a v4 configuration under named-rule-v1, carry the passage rule, use only the role's field, an item index within the selected targets, and comparison IDs of one packet target, give exactly the allowed set the validator computes for them, name only packet passages, and be ordered and unique. A forged list is refused (`Phase7AuthorityError`).
 - **Byte-stable.** `recovery_items` is omitted when absent. Every earlier attempt record, including run 15's three, keeps its bytes and request hash. With no items, attempt 2 keeps the named-rule-v1 text exactly. Attempt-1 requests and configurations are unchanged, so the probe request digests are unchanged.
 
 There is no change to any validator, the retry guard, limits, the prompt of attempt 1, the configuration selector or the method registry. The store gains one optional field and its load check.
@@ -39,5 +39,6 @@ There is no change to any validator, the retry guard, limits, the prompt of atte
 ## Limits
 
 - The note asks; it cannot force. Run 15's attempt 2 already carried the NAMED_RULE_KEEP sentence and still dropped input needs. Naming the exact list should narrow the rewrite, but a whole-answer re-ask can still drift, and the guard will still end the run if it does. The patch-style option (the model returns only the corrected lists) is sized separately and is not built.
+- A finding that also breaks an earlier rule (for example duplicate comparison IDs) is not named, because the note's "return comparison_ids exactly as before" would keep that violation.
 - Only the passage rule is itemised. The source and source-version rules have the same shape and could follow.
 - Older batch methods (v1 to v3) keep their exact attempt-2 bytes.
