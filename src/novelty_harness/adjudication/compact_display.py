@@ -84,6 +84,9 @@ def render_compact_display(
 
 # --- JSON helpers -----------------------------------------------------------------
 
+# ADR-088: shown in place of the ID of a passage no comparison cites.
+UNCITED_PASSAGE_ALIAS = "NOT-CITABLE-PASSAGE-"
+
 type Json = None | bool | int | float | str | list[Json] | dict[str, Json]
 type JsonObj = dict[str, Json]
 
@@ -214,7 +217,17 @@ def _render(
 ) -> str:
     """Render a canonical packet view (separate from the typed packet so the fidelity
     tests can render altered views)."""
-    return _Renderer(display, index, profile_digests).render()
+    return _render_aliased(display, index, profile_digests)[0]
+
+
+def _render_aliased(
+    display: JsonObj, index: tuple[TargetCitationEntry, ...], profile_digests: tuple[str, ...]
+) -> tuple[str, tuple[str, ...]]:
+    """`_render`, also returning the aliased passage IDs in alias order (ADR-088): the
+    ID at position n - 1 is shown as `UNCITED_PASSAGE_ALIAS` followed by n."""
+    renderer = _Renderer(display, index, profile_digests)
+    text = renderer.render()
+    return text, renderer.aliased_passage_ids
 
 
 class _Renderer:
@@ -242,6 +255,7 @@ class _Renderer:
         self._cited_passage_ids: set[str] = set()
         self._extra_passages: list[JsonObj] = []
         self._comparison_sources: dict[str, JsonObj] = {}
+        self.aliased_passage_ids: tuple[str, ...] = ()
 
     # -- primitives ------------------------------------------------------------
 
@@ -329,7 +343,26 @@ class _Renderer:
         self._w("PROVENANCE LEGEND")
         for key, name in self._provenance.items():
             self._w(name + " " + key)
-        return "\n".join(self._lines)
+        return self._alias_uncited("\n".join(self._lines))
+
+    def _alias_uncited(self, text: str) -> str:
+        """ADR-088: a passage no comparison cites is shown without its ID.
+
+        Its text and the NOT CITABLE mark stay; every occurrence of its ID (comparison
+        rows, relation rows, the passage row) becomes a fixed alias that is not a packet
+        ID, so a role has no ID it could cite. A display where every passage is cited
+        (run 11) is unchanged.
+        """
+        uncited: list[str] = []
+        shown = [passage for passage, _ in self._passages_seen.values()]
+        for passage in (*shown, *self._extra_passages):
+            passage_id = _str(passage["passage_id"])
+            if passage_id not in self._cited_passage_ids and passage_id not in uncited:
+                uncited.append(passage_id)
+        self.aliased_passage_ids = tuple(uncited)
+        for position, passage_id in enumerate(uncited, start=1):
+            text = text.replace(passage_id, f"{UNCITED_PASSAGE_ALIAS}{position}")
+        return text
 
     def _scope(self, p: JsonObj, view: JsonObj, manifest: JsonObj) -> None:
         self._w(

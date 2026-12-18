@@ -9,8 +9,10 @@ import pytest
 
 from novelty_harness.adjudication.compact_display import (
     COMPACT_DISPLAY_VERSION,
+    UNCITED_PASSAGE_ALIAS,
     CompactDisplay,
     _display_json,
+    _render_aliased,
     render_compact_display,
     role_packet_projection,
 )
@@ -404,3 +406,78 @@ def test_adr081_missing_edge_list_and_no_cited_passage_adds_nothing() -> None:
         first["comparison"]["comparison"]["chain"]["edge"]["passage_ids"] = None
 
     assert all("cited_passage_ids" not in row for row in _with_view(empty))
+
+
+def _uncited_first_comparison(packet: AdjudicationCasePacket) -> tuple[dict[str, Any], str]:
+    view = _display_json(packet)
+    first = view["phase6_view"]["committed_comparisons"][0]
+    uncited = first["cited_passages"][0]["passage"]["passage_id"]
+    first["cited_passages"] = []
+    first["comparison"]["comparison"]["passage_ids"] = []
+    return view, uncited
+
+
+def test_adr088_uncited_passage_id_is_not_shown() -> None:
+    """Run 15 shape: the ID of a passage no comparison cites appears nowhere in the
+    display; its row keeps the text and the NOT CITABLE mark under a fixed alias."""
+    packet = run11_packet()
+    view, uncited = _uncited_first_comparison(packet)
+    text, aliased = _render_aliased(
+        view,
+        target_citation_index(packet),
+        tuple(canonical_hash(p) for p in packet.target_profiles),
+    )
+    assert aliased == (uncited,)
+    assert uncited not in text
+    alias = UNCITED_PASSAGE_ALIAS + "1"
+    rows = [row for row in _passage_rows(text) if row["passage_id"] == alias]
+    assert len(rows) == 1 and rows[0]["citable"] == "NOT CITABLE"
+    # The other passages keep their IDs.
+    cited = {
+        c["passage"]["passage_id"]
+        for comparison in view["phase6_view"]["committed_comparisons"]
+        for c in comparison["cited_passages"]
+    }
+    assert all(passage_id in text for passage_id in cited)
+    # The comparison row shows the alias where the edge lists the passage.
+    row = next(r for r in _comparison_rows(text) if r.get("cited_passage_ids") == [])
+    assert alias in row["edge"]["passage_ids"]
+
+
+def test_adr088_alias_is_not_a_packet_id() -> None:
+    """A role citing the alias names no packet passage, so roles.py refuses it as it
+    refuses any absent ID; the alias cannot collide with a stored passage ID."""
+    packet = run11_packet()
+    passage_ids = {
+        c.passage.passage_id for comparison in packet.comparisons for c in comparison.cited_passages
+    }
+    assert all(not pid.startswith(UNCITED_PASSAGE_ALIAS) for pid in passage_ids)
+    assert (
+        UNCITED_PASSAGE_ALIAS
+        not in render_compact_display(packet, role="PROSECUTION", target_ids=()).text
+    )
+
+
+def test_adr088_several_uncited_passages_get_aliases_in_display_order() -> None:
+    packet = run11_packet()
+    view = _display_json(packet)
+    comparisons = view["phase6_view"]["committed_comparisons"]
+    expected: list[str] = []
+    for comparison in comparisons[:2]:
+        for cited in comparison["cited_passages"]:
+            if cited["passage"]["passage_id"] not in expected:
+                expected.append(cited["passage"]["passage_id"])
+        comparison["cited_passages"] = []
+        comparison["comparison"]["comparison"]["passage_ids"] = []
+    still = {c["passage"]["passage_id"] for comp in comparisons for c in comp["cited_passages"]}
+    expected = [pid for pid in expected if pid not in still]
+    text, aliased = _render_aliased(
+        view,
+        target_citation_index(packet),
+        tuple(canonical_hash(p) for p in packet.target_profiles),
+    )
+    assert set(aliased) == set(expected) and len(aliased) == len(expected)
+    for position, passage_id in enumerate(aliased, start=1):
+        assert passage_id not in text
+        assert f"{UNCITED_PASSAGE_ALIAS}{position}" in text
+    assert f"{UNCITED_PASSAGE_ALIAS}{len(aliased) + 1}" not in text

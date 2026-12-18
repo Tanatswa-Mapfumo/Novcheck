@@ -24,8 +24,9 @@ from novelty_harness.adjudication.batch_prompts import (
     role_batch_request,
 )
 from novelty_harness.adjudication.compact_display import (
+    UNCITED_PASSAGE_ALIAS,
     _display_json,
-    _render,
+    _render_aliased,
     render_compact_display,
 )
 from novelty_harness.adjudication.needs import gate_d_external_fact_bases
@@ -251,10 +252,21 @@ def unshown_tokens(text: str, pairs: list[tuple[str, str]]) -> list[tuple[str, s
 
 
 def render_view(packet: AdjudicationCasePacket, view: dict[str, Any]) -> str:
-    return _render(
+    """The rendered view with ADR-088's aliases mapped back to the passage IDs, so the
+    fidelity checks see every value (the alias itself is tested in test_compact_display)."""
+    text, aliased = _render_aliased(
         view,
         target_citation_index(packet),
         tuple(canonical_hash(p) for p in packet.target_profiles),
+    )
+    return unalias(text, aliased)
+
+
+def unalias(text: str, aliased: tuple[str, ...]) -> str:
+    return re.sub(
+        re.escape(UNCITED_PASSAGE_ALIAS) + r"(\d+)",
+        lambda match: aliased[int(match.group(1)) - 1],
+        text,
     )
 
 
