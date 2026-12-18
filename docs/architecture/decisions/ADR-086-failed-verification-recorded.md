@@ -46,6 +46,8 @@ A run can now finish with a source that was retrieved and mapped but never verif
 - **Recording the guard refusal changes no verdict.** The changed answer is never used. The source gives no comparison, which is the most conservative outcome. The terminal rule protected against accepting a changed verdict, and this still holds.
 - **The 17 Dec options note asks for it.** Option A of `OPTIONS-ASYMMETRIES.md` §1 lists a retry-guard refusal among the rejections to record.
 - **It matches the mapping catch,** which records `StepVerdictChanged` on every profile.
+- **The change is not hidden.** The note's worry was that it would be: but the step journal records `STEP_VERDICT_CHANGED`, and the failure line names `StepVerdictChanged`, so the report shows that a retry tried to change a support state.
+- **For the owner's card:** if the owner prefers the note's stricter line, drop `StepVerdictChanged` from `verifier_answer_rejected` (one line plus one test). A guard refusal then still ends the run, and everything else here stands.
 
 ## Known loss
 
