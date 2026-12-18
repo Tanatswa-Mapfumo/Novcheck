@@ -16,10 +16,10 @@ A new configuration selector, `phase7_step_recovery_note` in the call metadata (
 Rejected rule: <rule>. A retry may not add, remove or change any finding.<keep>
 ```
 
-- **The rule** is derived from attempt 1's exception (`step_recovery.step_rejected_rule`). A packet check rejection is named only when it is a plain `ValueError` whose text is exactly a `PHASE7_MESSAGES` constant. A schema rejection is named by the single model-validator constant, or the shared constant if every error is the same one, as in the batch path. Anything else becomes one of two fixed phrases: "the response did not match the output schema" or "an unnamed validation check". Model or runtime text never enters an instruction.
+- **The rule** is derived from attempt 1's exception, on the path that rejected it (`step_recovery.step_rejected_rule`). A packet check rejection is named only when it is a plain `ValueError` whose text is exactly a `PHASE7_MESSAGES` constant. A schema rejection is named by the single model-validator constant, or the shared constant if every error is the same one, as in the batch path. Anything else becomes one of two fixed phrases: "the response did not match the output schema" or "an unnamed validation check". Model or runtime text never enters an instruction.
 - **The keep line** lists exactly what each task's guard compares:
   - Rebuttal: the role, the target, and needs and gaps.
-  - Judge: the argument groups, `proposed_gate_c` and `proposed_gate_d`, the held `phase6_basis_ids`, the counterfactual's presence, removed element, conclusion and nearest comparison, and needs and gaps.
+  - Judge: the argument groups (an argument listed in two groups may move only to uncertain, as the guard allows), `proposed_gate_c` and `proposed_gate_d`, the held `phase6_basis_ids`, the counterfactual's presence, `removed_element`, `substantial_equivalence_after_removal` and, only when the packet holds it, `nearest_comparison_id`, and needs and gaps.
 
   The keep line never invites a change the guard refuses. This is the lesson from ADR-075.
 - **Prosecution and defence** single-target calls keep the generic recovery under the selector. The reference profile runs them as batches (ADR-072/080).
@@ -27,7 +27,7 @@ Rejected rule: <rule>. A retry may not add, remove or change any finding.<keep>
   - Without the selector, or for role kinds, the set is unchanged: the first instruction plus the generic recovery.
   - For a named rebuttal or judge configuration, the set is the first instruction plus one named recovery per `ALLOWED_RULES` entry, with that task's keep line.
   - The generic recovery, free text and another task's keep line are refused.
-  - An unknown selector value is refused.
+  - An unknown selector value is refused for every kind.
 
 ## What does not change
 
@@ -39,7 +39,9 @@ Rejected rule: <rule>. A retry may not add, remove or change any finding.<keep>
 ## Limits
 
 - Naming narrows the retry but cannot force it. Run 15's batch attempt 2 had the keep sentence and still dropped needs.
-- A judge whose fault is a pinned field cannot repair it: an unproved gate C is pinned. That case is ADR-082.
+- A fault in a pinned field cannot be repaired by any retry, named or not, so the run still ends there:
+  - a judge's unproved gate C (handled by ADR-082 instead);
+  - a need or gap with a foreign target, gate or stage ("Proposed need/gap has foreign target", "Input clarification scope differs from packet"), because the guards pin needs and gaps on both tasks.
 - Item 2(b), naming the exact IDs for ID-list rules (judge `phase6_basis_ids`, rebuttal links), follows as its own ADR in the ADR-080 pattern.
 
 ## Tests
@@ -52,6 +54,13 @@ Rejected rule: <rule>. A retry may not add, remove or change any finding.<keep>
 - selector and rule refusal;
 - the approved text sets;
 - the store accepting a named rebuttal and refusing generic-under-named, free text, another task's keep line, and a named text under a generic configuration;
-- a named judge execution carrying an approved text.
+- a named judge execution carrying an approved text (the judge store document wraps the finding; the same function decides both kinds);
+- rule derivation: single and shared model-validator constants, mixed or free text, a ValueError subclass, and a packet-check error chained from a schema error;
+- the judge keep line allowing what `judge_guard` allows (a doubly listed argument settling as uncertain, an unheld nearest comparison changing);
+- an unknown selector refused by the store for every kind.
 
-`test_reference_composition` checks the runner metadata.
+`test_reference_composition` checks the runner metadata, and `test_job_continuation` checks that the script mirrors it.
+
+## Review
+
+Independent review 18 Dec: CHANGES REQUIRED. The judge keep line forbade the guard-allowed fixes for two rules; it used "conclusion" for `substantial_equivalence_after_removal`; pinned need and gap faults were missing from Limits; an unknown selector was accepted for role kinds in the store; the schema cause was read on the packet-check path; and there were test gaps. All are fixed.

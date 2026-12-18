@@ -469,3 +469,29 @@ def check_continuation(
             read_key=lambda _c: pytest.fail("credential read on a refused continuation"),
             now=OFF_PEAK,
         )
+
+
+def test_the_runner_metadata_mirrors_the_reference_profile() -> None:
+    """ADR-083: as web.assessment's runner(), only compact_role runners (rebuttal and
+    judge) carry the named step recovery note; batches carry their own note."""
+    import ast
+    import inspect
+
+    from novelty_harness.adjudication.step_recovery import STEP_RECOVERY_KEY
+
+    tree = ast.parse(inspect.getsource(cont))
+    branches: dict[str, set[str]] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.If) and isinstance(node.test, ast.Name):
+            keys = {
+                ast.unparse(target.slice)
+                for statement in node.body
+                if isinstance(statement, ast.Assign)
+                for target in statement.targets
+                if isinstance(target, ast.Subscript) and ast.unparse(target.value) == "metadata"
+            }
+            if keys:
+                branches[node.test.id] = keys
+    assert "STEP_RECOVERY_KEY" in branches["compact_role"]
+    assert "STEP_RECOVERY_KEY" not in branches["batch"]
+    assert STEP_RECOVERY_KEY == "phase7_step_recovery_note"

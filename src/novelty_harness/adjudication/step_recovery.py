@@ -37,10 +37,12 @@ REBUTTAL_KEEP = (
     "names, for example a dispute, argument, comparison or passage ID list."
 )
 JUDGE_KEEP = (
-    " Keep each supplied argument in the same accepted, rejected or uncertain group, "
-    "the same proposed_gate_c and proposed_gate_d, the same phase6_basis_ids that the "
-    "packet holds, the counterfactual's presence, removed_element, conclusion and "
-    "nearest comparison, and each input need's target and gate and each research "
+    " Keep each supplied argument in the same accepted, rejected or uncertain group "
+    "(an argument listed in two groups may move only to uncertain), the same "
+    "proposed_gate_c and proposed_gate_d, the same phase6_basis_ids that the packet "
+    "holds, the counterfactual's presence, removed_element, "
+    "substantial_equivalence_after_removal and, when the packet holds it, "
+    "nearest_comparison_id, and each input need's target and gate and each research "
     "gap's target, gap_type and requesting_stage. Repair only what the rule names."
 )
 NAMED_TASKS: Mapping[str, str] = {"phase7_rebuttal": REBUTTAL_KEEP, "phase7_judge": JUDGE_KEEP}
@@ -58,20 +60,22 @@ def step_recovery_note(metadata: Mapping[str, JsonValue]) -> StepRecoveryNote:
     raise ValueError("unsupported Phase 7 step recovery note")
 
 
-def step_rejected_rule(error: BaseException) -> str:
+def step_rejected_rule(error: BaseException, *, schema: bool) -> str:
     """Attempt 1's rule: an exact constant, else one of the two fixed phrases.
 
     A schema rejection is read from the pydantic error that caused it; a packet
     check rejection is named only when it is exactly a plain ``ValueError`` whose
     text is a ``PHASE7_MESSAGES`` constant.
     """
-    cause = error.__cause__
+    cause = error.__cause__ if schema else None
     if isinstance(cause, ValidationError):
         inner = native_value_error(cause)
         if type(inner) is ValueError and str(inner) in PHASE7_MESSAGES:
             return str(inner)
         shared = shared_value_error(cause)
         return shared if shared is not None else SCHEMA_RULE
+    if schema:
+        return SCHEMA_RULE
     if type(error) is ValueError and str(error) in PHASE7_MESSAGES:
         return str(error)
     return UNNAMED_RULE
@@ -94,8 +98,9 @@ def approved_invocation_texts(
     configuration the first instruction and one named recovery per allowed rule
     instead (the generic recovery is then refused)."""
     first = instruction + UNTRUSTED_CONTEXT_SUFFIX
+    note = step_recovery_note(metadata)  # an unknown value is refused for every kind
     keep = NAMED_KINDS.get(semantic_kind)
-    if keep is None or step_recovery_note(metadata) == "generic-v1":
+    if keep is None or note == "generic-v1":
         return frozenset({first, instruction + RECOVERY_INSTRUCTION + UNTRUSTED_CONTEXT_SUFFIX})
     return frozenset(
         {first}

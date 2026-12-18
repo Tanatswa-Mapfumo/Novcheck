@@ -7,7 +7,9 @@ rule.
 """
 
 import pytest
+from pydantic import BaseModel, ValidationError, model_validator
 
+from novelty_harness.adjudication import reask_guard as guard
 from novelty_harness.adjudication.batch_prompts import ALLOWED_RULES, SCHEMA_RULE, UNNAMED_RULE
 from novelty_harness.adjudication.execution import validate_semantic_execution
 from novelty_harness.adjudication.prompts import (
@@ -22,6 +24,7 @@ from novelty_harness.adjudication.step_recovery import (
     approved_invocation_texts,
     named_step_note,
     step_recovery_note,
+    step_rejected_rule,
 )
 from novelty_harness.application.phase7_execution import invocation_configuration
 from novelty_harness.application.phase7_model_adapter import (
@@ -36,7 +39,12 @@ from novelty_harness.runtime.semantic.structured import SemanticRunner
 from novelty_harness.runtime.tracing.hashing import canonical_hash
 from tests.fixtures.step_reask import QueuedLLM
 from tests.unit.adjudication.test_roles import build_packet, valid_case
-from tests.unit.adjudication.test_step_reask_phase7 import dumped, judge_setup, rebuttal_case
+from tests.unit.adjudication.test_step_reask_phase7 import (
+    dumped,
+    facts_kept,
+    judge_setup,
+    rebuttal_case,
+)
 
 NAMED = {STEP_RECOVERY_KEY: "named-rule-v1"}
 DISPUTE_RULE = "Rebuttal must name a dispute and an argument"
@@ -109,8 +117,13 @@ async def test_a_schema_rejection_is_named_only_by_the_fixed_phrase(packet):
     _, finding, _ = judge_setup(packet)
     first = dumped(finding) | {"reason": 5}
     _, _, provider = await judge_run(packet, first, metadata=NAMED)
-    assert "\nRejected rule: " + SCHEMA_RULE + "." in system_texts(provider)[1]
-    assert "reason" not in system_texts(provider)[1].split("Rejected rule:")[1]
+    first_text, retry_text = system_texts(provider)
+    assert retry_text == (
+        first_text.removesuffix(UNTRUSTED_CONTEXT_SUFFIX)
+        + RECOVERY_INSTRUCTION
+        + named_step_note(JUDGE_KEEP, SCHEMA_RULE)
+        + UNTRUSTED_CONTEXT_SUFFIX
+    )
 
 
 async def test_without_the_selector_every_attempt_keeps_its_bytes(packet):
@@ -143,6 +156,9 @@ def test_the_selector_refuses_unknown_values():
     assert step_recovery_note(NAMED) == "named-rule-v1"
     with pytest.raises(ValueError, match="unsupported"):
         step_recovery_note({STEP_RECOVERY_KEY: "named-rule-v2"})
+    for kind in ("PROSECUTION_CASE", "DEFENSE_CASE", "REBUTTAL", "JUDGE_RUN"):
+        with pytest.raises(ValueError, match="unsupported"):  # the store refuses it too
+            approved_invocation_texts("I", kind, {STEP_RECOVERY_KEY: "named-rule-v2"})
 
 
 def test_only_allowed_rules_can_be_named():
@@ -227,3 +243,84 @@ async def test_a_named_judge_execution_carries_an_approved_text(packet):
     }
     assert adapter.execution_for(proposal).invocation_prompt_hash in approved
     assert canonical_hash(system_texts(provider)[1]) in approved
+
+
+class _Checked(BaseModel):
+    value: int
+
+    @model_validator(mode="after")
+    def _rule(self) -> "_Checked":
+        if self.value == 1:
+            raise ValueError(BASIS_RULE)
+        if self.value == 2:
+            raise ValueError("free model text")
+        return self
+
+
+class _Pair(BaseModel):
+    a: _Checked
+    b: _Checked
+
+
+class _Sub(ValueError):
+    pass
+
+
+def schema_error(model, data):
+    try:
+        model.model_validate(data)
+    except ValidationError as error:
+        wrapped = ValueError("invalid structured semantic output")
+        wrapped.__cause__ = error
+        return wrapped
+    raise AssertionError("valid")
+
+
+def test_rule_derivation_names_only_exact_constants():
+    assert step_rejected_rule(schema_error(_Checked, {"value": 1}), schema=True) == BASIS_RULE
+    assert step_rejected_rule(schema_error(_Checked, {"value": 2}), schema=True) == SCHEMA_RULE
+    assert step_rejected_rule(schema_error(_Checked, {"value": "x"}), schema=True) == SCHEMA_RULE
+    shared = schema_error(_Pair, {"a": {"value": 1}, "b": {"value": 1}})
+    assert step_rejected_rule(shared, schema=True) == BASIS_RULE
+    mixed = schema_error(_Pair, {"a": {"value": 1}, "b": {"value": 2}})
+    assert step_rejected_rule(mixed, schema=True) == SCHEMA_RULE
+    assert step_rejected_rule(ValueError(BASIS_RULE), schema=False) == BASIS_RULE
+    assert step_rejected_rule(_Sub(BASIS_RULE), schema=False) == UNNAMED_RULE
+    assert step_rejected_rule(ValueError("free model text"), schema=False) == UNNAMED_RULE
+    # A packet-check error raised from a schema error is still a packet-check error.
+    chained = ValueError(BASIS_RULE)
+    chained.__cause__ = schema_error(_Checked, {"value": 2}).__cause__
+    assert step_rejected_rule(chained, schema=False) == BASIS_RULE
+
+
+def test_the_judge_keep_line_allows_what_the_guard_allows(packet):
+    """ADR-075 lesson: each repair the keep line permits passes judge_guard; the two
+    the review named (a doubly listed argument settling as uncertain, an unheld
+    nearest comparison changing) are stated in the line."""
+    arguments, finding, _ = judge_setup(packet)
+    first_arg, second = arguments
+    step_guard = guard.judge_guard(
+        frozenset(a.argument_id for a in arguments),
+        guard.judge_basis_ids(packet, first_arg.target_id),
+    )
+    base = dumped(finding)
+    doubled = base | {"uncertain_challenge_ids": [first_arg.argument_id]}
+    settled = base | {
+        "accepted_challenge_ids": [],
+        "uncertain_challenge_ids": [first_arg.argument_id],
+    }
+    assert facts_kept(step_guard, doubled, settled)
+    assert "may move only to uncertain" in JUDGE_KEEP
+    counterfactual = {
+        "removed_element": "x",
+        "substantial_equivalence_after_removal": False,
+        "nearest_comparison_id": "cls_unheld",
+    }
+    unheld = base | {"counterfactual": counterfactual}
+    repaired = base | {
+        "counterfactual": counterfactual | {"nearest_comparison_id": first_arg.comparison_ids[0]}
+    }
+    assert facts_kept(step_guard, unheld, repaired)
+    assert "when the packet holds it, nearest_comparison_id" in JUDGE_KEEP
+    assert "substantial_equivalence_after_removal" in JUDGE_KEEP
+    assert "conclusion" not in JUDGE_KEEP

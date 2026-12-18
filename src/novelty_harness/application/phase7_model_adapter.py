@@ -325,7 +325,7 @@ class Phase7ModelAdapter:
                     )
                     if not attempt and readable is not False:
                         first_facts = readable
-                        rule = step_rejected_rule(error)
+                        rule = step_rejected_rule(error, schema=True)
                         continue
                     if readable is False:
                         raise Phase7ModelOutputError(UNREADABLE_MESSAGE, self.audits) from error
@@ -345,7 +345,7 @@ class Phase7ModelAdapter:
                     raise Phase7ModelOutputError(UNREADABLE_MESSAGE, self.audits) from error
                 if not attempt:
                     first_facts = readable
-                    rule = step_rejected_rule(error)
+                    rule = step_rejected_rule(error, schema=False)
                 if attempt:
                     raise Phase7ModelOutputError(
                         "Phase 7 proposal failed packet membership validation", self.audits
