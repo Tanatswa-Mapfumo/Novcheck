@@ -2,7 +2,7 @@
 folder built from the run 11 fixture (tests never read a real job or the evidence
 directory). Mock transports only: no network, no credential, no paid call."""
 
-import ast
+import asyncio
 import gzip
 import json
 import shutil
@@ -38,9 +38,10 @@ def _job(root: Path) -> Path:
         (graph / "evidence_graph.sqlite3").write_bytes(packed.read())
     prefix = (FIXTURE / "attempts-prefix.jsonl").read_text()
     (job / "model-attempts.jsonl").write_text(prefix + '{"contract_kind":"foreign"}\n')
-    rows = [{"task": "map_evidence", "result": repr({"data": {}})}]
+    rows: list[dict[str, Any]] = [{"task": "map_evidence", "result": {"raw_text": "{}"}}]
     for task in job_probe.TASKS:
-        rows.append({"task": task, "result": repr({"data": json.loads(STATE.v4_answer(task))})})
+        raw = STATE.v4_answer(task)
+        rows.append({"task": task, "result": {"data": json.loads(raw), "raw_text": raw}})
     (job / "model-results.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
     return job
 
@@ -55,14 +56,14 @@ def test_load_reads_one_root_context_and_the_first_answers(job: Path) -> None:
     assert state.expected["assessment_context_id"] == STATE.expected["assessment_context_id"]
     assert state.expected["attempt_token"] != STATE.expected["attempt_token"]
     for task in job_probe.TASKS:
-        assert json.loads(state.v4_answer(task)) == json.loads(STATE.v4_answer(task))
+        assert state.v4_answer(task) == STATE.v4_answer(task)  # the exact raw text
 
 
 @pytest.mark.parametrize("missing", ["runs", "model-results.jsonl"])
 def test_an_incomplete_job_folder_is_refused(job: Path, missing: str) -> None:
     target = job / missing
     shutil.rmtree(target) if target.is_dir() else target.unlink()
-    with pytest.raises((job_probe.JobRefused, FileNotFoundError)):
+    with pytest.raises(job_probe.JobRefused):
         job_probe.JobState.load(job, arm="A", expect_packet_digest=DIGEST)
 
 
@@ -96,37 +97,6 @@ def test_repaired_removes_only_refused_passage_ids() -> None:
     first, second = fixed["items"][0]["challenges"]
     assert first == {"comparison_ids": ["cls_a"], "passage_ids": ["p1"], "x": 1}
     assert second["passage_ids"] == []
-
-
-def test_render_reproduces_the_run11_probe_and_renders_arm_b_offline(
-    job: Path, tmp_path: Path
-) -> None:
-    summary = job_probe.render(job, DIGEST, tmp_path / "out")
-    assert summary["credential_read"] is False and summary["network"] is False
-    arm_a, arm_b = summary["arms"]["A"], summary["arms"]["B"]
-    assert arm_a["packet_digest"] == arm_b["packet_digest"] == DIGEST
-    firsts = {r["task"]: r["body_sha256"] for r in reversed(arm_a["requests"])}
-    # Same packet, same production path as final_stage_probe: the same first requests.
-    assert firsts == {
-        "phase7_batch_prosecution": PROSECUTION_FIRST,
-        "phase7_batch_defense": DEFENSE_FIRST,
-    }
-    assert arm_b["offline_first_answers"] == list(job_probe.TASKS) or set(
-        arm_b["offline_first_answers"]
-    ) == set(job_probe.TASKS)
-    seen: set[str] = set()
-    for index, request in enumerate(arm_b["requests"], start=1):
-        body = json.loads(
-            (
-                tmp_path / "out" / "rendered" / "arm-b" / f"{index:02d}-{request['task']}.json"
-            ).read_bytes()
-        )
-        instruction = body["messages"][0]["content"]
-        first = request["task"] not in seen
-        seen.add(request["task"])
-        assert ("Rejected rule: " in instruction) == (not first)
-        assert probe.PLACEHOLDER_KEY not in json.dumps(body)
-    assert arm_b["sent_to_model"] == len(arm_b["requests"]) - 2 >= 1
 
 
 class _Network(httpx.AsyncBaseTransport):
@@ -176,31 +146,63 @@ def _args(kit: dict[str, Path], job: Path, record: dict[str, Any]) -> Any:
         overall_cap=335,
         render=False,
         i_approve_paid_probe=True,
+        rendered=None,
     )
 
 
-def test_paid_counts_only_what_reaches_the_model(tmp_path: Path) -> None:
-    kit = _kit(tmp_path)
+def test_render_then_paid_reproduce_the_rendered_requests(tmp_path: Path) -> None:
+    """Render (run 11's first requests reproduced, Arm B rendered offline), then a paid
+    run on mock transport pinned to that render: only network requests are counted."""
     job = _job(tmp_path / "jobfolder")
+    before = {p: p.read_bytes() for p in job.rglob("*") if p.is_file()}
+    summary = job_probe.render(job, DIGEST, tmp_path / "out")
+    assert summary["credential_read"] is False and summary["network"] is False
+    arm_a, arm_b = summary["arms"]["A"], summary["arms"]["B"]
+    assert arm_a["packet_digest"] == arm_b["packet_digest"] == DIGEST
+    firsts = {r["task"]: r["body_sha256"] for r in reversed(arm_a["requests"])}
+    # Same packet, same production path as final_stage_probe: the same first requests.
+    assert firsts == {
+        "phase7_batch_prosecution": PROSECUTION_FIRST,
+        "phase7_batch_defense": DEFENSE_FIRST,
+    }
+    assert set(arm_b["offline_first_answers"]) == set(job_probe.TASKS)
+    seen: set[str] = set()
+    for index, request in enumerate(arm_b["requests"], start=1):
+        name = f"{index:02d}-{request['task']}.json"
+        body = json.loads((tmp_path / "out" / "rendered" / "arm-b" / name).read_bytes())
+        instruction = body["messages"][0]["content"]
+        first = request["task"] not in seen
+        seen.add(request["task"])
+        assert ("Rejected rule: " in instruction) == (not first)
+        assert probe.PLACEHOLDER_KEY not in json.dumps(body)
+    retries = arm_b["sent_to_model"]
+    assert retries == len(arm_b["requests"]) - 2 >= 1
+
+    kit = _kit(tmp_path)
     network = _Network()
-    summary = job_probe.paid(
-        _args(kit, job, _record()), transport=network, read_key=lambda _c: FAKE_KEY, now=OFF_PEAK
-    )
+    args = _args(kit, job, _record())
+    args.rendered = tmp_path / "out" / "render.json"
+    paid = job_probe.paid(args, transport=network, read_key=lambda _c: FAKE_KEY, now=OFF_PEAK)
     sent = len(network.calls)
-    paid_requests = sum(a["sent_to_model"] for a in summary["arms"].values())
-    assert sent == paid_requests and 2 < sent <= 6
+    assert sent == sum(a["sent_to_model"] for a in paid["arms"].values())
+    # Arm A: both first passes plus one attempt 2 per rejected role; Arm B: its retries.
+    assert sent == paid["arms"]["A"]["sent_to_model"] + retries
+    assert paid["arms"]["B"]["requests"] == arm_b["requests"][: len(paid["arms"]["B"]["requests"])]
+    assert set(paid["arms"]["B"]["offline_first_answers"]) == set(job_probe.TASKS)
     ledger = kit["jobs"] / "probe-probe-run11-adr065"
     assert len((ledger / "model-attempts.jsonl").read_text().splitlines()) == sent
     assert live_smoke.ledger_total(kit["jobs"])[0] == PRIOR_JOB_CALLS + sent
-    # Arm B's first answers never reached the network.
-    assert set(summary["arms"]["B"]["offline_first_answers"]) == set(job_probe.TASKS)
     evidence = next(kit["evidence"].glob("*/probe-01"))
+    assert (evidence / "summary.json").exists()
     for path in [*evidence.rglob("*"), *ledger.rglob("*")]:
         if path.is_file():
             assert FAKE_KEY.encode() not in path.read_bytes()
+    assert {p: p.read_bytes() for p in job.rglob("*") if p.is_file()} == before
     with pytest.raises(probe.ProbeRefused, match="already used"):
+        again = _args(kit, job, _record(prior_actual_calls=PRIOR_JOB_CALLS + sent))
+        again.rendered = args.rendered
         job_probe.paid(
-            _args(kit, job, _record(prior_actual_calls=PRIOR_JOB_CALLS + sent)),
+            again,
             transport=network,
             read_key=lambda _c: pytest.fail("credential read on a refused probe"),
             now=OFF_PEAK,
@@ -223,6 +225,123 @@ def test_a_wrong_expected_digest_sends_nothing(tmp_path: Path) -> None:
     assert network.calls == [] and not list(kit["evidence"].rglob("probe-approval.json"))
 
 
-def test_result_rows_are_python_reprs() -> None:
-    # model-results.jsonl stores repr strings: the loader parses them with literal_eval.
-    assert ast.literal_eval(repr({"data": {"items": []}})) == {"data": {"items": []}}
+def test_unreadable_or_stale_saved_answers_are_refused(job: Path) -> None:
+    rows = (job / "model-results.jsonl").read_text().splitlines()
+    for bad in (
+        "datetime.datetime(2026, 1, 1)",  # a repr literal_eval cannot read
+        repr({"raw_text": json.dumps({"items": [{"prompt_version": "p7-prosecutor-v1"}]})}),
+    ):
+        row = json.loads(rows[1]) | {"result": bad}
+        (job / "model-results.jsonl").write_text("\n".join([rows[0], json.dumps(row), *rows[2:]]))
+        with pytest.raises(job_probe.JobRefused):
+            job_probe.JobState.load(job, arm="A", expect_packet_digest=DIGEST)
+
+
+def test_paid_requires_a_render_of_this_job(tmp_path: Path) -> None:
+    kit = _kit(tmp_path)
+    job = _job(tmp_path / "jobfolder")
+    args = _args(kit, job, _record())
+    for rendered in (None, {"job": "other", "packet_digest": DIGEST, "arms": {}}):
+        if rendered is None:
+            args.rendered = None
+        else:
+            args.rendered = tmp_path / "render.json"
+            args.rendered.write_text(json.dumps(rendered))
+        with pytest.raises(probe.ProbeRefused):
+            job_probe.paid(
+                args, transport=_Network(), read_key=lambda _c: pytest.fail("key"), now=OFF_PEAK
+            )
+    assert not list(kit["evidence"].rglob("probe-approval.json"))
+
+
+def test_rendered_pins_take_arm_a_firsts_and_arm_b_retries() -> None:
+    summary = {
+        "arms": {
+            "A": {
+                "requests": [
+                    {"task": "p", "body_sha256": "a1"},
+                    {"task": "d", "body_sha256": "a2"},
+                    {"task": "p", "body_sha256": "a3"},
+                ]
+            },
+            "B": {
+                "requests": [
+                    {"task": "p", "body_sha256": "b1"},
+                    {"task": "d", "body_sha256": "b2"},
+                    {"task": "p", "body_sha256": "b3"},
+                    {"task": "d", "body_sha256": "b4"},
+                ]
+            },
+        }
+    }
+    assert job_probe.rendered_pins(summary) == {
+        "A": frozenset({"a1", "a2"}),
+        "B": frozenset({"b3", "b4"}),
+    }
+
+
+@pytest.mark.asyncio
+async def test_offline_first_refuses_a_resend_or_a_third_request(job: Path) -> None:
+    state = job_probe.JobState.load(job, arm="B", expect_packet_digest=DIGEST)
+    forwarded: list[bytes] = []
+
+    async def send(request: httpx.Request) -> httpx.Response:
+        forwarded.append(request.content)
+        return httpx.Response(200)
+
+    hybrid = job_probe.OfflineFirst(state, send)
+    task = "phase7_batch_prosecution"
+
+    def request(text: str) -> httpx.Request:
+        body = {"messages": [{"content": f"Task: {task}\n{text}"}]}
+        return httpx.Request("POST", probe.ENDPOINT, content=json.dumps(body).encode())
+
+    first = request("first")
+    assert hybrid.is_offline(first)
+    await hybrid.handle_async_request(first)
+    for bad in (request("first"), request("no note")):
+        with pytest.raises(probe.RenderStop):
+            await hybrid.handle_async_request(bad)
+    await hybrid.handle_async_request(request("Rejected rule: x"))
+    with pytest.raises(probe.RenderStop):
+        await hybrid.handle_async_request(request("Rejected rule: y"))
+    assert len(forwarded) == 1
+
+
+def test_an_arm_failure_or_deadline_still_writes_the_summary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kit = _kit(tmp_path)
+    job = _job(tmp_path / "jobfolder")
+    args = _args(kit, job, _record())
+    args.rendered = tmp_path / "render.json"
+    args.rendered.write_text(
+        json.dumps(
+            {
+                "job": job.name,
+                "packet_digest": DIGEST,
+                "arms": {"A": {"requests": []}, "B": {"requests": []}},
+            }
+        )
+    )
+
+    async def broken(arm: str, *a: Any, **k: Any) -> Any:
+        if arm == "A":
+            raise RuntimeError("arm A broke")
+        await asyncio.sleep(3600)
+
+    monkeypatch.setattr(job_probe, "_arm", broken)
+    args.deadline_seconds = 1800
+    monkeypatch.setattr(job_probe.asyncio, "wait_for", _short_wait)
+    summary = job_probe.paid(args, transport=_Network(), read_key=lambda _c: FAKE_KEY, now=OFF_PEAK)
+    assert summary["stops"]["A"] == "RuntimeError: arm A broke"
+    assert summary["stops"]["B"].startswith("TimeoutError")
+    evidence = next(kit["evidence"].glob("*/probe-01"))
+    assert json.loads((evidence / "summary.json").read_text())["stops"] == summary["stops"]
+
+
+_WAIT_FOR = asyncio.wait_for
+
+
+async def _short_wait(awaitable: Any, timeout: float) -> Any:
+    return await _WAIT_FOR(awaitable, timeout=0.5)
