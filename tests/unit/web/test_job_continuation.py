@@ -469,3 +469,24 @@ def check_continuation(
             read_key=lambda _c: pytest.fail("credential read on a refused continuation"),
             now=OFF_PEAK,
         )
+
+
+def test_paid_refuses_a_render_of_another_batch_recovery_selector(
+    job11: Path, tmp_path: Path
+) -> None:
+    kit = _kit(tmp_path)
+    job = cont.Job.load(job11, expect_packet_digest=RUN11_DIGEST, need_answers=True)
+    args = _args(kit, job11, RUN11_DIGEST, _record(RUN11_DIGEST))
+    args.rendered = _fake_render(
+        tmp_path / "render.json", job11, dict.fromkeys(cont.FIRST_PASS_TASKS, "0" * 64)
+    )
+    never = httpx.MockTransport(lambda _r: pytest.fail("sent before the render check"))
+    try:
+        cont.set_batch_recovery("patch-v1")  # the render above carries no selector
+        with pytest.raises(cont.ContinuationRefused, match="batch recovery selector"):
+            cont.paid(args, job, transport=never, read_key=lambda _c: FAKE_KEY, now=OFF_PEAK)
+        with pytest.raises(cont.ContinuationRefused):
+            cont.set_batch_recovery("patch-v2")
+    finally:
+        cont.set_batch_recovery("named-rule-v1")
+    assert not list(kit["evidence"].rglob("*"))

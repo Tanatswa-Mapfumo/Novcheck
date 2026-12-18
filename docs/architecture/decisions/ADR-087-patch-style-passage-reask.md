@@ -28,6 +28,17 @@ Every other rule, every other selector, attempt 1, and all earlier records keep 
 
 Changed: `batch_models.py` (patch models, `applied_response`, `outcome_answer`), `batch_prompts.py` (selector value, patch note, merge, request), `phase7_batch_model_adapter.py`, `phase7_batch_store.py`, `reporting/batch_bundle.py`. No validator, guard, limit, prompt of attempt 1 or method registry change. No profile turns `patch-v1` on: the reference profile and the continuation tool still set `named-rule-v1`. Turning it on is one metadata line, and is the owner's choice.
 
+## Live evidence for it (18 Dec, the run 15 continuation on ref A)
+
+The paid continuation of 18 Dec 23:23 UTC (3 calls, 0.229 dollars) stopped at the first passes exactly as run 15 did. Both roles cited pass_8c8843bc under cls_5aa1a7af again, despite the empty cited-passage row and the NOT CITABLE mark. The ADR-080 note then fired as built, and the prosecution attempt 2 did empty the named list. But it regenerated the whole batch: effects changed on 5 of 6 items, 4 input needs were added, 2 research gaps were removed, another allowed passage list was emptied, and the free text was reworded. The guard ended the run (GUARD_REJECTED, COMPONENT_CHALLENGE count 0 to 1 on mcu_comb_ab00fd9e). Sampling was already temperature 0 with thinking disabled and no seed, so a fixed setting does not prevent the drift. Whole-answer retries have now drifted 3 times out of 3 live.
+
+Offline, an empty-list patch on each of that night's two live first answers passes the response model, `validate_role_batch_response` and the guard (prosecution items[1].challenges[0], defence items[1].points[0]; the prosecution's input need kept).
+
+## Use
+
+- The continuation tool takes `--batch-recovery patch-v1` (render and paid run must use the same selector; the first-pass bytes and pins are the same under either).
+- The reference profile is switched by a separate commit (`claude/p7-patch-reference-profile`), so accepting ADR-087 and turning it on for every run are separate owner choices.
+
 ## Offline replay (run 15)
 
 `scripts/job_final_stage_probe.py --render --batch-recovery patch-v1` on run 15's job (packet cabdb2ba…685f), no provider, nothing sent. Arm B answers each role's attempt 1 with run 15's saved first answer and attempt 2 with the patch that removes every refused passage ID:
