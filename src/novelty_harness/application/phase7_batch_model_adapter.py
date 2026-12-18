@@ -4,9 +4,10 @@ import asyncio
 from collections.abc import Sequence
 from typing import cast
 
-from pydantic import JsonValue
+from pydantic import JsonValue, ValidationError
 
 from novelty_harness.adjudication.batch_models import (
+    BatchCitationPatchV1,
     BatchDefenseResponseV1,
     BatchProsecutionResponseV1,
     RoleBatchAttemptOutcomeV1,
@@ -15,10 +16,13 @@ from novelty_harness.adjudication.batch_models import (
     RoleBatchGuardDifferenceV1,
 )
 from novelty_harness.adjudication.batch_prompts import (
+    apply_citation_patch,
     batch_context,
     batch_instruction,
     batch_method_for,
+    is_patch_attempt,
     packet_projection,
+    rejected_findings_block,
     role_batch_request,
     validate_role_batch_response,
 )
@@ -50,13 +54,14 @@ from novelty_harness.runtime.semantic.reask import (
     StepReask,
     StepRecovery,
     StepVerdictChanged,
+    native_value_error,
 )
 from novelty_harness.runtime.semantic.structured import (
     SemanticOutputValidationError,
     SemanticRunner,
     SemanticTaskSpec,
 )
-from novelty_harness.runtime.tracing.hashing import canonical_hash
+from novelty_harness.runtime.tracing.hashing import canonical_hash, canonical_json
 
 
 class RoleBatchModelOutputError(ValueError):
@@ -171,8 +176,14 @@ class _BatchModelAdapter:
             (c for c in closure.configurations if c.configuration_id == attempt.configuration_id),
             None,
         )
+        patch = configuration is not None and is_patch_attempt(
+            configuration, attempt.attempt_number, attempt.recovery_rule, attempt.recovery_items
+        )
+        # ADR-087: a patch attempt is applied to attempt 1's stored rejected answer.
+        stored_first = _first_outcome(closure, attempt) if patch else None
         if (
             configuration is None
+            or (patch and stored_first is None)
             or configuration.role != self.role
             or configuration.target_ids != target_ids
             or configuration.configuration != self.execution_configuration
@@ -185,6 +196,7 @@ class _BatchModelAdapter:
                     attempt.attempt_number,
                     attempt.recovery_rule,
                     attempt.recovery_items,
+                    None if stored_first is None else stored_first.response,
                 )
             )
             != attempt.semantic_request_hash
@@ -210,21 +222,47 @@ class _BatchModelAdapter:
             prosecution=self.role == "PROSECUTION",
             held=role_comparison_ids(packet),
         )
-        first_data = self._first_response(attempt)
+        first_data = (
+            stored_first.response if stored_first is not None else self._first_response(attempt)
+        )
         first = None if first_data is None else guard.facts(first_data)
         failure: RoleBatchAttemptOutcomeV1 | None = None
+        applied: dict[str, JsonValue] | None = None
+        context = batch_context(
+            packet,
+            target_ids,
+            projection_version=packet_projection(configuration.configuration),
+            role=self.role,
+        )
         try:
-            with bind_dispatch_intent(intent, journal=journal):
-                response = await local.run(
-                    SemanticTaskSpec(task, version, response_model),
-                    instruction,
-                    batch_context(
-                        packet,
-                        target_ids,
-                        projection_version=packet_projection(configuration.configuration),
-                        role=self.role,
-                    ),
+            if stored_first is not None:
+                # ADR-087: the model returns only the corrected lists; the application
+                # applies them to the stored answer, which is then judged unchanged.
+                assert attempt.recovery_items is not None
+                with bind_dispatch_intent(intent, journal=journal):
+                    patched = await local.run(
+                        SemanticTaskSpec(task, version, BatchCitationPatchV1),
+                        instruction,
+                        (
+                            *context,
+                            rejected_findings_block(attempt.recovery_items, stored_first.response),
+                        ),
+                    )
+                applied = apply_citation_patch(
+                    attempt.recovery_items, stored_first.response, patched
                 )
+                try:
+                    response = response_model.model_validate_json(
+                        canonical_json(applied), strict=True
+                    )
+                except ValidationError as invalid:
+                    inner = native_value_error(invalid)
+                    raise (inner if type(inner) is ValueError else invalid) from invalid
+            else:
+                with bind_dispatch_intent(intent, journal=journal):
+                    response = await local.run(
+                        SemanticTaskSpec(task, version, response_model), instruction, context
+                    )
             if first is not None:
                 # ADR-056: before this guard attempt 2 could change a verdict.
                 after = guard.facts(response.model_dump(mode="json"))
@@ -306,6 +344,7 @@ class _BatchModelAdapter:
                     before=changed.before,
                     after=changed.after,
                 ),
+                applied_response=applied if rejected else None,
             )
             raise RoleBatchModelOutputError(failure) from cause
         except asyncio.CancelledError:
@@ -326,6 +365,7 @@ class _BatchModelAdapter:
             response=observed.result.data,
             response_hash=canonical_hash(observed.result.data),
             audit=local.audits[-1],
+            applied_response=applied,
         )
 
 

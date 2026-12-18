@@ -1,0 +1,37 @@
+# ADR-087: Under the passage rule, a batch re-ask asks only for the corrected lists (option P)
+
+- Status: **Proposed**. Needs the owner's card (it changes what a stored attempt-2 outcome holds and how the batch store judges it). Not merged; branch `claude/p7-batch-patch-reask` on `claude/job-continuation` 376b1e7 (which carries ADR-080 and ADR-081).
+- Date: 18 December 2026
+- Amends: ADR-056 (one guarded batch retry; the outcome record), ADR-072 (the named-rule-v1 re-ask), ADR-080 (the named citation items).
+
+## Context
+
+Run 15 stopped because the whole-answer re-ask rewrote the prosecution answer: it kept the refused passage and dropped the gate A input need on four targets, and the ADR-056 guard ended the run (STEP_VERDICT_CHANGED). ADR-080 now names the exact list and the allowed set, but the model still regenerates the whole answer, so it can still drift. Naming narrows; it cannot force.
+
+For the role passage rule the repair is always the same shape: replace one or more `passage_ids` lists. That can be expressed as data the application applies, instead of an answer the model rewrites.
+
+## Decision
+
+A new value of the existing configuration selector, `batch_recovery_note: "patch-v1"`. It behaves exactly as `named-rule-v1`, except for one case: attempt 2 of a stated-rules batch method (`p7-batch-prosecution-v4`, `p7-batch-defense-v4`) whose persisted rule is the role passage rule and which carries ADR-080 `recovery_items`. That attempt is a **patch attempt**:
+
+1. **Request.** The instruction is the named-rule-v1 text plus fixed text (`PATCH_NOTE_HEAD`, the ADR-080 item lines, `PATCH_NOTE_TAIL`) asking for one object, `{"patches": [{"item_index", "finding_index", "passage_ids"}]}`, one entry per named finding in order. The request's schema is `BatchCitationPatchV1`. One extra untrusted context block, `rejected_findings`, shows each named finding exactly as attempt 1 returned it (so the model can choose among allowed passages by its own text). The request hash covers all of it.
+2. **Apply.** The application replaces each named finding's `passage_ids` in the stored attempt-1 answer with the patch's list (`apply_citation_patch`). It is mechanical: entries that are not exactly the named findings, in order, are refused (`CitationPatchMismatch`).
+3. **Judge.** The applied answer is parsed with the role's response model, run through the ADR-056 guard against attempt 1, and through `validate_role_batch_response`, exactly as any attempt 2. Nothing is relaxed.
+4. **Record.** The outcome's `response` stays the model's patch as observed (its hash is the audited response hash). A new optional field, `applied_response`, holds the applied answer. It is omitted when absent, so every earlier outcome keeps its bytes and ID.
+5. **Store.** For a patch attempt the batch store re-derives the applied answer from the stored attempt-1 answer and the patch and refuses any `applied_response` that differs. ACCEPTED requires a schema-valid patch, an applied answer, and that answer passing `_items` (parse plus native validation). SCHEMA_REJECTED requires a patch that fails its schema. NATIVE_REJECTED requires a schema-valid patch that cannot be applied, or whose applied answer fails. GUARD_REJECTED re-runs the guard on the applied answer. On any other attempt `applied_response` must be absent. Published items, their item hashes and the report bundle's check read the applied answer (`outcome_answer`), and the report bundle re-derives it too.
+
+Every other rule, every other selector, attempt 1, and all earlier records keep their exact bytes. The whole-answer named re-ask stays the path for every rule a patch cannot express.
+
+Changed: `batch_models.py` (patch models, `applied_response`, `outcome_answer`), `batch_prompts.py` (selector value, patch note, merge, request), `phase7_batch_model_adapter.py`, `phase7_batch_store.py`, `reporting/batch_bundle.py`. No validator, guard, limit, prompt of attempt 1 or method registry change. No profile turns `patch-v1` on: the reference profile and the continuation tool still set `named-rule-v1`. Turning it on is one metadata line, and is the owner's choice.
+
+## Offline replay (run 15)
+
+See the delivery report: run 15's saved prosecution and defence first answers, answered offline as attempt 1 through the production path, then a patch attempt 2 answered offline with the patch that removes the refused passage. Result is recorded in REPORT.md beside the bundle.
+
+## Limits
+
+- The model can still answer wrongly (keep the refused ID, name other findings, or return the whole answer). Those are rejections of attempt 2 and end the run, as today. What the patch removes is the chance to change anything else.
+- Only the passage rule. The source and source-version rules have the same shape and could follow. Rules about needs, gaps or IDs are not list replacements and stay whole-answer.
+- A finding ADR-080 does not name (it also breaks an earlier rule) leaves the passage rule unrepaired; the applied answer then fails and the run ends, as today.
+- `rejected_findings` shows model text (the finding) back to the same model as untrusted context. It is not shown to anyone else and is not journaled beyond the request body.
+- The batch store now loads attempt 1's outcome when it checks a patch attempt's request hash, so loading a closure does a little more work.

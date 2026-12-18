@@ -6,12 +6,58 @@ from collections.abc import Iterator
 from pydantic import BaseModel
 
 from novelty_harness.adjudication.batch_models import (
+    BatchCitationPatchV1,
+    RoleBatchAttemptOutcomeV1,
+    RoleBatchAttemptV1,
     RoleBatchClosureV1,
     RoleBatchItemExecutionV1,
+    outcome_answer,
 )
+from novelty_harness.adjudication.batch_prompts import apply_citation_patch, is_patch_attempt
 from novelty_harness.reporting.bundle import ReportInputBundleV3, SharedGenerationProjectionV1
 from novelty_harness.reporting.models import AuthorityKind, validate_authority_refs
-from novelty_harness.runtime.tracing.hashing import canonical_hash
+from novelty_harness.runtime.tracing.hashing import canonical_hash, canonical_json
+
+
+def _applied_answer_holds(
+    parents: RoleBatchClosureV1, attempt: RoleBatchAttemptV1, outcome: RoleBatchAttemptOutcomeV1
+) -> bool:
+    """ADR-087: an applied answer stands only on a patch attempt, exactly as the stored
+    attempt-1 answer with the observed patch applied (re-derived here too)."""
+    configuration = next(
+        (c for c in parents.configurations if c.configuration_id == attempt.configuration_id),
+        None,
+    )
+    if configuration is None or not is_patch_attempt(
+        configuration, attempt.attempt_number, attempt.recovery_rule, attempt.recovery_items
+    ):
+        return outcome.applied_response is None
+    first = next(
+        (
+            a
+            for a in parents.attempts
+            if a.configuration_id == attempt.configuration_id and a.attempt_number == 1
+        ),
+        None,
+    )
+    stored = next(
+        (
+            o
+            for o in parents.outcomes
+            if first is not None and o.invocation_id == first.invocation_id
+        ),
+        None,
+    )
+    if stored is None or stored.status != "REJECTED" or attempt.recovery_items is None:
+        return False
+    try:
+        patch = BatchCitationPatchV1.model_validate_json(
+            canonical_json(outcome.response), strict=True
+        )
+        applied = apply_citation_patch(attempt.recovery_items, stored.response, patch)
+    except ValueError:
+        return False
+    return outcome.applied_response == applied
 
 
 def shared_generations(parents: RoleBatchClosureV1) -> tuple[SharedGenerationProjectionV1, ...]:
@@ -139,11 +185,13 @@ def validate_batch_bundle(bundle: ReportInputBundleV3) -> None:
             or execution.packet_digest != parents.packet_digest
             or configuration.packet_digest != parents.packet_digest
             or execution.target_id != item.target_id
-            or not isinstance(outcome.response, dict)
-            or not isinstance(outcome.response.get("items"), list)
+            or not _applied_answer_holds(parents, attempt, outcome)
         ):
             raise ValueError("batch item selector does not join its actual complete generation")
-        raw_items = outcome.response["items"]
+        answer = outcome_answer(outcome)
+        if not isinstance(answer, dict) or not isinstance(answer.get("items"), list):
+            raise ValueError("batch item selector does not join its actual complete generation")
+        raw_items = answer["items"]
         assert isinstance(raw_items, list)
         if execution.item_index >= len(raw_items):
             raise ValueError("batch item selector is outside its parent response")

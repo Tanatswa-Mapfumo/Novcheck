@@ -9,6 +9,7 @@ from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
 from novelty_harness.adjudication.batch_models import (
+    BatchCitationPatchV1,
     Phase7ArtifactV3,
     RecoveryCitationItemV1,
     RoleBatchAttemptOutcomeV1,
@@ -19,17 +20,21 @@ from novelty_harness.adjudication.batch_models import (
     RoleBatchItemExecutionV1,
     WireLedgerCheckpointV1,
     WireReservationV2,
+    outcome_answer,
 )
 from novelty_harness.adjudication.batch_prompts import (
     ALLOWED_RULES,
     NAMED_RULE_KEEP_VERSIONS,
     PASSAGE_RULE,
+    CitationPatchMismatch,
+    apply_citation_patch,
     batch_method,
     batch_method_for,
     batch_method_set,
     check_citation_items,
+    is_patch_attempt,
+    names_rule,
     packet_projection,
-    recovery_note,
     rejected_citation_items,
     rejected_rule,
     role_batch_request,
@@ -229,9 +234,7 @@ def _attempt(
         raise Phase7AuthorityError("Batch attempt is missing")
     value = RoleBatchAttemptV1.model_validate_json(row.document_json, strict=True)
     configuration = _config(session, run, packet, row.configuration_id, frozen=frozen)
-    named = (
-        value.attempt_number == 2 and recovery_note(configuration.configuration) == "named-rule-v1"
-    )
+    named = value.attempt_number == 2 and names_rule(configuration.configuration)
     # The persisted rule is checked against the allowed set, never re-derived.
     if (value.recovery_rule not in ALLOWED_RULES) if named else (value.recovery_rule is not None):
         raise Phase7AuthorityError("Batch attempt recovery rule is not an allowed constant")
@@ -258,11 +261,67 @@ def _attempt(
                 value.attempt_number,
                 value.recovery_rule,
                 value.recovery_items,
+                _first_answer(session, run, packet, configuration, value, frozen=frozen),
             )
         )
     ):
         raise Phase7AuthorityError("Batch attempt scope/request identity differs")
     return value, configuration
+
+
+def _first_answer(
+    session: Session,
+    run: Phase7RunRecord,
+    packet: AdjudicationCasePacket,
+    configuration: RoleBatchConfigurationV1,
+    attempt: RoleBatchAttemptV1,
+    *,
+    frozen: bool = False,
+) -> JsonValue:
+    """ADR-087: the stored REJECTED attempt-1 answer a patch attempt is applied to (its
+    request shows the named findings); ``None`` for every other attempt."""
+    if not is_patch_attempt(
+        configuration, attempt.attempt_number, attempt.recovery_rule, attempt.recovery_items
+    ):
+        return None
+    first_row = session.scalar(
+        select(RoleBatchAttemptRow).where(
+            RoleBatchAttemptRow.configuration_id == configuration.configuration_id,
+            RoleBatchAttemptRow.attempt_number == 1,
+        )
+    )
+    if first_row is None:
+        raise Phase7AuthorityError("Batch patch attempt requires a rejected first attempt")
+    first = _load_outcome(session, run, packet, first_row.invocation_id, frozen=frozen)
+    if first.status != "REJECTED":
+        raise Phase7AuthorityError("Batch patch attempt requires a rejected first attempt")
+    return first.response
+
+
+def _patch_answer(
+    session: Session,
+    run: Phase7RunRecord,
+    packet: AdjudicationCasePacket,
+    attempt: RoleBatchAttemptV1,
+    configuration: RoleBatchConfigurationV1,
+    value: RoleBatchAttemptOutcomeV1,
+    *,
+    frozen: bool = False,
+) -> tuple[bool, dict[str, JsonValue] | None]:
+    """ADR-087: whether a patch attempt's observed response is a schema-valid patch, and
+    the stored attempt-1 answer with it applied (``None`` when it cannot be applied)."""
+    first = _first_answer(session, run, packet, configuration, attempt, frozen=frozen)
+    assert attempt.recovery_items is not None  # is_patch_attempt requires them
+    try:
+        patch = BatchCitationPatchV1.model_validate_json(
+            canonical_json(value.response), strict=True
+        )
+    except ValueError:
+        return False, None
+    try:
+        return True, apply_citation_patch(attempt.recovery_items, first, patch)
+    except CitationPatchMismatch:
+        return True, None
 
 
 def _reservation(
@@ -370,6 +429,15 @@ def _validate_outcome(
             or audit.call.finished_at < audit.call.started_at
         ):
             raise Phase7AuthorityError("Batch actual response audit/request scope differs")
+    if is_patch_attempt(
+        configuration, attempt.attempt_number, attempt.recovery_rule, attempt.recovery_items
+    ):
+        _validate_patch_outcome(
+            session, run, packet, attempt, configuration, value, reservation, frozen=frozen
+        )
+        return attempt, configuration
+    if value.applied_response is not None:
+        raise Phase7AuthorityError("Only a batch patch attempt carries an applied answer")
     if value.status == "ACCEPTED":
         if reservation is None or value.audit is None or value.response_hash is None:
             raise Phase7AuthorityError("Accepted batch lacks reservation/response audit")
@@ -424,6 +492,72 @@ def _validate_outcome(
     return attempt, configuration
 
 
+def _validate_patch_outcome(
+    session: Session,
+    run: Phase7RunRecord,
+    packet: AdjudicationCasePacket,
+    attempt: RoleBatchAttemptV1,
+    configuration: RoleBatchConfigurationV1,
+    value: RoleBatchAttemptOutcomeV1,
+    reservation: WireReservationV2 | None,
+    *,
+    frozen: bool = False,
+) -> None:
+    """ADR-087: a patch attempt's outcome. The observed response is the patch (audited
+    as the wire response); the applied answer is re-derived here from the stored
+    attempt-1 answer and the patch, and judged as an attempt-2 answer always is."""
+    is_patch, applied = _patch_answer(
+        session, run, packet, attempt, configuration, value, frozen=frozen
+    )
+    if value.status == "UNKNOWN":
+        if value.failure_code is None or value.applied_response is not None:
+            raise Phase7AuthorityError(
+                "Unknown batch outcome requires an explicit safe failure code"
+            )
+        return
+    if (
+        reservation is None
+        or value.audit is None
+        or value.response_hash is None
+        or value.audit.call.status != TraceStatus.SUCCESS
+    ):
+        raise Phase7AuthorityError("Batch patch outcome lacks a complete observed response")
+    if value.applied_response != applied:
+        raise Phase7AuthorityError("Batch patch applied answer differs from its re-derivation")
+    if value.status == "ACCEPTED":
+        if value.failure_code is not None or value.audit.validation_state != "VALIDATED":
+            raise Phase7AuthorityError("Accepted batch has failed response/audit")
+        if applied is None:
+            raise Phase7AuthorityError("Accepted batch patch cannot be applied")
+        _items(configuration, packet, applied, frozen=frozen)
+        return
+    required_state = "INVALID" if value.failure_code == "SCHEMA_REJECTED" else "VALIDATED"
+    if value.audit.validation_state != required_state:
+        raise Phase7AuthorityError(
+            "Rejected batch requires a successful provider response and matching rejection audit"
+        )
+    if value.failure_code == "SCHEMA_REJECTED":
+        if is_patch:
+            raise Phase7AuthorityError("Schema rejection contains schema-valid output")
+        return
+    if not is_patch:
+        raise Phase7AuthorityError("Native rejection has schema-invalid output")
+    if value.failure_code == "GUARD_REJECTED":
+        if applied is None:
+            raise Phase7AuthorityError("Batch guard rejection of an unapplied patch")
+        _require_guard_rejection(session, run, packet, attempt, configuration, value)
+        return
+    if value.failure_code != "NATIVE_REJECTED":
+        raise Phase7AuthorityError("Rejected batch lacks a complete observed response/mirror")
+    if applied is None:
+        return
+    try:
+        _items(configuration, packet, applied, frozen=frozen)
+    except Phase7AuthorityError:
+        return
+    raise Phase7AuthorityError("Native rejection contains a valid exact batch response")
+
+
 def _require_guard_rejection(
     session: Session,
     run: Phase7RunRecord,
@@ -463,7 +597,7 @@ def _require_guard_rejection(
         held=role_comparison_ids(packet),
     )
     try:
-        before, after = guard.facts(first.response), guard.facts(value.response)
+        before, after = guard.facts(first.response), guard.facts(outcome_answer(value))
     except FactsUnreadable as error:
         raise Phase7AuthorityError("Batch guard rejection facts are unreadable") from error
     if before is None or after is None:
@@ -568,6 +702,7 @@ def begin_role_batch_attempt(
             raise Phase7AuthorityError("Batch attempt recovery is exhausted")
         rule: str | None = None
         items: tuple[RecoveryCitationItemV1, ...] | None = None
+        first_answer: JsonValue = None
         if prior:
             previous, _ = _attempt(session, run, packet, prior[0].invocation_id)
             row = session.scalar(
@@ -581,7 +716,7 @@ def begin_role_batch_attempt(
             _validate_outcome(session, run, packet, outcome)
             if outcome.status != "REJECTED" or outcome.outcome_id != _outcome_id(outcome):
                 raise Phase7AuthorityError("Batch retry requires complete observed rejection")
-            if recovery_note(configuration.configuration) == "named-rule-v1":
+            if names_rule(configuration.configuration):
                 # Re-derived once, here; the attempt record persists it.
                 rule = rejected_rule(configuration, packet, outcome)
                 if (
@@ -590,6 +725,9 @@ def begin_role_batch_attempt(
                 ):
                     # ADR-080: the rejected findings, derived once, here.
                     items = rejected_citation_items(configuration, packet, outcome.response) or None
+            if is_patch_attempt(configuration, len(prior) + 1, rule, items):
+                # ADR-087: a patch attempt's request shows the named findings.
+                first_answer = outcome.response
         value = RoleBatchAttemptV1(
             assessment_id=run.assessment_id,
             assessment_context_id=run.assessment_context_id,
@@ -601,7 +739,14 @@ def begin_role_batch_attempt(
             attempt_number=len(prior) + 1,
             created_at=utc_now(),
             semantic_request_hash=canonical_hash(
-                role_batch_request(configuration, packet, len(prior) + 1, rule, items)
+                role_batch_request(
+                    configuration,
+                    packet,
+                    len(prior) + 1,
+                    rule,
+                    items,
+                    first_answer,
+                )
             ),
             recovery_rule=rule,
             recovery_items=items,
@@ -696,13 +841,12 @@ def _derive_items(
     ):
         raise Phase7AuthorityError("Batch pair requires complete accepted role outcomes")
     result: list[Phase7ArtifactV3] = []
-    if not isinstance(outcome.response, dict) or not isinstance(
-        outcome.response.get("items"), list
-    ):
+    answer = outcome_answer(outcome)  # ADR-087: a patch attempt's applied answer
+    if not isinstance(answer, dict) or not isinstance(answer.get("items"), list):
         raise Phase7AuthorityError("Batch response items are missing")
-    raw_items = outcome.response["items"]
+    raw_items = answer["items"]
     assert isinstance(raw_items, list)
-    for index, item in enumerate(_items(configuration, packet, outcome.response, frozen=frozen)):
+    for index, item in enumerate(_items(configuration, packet, answer, frozen=frozen)):
         selected = raw_items[index]
         execution = RoleBatchItemExecutionV1(
             configuration_id=configuration.configuration_id,
