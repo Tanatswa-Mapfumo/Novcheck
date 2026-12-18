@@ -274,6 +274,7 @@ def _fake_render(path: Path, job: Path, pins: dict[str, str]) -> Path:
                 "packet_digest": RUN11_DIGEST,
                 "complete": True,
                 "first_pass_pins": pins,
+                "batch_recovery": cont.BATCH_RECOVERY[0],
             }
         )
     )
@@ -477,16 +478,20 @@ def test_paid_refuses_a_render_of_another_batch_recovery_selector(
     kit = _kit(tmp_path)
     job = cont.Job.load(job11, expect_packet_digest=RUN11_DIGEST, need_answers=True)
     args = _args(kit, job11, RUN11_DIGEST, _record(RUN11_DIGEST))
-    args.rendered = _fake_render(
-        tmp_path / "render.json", job11, dict.fromkeys(cont.FIRST_PASS_TASKS, "0" * 64)
-    )
+    before = cont.BATCH_RECOVERY[0]
     never = httpx.MockTransport(lambda _r: pytest.fail("sent before the render check"))
     try:
-        cont.set_batch_recovery("patch-v1")  # the render above carries no selector
-        with pytest.raises(cont.ContinuationRefused, match="batch recovery selector"):
-            cont.paid(args, job, transport=never, read_key=lambda _c: FAKE_KEY, now=OFF_PEAK)
+        for selector in cont.BATCH_RECOVERIES:
+            cont.set_batch_recovery(selector)
+            other = next(s for s in cont.BATCH_RECOVERIES if s != selector)
+            args.rendered = _fake_render(
+                tmp_path / "render.json", job11, dict.fromkeys(cont.FIRST_PASS_TASKS, "0" * 64)
+            )
+            cont.set_batch_recovery(other)  # the render was made under the other one
+            with pytest.raises(cont.ContinuationRefused, match="batch recovery selector"):
+                cont.paid(args, job, transport=never, read_key=lambda _c: FAKE_KEY, now=OFF_PEAK)
         with pytest.raises(cont.ContinuationRefused):
             cont.set_batch_recovery("patch-v2")
     finally:
-        cont.set_batch_recovery("named-rule-v1")
+        cont.set_batch_recovery(before)
     assert not list(kit["evidence"].rglob("*"))
