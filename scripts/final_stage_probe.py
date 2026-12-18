@@ -49,7 +49,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, NamedTuple, cast
 
 import httpx
 
@@ -63,6 +63,17 @@ from scripts import live_smoke  # noqa: E402  (the live kit's ledger, spend and 
 PROBE_KIND = "final-stage-probe-v1"
 PROBE_HARD_CALL_CAP = 6  # the most the owner was asked for (15 Dec 2026)
 PROBE_HARD_MAX_SPEND_USD = 0.60  # the most the owner was asked for (15 Dec 2026)
+
+
+class ApprovalLimits(NamedTuple):
+    """An approval record's kind and the hard caps its call cap and spend must be within."""
+
+    kind: str
+    hard_call_cap: int
+    hard_max_spend_usd: float
+
+
+PROBE_LIMITS = ApprovalLimits(PROBE_KIND, PROBE_HARD_CALL_CAP, PROBE_HARD_MAX_SPEND_USD)
 MODEL = live_smoke.MODEL
 MAX_OUTPUT_TOKENS = live_smoke.MAX_OUTPUT_TOKENS
 METHOD_SET = "compact-role-display-v1"
@@ -373,11 +384,14 @@ def validate_probe_approval(
     packet_digest: str,
     prior_calls: int,
     overall_cap: int = live_smoke.OVERALL_CALL_CAP,
+    limits: ApprovalLimits | None = None,
 ) -> list[str]:
-    """Every mismatch between the owner's probe approval record and this probe."""
+    """Every mismatch between the owner's probe approval record and this probe.
+    ``limits`` None is this probe's own kind and hard caps (a continuation passes its own)."""
+    kind, hard_cap, hard_spend = limits or PROBE_LIMITS
     expected: dict[str, Any] = {
         "status": "EXPLICITLY_APPROVED",
-        "kind": PROBE_KIND,
+        "kind": kind,
         "probe_permission": permission,
         "model": MODEL,
         "maximum_output_tokens_per_call": MAX_OUTPUT_TOKENS,
@@ -396,13 +410,11 @@ def validate_probe_approval(
     if not isinstance(card, str) or CARD_PATTERN.fullmatch(card) is None:
         problems.append(f"owner_card_id: the owner's decision card id is required, found {card!r}")
     cap = record.get("probe_call_cap")
-    if isinstance(cap, bool) or not isinstance(cap, int) or not 1 <= cap <= PROBE_HARD_CALL_CAP:
-        problems.append(f"probe_call_cap: 1..{PROBE_HARD_CALL_CAP} required, found {cap!r}")
+    if isinstance(cap, bool) or not isinstance(cap, int) or not 1 <= cap <= hard_cap:
+        problems.append(f"probe_call_cap: 1..{hard_cap} required, found {cap!r}")
     spend: Any = record.get("probe_max_spend_usd")
-    if not _positive(spend) or spend > PROBE_HARD_MAX_SPEND_USD:
-        problems.append(
-            f"probe_max_spend_usd: positive, at most {PROBE_HARD_MAX_SPEND_USD}, found {spend!r}"
-        )
+    if not _positive(spend) or spend > hard_spend:
+        problems.append(f"probe_max_spend_usd: positive, at most {hard_spend}, found {spend!r}")
     for key in ("price_input_per_mtok", "price_output_per_mtok"):
         if not _positive(record.get(key)):
             problems.append(
@@ -465,6 +477,7 @@ def gates(
     packet_digest: str,
     now: datetime | None = None,
     locked: bool = False,
+    limits: ApprovalLimits | None = None,
 ) -> tuple[list[Gate], Approved | None]:
     """All paid-mode gates; reads no credential, sends nothing. ``locked``: the caller
     holds the kit's execution lock (the final, authoritative pass)."""
@@ -521,6 +534,7 @@ def gates(
                 packet_digest=packet_digest,
                 prior_calls=prior,
                 overall_cap=args.overall_cap,
+                limits=limits,
             )
             digest = hashlib.sha256(data).hexdigest()
             if permission is not None:

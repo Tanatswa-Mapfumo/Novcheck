@@ -457,3 +457,4 @@ tests/unit/web/test_final_stage_probe.py
 tests/integration/test_run11_phase7_replay.py
 tests/integration/test_run11_adr065_replay.py
 tests/unit/web/test_job_final_stage_probe.py
+tests/unit/web/test_job_continuation.py::test_continuation_reproduces_the_recorded_workflow_from_its_saved_store
