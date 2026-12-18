@@ -3,7 +3,7 @@
     python scripts/job_final_stage_probe.py --job <jobs>/<job id> \
         --expect-packet-digest <digest> --render --out <dir>
     python scripts/job_final_stage_probe.py --job <jobs>/<job id> \
-        --expect-packet-digest <digest> --i-approve-paid-probe \
+        --expect-packet-digest <digest> --i-approve-paid-probe --rendered <dir>/render.json \
         --approval-record <record.json> --probe-permission <id>
 
 Tooling only: no product code changes. The job folder is only read. Its evidence graph
@@ -27,7 +27,13 @@ live kit's settings reader; render mode never reads it and sends nothing.
 ``--render`` answers every request in process: Arm A's first requests with the saved
 first answers; Arm B's attempt-2 requests with the saved answer whose refused passage IDs
 are removed (the repair the named note asks for), so both roles' attempt 2 are rendered.
-It prints the request digests an approval record and the paid run must reproduce.
+It writes ``render.json``. Paid mode requires ``--rendered <render.json>`` of the same job
+and packet, and refuses (before sending) any predictable request whose body differs from
+the render: Arm A's first request of each role and Arm B's attempt-2 requests. Arm A's own
+attempt 2 depends on the model's answer, so it cannot be pinned.
+
+Every arm's failure is recorded as that arm's stop; the summary and every sent body are
+written even after a failure or the deadline, and the exit status is 1 if any arm stopped.
 """
 
 from __future__ import annotations
@@ -35,6 +41,7 @@ from __future__ import annotations
 import argparse
 import ast
 import asyncio
+import contextlib
 import copy
 import fcntl
 import hashlib
@@ -43,11 +50,11 @@ import os
 import sqlite3
 import sys
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import httpx
 
@@ -71,6 +78,35 @@ def _rows(path: Path) -> list[dict[str, Any]]:
     return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
 
 
+def _first_answers(path: Path) -> dict[str, str]:
+    """Each role's first saved answer, as the exact raw text the model returned. Its
+    items must carry the current item version, or the replay would not be the job's."""
+    answers: dict[str, str] = {}
+    try:
+        for row in _rows(path):
+            task = row.get("task")
+            if task not in TASKS or task in answers:
+                continue
+            value = row["result"]
+            result = ast.literal_eval(value) if isinstance(value, str) else value
+            raw = result["raw_text"]
+            items: Any = json.loads(raw)["items"]
+            versions: list[Any] = (
+                [
+                    cast(Any, i).get("prompt_version") if isinstance(i, dict) else None
+                    for i in cast(list[Any], items)
+                ]
+                if isinstance(items, list)
+                else [None]
+            )
+            if not isinstance(raw, str) or not versions or set(versions) != {fsp.V4[task]}:
+                raise JobRefused(f"saved {task} answer is not a current-version batch answer")
+            answers[task] = raw
+    except (OSError, ValueError, SyntaxError, KeyError, TypeError, RecursionError) as error:
+        raise JobRefused(f"saved model results unreadable: {type(error).__name__}") from error
+    return answers
+
+
 @dataclass(frozen=True)
 class JobState:
     """A real job folder read as ``final_stage_probe.SavedState``: ``restore`` copies its
@@ -89,7 +125,7 @@ class JobState:
         if len(runs) != 1 or not (runs[0] / "phase5" / "evidence_graph.sqlite3").is_file():
             raise JobRefused("job folder has no single saved evidence graph")
         source = runs[0] / "phase5" / "evidence_graph.sqlite3"
-        with sqlite3.connect(f"file:{source}?mode=ro", uri=True) as db:
+        with contextlib.closing(sqlite3.connect(f"file:{source}?mode=ro", uri=True)) as db:
             # Sealed contexts with no parent (a job seals one; research re-seals children).
             contexts = list(
                 db.execute(
@@ -100,15 +136,7 @@ class JobState:
         if len(contexts) != 1:
             raise JobRefused("job graph must hold exactly one root Phase 7 context")
         ((context_id, assessment_id),) = contexts
-        answers: dict[str, str] = {}
-        for row in _rows(job / "model-results.jsonl"):
-            task = row.get("task")
-            if task in TASKS and task not in answers:
-                value = row["result"]
-                parsed = ast.literal_eval(value) if isinstance(value, str) else value
-                answers[task] = json.dumps(
-                    parsed["data"], ensure_ascii=False, separators=(",", ":")
-                )
+        answers = _first_answers(job / "model-results.jsonl")
         if set(answers) != set(TASKS):
             raise JobRefused("job has no saved first answer for both roles")
         return cls(
@@ -131,8 +159,8 @@ class JobState:
         if database.exists():
             raise JobRefused(f"work graph already exists: {database}")
         with (
-            sqlite3.connect(f"file:{source}?mode=ro", uri=True) as original,
-            sqlite3.connect(database) as copy_,
+            contextlib.closing(sqlite3.connect(f"file:{source}?mode=ro", uri=True)) as original,
+            contextlib.closing(sqlite3.connect(database)) as copy_,
         ):
             original.backup(copy_)
         # The metadata-only rows before the job's own Phase 7 reservations (as run 11's
@@ -179,38 +207,60 @@ def repaired(answer: str, allowed: dict[str, frozenset[str]]) -> str:
     return json.dumps(fixed, ensure_ascii=False, separators=(",", ":"))
 
 
+Send = Callable[[httpx.Request], Awaitable[httpx.Response]]
+
+
 @dataclass
 class OfflineFirst(httpx.AsyncBaseTransport):
     """Arm B: each role's first request is answered from the saved answer and never
-    leaves the process. Later requests go to ``inner`` (the network in paid mode), or
-    in render mode are answered with the repaired saved answer."""
+    leaves the process. A role's attempt 2 (a different body carrying the re-ask note)
+    goes to ``send`` (the network in paid mode) or, in render mode, is answered with
+    the repaired saved answer. Anything else (a resend, a third request) is refused."""
 
     state: JobState
-    inner: httpx.AsyncBaseTransport | None
+    send: Send | None
     allowed: dict[str, frozenset[str]] | None = None  # render mode only
-    seen: dict[str, int] = field(default_factory=dict[str, int])
+    first_body: dict[str, bytes] = field(default_factory=dict[str, bytes])
+    retried: set[str] = field(default_factory=set[str])
 
     def is_offline(self, request: httpx.Request) -> bool:
-        """True for a role's first request (decided before ``handle`` counts it)."""
-        return self.seen.get(fsp.task_of(json.loads(request.content)), 0) == 0
+        """True for a role's first request (decided before ``handle`` records it)."""
+        return fsp.task_of(json.loads(request.content)) not in self.first_body
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         if str(request.url) != fsp.ENDPOINT or request.method != "POST":
             raise fsp.RenderStop(f"probe refuses {request.url}")
-        task = fsp.task_of(json.loads(request.content))
+        body = request.content
+        task = fsp.task_of(json.loads(body))
         if task not in TASKS:
             raise fsp.RenderStop("arm B sends only first-pass batch requests")
-        count = self.seen.get(task, 0) + 1
-        self.seen[task] = count
-        if count == 1:
+        if task not in self.first_body:
+            self.first_body[task] = body
             return _stream(self.state.v4_answer(task))
-        if count > 2:
-            raise fsp.RenderStop("arm B permits one attempt 2 per role")
-        if self.inner is not None:
-            return await self.inner.handle_async_request(request)
+        if task in self.retried or body == self.first_body[task] or b"Rejected rule: " not in body:
+            raise fsp.RenderStop("arm B sends only one re-ask attempt 2 per role")
+        self.retried.add(task)
+        if self.send is not None:
+            return await self.send(request)
         if self.allowed is None:
             raise fsp.RenderStop("render arm B needs the packet's allowed passages")
         return _stream(repaired(self.state.v4_answer(task), self.allowed))
+
+
+def network_sender(client: httpx.AsyncClient) -> Send:
+    """Forward through a real client (proxy settings honoured), returning a plain
+    response with the body already read."""
+
+    async def send(request: httpx.Request) -> httpx.Response:
+        response = await client.send(request)
+        headers = {
+            k: v
+            for k, v in response.headers.items()
+            if k.lower() not in {"content-encoding", "content-length", "transfer-encoding"}
+        }
+        return httpx.Response(response.status_code, headers=headers, content=response.content)
+
+    return send
 
 
 def _stream(text: str) -> httpx.Response:
@@ -228,36 +278,69 @@ class ArmResult:
     offline_tasks: list[str]
 
 
+class RequestNotRendered(RuntimeError):
+    """A predictable request differs from the rendered one; it was not sent."""
+
+
+def rendered_pins(render_summary: dict[str, Any]) -> dict[str, frozenset[str]]:
+    """From a render summary: Arm A's first request of each role and Arm B's attempt-2
+    requests, the bodies a paid run must send byte for byte."""
+    pins: dict[str, frozenset[str]] = {}
+    for arm, later in (("A", False), ("B", True)):
+        seen: set[str] = set()
+        chosen: set[str] = set()
+        for request in render_summary["arms"][arm]["requests"]:
+            first = request["task"] not in seen
+            seen.add(request["task"])
+            if first != later:
+                chosen.add(request["body_sha256"])
+        pins[arm] = frozenset(chosen)
+    return pins
+
+
 async def _arm(
     arm: str,
     state: JobState,
     workdir: Path,
     *,
     network: httpx.AsyncBaseTransport | None,
+    sender: Send | None,
     render: bool,
     api_key: str,
     guard: Any = None,
+    pins: frozenset[str] | None = None,
     usage_journal: Path | None = None,
 ) -> ArmResult:
     offline: list[str] = []
+    seen: set[str] = set()
+
+    def pinned(request: httpx.Request, predictable: bool) -> None:
+        if pins is not None and predictable:
+            digest = hashlib.sha256(request.content).hexdigest()
+            if digest not in pins:
+                raise RequestNotRendered(f"request {digest[:16]} differs from the render")
+
     if arm == "A":
         transport: httpx.AsyncBaseTransport | None = (
             fsp.RenderTransport(state) if render else network  # pyright: ignore[reportArgumentType]
         )
-        arm_guard = guard
+
+        def arm_guard(request: httpx.Request) -> Any:
+            task = fsp.task_of(json.loads(request.content))
+            pinned(request, task not in seen)  # only first passes are predictable
+            seen.add(task)
+            return None if guard is None else guard(request)
+
     else:
         allowed = _allowed_by_comparison(_packet(state, workdir)) if render else None
-        hybrid = OfflineFirst(
-            state,
-            None if render else (network or httpx.AsyncHTTPTransport()),
-            allowed,
-        )
+        hybrid = OfflineFirst(state, None if render else sender, allowed)
         transport = hybrid
 
         def arm_guard(request: httpx.Request) -> Any:
             if hybrid.is_offline(request):
                 offline.append(fsp.task_of(json.loads(request.content)))
                 return None  # answered in process: no ledger row, no spend
+            pinned(request, True)
             return None if guard is None else guard(request)
 
     result = await fsp.drive(
@@ -330,7 +413,15 @@ def render(job: Path, digest: str, out: Path) -> dict[str, Any]:
         if arm == "A":
             _packet(state, out / "work" / "digest-check")  # refuse a wrong digest first
         result = asyncio.run(
-            _arm(arm, state, out / "work", network=None, render=True, api_key=fsp.PLACEHOLDER_KEY)
+            _arm(
+                arm,
+                state,
+                out / "work",
+                network=None,
+                sender=None,
+                render=True,
+                api_key=fsp.PLACEHOLDER_KEY,
+            )
         )
         rendered = out / "rendered" / f"arm-{arm.lower()}"
         rendered.mkdir(parents=True, mode=0o700, exist_ok=True)
@@ -342,6 +433,7 @@ def render(job: Path, digest: str, out: Path) -> dict[str, Any]:
         "job": job.name,
         "method_set": fsp.METHOD_SET,
         "arms": arms,
+        "packet_digest": digest,
         "credential_read": False,
         "network": False,
     }
@@ -363,6 +455,16 @@ def paid(
     states = {a: JobState.load(args.job, arm=a, expect_packet_digest=digest) for a in ARMS}
     with tempfile.TemporaryDirectory() as scratch:  # before any gate, record use or key read
         _packet(states["A"], Path(scratch))
+    rendered_path: Path | None = getattr(args, "rendered", None)
+    if rendered_path is None:
+        raise fsp.ProbeRefused("a paid probe requires --rendered <render.json> from --render")
+    try:
+        rendered: dict[str, Any] = json.loads(rendered_path.read_text())
+        if rendered.get("packet_digest") != digest or rendered.get("job") != args.job.name:
+            raise ValueError("render is of another job or packet")
+        pins = rendered_pins(rendered)
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise fsp.ProbeRefused(f"--rendered unusable: {error}") from error
 
     def refuse(checks: list[fsp.Gate]) -> fsp.ProbeRefused:
         return fsp.ProbeRefused(
@@ -404,34 +506,49 @@ def paid(
         )
         key = (read_key or fsp._read_key)(args.config)  # pyright: ignore[reportPrivateUsage]
 
-        async def both(api_key: str) -> list[ArmResult]:
-            done: list[ArmResult] = []
-            for arm in ARMS:
-                done.append(
-                    await _arm(
-                        arm,
-                        states[arm],
-                        evidence / "work",
-                        network=transport,
-                        render=False,
-                        api_key=api_key,
-                        guard=ledger,
-                        usage_journal=ledger_dir / "model-usage-live.jsonl",
-                    )
-                )
-            return done
+        done: list[ArmResult] = []
+        stops: dict[str, str] = {}
 
-        stop = None
+        async def both(api_key: str) -> None:
+            async with httpx.AsyncClient(
+                follow_redirects=False,
+                timeout=httpx.Timeout(fsp.CALL_TIMEOUT.total_seconds(), connect=30.0),
+            ) as client:
+                sender: Send = (
+                    network_sender(client) if transport is None else transport.handle_async_request
+                )
+                for arm in ARMS:
+                    current[0] = arm
+                    try:
+                        done.append(
+                            await _arm(
+                                arm,
+                                states[arm],
+                                evidence / "work",
+                                network=transport,
+                                sender=sender,
+                                render=False,
+                                api_key=api_key,
+                                guard=ledger,
+                                pins=pins[arm],
+                                usage_journal=ledger_dir / "model-usage-live.jsonl",
+                            )
+                        )
+                    except Exception as error:  # recorded per arm, never hidden
+                        stops[arm] = f"{type(error).__name__}: {error}"
+
+        current = [""]
         try:
-            results = asyncio.run(asyncio.wait_for(both(key), timeout=args.deadline_seconds))
+            asyncio.run(asyncio.wait_for(both(key), timeout=args.deadline_seconds))
         except TimeoutError:
-            results, stop = [], "TimeoutError: deadline"
-        del key
-        for result in results:
-            sent_dir = evidence / "sent" / f"arm-{result.arm.lower()}"
-            sent_dir.mkdir(parents=True, mode=0o700)
-            for index, item in enumerate(result.drive.sent, start=1):
-                (sent_dir / f"{index:02d}-{item.task}.json").write_bytes(item.body)
+            stops[current[0] or "probe"] = "TimeoutError: deadline (the ledger is authoritative)"
+        finally:
+            key = ""
+            for result in done:
+                sent_dir = evidence / "sent" / f"arm-{result.arm.lower()}"
+                sent_dir.mkdir(parents=True, mode=0o700)
+                for index, item in enumerate(result.drive.sent, start=1):
+                    (sent_dir / f"{index:02d}-{item.task}.json").write_bytes(item.body)
         total, _ = live_smoke.ledger_total(args.jobs_dir)
         summary = {
             "mode": "paid-probe",
@@ -440,8 +557,9 @@ def paid(
             "owner_card_id": record["owner_card_id"],
             "approval_sha256": hashlib.sha256(approval_bytes).hexdigest(),
             "method_set": fsp.METHOD_SET,
-            "arms": {r.arm: _summary(r) for r in results},
-            "stop": stop,
+            "arms": {r.arm: _summary(r) for r in done},
+            "stops": stops,
+            "pinned_requests": {arm: sorted(p) for arm, p in pins.items()},
             "spend": live_smoke.running_spend(
                 ledger_dir, price_in=price_in, price_out=price_out, worst_call=ledger.worst_call
             ),
@@ -473,6 +591,7 @@ def parse(argv: Sequence[str] | None) -> argparse.Namespace:
         "--evidence-root", type=Path, default=ROOT / ".novelty-harness/alpha-evidence"
     )
     parser.add_argument("--approval-record", type=Path)
+    parser.add_argument("--rendered", type=Path, help="render.json of this job (paid mode)")
     parser.add_argument("--probe-permission")
     parser.add_argument(
         "--assumed-input-tokens-per-call", type=int, default=fsp.DEFAULT_ASSUMED_INPUT_TOKENS
@@ -494,8 +613,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 return 2
             print(json.dumps(render(args.job, args.expect_packet_digest, args.out), indent=2))
             return 0
-        print(json.dumps(paid(args), indent=2))
-        return 0
+        summary = paid(args)
+        print(json.dumps(summary, indent=2))
+        failed = summary["stops"] or any(a["stop"] for a in summary["arms"].values())
+        return 1 if failed else 0
     except (JobRefused, fsp.ProbeRefused) as error:
         print(f"REFUSED: {error}")
         return 2
