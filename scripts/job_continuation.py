@@ -211,12 +211,19 @@ def stop_text(error: BaseException, detail: Path | None = None) -> str:
     current: BaseException | None = error
     while current is not None and current not in chain and len(chain) < 8:
         chain.append(current)
-        current = current.__cause__ or current.__context__
+        # ``raise ... from None`` hides its context on purpose (the settings reader does
+        # so to never surface input values): a suppressed context is not followed.
+        current = current.__cause__ or (
+            None if current.__suppress_context__ else current.__context__
+        )
     own = next((e for e in chain if isinstance(e, _OWN_TEXT)), None)
     if detail is not None:
         with contextlib.suppress(OSError):
             detail.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-            with detail.open("a") as stream:
+            descriptor = os.open(
+                detail, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600
+            )
+            with os.fdopen(descriptor, "a") as stream:
                 stream.write("".join(f"{type(e).__name__}: {e}\n" for e in chain))
     names = " <- ".join(type(e).__name__ for e in chain)
     return names if own is None else f"{names} | {type(own).__name__}: {own}"
@@ -403,6 +410,11 @@ async def continue_job(
                     fallback_version=FALLBACK_VERSION,
                 )
                 result.report_id = report.report_id
+                # As the web job: no report is claimed or exported after a denied call.
+                if budget.exhausted or any(
+                    o.outcome == "DEEPSEEK_CALL_BUDGET" for o in provider.observations
+                ):
+                    raise ContinuationRefused("a model call was denied by the call budget")
                 permission = job.settings.get("search_review_failure_permission")
                 failure = (
                     assessment.bound_review_failure(
@@ -445,11 +457,6 @@ async def continue_job(
                 )
                 outputs |= {"summary.md": summary_path, "evidence.md": evidence_path}
                 result.outputs = {k: str(v) for k, v in outputs.items()}
-                # As the web job: no completed report is claimed after a denied call.
-                if budget.exhausted or any(
-                    o.outcome == "DEEPSEEK_CALL_BUDGET" for o in provider.observations
-                ):
-                    result.stop = "BudgetExhausted: a model call was denied by the call budget"
             except Exception as error:  # the continuation's own stop, recorded, never hidden
                 result.stop = stop_text(error, workdir / "stop-detail.txt")
             finally:
@@ -605,9 +612,11 @@ def render_complete(result: Continued) -> bool:
     accepted = sum(1 for o in result.first_pass_outcomes if o.get("status") == "ACCEPTED")
     # A stop at a first-pass task (a second batch group) is not a complete render: its
     # first request would go unpinned.
+    # The RenderStop must be what ended the render (the chain's outermost link).
     stopped_later = (
         result.stop is not None
-        and "RenderStop: render stops at" in result.stop
+        and result.stop.startswith("RenderStop")
+        and "| RenderStop: render stops at " in result.stop
         and not any(f"stops at {t}:" in result.stop for t in FIRST_PASS_TASKS)
     )
     return (
@@ -653,8 +662,8 @@ def paid(
     ``transport`` None is the real network; tests inject a mock."""
     if not args.i_approve_paid_continuation:
         raise ContinuationRefused("a paid continuation requires --i-approve-paid-continuation")
-    # The packet digest check on a scratch copy, before any gate or credential.
-    # The packet digest check on a scratch copy of the graph, deleted at once.
+    # The packet digest check, before any gate or credential, on a scratch copy of the
+    # graph that is deleted at once.
     scratch: Path | None = args.scratch_dir
     if scratch is not None:
         scratch.mkdir(parents=True, exist_ok=True, mode=0o700)

@@ -188,19 +188,40 @@ def test_the_approval_record_must_be_of_this_kind_and_within_its_caps(
     )
 
 
-def test_render_complete_needs_both_first_passes_accepted() -> None:
-    sent = [
+def _sent() -> list[probe.Sent]:
+    return [
         probe.Sent("phase7_batch_prosecution", "p" * 64, b"{}"),
         probe.Sent("phase7_batch_defense", "d" * 64, b"{}"),
     ]
-    accepted = [{"status": "ACCEPTED"}, {"status": "ACCEPTED"}]
-    later = "RenderStop: render stops at phase7_rebuttal: it depends on a model answer"
+
+
+def _render_stop(task: str) -> str:
+    try:
+        raise probe.RenderStop(f"render stops at {task}: it depends on a model answer")
+    except probe.RenderStop as error:
+        return cont.stop_text(error)
+
+
+def test_render_complete_needs_both_first_passes_accepted() -> None:
+    sent, accepted = _sent(), [{"status": "ACCEPTED"}, {"status": "ACCEPTED"}]
+    later = _render_stop("phase7_rebuttal")
     assert cont.render_complete(cont.Continued(sent=sent, first_pass_outcomes=accepted, stop=later))
     assert not cont.render_complete(
         cont.Continued(sent=sent, first_pass_outcomes=accepted[:1], stop=later)
     )
     assert not cont.render_complete(
-        cont.Continued(sent=sent, first_pass_outcomes=accepted, stop="ValueError: x")
+        cont.Continued(sent=sent, first_pass_outcomes=accepted, stop="ValueError")
+    )
+    # A RenderStop that did not end the render (another error wraps it) does not count.
+    try:
+        try:
+            raise probe.RenderStop("render stops at phase7_rebuttal: it depends on a model answer")
+        except probe.RenderStop as inner:
+            raise RuntimeError("later failure") from inner
+    except RuntimeError as error:
+        wrapped = cont.stop_text(error)
+    assert not cont.render_complete(
+        cont.Continued(sent=sent, first_pass_outcomes=accepted, stop=wrapped)
     )
     assert cont.first_pass_pins(cont.Continued(sent=sent)) == {
         "phase7_batch_prosecution": "p" * 64,
@@ -209,14 +230,10 @@ def test_render_complete_needs_both_first_passes_accepted() -> None:
 
 
 def test_render_is_incomplete_when_a_second_batch_group_would_go_unpinned() -> None:
-    sent = [
-        probe.Sent("phase7_batch_prosecution", "p" * 64, b"{}"),
-        probe.Sent("phase7_batch_defense", "d" * 64, b"{}"),
-    ]
     accepted = [{"status": "ACCEPTED"}, {"status": "ACCEPTED"}]
-    second = "RenderStop | RenderStop: render stops at phase7_batch_defense: depends on answers"
+    second = _render_stop("phase7_batch_defense")
     assert not cont.render_complete(
-        cont.Continued(sent=sent, first_pass_outcomes=accepted, stop=second)
+        cont.Continued(sent=_sent(), first_pass_outcomes=accepted, stop=second)
     )
 
 
@@ -232,6 +249,17 @@ def test_stop_text_keeps_only_types_for_foreign_errors(tmp_path: Path) -> None:
     except RuntimeError as error:
         text = cont.stop_text(error, tmp_path / "detail.txt")
     assert text == "RuntimeError <- ValueError"
+    # A context hidden with ``from None`` (as the settings reader does) is not followed.
+    try:
+        try:
+            raise ValueError(f"settings value {IDEA}")
+        except ValueError:
+            raise RuntimeError("settings invalid") from None
+    except RuntimeError as error:
+        hidden = cont.stop_text(error, tmp_path / "hidden.txt")
+    assert hidden == "RuntimeError"
+    assert IDEA not in (tmp_path / "hidden.txt").read_text()
+    assert (tmp_path / "hidden.txt").stat().st_mode & 0o777 == 0o600
     assert IDEA in (tmp_path / "detail.txt").read_text()  # the work directory only
     own = cont.stop_text(cont.RequestNotRendered("phase7_batch_defense request 0123 differs"))
     assert own.endswith("RequestNotRendered: phase7_batch_defense request 0123 differs")
