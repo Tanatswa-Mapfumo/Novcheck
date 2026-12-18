@@ -77,6 +77,11 @@ class RoleBatchConfigurationV1(Phase7Scoped):
     packet_digest: Digest
 
 
+class RecoveryItemsRejected(ValueError):
+    """ADR-080: persisted recovery items failed a system check. Never model-facing (no
+    model answer is judged by it), so it is kept apart from the Phase 7 rule messages."""
+
+
 class RecoveryCitationItemV1(BudgetRecord):
     """ADR-080: one finding attempt 1 rejected under the role passage rule, named by
     position and by app-generated IDs only (no model text). ``passage_ids`` are the
@@ -97,14 +102,14 @@ class RecoveryCitationItemV1(BudgetRecord):
     @model_validator(mode="after")
     def _names_something(self) -> "RecoveryCitationItemV1":
         if not self.passage_ids and not self.unknown_positions:
-            raise ValueError("A recovery citation item must name a rejected passage")
+            raise RecoveryItemsRejected("A recovery citation item must name a rejected passage")
         for values in (self.comparison_ids, self.passage_ids, self.allowed_passage_ids):
             if tuple(sorted(set(values))) != values:
-                raise ValueError("Recovery citation IDs must be sorted and unique")
+                raise RecoveryItemsRejected("Recovery citation IDs must be sorted and unique")
         if tuple(sorted(set(self.unknown_positions))) != self.unknown_positions:
-            raise ValueError("Recovery citation positions must be sorted and unique")
+            raise RecoveryItemsRejected("Recovery citation positions must be sorted and unique")
         if set(self.passage_ids) & set(self.allowed_passage_ids):
-            raise ValueError("A rejected passage cannot be an allowed passage")
+            raise RecoveryItemsRejected("A rejected passage cannot be an allowed passage")
         return self
 
 
