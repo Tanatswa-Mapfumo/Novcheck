@@ -14,6 +14,7 @@ from novelty_harness.adjudication.batch_models import (
     BatchProsecutionResponseV3,
     BatchProsecutionResponseV4,
     RecoveryCitationItemV1,
+    RecoveryItemsRejected,
     RoleBatchAttemptOutcomeV1,
     RoleBatchConfigurationV1,
 )
@@ -342,13 +343,13 @@ def check_citation_items(
         or configuration.prompt_version not in NAMED_RULE_KEEP_VERSIONS
         or not items
     ):
-        raise ValueError("batch recovery citation items are not permitted here")
+        raise RecoveryItemsRejected("batch recovery citation items are not permitted here")
     field = "challenges" if configuration.role == "PROSECUTION" else "points"
     held = packet_passage_ids(packet)
     by_target = comparison_passages(packet)
     for item in items:
         if item.finding_field != field or item.item_index >= len(configuration.target_ids):
-            raise ValueError("batch recovery citation item is out of place")
+            raise RecoveryItemsRejected("batch recovery citation item is out of place")
         # One target's comparisons only, as the validator computes it (review R1).
         owners = [
             by_target[t]
@@ -356,14 +357,16 @@ def check_citation_items(
             if t in by_target and set(item.comparison_ids) <= set(by_target[t])
         ]
         if len(owners) != 1:
-            raise ValueError("batch recovery citation item names a non-packet comparison")
+            raise RecoveryItemsRejected(
+                "batch recovery citation item names a non-packet comparison"
+            )
         comparisons = owners[0]
         allowed = frozenset[str]().union(*(comparisons[c] for c in item.comparison_ids))
         if frozenset(item.allowed_passage_ids) != allowed or not set(item.passage_ids) <= held:
-            raise ValueError("batch recovery citation item differs from the packet")
+            raise RecoveryItemsRejected("batch recovery citation item differs from the packet")
     keys = [(i.item_index, i.finding_index) for i in items]
     if keys != sorted(set(keys)):
-        raise ValueError("batch recovery citation items must be ordered and unique")
+        raise RecoveryItemsRejected("batch recovery citation items must be ordered and unique")
 
 
 def _ids_phrase(ids: tuple[str, ...]) -> str:
