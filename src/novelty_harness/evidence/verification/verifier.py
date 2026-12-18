@@ -136,25 +136,21 @@ def _keep_states(known: frozenset[str]) -> StepGuard[dict[str, str]]:
     return StepGuard(_verifier_states(known), _keep_verifier_states)
 
 
-# ADR-086: the one verifier check that is about the app's own input, not the answer.
-_INPUT_CHECK = "Blinded input does not match the support claim"
-
-
 def verifier_answer_rejected(error: BaseException) -> bool:
-    """Whether ``error`` rejects the verifier's answer (a model-output rejection that
-    Phase 6 records as FAILED_VERIFICATION) rather than the app's input or state.
+    """ADR-086: whether ``error`` rejects the verifier's answer (a model-output
+    rejection that Phase 6 records as FAILED_VERIFICATION) rather than the app's input
+    or state.
 
     Only these are: a schema rejection of the answer (``INVALID``), a re-ask that
-    changed a finding, a ``VerificationValidationError`` about the answer, or a plain
-    ``ValueError`` whose text is one of the verifier's fixed rule messages. Passage
-    integrity, provider failures, audit binding and every other error stay fatal."""
+    changed a finding, and a ``VerificationValidationError`` carrying one of the
+    verifier's fixed answer-rule messages (an allow-list, so a future input check is
+    fatal by default). Passage integrity, provider failures, audit binding and every
+    other error stay fatal."""
     if isinstance(error, SemanticOutputValidationError):
         return error.audit.validation_state == "INVALID"
     if type(error) is StepVerdictChanged:
         return True
-    if isinstance(error, VerificationValidationError):
-        return str(error) != _INPUT_CHECK
-    return type(error) is ValueError and str(error) in VERIFY_NOTES
+    return isinstance(error, VerificationValidationError) and str(error) in VERIFY_NOTES
 
 
 class IndependentSupportVerifier:

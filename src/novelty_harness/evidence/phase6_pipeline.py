@@ -102,7 +102,6 @@ from novelty_harness.evidence.provenance.independence import (
 )
 from novelty_harness.evidence.quality.models import EvidenceQualityAssessment
 from novelty_harness.evidence.verification.gates import (
-    VerificationValidationError,
     build_verified_evidence_edge,
 )
 from novelty_harness.evidence.verification.integrity import (
@@ -567,12 +566,7 @@ class EvidenceVerificationPipeline:
                 window_chars=self.window_chars,
                 clock=clock,
             )
-        except (
-            SemanticOutputValidationError,
-            VerificationValidationError,
-            StepVerdictChanged,
-            ValueError,
-        ) as error:
+        except ValueError as error:  # every recorded rejection is a ValueError subclass
             if not verifier_answer_rejected(error):
                 raise  # integrity, store and system errors stay fatal
             # ADR-086: a verifier answer still rejected after its one ADR-056 re-ask

@@ -14,7 +14,7 @@ A verifier (`verify_support`) answer in the same position is not caught, so one 
 
 ## Decision
 
-`_assess_candidate` catches the verifier step's final rejection and records it the same way:
+`_assess_candidate` catches the verifier step's final rejection and records it the same way. That rejection comes after the re-ask where ADR-056 gives one. On the default profile there is no re-ask, so the first rejection is final. A first answer whose facts cannot be read is also final without a re-ask.
 - **Candidate result:** `CandidateAssessmentResult(status="FAILED_VERIFICATION", failure_stage="VERIFICATION")`. It has an UNASSESSABLE classification built from the mapping, with the selection failure "Verification could not be validated", and no chain.
 - **Ledger:** the ledger decision is `FAILED_VERIFICATION`.
 - **Trace and failure line:** an `EVIDENCE_VERIFICATION_FAILED` failure trace at stage EVIDENCE_VERIFIED, and a failure line `<source>-><target>: verification failed: <exception type>`. It holds IDs and a type name only, no model text.
@@ -23,13 +23,13 @@ A verifier (`verify_support`) answer in the same position is not caught, so one 
 **Only model-output rejections are recorded** (`verifier.verifier_answer_rejected`):
 - a schema rejection of the answer (`SemanticOutputValidationError` with `INVALID`);
 - a re-ask that changed a finding (`StepVerdictChanged`);
-- a `VerificationValidationError` about the answer;
-- a plain `ValueError` whose text is one of the verifier's fixed rule messages (`VERIFY_NOTES`).
+- a `VerificationValidationError` whose message is one of the verifier's fixed answer-rule messages (`VERIFY_NOTES`). This is an allow-list, so a future input check is fatal by default. The rule messages raised inside the verifier's pydantic models arrive as schema rejections.
 
 **Everything else stays fatal, as now:**
 - passage integrity (`PassageIntegrityError`);
 - the input check "Blinded input does not match the support claim";
-- provider and transport failures (`PROVIDER_FAILURE`, including an unreadable answer after its retry);
+- provider and transport failures (`PROVIDER_FAILURE`, including an unreadable answer: verify_support has no unreadable-answer retry);
+- `FactsUnreadable` and any pydantic `ValidationError` raised by the app's own models;
 - the re-ask audit binding (`RuntimeError`);
 - store and authority errors;
 - any other `ValueError`.
@@ -39,6 +39,21 @@ This applies on every profile, as the mapping catch does. Nothing changes for a 
 ## What it changes for the owner
 
 A run can now finish with a source that was retrieved and mapped but never verified. The report states this: the failure line, and the target's comparison count drops by one. Before, such a run ended with no report. No verdict can rise from it, because the source contributes no comparison.
+
+## Differs from the 13 Dec design note
+
+`docs/development/second-half-design-notes-20261213.md` (iii) said a `StepVerdictChanged` from verify_support must stay terminal, and that any catch should apply to the reference profile only. This ADR does both differently, for these reasons:
+- **Recording the guard refusal changes no verdict.** The changed answer is never used. The source gives no comparison, which is the most conservative outcome. The terminal rule protected against accepting a changed verdict, and this still holds.
+- **The 17 Dec options note asks for it.** Option A of `OPTIONS-ASYMMETRIES.md` §1 lists a retry-guard refusal among the rejections to record.
+- **It matches the mapping catch,** which records `StepVerdictChanged` on every profile.
+
+## Known loss
+
+If the verifier first answers INSUFFICIENT_CONTEXT and the answer after a context expansion is then rejected, two things are dropped with the rejection:
+- the accepted first verification;
+- the expansions already made.
+
+The ledger row shows no expansions, and the reference step journal's `scope` (a claim ID) has no stored claim. This is the same as a FAILED_PASSAGE_SELECTION, which also stores no claim.
 
 ## What does not change
 
@@ -53,4 +68,16 @@ A run can now finish with a source that was retrieved and mapped but never verif
 - a passage-reference slip repeated after the re-ask, and a re-ask that flips the verdict: each is recorded with the ledger decision, trace and failure line, the step journal is right, and the run goes on to assess the other candidates;
 - a slip fixed by the re-ask being assessed as before;
 - a passage integrity error still ending the run;
-- the predicate refusing input, integrity, unknown and runtime errors.
+- the default profile recording its first rejection;
+- a provider exception still ending the run;
+- the predicate on INVALID versus PROVIDER_FAILURE schema errors, an unknown `VerificationValidationError`, `FactsUnreadable`, a pydantic error, integrity and runtime errors.
+
+## Review
+
+Independent review 18 Dec: CONFORMING WITH FINDINGS. The code was correct. Fixed:
+- the ADR did not address the 13 Dec note;
+- the ADR wording was inaccurate in two places;
+- the predicate used a deny-list (now an allow-list) and had a dead plain-ValueError branch;
+- the except tuple was redundant;
+- the expansion loss is now stated;
+- test gaps.

@@ -44,8 +44,8 @@ async def test_a_verifier_rejected_after_its_reask_is_recorded_and_the_run_goes_
     )
     log = reask.StepReask()
     result, ledger, trace = await run(tmp_path, provider, log)
-    tasks = [r[0] for r in provider.requests]
-    assert tasks.count("verify_support") >= 3  # the failed pair, then the run went on
+    tasks = [r[0] for r in provider.requests if r[0] == "verify_support"]
+    assert len(tasks) >= 3  # the failed pair, then the run went on to other candidates
     failed = [c for c in result.candidate_assessments if c.status == "FAILED_VERIFICATION"]
     assert len(failed) == 1 and failed[0].failure in result.failures
     assert failed[0].failure_stage == "VERIFICATION" and failed[0].chain is None
@@ -84,14 +84,64 @@ async def test_an_integrity_error_still_ends_the_run(tmp_path, monkeypatch):
 
 
 def test_only_answer_rejections_are_recorded():
+    from types import SimpleNamespace
+
+    from pydantic import BaseModel, ValidationError
+
+    from novelty_harness.runtime.semantic.reask import FactsUnreadable
+    from novelty_harness.runtime.semantic.structured import SemanticOutputValidationError
+
+    def semantic(state):
+        return SemanticOutputValidationError("x", SimpleNamespace(validation_state=state))
+
+    class Strict(BaseModel):
+        value: int
+
+    try:
+        Strict.model_validate({"value": "x"})
+    except ValidationError as error:
+        pydantic_error = error
+    assert verifier_answer_rejected(semantic("INVALID"))
+    assert not verifier_answer_rejected(semantic("PROVIDER_FAILURE"))
     assert verifier_answer_rejected(StepVerdictChanged())
     assert verifier_answer_rejected(
         VerificationValidationError("Verifier cited passages that were not supplied")
     )
-    assert verifier_answer_rejected(ValueError("Each commitment must be judged at most once"))
     assert not verifier_answer_rejected(
         VerificationValidationError("Blinded input does not match the support claim")
     )
+    assert not verifier_answer_rejected(VerificationValidationError("a future input check"))
+    assert not verifier_answer_rejected(ValueError("Each commitment must be judged at most once"))
     assert not verifier_answer_rejected(PassageIntegrityError("Passage text is blank"))
-    assert not verifier_answer_rejected(ValueError("some other system check"))
+    assert not verifier_answer_rejected(FactsUnreadable())
+    assert not verifier_answer_rejected(pydantic_error)
     assert not verifier_answer_rejected(RuntimeError("reference re-ask audit binding failed"))
+
+
+@pytest.mark.asyncio
+async def test_a_provider_exception_still_ends_the_run(tmp_path):
+    from novelty_harness.runtime.semantic.structured import SemanticOutputValidationError
+
+    def down(context):
+        raise RuntimeError("provider down")
+
+    provider = QueuedLLM(
+        {"map_evidence": map_evidence_response, "verify_support": verify_support_response},
+        {"verify_support": [down]},
+    )
+    with pytest.raises((SemanticOutputValidationError, RuntimeError)):
+        await run(tmp_path, provider, reask.StepReask())
+
+
+@pytest.mark.asyncio
+async def test_the_default_profile_records_the_first_rejection(tmp_path):
+    """Without ``reask`` (default profile) there is no re-ask: the first rejection is
+    the step's final rejection and is recorded the same way."""
+    provider = QueuedLLM(
+        {"map_evidence": map_evidence_response, "verify_support": verify_support_response},
+        {"verify_support": [invented]},
+    )
+    result, ledger, _ = await run(tmp_path, provider, None)
+    failed = [c for c in result.candidate_assessments if c.status == "FAILED_VERIFICATION"]
+    assert len(failed) == 1
+    assert [r["decision"] for r in ledger].count("FAILED_VERIFICATION") == 1
