@@ -713,9 +713,14 @@ def evaluate_gate_d(
         nearest = gate_c.comparison_ids
     elif judge is None or localization is None:
         limits.append("contribution_not_localized")
-    elif JUDGE_GATE_C_UNPROVED in gate_c.limiting_factors:
-        # ADR-082: a judge whose Gate C claim lacks its chain contradicts the evidence it
-        # rests on; nothing else it proposes for this target is used either.
+    elif JUDGE_GATE_C_UNPROVED in gate_c.limiting_factors or (
+        judge.proposed_gate_c
+        in {"DIRECT_ESTABLISHED", "SUBSTANTIALLY_REPRODUCED_WITH_RESIDUAL_DELTA"}
+        and "judge_scope_disagrees_with_phase6_chain" in gate_c.limiting_factors
+    ):
+        # ADR-082: a judge whose positive Gate C claim lacks its chain, or contradicts the
+        # other positive chain (both were refused at validation before), contradicts the
+        # evidence it rests on; no gate takes anything else from it for this target.
         limits.append("judge_contribution_unresolved")
     else:
         judge = JudgeFinding.model_validate_json(judge.model_dump_json())

@@ -31,10 +31,13 @@ A proved claim keeps today's behaviour. Where the other positive chain exists (a
 
 **Gate D: a self-contradicting judge.** A judge whose Gate C claim lacks its chain contradicts the evidence it rests on. No gate takes anything else from it for that target: Gate D records `judge_contribution_unresolved` and stays UNRESOLVED, whatever its counterfactual says.
 
-Its input needs and research gaps are still read (`artifact_proposed_needs`), as for any judge. That is deliberate:
-- An input need or a gap can only hold a verdict back, never raise one.
-- Dropping a self-contradicting judge's input need could unblock a verdict that the need would have held.
-- In the reference profile there is no research escalation port, so a gap is recorded as UNAVAILABLE and spends nothing.
+The same holds for a positive claim that contradicts the other positive chain (DISPUTED above). Before ADR-082, both kinds of answer were refused at validation. Without this rule, a disagreeing judge that also proposed NOT_APPLICABLE_TO_DIRECT would reach the ADR-078 raise in the final gate pass instead. So ADR-082 does not depend on ADR-078.
+
+Its input needs and research gaps are still read (`artifact_proposed_needs`), with the same effect as for any judge, so the claim gains nothing from them:
+- an input need blocks a verdict;
+- a gap may trigger research under the configured budget.
+
+In the reference profile there is no research escalation port, so a gap is recorded as UNAVAILABLE and spends nothing. Dropping this judge's needs instead could unblock a verdict that a need would have held.
 
 **Report wording: the claim is stated, not hidden.** The reader report gives the new code its own sentence: "The judge claimed that earlier work already covers this part, but the checked evidence does not support that claim, so it was not used."
 - It is not folded into the generic "could not settle" sentence.

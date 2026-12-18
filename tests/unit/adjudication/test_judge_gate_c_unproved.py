@@ -153,7 +153,7 @@ def test_an_unproved_gate_c_claim_is_recorded_and_unused(tmp_path, case) -> None
         assert seen > 0, case
 
 
-@pytest.mark.parametrize("case", ["SCOPED_PARTIAL"])
+@pytest.mark.parametrize("case", ["SCOPED_PARTIAL", "STRONG_PARTIAL_PRECEDENT"])
 def test_gate_d_takes_nothing_from_a_judge_with_an_unproved_gate_c(tmp_path, case) -> None:
     """On packets where Gate A is sufficient, a judge whose Gate C claim lacks its chain
     gets judge_contribution_unresolved for Gate D, whatever its counterfactual says."""
@@ -162,13 +162,18 @@ def test_gate_d_takes_nothing_from_a_judge_with_an_unproved_gate_c(tmp_path, cas
     gate_a, needs = evaluate_gate_a(packet, target)
     assert gate_a.state != "INSUFFICIENT" and not needs
     count = 0
-    for finding in _accepted(packet, "DIRECT_ESTABLISHED", "SUBSTANTIVE"):
-        if finding.counterfactual is None:
-            continue
-        gate_d = evaluate_gate_d(packet, target, finding, finding.counterfactual)
-        assert gate_d.state == "UNRESOLVED"
-        assert "judge_contribution_unresolved" in gate_d.limiting_factors
-        count += 1
+    # DIRECT_ESTABLISHED is unproved on SCOPED_PARTIAL and contradicts the partial chain
+    # on STRONG_PARTIAL_PRECEDENT; either way Gate D (even NOT_APPLICABLE_TO_DIRECT,
+    # which would raise in the final pass) takes nothing from the judge.
+    for gate_d_claim in GATE_D + ("NOT_APPLICABLE_TO_DIRECT",):
+        for finding in _accepted(packet, "DIRECT_ESTABLISHED", gate_d_claim):
+            if finding.counterfactual is None:
+                continue
+            gate_d = evaluate_gate_d(packet, target, finding, finding.counterfactual)
+            assert gate_d.state == "UNRESOLVED"
+            assert "judge_contribution_unresolved" in gate_d.limiting_factors
+            assert gate_d.accepted_judge_finding_ids == ()
+            count += 1
     assert count > 0
 
 
@@ -191,4 +196,3 @@ def test_the_report_states_the_unproved_claim_and_the_rule_text_is_kept() -> Non
     (rule,) = (r for r in OUTPUT_RULES if r.rule_id == "judge-gates")
     assert "DIRECT_ESTABLISHED" in rule.text  # the prompt still states the rule
     assert not any("Judge cannot establish" in m for m in rule.messages)
-

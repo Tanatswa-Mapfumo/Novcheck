@@ -202,6 +202,7 @@ def test_an_unproved_judge_claim_is_the_summary_reason(report_shape):
         report_shape, 0, limiting_factors=("reviewed_scope_only", "judge_gate_c_claim_unproved")
     )
     renditions = reader.render_reader_report(changed)
+    reader.validate_reader_renditions(changed, renditions)
     words = reader.LIMITATION_WORDS["judge_gate_c_claim_unproved"].rstrip(".")
     assert words in renditions.summary
     assert words in renditions.evidence
