@@ -30,7 +30,11 @@ Changed: `batch_models.py` (patch models, `applied_response`, `outcome_answer`),
 
 ## Offline replay (run 15)
 
-See the delivery report: run 15's saved prosecution and defence first answers, answered offline as attempt 1 through the production path, then a patch attempt 2 answered offline with the patch that removes the refused passage. Result is recorded in REPORT.md beside the bundle.
+`scripts/job_final_stage_probe.py --render --batch-recovery patch-v1` on run 15's job (packet cabdb2ba…685f), no provider, nothing sent. Arm B answers each role's attempt 1 with run 15's saved first answer and attempt 2 with the patch that removes every refused passage ID:
+- Both attempt 1s are rejected under the passage rule, as in run 15. The ADR-080 items name `items[1].challenges[0]` and `items[1].points[0]`, passage pass_8c8843bc…, allowed none.
+- Both patch requests are built and bound: prosecution 17a803ac…685b (278,278 bytes), defence a2f6e505…c85c (277,658 bytes). The first-pass requests are unchanged (eb0c3bbd…fc67, 079e7fac…cd37).
+- The patches are `{"patches":[{"item_index":1,"finding_index":0,"passage_ids":[]}]}` for each role. Both attempt 2s are ACCEPTED through the production adapter and batch store, and the role items are published.
+- Each applied answer equals the saved first answer except that one list. Every input need is kept (prosecution 5 of 5, defence 3 of 3), where run 15's whole-answer attempt 2 dropped four.
 
 ## Limits
 
