@@ -317,3 +317,53 @@ def test_adr079_uncited_passage_is_marked_not_citable() -> None:
     # The mark agrees with the role rule: roles.py allows only cited passages, here
     # those of the edited view.
     assert {row["passage_id"] for row in rows if "citable" not in row} <= still_cited
+
+
+def _comparison_rows(text: str) -> list[dict[str, Any]]:
+    import json
+
+    lines = text.split("\n")
+    start = lines.index("COMPARISONS")
+    rows: list[dict[str, Any]] = []
+    for line in lines[start + 1 :]:
+        if not line.startswith('{"'):
+            break
+        rows.append(json.loads(line))
+    return rows
+
+
+def test_adr081_run11_rows_carry_no_cited_list() -> None:
+    """Every run 11 comparison cites exactly its edge's passages: no row changes."""
+    display = render_compact_display(run11_packet(), role="PROSECUTION", target_ids=())
+    rows = _comparison_rows(display.text)
+    assert len(rows) == len(run11_packet().comparisons)
+    assert all("cited_passage_ids" not in row for row in rows)
+
+
+def test_adr081_uncited_comparison_row_states_an_empty_cited_list() -> None:
+    """Run 15 shape: the row of a comparison citing no passage still shows the edge's
+    passage IDs, and now states that it cites none (``[]``, kept although empty)."""
+    packet = run11_packet()
+    view = _display_json(packet)
+    comparisons = view["phase6_view"]["committed_comparisons"]
+    first = comparisons[0]
+    cid = first["comparison"]["classification"]["classification_id"]
+    first["cited_passages"] = []
+    first["comparison"]["comparison"]["passage_ids"] = []
+    rows = _comparison_rows(render_view(packet, view))
+    changed = [row for row in rows if "cited_passage_ids" in row]
+    assert [row["classification"]["classification_id"] for row in changed] == [cid]
+    assert changed[0]["cited_passage_ids"] == []
+    assert list(changed[0])[:2] == ["classification", "cited_passage_ids"]
+    assert changed[0]["edge"]["passage_ids"]  # the edge still shows its passage
+
+
+def test_adr081_partly_cited_comparison_lists_only_its_cited_passages() -> None:
+    packet = run11_packet()
+    view = _display_json(packet)
+    first = view["phase6_view"]["committed_comparisons"][0]
+    cited = first["cited_passages"][0]["passage"]["passage_id"]
+    edge = first["comparison"]["comparison"]["chain"]["edge"]
+    edge["passage_ids"] = [*edge["passage_ids"], "pass_extra_edge_only"]
+    (row,) = [r for r in _comparison_rows(render_view(packet, view)) if "cited_passage_ids" in r]
+    assert row["cited_passage_ids"] == [cited]
