@@ -440,3 +440,11 @@ def test_allowed_citations_mirror_the_validator_under_all_target_comparisons(pac
             except ValueError:
                 accepted = False
             assert accepted == (identity in allowed), (field, identity)
+
+
+def test_a_non_packet_comparison_is_never_printed(packet):
+    data = dumped(rebuttal_case(packet)) | {
+        "comparison_ids": ["cls_model_written"],
+        "passage_ids": ["x"],
+    }
+    assert rebuttal_items(PASSAGE_RULE, data, packet, target(packet)) is None

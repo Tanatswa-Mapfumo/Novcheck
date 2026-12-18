@@ -366,6 +366,8 @@ def rebuttal_items(
                 if field == "comparison_ids"
                 else tuple(sorted(set(_texts(record, "comparison_ids"))))
             )
+            if not set(comparisons) <= set(_target_comparisons(packet, target_id, judge=False)):
+                return None  # only packet comparison IDs are ever printed
             allowed = allowed_citations(packet, target_id, field, comparisons)
             values = _texts(record, field)
             refused = tuple(p for p, v in enumerate(values) if v not in allowed)

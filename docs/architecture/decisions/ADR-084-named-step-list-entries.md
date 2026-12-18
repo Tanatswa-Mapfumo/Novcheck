@@ -83,4 +83,4 @@ Independent review 18 Dec: CONFORMING WITH FINDINGS. Findings fixed:
 
 Tests were added for each.
 
-Not added: a test through `record_phase7_artifact` and freeze with a forged item. Those paths call the unit-tested `check_step_items` and `validate_semantic_execution` directly.
+Re-review: CONFORMING WITH FINDINGS. The cited comparison IDs printed in a citation item are now required to be packet comparisons of the target before the item is built (the validator order already guaranteed it; this is defence in depth), with a test. Still not added: a test through `record_phase7_artifact` and freeze with a forged item. Those paths call the unit-tested `check_step_items` and `validate_semantic_execution` directly.
