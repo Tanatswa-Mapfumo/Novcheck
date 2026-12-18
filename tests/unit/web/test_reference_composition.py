@@ -305,6 +305,11 @@ async def test_explicit_profile_composes_native_inputs_without_claiming_a_report
             for port in ("prosecutor_rebuttal", "defender_rebuttal", "judge"):
                 adapter = getattr(ports, port)
                 assert adapter.method_set == "compact-role-display-v1"
+                # ADR-083: their attempt 2 names attempt 1's rule.
+                assert (
+                    adapter._runner.config.metadata["phase7_step_recovery_note"] == "named-rule-v1"
+                )
+            assert "phase7_step_recovery_note" not in batch_metadata
             # ADR-056 review M3: first-pass roles run only through the guarded batch
             # adapters; the single-role ports fail closed if anything calls them.
             for port in (ports.prosecutor, ports.defender):
@@ -318,6 +323,9 @@ async def test_explicit_profile_composes_native_inputs_without_claiming_a_report
             for port in ("prosecutor", "defender", "prosecutor_rebuttal", "judge"):
                 assert getattr(ports, port).method_set == "default"
                 assert "role_packet_projection" not in getattr(ports, port)._runner.config.metadata
+                assert (
+                    "phase7_step_recovery_note" not in getattr(ports, port)._runner.config.metadata
+                )
             assert ports.target_roles and ports.batch_roles_factory is None
             assert ports.execution_budget is None
     elif boundary == "report":

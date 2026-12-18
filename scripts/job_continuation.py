@@ -255,6 +255,7 @@ async def continue_job(
     the real network (paid mode only). ``result`` is filled as the work proceeds, so a
     caller that cuts the work at its deadline still has every sent body."""
     from novelty_harness.adjudication.packet import build_adjudication_case
+    from novelty_harness.adjudication.step_recovery import STEP_RECOVERY_KEY
     from novelty_harness.application import phase7
     from novelty_harness.application.phase7_model_adapter import (
         EvidenceJudgeModelAdapter,
@@ -343,6 +344,7 @@ async def continue_job(
                 metadata: dict[str, Any] = {}
                 if compact_role:
                     metadata[ROLE_PACKET_PROJECTION_KEY] = COMPACT_DISPLAY_VERSION
+                    metadata[STEP_RECOVERY_KEY] = "named-rule-v1"
                 if batch:
                     metadata["batch_packet_projection"] = COMPACT_DISPLAY_VERSION
                     metadata["batch_recovery_note"] = "named-rule-v1"

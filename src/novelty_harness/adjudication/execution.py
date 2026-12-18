@@ -20,10 +20,7 @@ from novelty_harness.adjudication.models import (
     SemanticConfiguration,
     SemanticExecutionRecord,
 )
-from novelty_harness.adjudication.prompts import (
-    RECOVERY_INSTRUCTION,
-    UNTRUSTED_CONTEXT_SUFFIX,
-)
+from novelty_harness.adjudication.step_recovery import approved_invocation_texts
 from novelty_harness.runtime.tracing.hashing import canonical_hash
 
 if TYPE_CHECKING:
@@ -144,9 +141,17 @@ def validate_semantic_execution(
         method = registered_method(config.semantic_kind, config.prompt_version)
         assert method is not None
         instruction = method.instruction
+        # ADR-083: a named rebuttal/judge configuration admits one named recovery
+        # per allowed rule instead of the generic recovery.
+        actual = config.configuration.get("config")
+        metadata = actual.get("metadata") if isinstance(actual, dict) else None
         allowed_hashes = {
-            canonical_hash(instruction + UNTRUSTED_CONTEXT_SUFFIX),
-            canonical_hash(instruction + RECOVERY_INSTRUCTION + UNTRUSTED_CONTEXT_SUFFIX),
+            canonical_hash(text)
+            for text in approved_invocation_texts(
+                instruction,
+                config.semantic_kind,
+                metadata if isinstance(metadata, dict) else {},
+            )
         }
         if execution.invocation_prompt_hash not in allowed_hashes:
             raise ValueError(

@@ -25,6 +25,7 @@ from novelty_harness.adjudication.compact_display import (
 from novelty_harness.adjudication.packet import AdjudicationCasePacket
 from novelty_harness.adjudication.prompts import RECOVERY_INSTRUCTION as PHASE7_RECOVERY_INSTRUCTION
 from novelty_harness.adjudication.repository import Phase7AdjudicationRepository
+from novelty_harness.adjudication.step_recovery import STEP_RECOVERY_KEY
 from novelty_harness.application.evidence_phase5 import GRAPH_REF, Phase5EvidenceComponents
 from novelty_harness.application.evidence_phase6 import Phase6EvidenceComponents
 from novelty_harness.application.execution_budget import (
@@ -887,6 +888,8 @@ async def _run_with_clients(
             # ADR-065 / ADR-049 amendment, reference profile only: the compact display
             # and the ADR-065 rebuttal and judge versions it selects.
             metadata[ROLE_PACKET_PROJECTION_KEY] = COMPACT_DISPLAY_VERSION
+            # ADR-083: a rebuttal or judge attempt 2 names attempt 1's rule.
+            metadata[STEP_RECOVERY_KEY] = "named-rule-v1"
         if batch:
             # Reference profile only: the compact display selects the ADR-065 batch
             # versions (p7-batch-*-v3); without it batches keep canonical-typed-v2.
