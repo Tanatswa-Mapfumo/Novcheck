@@ -185,12 +185,21 @@ def test_render_then_paid_reproduce_the_rendered_requests(tmp_path: Path) -> Non
     paid = job_probe.paid(args, transport=network, read_key=lambda _c: FAKE_KEY, now=OFF_PEAK)
     sent = len(network.calls)
     assert sent == sum(a["sent_to_model"] for a in paid["arms"].values())
-    # Arm A: both first passes plus one attempt 2 per rejected role; Arm B: its retries.
-    assert sent == paid["arms"]["A"]["sent_to_model"] + retries
+    # The mock answers attempt 2 with the unrepaired saved answer, so an Arm B role may
+    # be rejected again and end its run before the other role's attempt 2 (as in run 15).
+    # Arm B runs first, so the spend stop (unmeasured mock calls are priced worst case)
+    # can only cut Arm A short.
+    detail = json.dumps({"stops": paid["stops"], **{a: v["stop"] for a, v in paid["arms"].items()}})
+    assert 1 <= paid["arms"]["B"]["sent_to_model"] <= retries, detail
+    assert paid["arms"]["A"]["sent_to_model"] >= 1, detail
+    assert sent <= 6
     assert paid["arms"]["B"]["requests"] == arm_b["requests"][: len(paid["arms"]["B"]["requests"])]
     assert set(paid["arms"]["B"]["offline_first_answers"]) == set(job_probe.TASKS)
     ledger = kit["jobs"] / "probe-probe-run11-adr065"
     assert len((ledger / "model-attempts.jsonl").read_text().splitlines()) == sent
+    # Arm B's offline answers stay out of the spend stop's usage journal.
+    usage = (ledger / "model-usage-live.jsonl").read_text().splitlines()
+    assert len(usage) == sent
     assert live_smoke.ledger_total(kit["jobs"])[0] == PRIOR_JOB_CALLS + sent
     evidence = next(kit["evidence"].glob("*/probe-01"))
     assert (evidence / "summary.json").exists()
@@ -345,16 +354,16 @@ def test_an_arm_failure_or_deadline_still_writes_the_summary(
     )
 
     async def broken(arm: str, *a: Any, **k: Any) -> Any:
-        if arm == "A":
-            raise RuntimeError("arm A broke")
+        if arm == "B":  # the first arm in paid order
+            raise RuntimeError("arm B broke")
         await asyncio.sleep(3600)
 
     monkeypatch.setattr(job_probe, "_arm", broken)
     args.deadline_seconds = 1800
     monkeypatch.setattr(job_probe.asyncio, "wait_for", _short_wait)
     summary = job_probe.paid(args, transport=_Network(), read_key=lambda _c: FAKE_KEY, now=OFF_PEAK)
-    assert summary["stops"]["A"] == "RuntimeError: arm A broke"
-    assert summary["stops"]["B"].startswith("TimeoutError")
+    assert summary["stops"]["B"] == "RuntimeError: arm B broke"
+    assert summary["stops"]["A"].startswith("TimeoutError")
     evidence = next(kit["evidence"].glob("*/probe-01"))
     assert json.loads((evidence / "summary.json").read_text())["stops"] == summary["stops"]
 

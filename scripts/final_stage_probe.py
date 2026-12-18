@@ -185,9 +185,11 @@ async def drive(
     call_limit: int,
     guard: Callable[[httpx.Request], Any] | None = None,
     usage_journal: Path | None = None,
+    observe: Callable[[Any], None] | None = None,
 ) -> Drive:
     """Phase 7 first passes of run 11 through the production path. ``transport`` None
-    means the real network (paid mode only)."""
+    means the real network (paid mode only). ``observe`` replaces the usage journal
+    observer (the job-folder probe filters its offline answers out of the spend stop)."""
     from novelty_harness.adjudication.packet import build_adjudication_case
     from novelty_harness.application.phase7_batches import run_independent_batched_first_passes
     from novelty_harness.evidence.graph.sqlalchemy_repository import (
@@ -245,7 +247,11 @@ async def drive(
                 model=MODEL,
                 max_calls=call_limit,
                 max_output_tokens=MAX_OUTPUT_TOKENS,
-                on_observation=None if usage_journal is None else LiveUsageJournal(usage_journal),
+                on_observation=observe
+                if observe is not None
+                else None
+                if usage_journal is None
+                else LiveUsageJournal(usage_journal),
             )
 
             def runner() -> SemanticRunner:  # as web.assessment's runner(batch=True)
