@@ -197,7 +197,7 @@ def test_a_proved_direct_claim_is_unchanged(tmp_path) -> None:
 
 def test_the_report_states_the_unproved_claim_and_the_rule_text_is_kept() -> None:
     words = reader.LIMITATION_WORDS[JUDGE_GATE_C_UNPROVED]
-    assert "not support" in words and "not used" in words
+    assert "does not show" in words and "not used" in words
     (rule,) = (r for r in OUTPUT_RULES if r.rule_id == "judge-gates")
     assert "DIRECT_ESTABLISHED" in rule.text  # the prompt still states the rule
     assert not any("Judge cannot establish" in m for m in rule.messages)

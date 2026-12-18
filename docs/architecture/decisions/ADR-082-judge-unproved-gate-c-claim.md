@@ -31,15 +31,15 @@ A proved claim keeps today's behaviour.
 
 **Correction of 18 Dec (Mac review).** The first version sent a positive claim against the *other* positive chain (for example SUBSTANTIALLY_REPRODUCED on a target with only a direct chain) to the DISPUTED branch. There the claim was used: it turned the Phase 6 baseline into DISPUTED, the judge stayed in the accepted Gate C findings, and the report showed the "scope disagrees" wording. The owner approved "recorded as unproven, not used" (card of 18 Dec, 21:06 UTC), so that case is now treated exactly like the approved one: baseline kept, finding not accepted, `judge_gate_c_claim_unproved` recorded, the unproven-claim sentence in the report.
 
-One consequence follows. On a target with a Phase 6 direct chain, an unproved SUBSTANTIALLY_REPRODUCED claim leaves the DIRECT_ESTABLISHED baseline standing, and Gate D is then NOT_APPLICABLE_TO_DIRECT from that evidence (not from the judge). That is what the checked evidence says, and it is the same result as a judge that proposed no Gate C.
+One consequence follows. On a target with a Phase 6 direct chain, an unproved SUBSTANTIALLY_REPRODUCED claim leaves the DIRECT_ESTABLISHED baseline standing, and Gate D is then NOT_APPLICABLE_TO_DIRECT from that evidence (not from the judge). That is what the checked evidence says, and it gives the same verdict as a judge that proposed no Gate C (the gate IDs and limiting factors differ, only towards weaker wording).
 
 **Which claims remain a real dispute (unchanged from before ADR-082).** The judge's proposal differs from the Phase 6 state and still takes the DISPUTED branch (`judge_scope_disagrees_with_phase6_chain`) when:
 - it is a positive claim that has its own chain while the state is the other one. That is SUBSTANTIALLY_REPRODUCED on a target holding both a strong partial and a direct chain, where the state is DIRECT_ESTABLISHED;
 - it is a non-positive proposal (DISPUTED, NO_DIRECT_IN_REVIEWED_SCOPE or UNASSESSABLE) that differs from the state.
 
-Neither was refused before ADR-082, and ADR-082 does not change either of them.
+Neither was refused at validation before ADR-082, and ADR-082 does not change either of them. One shape of the first still ends the run, exactly as on the base: SUBSTANTIALLY_REPRODUCED on a both-chains target together with Gate D NOT_APPLICABLE_TO_DIRECT and a counterfactual passes validation, Gate C becomes DISPUTED, and the final gate pass raises the ADR-078 message. That is ADR-078's case, outside this approval, and is left to it.
 
-**Gate D: a self-contradicting judge.** A judge whose Gate C claim lacks its chain contradicts the evidence it rests on. No gate takes anything else from it for that target: Gate D records `judge_contribution_unresolved` and stays UNRESOLVED, whatever its counterfactual says.
+**Gate D: a self-contradicting judge.** A judge whose Gate C claim lacks its chain contradicts the evidence it rests on. No gate takes anything else from it for that target. When Gate A is ready, a counterfactual is given and the baseline is not direct, Gate D records `judge_contribution_unresolved` and stays UNRESOLVED, whatever the counterfactual says. Otherwise Gate D gives what it gives with no judge contribution (`contribution_not_localized`, `input_clarification_required`, or NOT_APPLICABLE_TO_DIRECT on a direct baseline).
 
 Before ADR-082 every such answer was refused at validation. A real dispute (above) is left as it was, including its Gate D handling. So ADR-082 does not depend on ADR-078.
 
@@ -49,9 +49,9 @@ Its input needs and research gaps are still read (`artifact_proposed_needs`), wi
 
 In the reference profile there is no research escalation port, so a gap is recorded as UNAVAILABLE and spends nothing. Dropping this judge's needs instead could unblock a verdict that a need would have held.
 
-**Report wording: the claim is stated, not hidden.** The reader report gives the new code its own sentence: "The judge claimed that earlier work already covers this part, but the checked evidence does not support that claim, so it was not used."
+**Report wording: the claim is stated, not hidden.** The reader report gives the new code its own sentence: "The judge claimed a kind of earlier work that the checked evidence does not show, so that claim was not used." (Worded by the kind of claim, so it does not contradict a NOT_NOVEL part whose Phase 6 direct chain stands.)
 - It is not folded into the generic "could not settle" sentence.
-- It is the part's main reason in the summary table whenever it is recorded, so a baseline code listed before it (such as reviewed_scope_only) does not hide it.
+- It is the part's main reason in the summary table whenever it is recorded, so a baseline code listed before it (such as reviewed_scope_only) does not hide it. The exception is a NOT_NOVEL part (a direct baseline with an unproved SUBSTANTIALLY_REPRODUCED claim): there "Earlier work was judged to cover this part" stays the main reason, and the claim is stated in the appendix.
 - It is also listed in the evidence appendix.
 
 **What is left alone.**
@@ -64,6 +64,8 @@ In the reference profile there is no research escalation port, so a gap is recor
   - Gate D takes nothing from that judge;
   - the verdict policy reads only the gates.
 - The re-ask that could never succeed is no longer spent on this rule. The answer is accepted the first time and its claim is set aside.
+- **Order stability.** If the two judge orderings disagree (one makes the unproved claim, the other does not), the order check reports instability and no single finding is used, so Gate C may not record `judge_gate_c_claim_unproved` and the report may not state the claim. The part is then UNASSESSABLE, which is weaker, not stronger. Before ADR-082 this could not happen, because validation raised.
+- **Test gap.** The gate tests use one-comparison packets. A both-chains packet is covered by the predicate test only; a hand-built both-chains check in review gave: DIRECT claim proved and accepted; SUBSTANTIALLY claim DISPUTED (a real dispute); non-positive claims DISPUTED.
 - **Judge ceiling.** `resolve_judge_comparisons` still computes `permitted_ceiling` from the findings' proposed gates, but no code reads that field today, so an unproved claim cannot change anything through it.
 - **Report.** The report may still list challenges that such a judge accepted (Question 5). Those are challenges against novelty, so listing them cannot overstate novelty.
 - **Stored runs.** Only answers that used to end the run are affected, so no stored frozen run changes.
