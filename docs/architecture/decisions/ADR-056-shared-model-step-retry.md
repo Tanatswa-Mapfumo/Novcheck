@@ -164,6 +164,10 @@ Found by the offline replay of live run 11 (`docs/development/run11-replay.md`).
 - **Version.** This is additive, following the `recovery_rule` precedent. `guard_difference` is omitted from serialization when absent (`exclude_if`), so every earlier outcome keeps its byte-identical document and content-derived `outcome_id`, and it reloads as before. `contract_kind` stays `phase7-role-batch-attempt-outcome-v1`. Older code refuses a `GUARD_REJECTED` record (unknown literal) instead of misreading it.
 - Tests: `tests/contract/test_phase7_batch_step_reask.py`, `tests/unit/adjudication/test_step_reask_phase7.py`, `tests/integration/test_run11_phase7_replay.py`.
 
+## Amendment: a patch attempt under the passage rule (18 Dec 2026, Proposed, ADR-087)
+
+Under the selector value `patch-v1` only, attempt 2 of a v4 batch method rejected by the role passage rule (with ADR-080 items) asks for the patch schema and shows the named findings in an extra untrusted context block, so its request no longer carries only the rule. The outcome's `response` is the observed patch; the applied answer is stored beside it as `applied_response` and re-derived by the store. The guard runs on the applied answer. See ADR-087.
+
 ## Consequences
 
 - One named slip per step call no longer ends the run; a repeat, an unknown message, a changed or added verdict, or an answer whose verdicts cannot be read does.

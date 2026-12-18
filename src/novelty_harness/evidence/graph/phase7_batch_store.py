@@ -284,6 +284,11 @@ def _first_answer(
         configuration, attempt.attempt_number, attempt.recovery_rule, attempt.recovery_items
     ):
         return None
+    # Attempt 1's outcome is immutable, so one check per session is enough (review F1).
+    cache: dict[tuple[str, bool], JsonValue] = session.info.setdefault("adr087_first", {})
+    key = (configuration.configuration_id, frozen)
+    if key in cache:
+        return cache[key]
     first_row = session.scalar(
         select(RoleBatchAttemptRow).where(
             RoleBatchAttemptRow.configuration_id == configuration.configuration_id,
@@ -295,6 +300,7 @@ def _first_answer(
     first = _load_outcome(session, run, packet, first_row.invocation_id, frozen=frozen)
     if first.status != "REJECTED":
         raise Phase7AuthorityError("Batch patch attempt requires a rejected first attempt")
+    cache[key] = first.response
     return first.response
 
 
@@ -545,7 +551,7 @@ def _validate_patch_outcome(
     if value.failure_code == "GUARD_REJECTED":
         if applied is None:
             raise Phase7AuthorityError("Batch guard rejection of an unapplied patch")
-        _require_guard_rejection(session, run, packet, attempt, configuration, value)
+        _require_guard_rejection(session, run, packet, attempt, configuration, value, frozen=frozen)
         return
     if value.failure_code != "NATIVE_REJECTED":
         raise Phase7AuthorityError("Rejected batch lacks a complete observed response/mirror")
@@ -565,6 +571,8 @@ def _require_guard_rejection(
     attempt: RoleBatchAttemptV1,
     configuration: RoleBatchConfigurationV1,
     value: RoleBatchAttemptOutcomeV1,
+    *,
+    frozen: bool = False,
 ) -> None:
     """ADR-056 run 11 amendment: a GUARD_REJECTED outcome stands only if this store,
     re-running the batch guard on the stored attempt-1 rejection of the same step and
@@ -588,7 +596,7 @@ def _require_guard_rejection(
     )
     if first_row is None or first_outcome is None:
         raise Phase7AuthorityError("Batch guard rejection requires a rejected first attempt")
-    first = _load_outcome(session, run, packet, first_row.invocation_id)
+    first = _load_outcome(session, run, packet, first_row.invocation_id, frozen=frozen)
     if first.status != "REJECTED":
         raise Phase7AuthorityError("Batch guard rejection requires a rejected first attempt")
     guard = batch_guard(

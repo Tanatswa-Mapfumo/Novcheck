@@ -23,7 +23,10 @@ def _applied_answer_holds(
     parents: RoleBatchClosureV1, attempt: RoleBatchAttemptV1, outcome: RoleBatchAttemptOutcomeV1
 ) -> bool:
     """ADR-087: an applied answer stands only on a patch attempt, exactly as the stored
-    attempt-1 answer with the observed patch applied (re-derived here too)."""
+    attempt-1 answer with the observed patch applied (re-derived here too). The
+    validators are not re-run here: the batch store judged the applied answer when it
+    recorded the outcome, and the item selector binds it through the outcome ID. The
+    selector's ``response_hash`` is the patch's (the audited wire response)."""
     configuration = next(
         (c for c in parents.configurations if c.configuration_id == attempt.configuration_id),
         None,

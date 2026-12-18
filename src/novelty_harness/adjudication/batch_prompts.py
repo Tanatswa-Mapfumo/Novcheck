@@ -420,10 +420,11 @@ def _citation_item_lines(items: tuple[RecoveryCitationItemV1, ...]) -> list[str]
 # ADR-087 (option P): under the patch-v1 selector, attempt 2 under the passage rule asks
 # only for the corrected lists; the application applies them to the stored answer.
 PATCH_NOTE_HEAD = (
-    "\nFor this correction, do not follow the output format above and do not return "
-    "your previous answer: the application keeps it. Return only the corrected "
-    "passage_ids list of each finding below; each finding as you wrote it is in the "
-    "rejected_findings context block."
+    "\nYour previous answer was rejected only for the passage_ids lists named below. "
+    "The application keeps that answer and changes nothing else in it, so do not follow "
+    "the output format above and do not return the answer again. Return only the "
+    "corrected passage_ids list of each finding below; each finding as you wrote it is "
+    "in the rejected_findings context block."
 )
 PATCH_NOTE_TAIL = (
     "Return one object whose patches list has one entry for each finding above, in the "
@@ -532,6 +533,19 @@ def batch_instruction(
         raise ValueError("batch method permits at most one observed-rejection recovery")
     if attempt_number == 1:
         return instruction
+    if is_patch_attempt(configuration, attempt_number, rule, items):
+        # ADR-087: none of the whole-answer recovery text; only the lists are asked for.
+        assert rule is not None and items is not None
+        check_citation_items(configuration, packet, rule, items)
+        return (
+            instruction
+            + "\nRejected rule: "
+            + rule
+            + "."
+            + PATCH_NOTE_HEAD
+            + "\n"
+            + "\n".join(["Rejected findings:", *_citation_item_lines(items), PATCH_NOTE_TAIL])
+        )
     instruction += RECOVERY_INSTRUCTION
     if recovery_note(configuration.configuration) == "generic-v1":
         return instruction
@@ -550,13 +564,6 @@ def batch_instruction(
     if items is None:  # every record before ADR-080 keeps its exact bytes
         return named
     check_citation_items(configuration, packet, rule, items)
-    if is_patch_attempt(configuration, attempt_number, rule, items):
-        return (
-            named
-            + PATCH_NOTE_HEAD
-            + "\n"
-            + "\n".join(["Rejected findings:", *_citation_item_lines(items), PATCH_NOTE_TAIL])
-        )
     return named + citation_items_note(configuration.role, items)
 
 

@@ -8,6 +8,7 @@ import json
 import pytest
 
 from novelty_harness.adjudication import batch_prompts
+from novelty_harness.adjudication.prompts import RECOVERY_INSTRUCTION
 from novelty_harness.adjudication.repository import Phase7AuthorityError
 from tests.contract.test_phase7_batch_named_retry import (
     NAMED_V4,
@@ -95,6 +96,9 @@ async def test_patch_is_applied_to_the_stored_answer_and_accepted(world, tmp_pat
     body = t.seen[1]["body"]
     sent = instruction(t.seen[1])
     assert batch_prompts.PATCH_NOTE_HEAD in sent and batch_prompts.PATCH_NOTE_TAIL in sent
+    # None of the whole-answer recovery frames (review F3).
+    assert RECOVERY_INSTRUCTION not in sent and batch_prompts.NAMED_RULE_KEEP not in sent
+    assert "A retry may not add" not in sent
     assert "pass_fabricated" not in sent
     shown = json.loads(
         next(b["text"] for b in t.seen[1]["blocks"] if b["label"] == "rejected_findings")
@@ -155,8 +159,14 @@ async def test_a_forged_applied_answer_is_refused(world, tmp_path):
             world[1].run_id, result.outcome.model_copy(update={"applied_response": forged})
         )
     world[0].record_role_batch_outcome(world[1].run_id, result.outcome)
+    from novelty_harness.adjudication.batch_models import RoleBatchAttemptOutcomeV1
+    from novelty_harness.evidence.graph.phase7_batch_store import _outcome_id
+
     document = _outcome_rows(world)[2]
     document["applied_response"] = forged
+    # A consistent identity, so the re-derivation is what refuses it (review F7h).
+    value = RoleBatchAttemptOutcomeV1.model_validate(document)
+    document["outcome_id"] = _outcome_id(value)
     with world[0].engine.begin() as connection:
         connection.execute(
             update(RoleBatchOutcomeRow)
@@ -206,3 +216,49 @@ async def test_patch_v1_keeps_the_whole_answer_path_for_other_rules(world, tmp_p
     assert "Rejected rule: Challenge IDs must be unique." in instruction(t.seen[1])
     assert batch_prompts.PATCH_NOTE_HEAD not in instruction(t.seen[1])
     assert "recovery_items" not in _attempt_rows(world)[2]
+
+
+@pytest.mark.asyncio
+async def test_a_relabelled_patch_outcome_is_refused(world, tmp_path):
+    kept, _, _, _ = await _patched(
+        world, tmp_path, _patch(world, passage_ids=("pass_fabricated",)), record=False
+    )
+    with pytest.raises(Phase7AuthorityError):  # an applied answer that fails, as ACCEPTED
+        world[0].record_role_batch_outcome(
+            world[1].run_id,
+            kept.outcome.model_copy(update={"status": "ACCEPTED", "failure_code": None}),
+        )
+
+
+@pytest.mark.asyncio
+async def test_a_valid_applied_answer_cannot_be_called_a_native_rejection(world, tmp_path):
+    good, _, _, _ = await _patched(world, tmp_path, _patch(world), record=False)
+    with pytest.raises(Phase7AuthorityError):
+        world[0].record_role_batch_outcome(
+            world[1].run_id,
+            good.outcome.model_copy(
+                update={"status": "REJECTED", "failure_code": "NATIVE_REJECTED"}
+            ),
+        )
+
+
+@pytest.mark.asyncio
+async def test_report_bundle_rederives_the_applied_answer(world, tmp_path):
+    from novelty_harness.reporting.batch_bundle import _applied_answer_holds
+
+    await _patched(world, tmp_path, _patch(world))
+    closure = world[0].load_role_batch_closure(world[1].run_id)
+    second = next(a for a in closure.attempts if a.attempt_number == 2)
+    outcome = next(o for o in closure.outcomes if o.invocation_id == second.invocation_id)
+    assert _applied_answer_holds(closure, second, outcome)
+    forged = dict(outcome.applied_response)
+    forged["items"] = list(reversed(forged["items"]))
+    assert not _applied_answer_holds(
+        closure, second, outcome.model_copy(update={"applied_response": forged})
+    )
+    first = next(a for a in closure.attempts if a.attempt_number == 1)
+    stored = next(o for o in closure.outcomes if o.invocation_id == first.invocation_id)
+    assert _applied_answer_holds(closure, first, stored)
+    assert not _applied_answer_holds(
+        closure, first, stored.model_copy(update={"applied_response": forged})
+    )
