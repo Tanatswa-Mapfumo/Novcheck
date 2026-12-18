@@ -18,7 +18,7 @@ attempt token, so nothing is deleted.
   job's own saved first answer (not sent, not counted). Only the attempt-2 requests are
   sent. Up to 2 calls.
 
-Arm A runs first, then Arm B, under one probe permission and one ledger: the cap stays
+In paid mode Arm B runs first, then Arm A, under one probe permission and one ledger: the cap stays
 at most 6 calls and 0.60 dollars, and every gate of ``final_stage_probe.py`` applies (the
 owner's approval record, one use only, the kit's execution lock, off-peak, the spend
 stop before every call). The credential is read only after every gate passes, through the
@@ -66,6 +66,10 @@ from scripts import final_stage_probe as fsp  # noqa: E402
 from scripts import live_smoke  # noqa: E402
 
 ARMS = ("A", "B")
+# Paid order: Arm B first. The spend stop prices every unmeasured call at the assumed
+# worst case (about 0.18 dollars at 180k tokens), so the 0.60-dollar cap allows about
+# five real calls; the named re-ask on the job's exact failure must not be crowded out.
+PAID_ORDER = ("B", "A")
 ARM_CALL_LIMIT = {"A": 4, "B": 2}  # paid calls each arm may need (6 in all)
 TASKS = ("phase7_batch_prosecution", "phase7_batch_defense")
 
@@ -221,6 +225,9 @@ class OfflineFirst(httpx.AsyncBaseTransport):
     send: Send | None
     allowed: dict[str, frozenset[str]] | None = None  # render mode only
     first_body: dict[str, bytes] = field(default_factory=dict[str, bytes])
+    # The provider's request hash (canonical hash of the payload) of each offline answer,
+    # so its usage observation stays out of the spend stop's journal.
+    offline_hashes: set[str] = field(default_factory=set[str])
     retried: set[str] = field(default_factory=set[str])
 
     def is_offline(self, request: httpx.Request) -> bool:
@@ -235,7 +242,10 @@ class OfflineFirst(httpx.AsyncBaseTransport):
         if task not in TASKS:
             raise fsp.RenderStop("arm B sends only first-pass batch requests")
         if task not in self.first_body:
+            from novelty_harness.runtime.tracing.hashing import canonical_hash
+
             self.first_body[task] = body
+            self.offline_hashes.add(canonical_hash(json.loads(body)))
             return _stream(self.state.v4_answer(task))
         if task in self.retried or body == self.first_body[task] or b"Rejected rule: " not in body:
             raise fsp.RenderStop("arm B sends only one re-ask attempt 2 per role")
@@ -313,6 +323,7 @@ async def _arm(
 ) -> ArmResult:
     offline: list[str] = []
     seen: set[str] = set()
+    offline_hashes: set[str] | None = None
 
     def pinned(request: httpx.Request, predictable: bool) -> None:
         if pins is not None and predictable:
@@ -335,6 +346,7 @@ async def _arm(
         allowed = _allowed_by_comparison(_packet(state, workdir)) if render else None
         hybrid = OfflineFirst(state, None if render else sender, allowed)
         transport = hybrid
+        offline_hashes = hybrid.offline_hashes
 
         def arm_guard(request: httpx.Request) -> Any:
             if hybrid.is_offline(request):
@@ -342,6 +354,20 @@ async def _arm(
                 return None  # answered in process: no ledger row, no spend
             pinned(request, True)
             return None if guard is None else guard(request)
+
+    observe: Callable[[Any], None] | None = None
+    if offline_hashes is not None and usage_journal is not None:
+        from novelty_harness.web.assessment import LiveUsageJournal
+
+        journal = LiveUsageJournal(usage_journal)
+        skip = offline_hashes
+
+        def observe_paid(observation: Any) -> None:
+            # An offline answer is neither reserved nor paid: it must not be priced.
+            if observation.request_hash not in skip:
+                journal(observation)
+
+        observe = observe_paid
 
     result = await fsp.drive(
         state,  # pyright: ignore[reportArgumentType]
@@ -351,6 +377,7 @@ async def _arm(
         call_limit=ARM_CALL_LIMIT[arm] + (2 if arm == "B" else 0),
         guard=arm_guard,
         usage_journal=usage_journal,
+        observe=observe,
     )
     return ArmResult(arm, result, offline)
 
@@ -463,9 +490,10 @@ def paid(
         if rendered.get("packet_digest") != digest or rendered.get("job") != args.job.name:
             raise ValueError("render is of another job or packet")
         pins = rendered_pins(rendered)
-        # A complete render: both first passes of Arm A, and Arm B ran to its end with at
-        # least one attempt 2 (otherwise Arm A could spend while Arm B is refused).
-        if len(pins["A"]) != len(TASKS) or not pins["B"] or rendered["arms"]["B"]["stop"]:
+        # A complete render: both first passes of Arm A and at least one Arm B attempt 2
+        # (otherwise Arm A could spend while Arm B is refused). An Arm B render stop (a
+        # repaired answer refused by another rule) is for the operator to read first.
+        if len(pins["A"]) != len(TASKS) or not pins["B"]:
             raise ValueError("render is incomplete (Arm A first passes or Arm B attempt 2)")
     except (OSError, ValueError, KeyError, TypeError) as error:
         raise fsp.ProbeRefused(f"--rendered unusable: {error}") from error
@@ -521,7 +549,7 @@ def paid(
                 sender: Send = (
                     network_sender(client) if transport is None else transport.handle_async_request
                 )
-                for arm in ARMS:
+                for arm in PAID_ORDER:
                     current[0] = arm
                     unrendered = [
                         r.arm
@@ -556,7 +584,8 @@ def paid(
             asyncio.run(asyncio.wait_for(both(key), timeout=args.deadline_seconds))
         except TimeoutError:
             stops[current[0] or "probe"] = "TimeoutError: deadline (the ledger is authoritative)"
-            for arm in ARMS[ARMS.index(current[0]) + 1 :] if current[0] else ARMS:
+            later = PAID_ORDER[PAID_ORDER.index(current[0]) + 1 :] if current[0] else PAID_ORDER
+            for arm in later:
                 stops.setdefault(arm, "not run: deadline")
         except Exception as error:  # outside any arm: still recorded, summary still written
             stops["probe"] = f"{type(error).__name__}: {error}"
