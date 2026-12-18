@@ -118,6 +118,10 @@ LIMITATION_WORDS: dict[str, str] = {
         "The reviewers asked for clarification of the description."
     ),
     "judge_contribution_unresolved": "The judge could not settle what the contribution is.",
+    "judge_gate_c_claim_unproved": (
+        "The judge claimed that earlier work already covers this part, but the checked "
+        "evidence does not support that claim, so it was not used."
+    ),
     "mechanism_unspecified": "The description does not say how it works.",
     "unknown_material_mechanism": "An important part of how it works is not described.",
     "no_new_yield_is_not_saturation": (
