@@ -1,6 +1,6 @@
 # ADR-081: A comparison row states its cited passages where they differ from its edge's
 
-- Status: **Proposed**. Needs the owner's card. Branch `claude/p7-cited-passage-row` on main 23ce483.
+- Status: **Proposed**. Needs the owner's card. Independent review 18 Dec: CONFORMING WITH FINDINGS (missing edge list, wording, test gaps; all fixed; advisory: if this alone does not stop the citation, add one rule-text line, which changes probe digests). Branch `claude/p7-cited-passage-row` on main 23ce483.
 - Date: 18 December 2026
 - Follows: ADR-076 and ADR-079.
 
