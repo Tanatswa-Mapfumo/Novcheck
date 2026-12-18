@@ -191,6 +191,37 @@ class Continued:
     first_pass_outcomes: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
 
 
+# Refusals whose messages are this tool's own fixed text (IDs, task names, caps).
+_OWN_TEXT: tuple[type[BaseException], ...] = (
+    ContinuationRefused,
+    RequestNotRendered,
+    fsp.RenderStop,
+    fsp.ProbeCallCap,
+    fsp.ProbeSpendStop,
+    fsp.ProbeRefused,
+)
+
+
+def stop_text(error: BaseException, detail: Path | None = None) -> str:
+    """The summary's stop: the exception types of the chain, and the message only for
+    this tool's own refusals. Other messages can quote the idea or model text (as the
+    web job, which logs only the type), so the full text goes to ``detail`` in the work
+    directory only."""
+    chain: list[BaseException] = []
+    current: BaseException | None = error
+    while current is not None and current not in chain and len(chain) < 8:
+        chain.append(current)
+        current = current.__cause__ or current.__context__
+    own = next((e for e in chain if isinstance(e, _OWN_TEXT)), None)
+    if detail is not None:
+        with contextlib.suppress(OSError):
+            detail.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            with detail.open("a") as stream:
+                stream.write("".join(f"{type(e).__name__}: {e}\n" for e in chain))
+    names = " <- ".join(type(e).__name__ for e in chain)
+    return names if own is None else f"{names} | {type(own).__name__}: {own}"
+
+
 class _Trace:
     """Stage names only (no event data, which can quote the idea), as the web sink."""
 
@@ -298,6 +329,8 @@ async def continue_job(
                 provider, workdir / "model-results.jsonl", journal_notes=True
             )
 
+            runners: list[SemanticRunner] = []
+
             def runner(*, batch: bool = False, compact_role: bool = False) -> SemanticRunner:
                 # As web.assessment's runner() on the reference profile.
                 metadata: dict[str, Any] = {}
@@ -306,10 +339,12 @@ async def continue_job(
                 if batch:
                     metadata["batch_packet_projection"] = COMPACT_DISPLAY_VERSION
                     metadata["batch_recovery_note"] = "named-rule-v1"
-                return SemanticRunner(
+                made = SemanticRunner(
                     audited,
                     config=LLMCallConfig(model=fsp.MODEL, temperature=0, metadata=metadata),
                 )
+                runners.append(made)
+                return made
 
             step_reask = StepReask(workdir / "step-recoveries.jsonl")
             sink = _Trace(workdir / "trace-stages.jsonl")
@@ -378,6 +413,7 @@ async def continue_job(
                         permission_id=permission if isinstance(permission, str) else None,
                     )
                     if (job.asm_dir / REVIEW_FAILURE_PATH).exists()
+                    or (job.asm_dir / REVIEW_FAILURE_PATH).is_symlink()
                     else None
                 )
                 notice = None if failure is None else assessment.review_failure_notice(failure)
@@ -397,6 +433,7 @@ async def continue_job(
                         failure,
                     )
                 sources = job.settings.get("phase6_max_sources_per_mcu")
+                result.outputs = {k: str(v) for k, v in outputs.items()}
                 summary_path, evidence_path = export_reader_report(
                     run.assessment_id,
                     report_id=report.report_id,
@@ -408,12 +445,39 @@ async def continue_job(
                 )
                 outputs |= {"summary.md": summary_path, "evidence.md": evidence_path}
                 result.outputs = {k: str(v) for k, v in outputs.items()}
+                # As the web job: no completed report is claimed after a denied call.
+                if budget.exhausted or any(
+                    o.outcome == "DEEPSEEK_CALL_BUDGET" for o in provider.observations
+                ):
+                    result.stop = "BudgetExhausted: a model call was denied by the call budget"
             except Exception as error:  # the continuation's own stop, recorded, never hidden
-                result.stop = f"{type(error).__name__}: {error}"
-        _closure(repository, result)
+                result.stop = stop_text(error, workdir / "stop-detail.txt")
+            finally:
+                _closure(repository, result)
+                _journals(workdir, runners, provider)
         return result
     finally:
         repository.close()
+
+
+def _journals(workdir: Path, runners: Sequence[Any], provider: Any) -> None:
+    """As the web job's ``finally``: semantic call audits, observations, diagnostics."""
+    with contextlib.suppress(OSError):
+        with (workdir / "semantic-calls.jsonl").open("w") as stream:
+            for scoped in runners:
+                for audit in scoped.audits:
+                    stream.write(audit.model_dump_json() + "\n")
+        with (workdir / "model-observations.jsonl").open("w") as stream:
+            for observation in provider.observations:
+                stream.write(json.dumps(asdict(observation)) + "\n")
+        descriptor = os.open(
+            workdir / "model-diagnostics.jsonl",
+            os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW,
+            0o600,
+        )
+        with os.fdopen(descriptor, "w") as stream:
+            for diagnostic in provider.diagnostics:
+                stream.write(json.dumps(asdict(diagnostic)) + "\n")
 
 
 def _closure(repository: Any, result: Continued) -> None:
@@ -539,8 +603,12 @@ def render_complete(result: Continued) -> bool:
     request that depends on a model answer or ran on to a report."""
     pins = first_pass_pins(result)
     accepted = sum(1 for o in result.first_pass_outcomes if o.get("status") == "ACCEPTED")
-    stopped_later = result.stop is not None and result.stop.startswith(
-        "RenderStop: render stops at"
+    # A stop at a first-pass task (a second batch group) is not a complete render: its
+    # first request would go unpinned.
+    stopped_later = (
+        result.stop is not None
+        and "RenderStop: render stops at" in result.stop
+        and not any(f"stops at {t}:" in result.stop for t in FIRST_PASS_TASKS)
     )
     return (
         set(pins) == set(FIRST_PASS_TASKS)
@@ -586,10 +654,12 @@ def paid(
     if not args.i_approve_paid_continuation:
         raise ContinuationRefused("a paid continuation requires --i-approve-paid-continuation")
     # The packet digest check on a scratch copy, before any gate or credential.
+    # The packet digest check on a scratch copy of the graph, deleted at once.
     scratch: Path | None = args.scratch_dir
     if scratch is not None:
         scratch.mkdir(parents=True, exist_ok=True, mode=0o700)
-    _ = _allowed(job, Path(tempfile.mkdtemp(prefix="job-continuation-", dir=scratch)))
+    with tempfile.TemporaryDirectory(prefix="job-continuation-", dir=scratch) as copy_dir:
+        _ = _allowed(job, Path(copy_dir))
     pins = _rendered_pins(args, job)
 
     def refuse(checks: list[fsp.Gate]) -> ContinuationRefused:
@@ -651,9 +721,11 @@ def paid(
                     )
             ledger(request)
 
-        key = (read_key or fsp._read_key)(args.config)  # pyright: ignore[reportPrivateUsage]
         result = Continued()
+        key = ""
         try:
+            # Only after every gate passed; a failure here is recorded like any other.
+            key = (read_key or fsp._read_key)(args.config)  # pyright: ignore[reportPrivateUsage]
             asyncio.run(
                 asyncio.wait_for(
                     continue_job(
@@ -672,7 +744,7 @@ def paid(
         except TimeoutError:
             result.stop = "TimeoutError: deadline"
         except Exception as error:  # recorded; the summary below is still written
-            result.stop = result.stop or f"{type(error).__name__}: {error}"
+            result.stop = result.stop or stop_text(error, evidence / "work" / "stop-detail.txt")
         finally:
             del key
         sent = evidence / "sent"
@@ -746,7 +818,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(json.dumps(summary, indent=2))
             return 0 if summary["complete"] else 1
         summary = paid(args, job)
-    except (ContinuationRefused, jfsp.JobRefused) as error:
+    except (ContinuationRefused, jfsp.JobRefused, fsp.ProbeRefused) as error:
         print(f"REFUSED: {error}")
         return 2
     print(json.dumps(summary, indent=2))

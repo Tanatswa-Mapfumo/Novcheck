@@ -22,7 +22,9 @@ from scripts import job_continuation as cont
 from scripts import live_smoke
 from tests.unit.web.test_final_stage_probe import FAKE_KEY, PRIOR_JOB_CALLS
 from tests.unit.web.test_job_final_stage_probe import DIGEST as RUN11_DIGEST
-from tests.unit.web.test_job_final_stage_probe import _job as run11_job
+from tests.unit.web.test_job_final_stage_probe import (
+    _job as run11_job,  # pyright: ignore[reportPrivateUsage]
+)
 
 OFF_PEAK = datetime(2026, 12, 19, 12, 0, tzinfo=UTC)
 PHASE7 = ("phase7_batch_prosecution", "phase7_batch_defense", "phase7_rebuttal", "phase7_judge")
@@ -206,6 +208,92 @@ def test_render_complete_needs_both_first_passes_accepted() -> None:
     }
 
 
+def test_render_is_incomplete_when_a_second_batch_group_would_go_unpinned() -> None:
+    sent = [
+        probe.Sent("phase7_batch_prosecution", "p" * 64, b"{}"),
+        probe.Sent("phase7_batch_defense", "d" * 64, b"{}"),
+    ]
+    accepted = [{"status": "ACCEPTED"}, {"status": "ACCEPTED"}]
+    second = "RenderStop | RenderStop: render stops at phase7_batch_defense: depends on answers"
+    assert not cont.render_complete(
+        cont.Continued(sent=sent, first_pass_outcomes=accepted, stop=second)
+    )
+
+
+IDEA = "A secret idea sentence that must never be printed."
+
+
+def test_stop_text_keeps_only_types_for_foreign_errors(tmp_path: Path) -> None:
+    try:
+        try:
+            raise ValueError(f"field quotes the input: {IDEA}")
+        except ValueError as inner:
+            raise RuntimeError("wrapped") from inner
+    except RuntimeError as error:
+        text = cont.stop_text(error, tmp_path / "detail.txt")
+    assert text == "RuntimeError <- ValueError"
+    assert IDEA in (tmp_path / "detail.txt").read_text()  # the work directory only
+    own = cont.stop_text(cont.RequestNotRendered("phase7_batch_defense request 0123 differs"))
+    assert own.endswith("RequestNotRendered: phase7_batch_defense request 0123 differs")
+
+
+def _fake_render(path: Path, job: Path, pins: dict[str, str]) -> Path:
+    path.write_text(
+        json.dumps(
+            {
+                "kind": cont.KIND,
+                "job": job.name,
+                "packet_digest": RUN11_DIGEST,
+                "complete": True,
+                "first_pass_pins": pins,
+            }
+        )
+    )
+    return path
+
+
+def test_a_failed_credential_read_still_writes_the_summary(job11: Path, tmp_path: Path) -> None:
+    _request(job11, IDEA)
+    kit = _kit(tmp_path)
+    job = cont.Job.load(job11, expect_packet_digest=RUN11_DIGEST, need_answers=True)
+    args = _args(kit, job11, RUN11_DIGEST, _record(RUN11_DIGEST))
+    args.rendered = _fake_render(
+        tmp_path / "render.json", job11, dict.fromkeys(cont.FIRST_PASS_TASKS, "0" * 64)
+    )
+    never = httpx.MockTransport(lambda _r: pytest.fail("sent without a credential"))
+
+    def missing(_c: Path) -> str:
+        raise probe.ProbeRefused("private settings file missing")
+
+    summary = cont.paid(args, job, transport=never, read_key=missing, now=OFF_PEAK)
+    assert summary["stop"] and "ProbeRefused" in summary["stop"]
+    assert summary["requests"] == []
+    written = next(kit["evidence"].glob("*/probe-01")) / "summary.json"
+    assert json.loads(written.read_text())["stop"] == summary["stop"]
+
+
+def test_a_first_pass_that_differs_from_the_render_is_never_sent(
+    job11: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _request(job11, IDEA)
+    kit = _kit(tmp_path)
+    job = cont.Job.load(job11, expect_packet_digest=RUN11_DIGEST, need_answers=True)
+    args = _args(kit, job11, RUN11_DIGEST, _record(RUN11_DIGEST))
+    args.rendered = _fake_render(
+        tmp_path / "render.json", job11, dict.fromkeys(cont.FIRST_PASS_TASKS, "0" * 64)
+    )
+    never = httpx.MockTransport(lambda _r: pytest.fail("an unrendered request was sent"))
+    summary = cont.paid(args, job, transport=never, read_key=lambda _c: FAKE_KEY, now=OFF_PEAK)
+    assert summary["stop"] and "RequestNotRendered" in summary["stop"]
+    ledger = kit["jobs"] / "probe-continuation-test-01" / "model-attempts.jsonl"
+    assert not ledger.exists() or not ledger.read_text().strip()
+    evidence = next(kit["evidence"].glob("*/probe-01"))
+    for path in [evidence / "summary.json", evidence / "preflight.json"]:
+        assert IDEA not in path.read_text() and FAKE_KEY not in path.read_text()
+    assert IDEA not in json.dumps(summary)
+    assert IDEA not in capsys.readouterr().out
+
+
 # --- slow: the recorded reference workflow, continued ------------------------------------
 
 
@@ -326,6 +414,10 @@ def check_continuation(
     # Every Phase 7 request equals the live workflow's own, byte for byte, and nothing else
     # (no Phase 1 to 6 request, no report request) was sent.
     assert Counter(replay.bodies) == Counter(original)
+    # The first passes in the same order (later calls may run concurrently).
+    assert [b for b in replay.bodies if b[0] in cont.FIRST_PASS_TASKS] == [
+        b for b in original if b[0] in cont.FIRST_PASS_TASKS
+    ]
     sent = len(replay.bodies)
     ledger = kit["jobs"] / "probe-continuation-test-01"
     assert len((ledger / "model-attempts.jsonl").read_text().splitlines()) == sent
