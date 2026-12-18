@@ -92,7 +92,11 @@ from novelty_harness.ports.models import (
 from novelty_harness.ports.reporting import ReportPorts
 from novelty_harness.ports.retrieval_audit import BudgetExhausted
 from novelty_harness.providers.crossref_pagination import CrossrefRetrievalProvider
-from novelty_harness.providers.deepseek import DeepSeekObservation, DeepSeekProvider
+from novelty_harness.providers.deepseek import (
+    TRANSPORT_RETRY_WAIT_SECONDS,
+    DeepSeekObservation,
+    DeepSeekProvider,
+)
 from novelty_harness.providers.http import HTTPRuntime
 from novelty_harness.providers.openalex_semantic import OpenAlexRetrievalProvider
 from novelty_harness.providers.registry import ProviderRegistry
@@ -879,6 +883,8 @@ async def _run_with_clients(
         on_unreadable=UnreadableAnswerJournal(data_dir / "model-unreadable.jsonl")
         if reference_profile
         else None,
+        # ADR-085: one resend after a transport failure, reference profile only.
+        transport_retry_wait_seconds=TRANSPORT_RETRY_WAIT_SECONDS if reference_profile else None,
     )
     runners: list[SemanticRunner] = []
     audited_provider = _AuditedModelProvider(
