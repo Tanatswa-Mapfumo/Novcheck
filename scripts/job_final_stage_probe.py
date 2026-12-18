@@ -32,6 +32,11 @@ and packet, and refuses (before sending) any predictable request whose body diff
 the render: Arm A's first request of each role and Arm B's attempt-2 requests. Arm A's own
 attempt 2 depends on the model's answer, so it cannot be pinned.
 
+``--batch-recovery patch-v1`` (ADR-087) runs both arms under the patch selector: a role's
+attempt 2 under the passage rule asks only for the corrected passage_ids lists, and the
+render answers Arm B's with the patch that removes every refused passage ID. A paid run
+must use the selector its render used.
+
 Every arm's failure is recorded as that arm's stop; the summary and every sent body are
 written even after a failure or the deadline, and the exit status is 1 if any arm stopped.
 """
@@ -195,6 +200,38 @@ def _allowed_by_comparison(packet: Any) -> dict[str, frozenset[str]]:
     }
 
 
+BATCH_RECOVERIES = ("named-rule-v1", "patch-v1")
+
+
+def batch_recovery() -> str:
+    return str(fsp.BATCH_METADATA["batch_recovery_note"])
+
+
+def set_batch_recovery(value: str) -> None:
+    """ADR-087: run the probe under the patch selector (attempt 2 under the passage rule
+    asks only for the corrected lists). Set once, before any arm is built."""
+    if value not in BATCH_RECOVERIES:
+        raise fsp.ProbeRefused("unknown batch recovery selector")
+    fsp.BATCH_METADATA["batch_recovery_note"] = value
+
+
+def patch_for(answer: str, allowed: dict[str, frozenset[str]]) -> str:
+    """Render only, patch-v1: the patch that removes every refused passage ID from the
+    saved answer (one entry per changed finding, in item then finding order)."""
+    data: dict[str, Any] = json.loads(answer)
+    patches: list[dict[str, Any]] = []
+    for i, item in enumerate(data.get("items", [])):
+        for field_ in ("challenges", "points"):
+            for j, finding in enumerate(item.get(field_) or []):
+                cids: list[str] = finding.get("comparison_ids") or []
+                ok = frozenset[str]().union(*(allowed.get(c, frozenset[str]()) for c in cids))
+                passages: list[str] = finding.get("passage_ids") or []
+                kept = [p for p in passages if p in ok]
+                if kept != passages:
+                    patches.append({"item_index": i, "finding_index": j, "passage_ids": kept})
+    return json.dumps({"patches": patches}, separators=(",", ":"))
+
+
 def repaired(answer: str, allowed: dict[str, frozenset[str]]) -> str:
     """The saved answer with every refused passage ID removed (render mode only): what the
     named note asks for, nothing else."""
@@ -254,7 +291,8 @@ class OfflineFirst(httpx.AsyncBaseTransport):
             return await self.send(request)
         if self.allowed is None:
             raise fsp.RenderStop("render arm B needs the packet's allowed passages")
-        return _stream(repaired(self.state.v4_answer(task), self.allowed))
+        repair = patch_for if batch_recovery() == "patch-v1" else repaired
+        return _stream(repair(self.state.v4_answer(task), self.allowed))
 
 
 def network_sender(client: httpx.AsyncClient) -> Send:
@@ -459,6 +497,7 @@ def render(job: Path, digest: str, out: Path) -> dict[str, Any]:
         "mode": "render",
         "job": job.name,
         "method_set": fsp.METHOD_SET,
+        "batch_recovery": batch_recovery(),
         "arms": arms,
         "packet_digest": digest,
         "credential_read": False,
@@ -489,6 +528,8 @@ def paid(
         rendered: dict[str, Any] = json.loads(rendered_path.read_text())
         if rendered.get("packet_digest") != digest or rendered.get("job") != args.job.name:
             raise ValueError("render is of another job or packet")
+        if rendered.get("batch_recovery", "named-rule-v1") != batch_recovery():
+            raise ValueError("render is of another batch recovery selector")
         pins = rendered_pins(rendered)
         # A complete render: both first passes of Arm A and at least one Arm B attempt 2
         # (otherwise Arm A could spend while Arm B is refused). An Arm B render stop (a
@@ -604,6 +645,7 @@ def paid(
             "owner_card_id": record["owner_card_id"],
             "approval_sha256": hashlib.sha256(approval_bytes).hexdigest(),
             "method_set": fsp.METHOD_SET,
+            "batch_recovery": batch_recovery(),
             "arms": {r.arm: _summary(r) for r in done},
             "stops": stops,
             "pinned_requests": {arm: sorted(p) for arm, p in pins.items()},
@@ -645,6 +687,12 @@ def parse(argv: Sequence[str] | None) -> argparse.Namespace:
     )
     parser.add_argument("--deadline-seconds", type=int, default=live_smoke.MIN_DEADLINE_SECONDS)
     parser.add_argument("--overall-cap", type=int, default=live_smoke.OVERALL_CALL_CAP)
+    parser.add_argument(
+        "--batch-recovery",
+        choices=BATCH_RECOVERIES,
+        default="named-rule-v1",
+        help="patch-v1 runs Arm B's attempt 2 as an ADR-087 patch attempt",
+    )
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--render", action="store_true")
     mode.add_argument("--i-approve-paid-probe", action="store_true")
@@ -654,6 +702,7 @@ def parse(argv: Sequence[str] | None) -> argparse.Namespace:
 def main(argv: Sequence[str] | None = None) -> int:
     args = parse(argv)
     try:
+        set_batch_recovery(args.batch_recovery)
         if args.render:
             if args.out is None:
                 print("REFUSED: --render needs --out")
