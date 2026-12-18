@@ -367,3 +367,40 @@ def test_adr081_partly_cited_comparison_lists_only_its_cited_passages() -> None:
     edge["passage_ids"] = [*edge["passage_ids"], "pass_extra_edge_only"]
     (row,) = [r for r in _comparison_rows(render_view(packet, view)) if "cited_passage_ids" in r]
     assert row["cited_passage_ids"] == [cited]
+
+
+def _with_view(change: Callable[[dict[str, Any]], None]) -> list[dict[str, Any]]:
+    packet = run11_packet()
+    view = _display_json(packet)
+    change(view["phase6_view"]["committed_comparisons"][0])
+    rows = _comparison_rows(render_view(packet, view))
+    assert len(rows) == len(packet.comparisons)
+    return rows
+
+
+def test_adr081_same_set_in_other_order_or_repeated_adds_nothing() -> None:
+    base = _with_view(lambda first: None)
+
+    def reorder(first: dict[str, Any]) -> None:
+        first["cited_passages"] = [*first["cited_passages"], *first["cited_passages"]]
+
+    rows = _with_view(reorder)
+    assert all("cited_passage_ids" not in row for row in rows)
+    assert rows[0]["edge"] == base[0]["edge"]
+
+
+def test_adr081_cited_passage_missing_from_the_edge_is_listed() -> None:
+    def drop(first: dict[str, Any]) -> None:
+        first["comparison"]["comparison"]["chain"]["edge"]["passage_ids"] = []
+
+    rows = _with_view(drop)
+    changed = [row for row in rows if "cited_passage_ids" in row]
+    assert len(changed) == 1 and len(changed[0]["cited_passage_ids"]) == 1
+
+
+def test_adr081_missing_edge_list_and_no_cited_passage_adds_nothing() -> None:
+    def empty(first: dict[str, Any]) -> None:
+        first["cited_passages"] = []
+        first["comparison"]["comparison"]["chain"]["edge"]["passage_ids"] = None
+
+    assert all("cited_passage_ids" not in row for row in _with_view(empty))

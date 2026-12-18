@@ -12,7 +12,7 @@ Probe-03 passed on run 11's packet because every run 11 comparison cites exactly
 
 ## Decision
 
-`compact_display.py` adds `"cited_passage_ids": [...]` to a comparison row, second after `classification`. It lists the passage IDs of the comparison's `cited_passages`, which are the only passages a role record citing that comparison may name. The field is shown, even when empty (`[]`), only when that set differs from the edge's `passage_ids`. The name follows the v5 citations rule's wording ("the cited passages … of a comparison the same record cites").
+`compact_display.py` adds `"cited_passage_ids": [...]` to a comparison row, second after `classification`. It lists the passage IDs of the comparison's `cited_passages`: what this comparison contributes to a role record's allowed passage_ids (the validator allows the union over every comparison the record cites). The field is shown, even when empty (`[]`), only when that set differs from the edge's `passage_ids`. The name follows the v5 citations rule's wording ("the cited passages … of a comparison the same record cites").
 
 There is no change to any prompt, rule text, validator, guard, limit or stored identity.
 
@@ -27,4 +27,5 @@ The owner may prefer `compact-role-display-v2`. That would mean a new method-set
 ## Limits
 
 - The field is a statement, not a guard. A model can still cite the passage, and the role rule still rejects it. ADR-080 then names the finding.
+- If run 15's shape fails again with this field, the next step is one line in the v5 citations rule (for example "A comparison row's cited_passage_ids, where shown, lists all its cited passages"). That changes every probe digest, run 11's included, and needs a new probe.
 - Rows that agree carry no field, so a model must infer from the absence that the edge's passages are the cited ones. That is the run 11 state, which probe-03 passed.
