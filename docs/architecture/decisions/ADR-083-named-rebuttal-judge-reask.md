@@ -1,6 +1,6 @@
 # ADR-083: A rebuttal or judge re-ask names the rule attempt 1 broke
 
-- Status: **Proposed**. Needs the owner's card. Branch `claude/p7-step-named-rule` on `claude/job-continuation` 376b1e7 (main 23ce483). Independent of ADR-082.
+- Status: **Accepted**. Owner card cmsg_013vPvbKqECnSwXDG4Wp1FhmQf8mFcJBnub99MTNMHpGQ5 answered 2026-12-18T21:44:55Z ("Done, finish run 15 (up to 24 calls)": the Mac reviews the fix, then carries run 15 on from its saved evidence to a report) and the owner's message "do it now" (2026-12-18T21:45:05Z). Independent Mac review 18 Dec: CONFORMING WITH FINDINGS (minor: the first-request test compares the system text only; a missing rule ends the run rather than falling back, fail-closed; reask_guard.py changes are docstrings only). Merged into main as 1dc0c75 (ADR-082 excluded). Earlier history: Branch `claude/p7-step-named-rule` on `claude/job-continuation` 376b1e7 (main 23ce483). Independent of ADR-082.
 - Date: 18 December 2026
 - Follows: ADR-056 (guarded Phase 7 retries), ADR-072 (named-rule-v1 batch re-ask), ADR-080.
 

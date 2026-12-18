@@ -1,6 +1,6 @@
 # ADR-081: A comparison row states its cited passages where they differ from its edge's
 
-- Status: **Proposed**. Needs the owner's card. Independent review 18 Dec: CONFORMING WITH FINDINGS (missing edge list, wording, test gaps; all fixed; re-review CONFORMING WITH FINDINGS, two low nits fixed; advisory: if this alone does not stop the citation, add one rule-text line, which changes probe digests). Branch `claude/p7-cited-passage-row` on main 23ce483.
+- Status: **Accepted**. Owner card cmsg_013vPvbKqECnSwXDG4Wp1FhmQf8mFcJBnub99MTNMHpGQ5 answered 2026-12-18T21:44:55Z ("Done, finish run 15 (up to 24 calls)": the Mac reviews the fix, then carries run 15 on from its saved evidence to a report) and the owner's message "do it now" (2026-12-18T21:45:05Z). Independent Mac review 18 Dec: CONFORMING WITH FINDINGS (minor: only the edge's list is compared). Run 11's packet renders byte-identically (4b5e4a26...9c01, 2f6989d2...2a1e, 011888167e...5476). Display version stays compact-role-display-v1; run 15's earlier packet digest is superseded by the render with this field (continuation packet cabdb2ba...685f). Merged into main as 1dc0c75 (ADR-082 excluded). Earlier history: Independent review 18 Dec: CONFORMING WITH FINDINGS (missing edge list, wording, test gaps; all fixed; re-review CONFORMING WITH FINDINGS, two low nits fixed; advisory: if this alone does not stop the citation, add one rule-text line, which changes probe digests). Branch `claude/p7-cited-passage-row` on main 23ce483.
 - Date: 18 December 2026
 - Follows: ADR-076 and ADR-079.
 

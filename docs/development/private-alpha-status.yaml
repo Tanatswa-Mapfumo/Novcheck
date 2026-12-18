@@ -1195,3 +1195,9 @@ run14_fixes_decision_20261217:
   merged: "claude/run15-all-but-078 ab592e5 into main as 72879cc"
   adr078: "2031f88 reviewed CONFORMING WITH FINDINGS (a self-contradicting judge can set Gate C; report wording hides the unproved direct claim); NOT merged: a gate relaxation that is the owner's decision"
   web_unit_tests_note: "41 failures in tests/unit/web supervision/macos_supervision/worker/report_export_handoff occur identically on 2de53ec (environment: Linux supervisor expected); not caused by these parts"
+run15_continuation_decision_20261218:
+  cards: "download card cmsg_013vPvbKqECnSwXDG4Wp1FhmQf8mFcJBnub99MTNMHpGQ5 answered 2026-12-18T21:44:55Z ('Done, finish run 15 (up to 24 calls)'); owner message 'do it now' 2026-12-18T21:45:05Z; ADR-082 card cmsg_013vPvbKqECnSwXDG4Wp1FhmAUB4a11wexirEmmcChtT7b answered 2026-12-18T21:06:01Z ('Yes, record it and carry on')"
+  bundle: "novcheck-job-continuation-v2.bundle, 104493 bytes, sha256 6c1a1c9a384cefad1e1e478ae124f956d055606992e7958793cda86679dcd97f"
+  reviews: "independent Mac reviews, one per part, all CONFORMING WITH FINDINGS: ADR-080 c65f21b, ADR-081 3c60f04, job probe loader 51fbf08, job continuation tool 376b1e7 (material finding: no clean-tree gate in the continuation's gates; the Mac checks a clean tree itself before launch), ADR-083 5376632"
+  merged: "claude/p7-run15-adr083 5376632 into main as 1dc0c75"
+  adr082: "d52ad61 reviewed CONFORMING WITH FINDINGS; NOT merged: gates.py:628-633 lets a judge's claim of the other positive chain turn a proven Phase 6 baseline into DISPUTED, which goes beyond the owner's yes ('recorded as unproven, not used')"
