@@ -41,7 +41,9 @@ Rejected rule: <rule>. A retry may not add, remove or change any finding.<keep>
 - Naming narrows the retry but cannot force it. Run 15's batch attempt 2 had the keep sentence and still dropped needs.
 - A fault in a pinned field cannot be repaired by any retry, named or not, so the run still ends there:
   - a judge's unproved gate C (handled by ADR-082 instead);
-  - a need or gap with a foreign target, gate or stage ("Proposed need/gap has foreign target", "Input clarification scope differs from packet"), because the guards pin needs and gaps on both tasks.
+  - a need or gap with a foreign target ("Proposed need/gap has foreign target"), because the guards pin need and gap targets on both tasks ("Input clarification scope differs from packet" is not listed: it can only fire on assessment, context or snapshot IDs, which are not pinned);
+  - a rebuttal whose own target is not in the packet ("Role proposal scope differs from the case packet"), because the target is pinned;
+  - a judge counterfactual whose nearest comparison is held but not decisive ("Judge counterfactual lacks its decisive nearest comparison") or whose removed element is not a localized Phase 6 difference (that check is not a `PHASE7_MESSAGES` constant, so it is named as "an unnamed validation check"), because the held nearest comparison, the removed element and the counterfactual's presence are pinned.
 - Item 2(b), naming the exact IDs for ID-list rules (judge `phase6_basis_ids`, rebuttal links), follows as its own ADR in the ADR-080 pattern.
 
 ## Tests
@@ -63,4 +65,4 @@ Rejected rule: <rule>. A retry may not add, remove or change any finding.<keep>
 
 ## Review
 
-Independent review 18 Dec: CHANGES REQUIRED. The judge keep line forbade the guard-allowed fixes for two rules; it used "conclusion" for `substantial_equivalence_after_removal`; pinned need and gap faults were missing from Limits; an unknown selector was accepted for role kinds in the store; the schema cause was read on the packet-check path; and there were test gaps. All are fixed.
+Independent review 18 Dec: CHANGES REQUIRED. The judge keep line forbade the guard-allowed fixes for two rules; it used "conclusion" for `substantial_equivalence_after_removal`; pinned need and gap faults were missing from Limits; an unknown selector was accepted for role kinds in the store; the schema cause was read on the packet-check path; and there were test gaps. All are fixed. Re-review: CONFORMING WITH FINDINGS (two more pinned judge counterfactual faults and a rebuttal scope fault missing from Limits, one listed rule actually repairable, the store's unknown-selector test bypassed the store, two stale guard docstrings); all fixed.

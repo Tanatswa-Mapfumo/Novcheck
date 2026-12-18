@@ -294,9 +294,11 @@ def test_rule_derivation_names_only_exact_constants():
 
 
 def test_the_judge_keep_line_allows_what_the_guard_allows(packet):
-    """ADR-075 lesson: each repair the keep line permits passes judge_guard; the two
-    the review named (a doubly listed argument settling as uncertain, an unheld
-    nearest comparison changing) are stated in the line."""
+    """ADR-075 lesson: each repair the keep line permits passes judge_guard: a doubly
+    listed argument settling as uncertain, and a nearest comparison the packet does not
+    hold changing (that answer fails the unnamed absent-comparison check, so it is
+    named "an unnamed validation check"). A held but non-decisive nearest comparison is
+    pinned and cannot be repaired (ADR-083 Limits)."""
     arguments, finding, _ = judge_setup(packet)
     first_arg, second = arguments
     step_guard = guard.judge_guard(
@@ -324,3 +326,24 @@ def test_the_judge_keep_line_allows_what_the_guard_allows(packet):
     assert "when the packet holds it, nearest_comparison_id" in JUDGE_KEEP
     assert "substantial_equivalence_after_removal" in JUDGE_KEEP
     assert "conclusion" not in JUDGE_KEEP
+
+
+async def test_the_store_refuses_an_unknown_selector_for_a_role_kind(packet):
+    case = dumped(valid_case(packet))
+    adapter = ProsecutionModelAdapter(runner(QueuedLLM({"phase7_prosecutor": case})))
+    proposal = await adapter.propose(packet)
+    config = invocation_configuration(adapter, "PROSECUTION_CASE", proposal)
+    configuration = dict(config.configuration)
+    configuration["config"] = dict(configuration["config"]) | {
+        "metadata": {STEP_RECOVERY_KEY: "named-rule-v2"}
+    }
+    config_id = "p7model_" + canonical_hash(configuration)
+    forged = config.model_copy(
+        update={"configuration": configuration, "model_config_id": config_id}
+    )
+    registration = make_phase7_artifact("review-run", "SEMANTIC_CONFIGURATION", forged)
+    execution = adapter.execution_for(proposal).model_copy(
+        update={"configuration_id": registration.artifact_id, "model_config_id": config_id}
+    )
+    with pytest.raises(ValueError, match="unsupported Phase 7 step recovery note"):
+        check(registration, execution, proposal, "PROSECUTION_CASE")
