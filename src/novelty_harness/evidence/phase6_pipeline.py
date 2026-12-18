@@ -101,7 +101,10 @@ from novelty_harness.evidence.provenance.independence import (
     independent_roots_for_sources,
 )
 from novelty_harness.evidence.quality.models import EvidenceQualityAssessment
-from novelty_harness.evidence.verification.gates import build_verified_evidence_edge
+from novelty_harness.evidence.verification.gates import (
+    VerificationValidationError,
+    build_verified_evidence_edge,
+)
 from novelty_harness.evidence.verification.integrity import (
     VerifiedComparison,
     VerifiedEvidenceChain,
@@ -115,6 +118,7 @@ from novelty_harness.evidence.verification.models import (
 from novelty_harness.evidence.verification.prompts import VERIFIER_PROMPT_VERSION
 from novelty_harness.evidence.verification.verifier import (
     IndependentSupportVerifier,
+    verifier_answer_rejected,
     verify_with_context_retry,
 )
 from novelty_harness.runtime.artifacts.writer import RunArtifactWriter
@@ -148,6 +152,7 @@ class CandidateAssessmentResult(ContractModel):
         "ASSESSED",
         "FAILED_MAPPING",
         "FAILED_PASSAGE_SELECTION",
+        "FAILED_VERIFICATION",
         "UNASSESSABLE",
         "AUTHORITY_REJECTED",
     ]
@@ -553,14 +558,65 @@ class EvidenceVerificationPipeline:
                 )
             )
             return
-        retry = await verify_with_context_retry(
-            self.verifier,
-            bundle,
-            available_passages=source_passages,
-            max_expansions=self.max_expansions,
-            window_chars=self.window_chars,
-            clock=clock,
-        )
+        try:
+            retry = await verify_with_context_retry(
+                self.verifier,
+                bundle,
+                available_passages=source_passages,
+                max_expansions=self.max_expansions,
+                window_chars=self.window_chars,
+                clock=clock,
+            )
+        except (
+            SemanticOutputValidationError,
+            VerificationValidationError,
+            StepVerdictChanged,
+            ValueError,
+        ) as error:
+            if not verifier_answer_rejected(error):
+                raise  # integrity, store and system errors stay fatal
+            # ADR-086: a verifier answer still rejected after its one ADR-056 re-ask
+            # (or whose re-ask changed a finding) is recorded as a mapping failure is:
+            # FAILED_VERIFICATION in the candidate ledger, an EVIDENCE_VERIFICATION_FAILED
+            # trace and a report limitation. The source gives this target no comparison.
+            failure = (
+                f"{source.source_id}->{proposition.mcu_id}: verification failed: "
+                f"{type(error).__name__}"
+            )
+            failures.append(failure)
+            emit(
+                "EVIDENCE_VERIFICATION_FAILED",
+                {"detail": failure},
+                failure=True,
+                stage=AssessmentStage.EVIDENCE_VERIFIED,
+            )
+            unassessable = classify_precedent(
+                ClassificationFacts(
+                    proposition=proposition,
+                    source_id=source.source_id,
+                    source_version_id=version.version_id if version else None,
+                    mapping=mapping,
+                    selection_failure="Verification could not be validated",
+                ),
+                clock=clock,
+            )
+            classifications.append(unassessable)
+            target_classifications.append(unassessable)
+            candidate_assessments.append(
+                CandidateAssessmentResult(
+                    assessment_id=assessment_id,
+                    source_id=source.source_id,
+                    source_version_id=version.version_id if version else None,
+                    target_mcu_id=proposition.mcu_id,
+                    target_kind=target_kind,
+                    combination_id=combination_id,
+                    status="FAILED_VERIFICATION",
+                    classification=unassessable,
+                    failure=failure,
+                    failure_stage="VERIFICATION",
+                )
+            )
+            return
         claims.append(retry.verified_bundle)
         verifications.append(retry.verification)
         expansions.extend(retry.expansions)
