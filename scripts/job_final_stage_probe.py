@@ -463,6 +463,10 @@ def paid(
         if rendered.get("packet_digest") != digest or rendered.get("job") != args.job.name:
             raise ValueError("render is of another job or packet")
         pins = rendered_pins(rendered)
+        # A complete render: both first passes of Arm A, and Arm B ran to its end with at
+        # least one attempt 2 (otherwise Arm A could spend while Arm B is refused).
+        if len(pins["A"]) != len(TASKS) or not pins["B"] or rendered["arms"]["B"]["stop"]:
+            raise ValueError("render is incomplete (Arm A first passes or Arm B attempt 2)")
     except (OSError, ValueError, KeyError, TypeError) as error:
         raise fsp.ProbeRefused(f"--rendered unusable: {error}") from error
 
@@ -519,6 +523,16 @@ def paid(
                 )
                 for arm in ARMS:
                     current[0] = arm
+                    unrendered = [
+                        r.arm
+                        for r in done
+                        if (r.drive.stop or "").startswith(RequestNotRendered.__name__)
+                    ]
+                    if unrendered:  # render and paid differ: spend nothing more
+                        stops[arm] = (
+                            f"not run: arm {unrendered[0]} sent a request unlike the render"
+                        )
+                        continue
                     try:
                         done.append(
                             await _arm(
@@ -542,6 +556,10 @@ def paid(
             asyncio.run(asyncio.wait_for(both(key), timeout=args.deadline_seconds))
         except TimeoutError:
             stops[current[0] or "probe"] = "TimeoutError: deadline (the ledger is authoritative)"
+            for arm in ARMS[ARMS.index(current[0]) + 1 :] if current[0] else ARMS:
+                stops.setdefault(arm, "not run: deadline")
+        except Exception as error:  # outside any arm: still recorded, summary still written
+            stops["probe"] = f"{type(error).__name__}: {error}"
         finally:
             key = ""
             for result in done:

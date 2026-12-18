@@ -241,7 +241,12 @@ def test_paid_requires_a_render_of_this_job(tmp_path: Path) -> None:
     kit = _kit(tmp_path)
     job = _job(tmp_path / "jobfolder")
     args = _args(kit, job, _record())
-    for rendered in (None, {"job": "other", "packet_digest": DIGEST, "arms": {}}):
+    incomplete = {
+        "job": job.name,
+        "packet_digest": DIGEST,
+        "arms": {"A": {"requests": []}, "B": {"stop": None, "requests": []}},
+    }
+    for rendered in (None, {"job": "other", "packet_digest": DIGEST, "arms": {}}, incomplete):
         if rendered is None:
             args.rendered = None
         else:
@@ -320,7 +325,21 @@ def test_an_arm_failure_or_deadline_still_writes_the_summary(
             {
                 "job": job.name,
                 "packet_digest": DIGEST,
-                "arms": {"A": {"requests": []}, "B": {"requests": []}},
+                "arms": {
+                    "A": {
+                        "requests": [
+                            {"task": "phase7_batch_prosecution", "body_sha256": "a1"},
+                            {"task": "phase7_batch_defense", "body_sha256": "a2"},
+                        ]
+                    },
+                    "B": {
+                        "stop": None,
+                        "requests": [
+                            {"task": "phase7_batch_prosecution", "body_sha256": "b1"},
+                            {"task": "phase7_batch_prosecution", "body_sha256": "b2"},
+                        ],
+                    },
+                },
             }
         )
     )
