@@ -459,14 +459,13 @@ JUDGE_GATE_C_UNPROVED = "judge_gate_c_claim_unproved"
 
 
 def judge_gate_c_unproved(proposed: GateCState | None, direct: bool, partial: bool) -> bool:
-    """ADR-082: a judge's positive Gate C claim (DIRECT_ESTABLISHED or
-    SUBSTANTIALLY_REPRODUCED_WITH_RESIDUAL_DELTA) on a target with no qualifying Phase 6
-    chain of either kind. Where the other positive chain exists, the claim is a
-    disagreement with that chain and takes the existing DISPUTED branch instead."""
-    return (
-        proposed in {"DIRECT_ESTABLISHED", "SUBSTANTIALLY_REPRODUCED_WITH_RESIDUAL_DELTA"}
-        and not direct
-        and not partial
+    """ADR-082: a judge's positive Gate C claim whose own Phase 6 chain kind the checked
+    evidence does not hold: DIRECT_ESTABLISHED without a qualifying direct chain, or
+    SUBSTANTIALLY_REPRODUCED_WITH_RESIDUAL_DELTA without a qualifying strong partial
+    chain, whatever other chain the target has. These are exactly the claims that ended
+    the run before ADR-082; each is recorded as unproved and not used."""
+    return (proposed == "DIRECT_ESTABLISHED" and not direct) or (
+        proposed == "SUBSTANTIALLY_REPRODUCED_WITH_RESIDUAL_DELTA" and not partial
     )
 
 
@@ -713,14 +712,10 @@ def evaluate_gate_d(
         nearest = gate_c.comparison_ids
     elif judge is None or localization is None:
         limits.append("contribution_not_localized")
-    elif JUDGE_GATE_C_UNPROVED in gate_c.limiting_factors or (
-        judge.proposed_gate_c
-        in {"DIRECT_ESTABLISHED", "SUBSTANTIALLY_REPRODUCED_WITH_RESIDUAL_DELTA"}
-        and "judge_scope_disagrees_with_phase6_chain" in gate_c.limiting_factors
-    ):
-        # ADR-082: a judge whose positive Gate C claim lacks its chain, or contradicts the
-        # other positive chain (both were refused at validation before), contradicts the
-        # evidence it rests on; no gate takes anything else from it for this target.
+    elif JUDGE_GATE_C_UNPROVED in gate_c.limiting_factors:
+        # ADR-082: a judge whose positive Gate C claim lacks its own chain (refused before
+        # ADR-082) contradicts the evidence it rests on; no gate takes anything else from
+        # it for this target. A claim that has its chain is unchanged.
         limits.append("judge_contribution_unresolved")
     else:
         judge = JudgeFinding.model_validate_json(judge.model_dump_json())

@@ -22,16 +22,26 @@ Run 15's packet shows the exposure:
 - So one overstepping judge ends the continuation at its last model step.
 
 ## Decision
-**Gate C.** A positive Gate C proposal (DIRECT_ESTABLISHED or SUBSTANTIALLY_REPRODUCED_WITH_RESIDUAL_DELTA) on a target that has no qualifying Phase 6 chain of either kind is an unproved claim and an unusable judge contribution. Gate C:
+**Gate C.** A positive Gate C proposal whose own chain kind the checked evidence does not hold is an unproved claim and an unusable judge contribution: DIRECT_ESTABLISHED without a qualifying direct chain, or SUBSTANTIALLY_REPRODUCED_WITH_RESIDUAL_DELTA without a qualifying strong partial chain, whatever other chain the target has. These are exactly the answers that ended the run before. Gate C:
 - keeps the Phase 6 baseline: the same state, comparison, passages and residual as a judge that proposed no Gate C;
 - does not list the finding in `accepted_judge_finding_ids`;
 - records the limiting factor `judge_gate_c_claim_unproved`.
 
-A proved claim keeps today's behaviour. Where the other positive chain exists (a SUBSTANTIALLY_REPRODUCED claim against a direct chain, or the reverse), the claim is a disagreement with that chain. It takes the existing DISPUTED branch (`judge_scope_disagrees_with_phase6_chain`), which was previously unreachable for these claims because they raised first. So an unproved claim can never leave a DIRECT_ESTABLISHED baseline standing, with Gate D NOT_APPLICABLE_TO_DIRECT, and allow "not novel" where a plain disagreement would not.
+A proved claim keeps today's behaviour.
+
+**Correction of 18 Dec (Mac review).** The first version sent a positive claim against the *other* positive chain (for example SUBSTANTIALLY_REPRODUCED on a target with only a direct chain) to the DISPUTED branch. There the claim was used: it turned the Phase 6 baseline into DISPUTED, the judge stayed in the accepted Gate C findings, and the report showed the "scope disagrees" wording. The owner approved "recorded as unproven, not used" (card of 18 Dec, 21:06 UTC), so that case is now treated exactly like the approved one: baseline kept, finding not accepted, `judge_gate_c_claim_unproved` recorded, the unproven-claim sentence in the report.
+
+One consequence follows. On a target with a Phase 6 direct chain, an unproved SUBSTANTIALLY_REPRODUCED claim leaves the DIRECT_ESTABLISHED baseline standing, and Gate D is then NOT_APPLICABLE_TO_DIRECT from that evidence (not from the judge). That is what the checked evidence says, and it is the same result as a judge that proposed no Gate C.
+
+**Which claims remain a real dispute (unchanged from before ADR-082).** The judge's proposal differs from the Phase 6 state and still takes the DISPUTED branch (`judge_scope_disagrees_with_phase6_chain`) when:
+- it is a positive claim that has its own chain while the state is the other one. That is SUBSTANTIALLY_REPRODUCED on a target holding both a strong partial and a direct chain, where the state is DIRECT_ESTABLISHED;
+- it is a non-positive proposal (DISPUTED, NO_DIRECT_IN_REVIEWED_SCOPE or UNASSESSABLE) that differs from the state.
+
+Neither was refused before ADR-082, and ADR-082 does not change either of them.
 
 **Gate D: a self-contradicting judge.** A judge whose Gate C claim lacks its chain contradicts the evidence it rests on. No gate takes anything else from it for that target: Gate D records `judge_contribution_unresolved` and stays UNRESOLVED, whatever its counterfactual says.
 
-The same holds for a positive claim that contradicts the other positive chain (DISPUTED above). Before ADR-082, both kinds of answer were refused at validation. Without this rule, a disagreeing judge that also proposed NOT_APPLICABLE_TO_DIRECT would reach the ADR-078 raise in the final gate pass instead. So ADR-082 does not depend on ADR-078.
+Before ADR-082 every such answer was refused at validation. A real dispute (above) is left as it was, including its Gate D handling. So ADR-082 does not depend on ADR-078.
 
 Its input needs and research gaps are still read (`artifact_proposed_needs`), with the same effect as for any judge, so the claim gains nothing from them:
 - an input need blocks a verdict;
@@ -63,7 +73,8 @@ In the reference profile there is no research escalation port, so a gap is recor
   - Release proposed_gate_c in the guard on this message, with a named re-ask. That is a guard change, it costs a call, and the model may repeat the slip.
   - Keep it fatal.
 - **Tests:** `tests/unit/adjudication/test_judge_gate_c_unproved.py`. It covers:
-  - every positive claim over 7 Phase 6 packet types (no match, contradicts, unresolved, component, scoped partial, strong partial, direct), with each Gate D proposal and each counterfactual shape. With no chain: baseline kept, finding not accepted, Gate D UNRESOLVED. With a chain: a matching claim is proved and the other positive claim is DISPUTED, never unproved;
+  - every positive claim over 7 Phase 6 packet types (no match, contradicts, unresolved, component, scoped partial, strong partial, direct), with each Gate D proposal and each counterfactual shape. A claim matching the Phase 6 chain is proved and accepted. Any other positive claim (no chain, or only the other chain) has its baseline kept, the finding not accepted, never DISPUTED, and Gate D taking nothing from the judge (NOT_APPLICABLE_TO_DIRECT only where the baseline is direct);
+  - the predicate for every combination of chains, including both chains present;
   - Gate D unresolved on the sufficient packets;
   - a proved direct claim unchanged;
   - the report sentence and the rule text kept;

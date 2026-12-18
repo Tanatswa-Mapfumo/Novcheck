@@ -132,15 +132,15 @@ def test_an_unproved_gate_c_claim_is_recorded_and_unused(tmp_path, case) -> None
             for finding in _accepted(packet, gate_c, gate_d):
                 gate = evaluate_gate_c(packet, target, finding)
                 gate_d_finding = evaluate_gate_d(packet, target, finding, finding.counterfactual)
-                if not no_chain:
-                    # A chain exists: a matching claim is proved, the other positive claim
-                    # disagrees with it (DISPUTED, as before ADR-082); never "unproved".
+                if gate_c == baseline.state:
+                    # The claim has its own chain: proved, unchanged by ADR-082.
                     assert JUDGE_GATE_C_UNPROVED not in gate.limiting_factors
-                    if gate_c != baseline.state:
-                        assert gate.state == "DISPUTED"
-                        assert "judge_scope_disagrees_with_phase6_chain" in gate.limiting_factors
-                        assert gate_d_finding.state != "NOT_APPLICABLE_TO_DIRECT"
+                    assert gate.accepted_judge_finding_ids == (finding.finding_id,)
                     continue
+                # Its own chain kind is not held (no chain at all, or only the other
+                # positive chain): recorded as unproved and not used, never DISPUTED
+                # (Mac review of 18 Dec: the approved case covers both).
+                assert "judge_scope_disagrees_with_phase6_chain" not in gate.limiting_factors
                 seen += 1
                 assert JUDGE_GATE_C_UNPROVED in gate.limiting_factors
                 # The Phase 6 baseline, as for a judge with no Gate C proposal.
@@ -148,9 +148,14 @@ def test_an_unproved_gate_c_claim_is_recorded_and_unused(tmp_path, case) -> None
                 assert gate.accepted_judge_finding_ids == ()
                 # No gate takes anything else from this judge for this target.
                 assert gate_d_finding.accepted_judge_finding_ids == ()
-                assert gate_d_finding.state == "UNRESOLVED"
-    if no_chain:
-        assert seen > 0, case
+                # Gate D follows the evidence alone: a Phase 6 direct baseline still
+                # makes it not applicable; otherwise the judge leaves it unresolved.
+                assert gate_d_finding.state == (
+                    "NOT_APPLICABLE_TO_DIRECT"
+                    if baseline.state == "DIRECT_ESTABLISHED"
+                    else "UNRESOLVED"
+                )
+    assert seen > 0, case
 
 
 @pytest.mark.parametrize("case", ["SCOPED_PARTIAL", "STRONG_PARTIAL_PRECEDENT"])
@@ -162,9 +167,9 @@ def test_gate_d_takes_nothing_from_a_judge_with_an_unproved_gate_c(tmp_path, cas
     gate_a, needs = evaluate_gate_a(packet, target)
     assert gate_a.state != "INSUFFICIENT" and not needs
     count = 0
-    # DIRECT_ESTABLISHED is unproved on SCOPED_PARTIAL and contradicts the partial chain
-    # on STRONG_PARTIAL_PRECEDENT; either way Gate D (even NOT_APPLICABLE_TO_DIRECT,
-    # which would raise in the final pass) takes nothing from the judge.
+    # DIRECT_ESTABLISHED is unproved on both: on SCOPED_PARTIAL there is no chain, and
+    # on STRONG_PARTIAL_PRECEDENT only the other positive chain. Either way Gate D (even
+    # NOT_APPLICABLE_TO_DIRECT, which would raise in the final pass) takes nothing.
     for gate_d_claim in GATE_D + ("NOT_APPLICABLE_TO_DIRECT",):
         for finding in _accepted(packet, "DIRECT_ESTABLISHED", gate_d_claim):
             if finding.counterfactual is None:
@@ -196,3 +201,15 @@ def test_the_report_states_the_unproved_claim_and_the_rule_text_is_kept() -> Non
     (rule,) = (r for r in OUTPUT_RULES if r.rule_id == "judge-gates")
     assert "DIRECT_ESTABLISHED" in rule.text  # the prompt still states the rule
     assert not any("Judge cannot establish" in m for m in rule.messages)
+
+
+def test_unproved_means_its_own_chain_kind_is_missing() -> None:
+    from novelty_harness.adjudication.gates import judge_gate_c_unproved
+
+    direct, partial = "DIRECT_ESTABLISHED", "SUBSTANTIALLY_REPRODUCED_WITH_RESIDUAL_DELTA"
+    for has_direct in (False, True):
+        for has_partial in (False, True):
+            assert judge_gate_c_unproved(direct, has_direct, has_partial) is (not has_direct)
+            assert judge_gate_c_unproved(partial, has_direct, has_partial) is (not has_partial)
+    for other in (None, "DISPUTED", "NO_DIRECT_IN_REVIEWED_SCOPE", "UNASSESSABLE"):
+        assert not judge_gate_c_unproved(other, False, False)  # type: ignore[arg-type]
