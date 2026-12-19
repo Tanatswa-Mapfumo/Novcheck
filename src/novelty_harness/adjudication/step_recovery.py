@@ -102,6 +102,9 @@ def step_rejected_rule(error: BaseException, *, schema: bool) -> str:
 # ADR-091 (review fixes 19 Dec): a rebuttal's argument IDs also appear in its research
 # gaps' links, and the gap-links rule refuses a retry that corrects only argument_ids.
 # The rebuttal note for the link rule therefore names both places. Fixed text only.
+# Only a rebuttal configuration of method p7-rebuttal-v6 carries it: answers recorded
+# under earlier methods keep the note they were sent, so their stored hashes verify.
+REBUTTAL_LINKS_NOTE_VERSION = "p7-rebuttal-v6"
 REBUTTAL_LINKS_RULE = "Rebuttal links differ from validated dispute arguments"
 REBUTTAL_LINKS_NOTE = (
     " Correct each wrong argument ID in both places it appears: argument_ids and every "
@@ -110,11 +113,17 @@ REBUTTAL_LINKS_NOTE = (
 )
 
 
-def named_step_note(keep: str, rule: str) -> str:
+def named_step_note(keep: str, rule: str, *, prompt_version: str | None = None) -> str:
     """The text appended after ``RECOVERY_INSTRUCTION`` on a named attempt 2."""
     if rule not in ALLOWED_RULES:
         raise ValueError("step named recovery rule is not an allowed constant")
-    where = REBUTTAL_LINKS_NOTE if keep == REBUTTAL_KEEP and rule == REBUTTAL_LINKS_RULE else ""
+    where = (
+        REBUTTAL_LINKS_NOTE
+        if keep == REBUTTAL_KEEP
+        and rule == REBUTTAL_LINKS_RULE
+        and prompt_version == REBUTTAL_LINKS_NOTE_VERSION
+        else ""
+    )
     return (
         "\nRejected rule: "
         + rule
@@ -150,6 +159,8 @@ def approved_invocation_texts(
     semantic_kind: str,
     metadata: Mapping[str, JsonValue],
     items: Sequence[StepRecoveryItemV1] | None = None,
+    *,
+    prompt_version: str | None = None,
 ) -> frozenset[str]:
     """Every system text a stored execution of this configuration may carry: the
     first instruction and the generic recovery; for a named rebuttal or judge
@@ -172,7 +183,16 @@ def approved_invocation_texts(
             )
         suffix = items_note(items) + UNTRUSTED_CONTEXT_SUFFIX
         return frozenset(
-            {"".join((instruction, RECOVERY_INSTRUCTION, named_step_note(keep, rule), suffix))}
+            {
+                "".join(
+                    (
+                        instruction,
+                        RECOVERY_INSTRUCTION,
+                        named_step_note(keep, rule, prompt_version=prompt_version),
+                        suffix,
+                    )
+                )
+            }
         )
     trail = UNTRUSTED_CONTEXT_SUFFIX
     if keep is None or note == "generic-v1":
@@ -184,7 +204,7 @@ def approved_invocation_texts(
                 (
                     instruction,
                     RECOVERY_INSTRUCTION,
-                    named_step_note(keep, rule),
+                    named_step_note(keep, rule, prompt_version=prompt_version),
                     UNTRUSTED_CONTEXT_SUFFIX,
                 )
             )

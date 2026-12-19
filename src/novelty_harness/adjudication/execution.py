@@ -157,6 +157,7 @@ def validate_semantic_execution(
                 config.semantic_kind,
                 metadata if isinstance(metadata, dict) else {},
                 execution.recovery_items,
+                prompt_version=config.prompt_version,
             )
         }
         if execution.invocation_prompt_hash not in allowed_hashes:

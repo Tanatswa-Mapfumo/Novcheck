@@ -237,7 +237,7 @@ class Phase7ModelAdapter:
         # ADR-083: under named-rule-v1 a rebuttal or judge attempt 2 names attempt
         # 1's rule (an exact constant or a fixed phrase) and what the guard keeps.
         note = step_recovery_note(self._runner.config.metadata)
-        keep = NAMED_TASKS.get(spec.task_name) if note != "generic-v1" else None
+        keep: str | None = NAMED_TASKS.get(spec.task_name) if note != "generic-v1" else None
         rule: str | None = None
         # ADR-084: under named-items-v1 a list rule also names the refused entries.
         items: tuple[StepRecoveryItemV1, ...] | None = None
@@ -270,7 +270,9 @@ class Phase7ModelAdapter:
                         raise Phase7ModelOutputError(
                             "Phase 7 named recovery lacks the observed rejection", self.audits
                         )
-                    current_instruction += named_step_note(keep, rule)
+                    current_instruction += named_step_note(
+                        keep, rule, prompt_version=spec.prompt_version
+                    )
                     if items is not None:
                         current_instruction += items_note(items)
             try:
@@ -405,7 +407,10 @@ class Phase7ModelAdapter:
                         # ADR-083 note (Mac review, 19 Dec). BaseException (cancellation,
                         # KeyboardInterrupt, SystemExit) still ends the step.
                         try:
-                            items = derive(rule, first_data)
+                            derived: tuple[StepRecoveryItemV1, ...] | None = derive(
+                                rule, first_data
+                            )
+                            items = derived
                         except Exception:
                             items = None
                 if attempt:

@@ -172,16 +172,30 @@ def gapped_case(packet: AdjudicationCasePacket, argument_id: str) -> RebuttalCas
     )
 
 
+def _metadata(compact: bool) -> dict[str, Any]:
+    """The named-rule configuration; ``compact`` selects the live method set (rebuttal
+    p7-rebuttal-v6, whose link-rule note names the gap links)."""
+    from novelty_harness.adjudication.compact_display import (
+        COMPACT_DISPLAY_VERSION,
+        ROLE_PACKET_PROJECTION_KEY,
+    )
+
+    extra = {ROLE_PACKET_PROJECTION_KEY: COMPACT_DISPLAY_VERSION} if compact else {}
+    return dict(NAMED) | extra
+
+
 async def gapped_run(
     packet: AdjudicationCasePacket,
     queued: list[dict[str, Any]],
     log: reask.StepReask | None = None,
+    *,
+    compact: bool = False,
 ) -> tuple[RebuttalCase, RebuttalCase, QueuedLLM, reask.StepReask]:
     good = gapped_case(packet, rebuttal_case(packet).argument_ids[0])
     provider = QueuedLLM({"phase7_rebuttal": dumped(good)}, {"phase7_rebuttal": queued})
     log = reask.StepReask() if log is None else log
     adapter = RebuttalModelAdapter(
-        SemanticRunner(provider, LLMCallConfig(metadata=dict(NAMED))), reask=log
+        SemanticRunner(provider, LLMCallConfig(metadata=_metadata(compact))), reask=log
     )
     result = await adapter.propose(
         packet, ("p7dispute_step",), valid_case(packet), disputes=(dispute(packet),)
@@ -192,9 +206,12 @@ async def gapped_run(
 async def test_the_link_rule_retry_names_argument_ids_and_gap_links(
     packet: AdjudicationCasePacket,
 ) -> None:
-    """A guessed ID also sits in research_gaps[].linked_argument_ids; the note names both."""
+    """A guessed ID also sits in research_gaps[].linked_argument_ids; under the live
+    method set (p7-rebuttal-v6) the note names both. Earlier methods keep their note."""
     wrong = dumped(gapped_case(packet, "prosecution-guessed-1"))
-    good, result, provider, log = await gapped_run(packet, [wrong])
+    _, _, older, _ = await gapped_run(packet, [wrong])
+    assert "research_gaps[].linked_argument_ids" not in older.requests[1][2][0].text
+    good, result, provider, log = await gapped_run(packet, [wrong], compact=True)
     assert result == good and len(provider.requests) == 2
     assert [r.message for r in log.records] == [
         "Rebuttal links differ from validated dispute arguments"
@@ -224,11 +241,20 @@ async def test_a_retry_correcting_only_argument_ids_still_ends_the_step(
 
 
 def test_only_the_rebuttal_link_rule_note_names_the_gap_links() -> None:
+    from novelty_harness.adjudication.prompts import (
+        REBUTTAL_PROMPT_VERSION_V5,
+        REBUTTAL_PROMPT_VERSION_V6,
+    )
+
     link = "Rebuttal links differ from validated dispute arguments"
-    assert REBUTTAL_LINKS_NOTE in named_step_note(REBUTTAL_KEEP, link)
-    assert REBUTTAL_LINKS_NOTE not in named_step_note(JUDGE_KEEP, link)
+    v6 = REBUTTAL_PROMPT_VERSION_V6
+    assert REBUTTAL_LINKS_NOTE in named_step_note(REBUTTAL_KEEP, link, prompt_version=v6)
+    assert REBUTTAL_LINKS_NOTE not in named_step_note(JUDGE_KEEP, link, prompt_version=v6)
+    # Answers recorded under earlier methods keep the note they were sent (v4 stores).
+    for older in (REBUTTAL_PROMPT_VERSION_V5, None):
+        assert REBUTTAL_LINKS_NOTE not in named_step_note(REBUTTAL_KEEP, link, prompt_version=older)
     other = "Rebuttal links must be unique"
-    assert named_step_note(REBUTTAL_KEEP, other) == (
+    assert named_step_note(REBUTTAL_KEEP, other, prompt_version=v6) == (
         "\nRejected rule: "
         + other
         + ". A retry may not add, remove or change any finding."
