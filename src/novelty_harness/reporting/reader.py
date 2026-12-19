@@ -19,6 +19,7 @@ from pydantic import JsonValue
 from novelty_harness.adjudication.batch_prompts import SCHEMA_RULE, UNNAMED_RULE
 from novelty_harness.adjudication.frozen import LanguagePermissionClass, TargetFinding
 from novelty_harness.adjudication.judge_no_decision import (
+    STEP_FIELD_PATCH_REJECTED,
     STEP_PATCH_REJECTED,
     parse_no_decision_code,
 )
@@ -174,6 +175,7 @@ REFUSAL_WORDS: dict[str, str] = {
     ),
     UNREADABLE_MESSAGE: "its decision could not be read from the answer",
     STEP_PATCH_REJECTED: "the corrected lists of its retry could not be applied",
+    STEP_FIELD_PATCH_REJECTED: "the corrected values of its retry could not be applied",
 }
 
 

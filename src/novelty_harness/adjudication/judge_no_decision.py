@@ -37,6 +37,8 @@ JUDGE_NO_DECISION_KIND = "JUDGE_NO_DECISION"
 JUDGE_TASK = "phase7_judge"
 # ADR-089: the fixed log line of a list patch that could not be applied or read.
 STEP_PATCH_REJECTED = "Phase 7 list patch could not be applied"
+# ADR-098: the fixed log line of a field patch that could not be applied or read.
+STEP_FIELD_PATCH_REJECTED = "Phase 7 field patch could not be applied"
 # The limiting-factor code a target finding carries for each record (ADR-099).
 JUDGE_NO_DECISION_CODE = "judge_no_decision"
 CODE_SEPARATOR = ": "
@@ -51,7 +53,7 @@ FINAL_RULES: Mapping[RefusalKind, frozenset[str]] = {
     "VALIDATOR": frozenset(ALLOWED_RULES),
     "GUARD": frozenset({STEP_VERDICT_CHANGED}),
     "UNREADABLE": frozenset({UNREADABLE_MESSAGE}),
-    "PATCH": frozenset({STEP_PATCH_REJECTED}),
+    "PATCH": frozenset({STEP_PATCH_REJECTED, STEP_FIELD_PATCH_REJECTED}),
 }
 
 

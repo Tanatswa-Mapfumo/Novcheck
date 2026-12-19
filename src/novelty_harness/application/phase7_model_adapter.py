@@ -346,6 +346,9 @@ class Phase7ModelAdapter:
                     fields,
                     first_response,
                     first_response_hash,
+                    rule=str(rule),
+                    recording=recording,
+                    start=start,
                 )
             if attempt and note in PATCH_NOTES and keep is not None and items is not None:
                 # ADR-089: a list rule's retry asks only for the corrected lists.
@@ -747,6 +750,10 @@ class Phase7ModelAdapter:
         fields: tuple[str, ...],
         first_response: JsonValue,
         first_response_hash: str | None,
+        *,
+        rule: str,
+        recording: bool = False,
+        start: int = 0,
     ) -> T:
         """ADR-098 attempt 2: attempt 1 failed the schema only in ``fields``; the model
         returns only those fields' values; the application writes them into attempt 1's
@@ -807,12 +814,28 @@ class Phase7ModelAdapter:
             self._record(
                 spec.task_name, 1, PHASE7_SCHEMA_CATEGORY, STEP_FIELD_PATCH_REJECTED, False
             )
-            raise Phase7ModelOutputError(STEP_FIELD_PATCH_REJECTED, self.audits) from error
+            raise self._refused(
+                STEP_FIELD_PATCH_REJECTED,
+                recording,
+                start,
+                spec.task_name,
+                "PATCH",
+                rule,
+                STEP_FIELD_PATCH_REJECTED,
+            ) from error
         except (StepPatchMismatch, ValidationError) as error:
             self._record(
                 spec.task_name, 1, PHASE7_SCHEMA_CATEGORY, STEP_FIELD_PATCH_REJECTED, False
             )
-            raise Phase7ModelOutputError(STEP_FIELD_PATCH_REJECTED, self.audits) from error
+            raise self._refused(
+                STEP_FIELD_PATCH_REJECTED,
+                recording,
+                start,
+                spec.task_name,
+                "PATCH",
+                rule,
+                STEP_FIELD_PATCH_REJECTED,
+            ) from error
         choices = field_choices(spec.output_model)
         try:
             # Attempt 1 and the merged answer as plain JSON, before any model defaults.
@@ -821,15 +844,27 @@ class Phase7ModelAdapter:
             )
         except (StepVerdictChanged, FactsUnreadable) as changed:
             self._record(spec.task_name, 1, STEP_VERDICT_CATEGORY, STEP_VERDICT_CHANGED, False)
-            raise Phase7ModelOutputError(
-                "Phase 7 re-ask changed a verdict or finding", self.audits
+            raise self._refused(
+                "Phase 7 re-ask changed a verdict or finding",
+                recording,
+                start,
+                spec.task_name,
+                "GUARD",
+                rule,
+                STEP_VERDICT_CHANGED,
             ) from changed
         try:
             proposal = validate(result)
         except ValueError as error:
             self._record(spec.task_name, 1, PHASE7_NATIVE_CATEGORY, logged_message(error), False)
-            raise Phase7ModelOutputError(
-                "Phase 7 proposal failed packet membership validation", self.audits
+            raise self._refused(
+                "Phase 7 proposal failed packet membership validation",
+                recording,
+                start,
+                spec.task_name,
+                "VALIDATOR",
+                rule,
+                step_rejected_rule(error, schema=False),
             ) from error
         if self.model_config_id != config_id:
             raise Phase7ModelOutputError(

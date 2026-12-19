@@ -165,7 +165,7 @@ class Reuse:
     def load(cls, source: Path, job: Job) -> Reuse:
         try:
             summary: Any = json.loads((source / "summary.json").read_text())
-            sent = sorted((source / "sent").glob("*.json"))
+            sent = sorted(p for p in (source / "sent").glob("*.json") if not p.name.startswith("."))
             bodies: dict[str, bytes] = {}
             for path in sent:
                 body = path.read_bytes()
@@ -331,7 +331,9 @@ class SessionReuse:
         try:
             summary: Any = json.loads((source / "summary.json").read_text())
             bodies: dict[str, bytes] = {}
-            for path in sorted((source / "sent").glob("*.json")):
+            for path in sorted(
+                p for p in (source / "sent").glob("*.json") if not p.name.startswith(".")
+            ):
                 body = path.read_bytes()
                 digest = canonical_hash(json.loads(body))
                 if bodies.setdefault(digest, body) != body:
