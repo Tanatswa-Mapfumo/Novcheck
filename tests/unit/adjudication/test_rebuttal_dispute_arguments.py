@@ -100,3 +100,37 @@ async def test_an_unselected_dispute_id_is_a_named_retry(packet):
     assert [r.message for r in log.records] == [
         "Rebuttal links differ from validated dispute arguments"
     ]
+
+
+async def test_the_other_sides_argument_id_is_accepted(packet):
+    answer = dumped(rebuttal_case(packet)) | {"argument_ids": ["p7arg_defense_position"]}
+    result, provider, log = await run(packet, [answer])
+    assert list(result.argument_ids) == ["p7arg_defense_position"]
+    assert len(provider.requests) == 1 and not log.records
+
+
+async def test_an_argument_of_an_unnamed_selected_dispute_is_a_named_retry(packet):
+    """The store's rule: each argument ID belongs to one of the disputes the rebuttal names."""
+    case = rebuttal_case(packet)
+    other = Dispute(
+        **scope(packet, case.target_id),
+        dispute_id="p7dispute_second",
+        argument_ids=("p7arg_second_only", "p7arg_defense_position"),
+        disputed_effect="UNRESOLVED_CHALLENGE",
+        resolution_space_unbounded=True,
+    )
+    wrong = dumped(case) | {"argument_ids": ["p7arg_second_only"]}
+    provider = QueuedLLM({"phase7_rebuttal": dumped(case)}, {"phase7_rebuttal": [wrong]})
+    log = reask.StepReask()
+    adapter = RebuttalModelAdapter(
+        SemanticRunner(provider, LLMCallConfig(metadata=dict(NAMED))), reask=log
+    )
+    await adapter.propose(
+        packet,
+        ("p7dispute_step", "p7dispute_second"),
+        valid_case(packet),
+        disputes=(dispute(packet), other),
+    )
+    assert [r.message for r in log.records] == [
+        "Rebuttal links differ from validated dispute arguments"
+    ]

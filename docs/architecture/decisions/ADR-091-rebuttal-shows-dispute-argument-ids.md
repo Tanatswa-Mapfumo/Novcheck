@@ -1,6 +1,6 @@
 # ADR-091: A rebuttal request shows the dispute's argument IDs, and the validator checks them
 
-- Status: **Proposed**. Needs the owner's card. Branch `claude/p7-rebuttal-dispute-args` on the card set 38da431a (ADR-080, 081, 083, 084, corrected 082, 087 with its switch, 088).
+- Status: **Proposed**. Needs the owner's card. Independent review 19 Dec: CONFORMING WITH FINDINGS (low: test gaps, now partly covered; named items give no allowed IDs for this rule). Branch `claude/p7-rebuttal-dispute-args` on the card set 38da431a (ADR-080, 081, 083, 084, corrected 082, 087 with its switch, 088).
 - Date: 19 December 2026
 - Follows: ADR-083 and ADR-084 (named rebuttal retries).
 
