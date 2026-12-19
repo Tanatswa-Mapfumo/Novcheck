@@ -191,3 +191,18 @@ def test_reader_states_a_per_run_source_limit_and_default_bytes_are_unchanged(re
     )
     with pytest.raises(ReportProposalError):
         reader.validate_reader_renditions(report_shape, one, idea_text="A recorded idea.")
+
+
+def test_an_unproved_judge_claim_is_the_summary_reason(report_shape):
+    """ADR-082: the claim is stated in the summary, not hidden behind a baseline code."""
+    finding = report_shape.ir.target_findings[0]
+    if finding.verdict == "NOT_NOVEL_AT_CLAIMED_LEVEL":
+        pytest.skip("fixture's first part is decided by a decisive precedent")
+    changed = _with_finding(
+        report_shape, 0, limiting_factors=("reviewed_scope_only", "judge_gate_c_claim_unproved")
+    )
+    renditions = reader.render_reader_report(changed)
+    reader.validate_reader_renditions(changed, renditions)
+    words = reader.LIMITATION_WORDS["judge_gate_c_claim_unproved"].rstrip(".")
+    assert words in renditions.summary
+    assert words in renditions.evidence

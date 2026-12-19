@@ -118,6 +118,10 @@ LIMITATION_WORDS: dict[str, str] = {
         "The reviewers asked for clarification of the description."
     ),
     "judge_contribution_unresolved": "The judge could not settle what the contribution is.",
+    "judge_gate_c_claim_unproved": (
+        "The judge claimed a kind of earlier work that the checked evidence does not "
+        "show, so that claim was not used."
+    ),
     "mechanism_unspecified": "The description does not say how it works.",
     "unknown_material_mechanism": "An important part of how it works is not described.",
     "no_new_yield_is_not_saturation": (
@@ -415,6 +419,13 @@ def _main_reason(view: _View, part: _Part) -> str:
     ]
     if finding.verdict == VerdictState.NOT_NOVEL_AT_CLAIMED_LEVEL and decisive:
         return "Earlier work was judged to cover this part"
+    # ADR-082: an unproved judge claim is the part's main reason whenever it is recorded,
+    # so the summary states it rather than a baseline limitation recorded before it.
+    if "judge_gate_c_claim_unproved" in finding.limiting_factors:
+        return (
+            view.words("judge_gate_c_claim_unproved")
+            or LIMITATION_WORDS["judge_gate_c_claim_unproved"]
+        ).rstrip(".")
     for code in finding.limiting_factors:
         if code in LIMITATION_WORDS and code not in {
             "budget_stopped",

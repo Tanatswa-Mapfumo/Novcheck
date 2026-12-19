@@ -455,6 +455,20 @@ def _authorized_gate_c_relations(
     return tuple(sorted(relation.edge.edge_id for relation in relations))
 
 
+JUDGE_GATE_C_UNPROVED = "judge_gate_c_claim_unproved"
+
+
+def judge_gate_c_unproved(proposed: GateCState | None, direct: bool, partial: bool) -> bool:
+    """ADR-082: a judge's positive Gate C claim whose own Phase 6 chain kind the checked
+    evidence does not hold: DIRECT_ESTABLISHED without a qualifying direct chain, or
+    SUBSTANTIALLY_REPRODUCED_WITH_RESIDUAL_DELTA without a qualifying strong partial
+    chain, whatever other chain the target has. These are exactly the claims that ended
+    the run before ADR-082; each is recorded as unproved and not used."""
+    return (proposed == "DIRECT_ESTABLISHED" and not direct) or (
+        proposed == "SUBSTANTIALLY_REPRODUCED_WITH_RESIDUAL_DELTA" and not partial
+    )
+
+
 def evaluate_gate_c(
     packet: AdjudicationCasePacket, target: TargetRef, judge: JudgeFinding | None
 ) -> GateCFinding:
@@ -599,11 +613,18 @@ def evaluate_gate_c(
     else:
         state = "NO_DIRECT_IN_REVIEWED_SCOPE"
         limits.append("reviewed_scope_only")
-    if judge is not None and judge.proposed_gate_c is not None:
-        if judge.proposed_gate_c == "DIRECT_ESTABLISHED" and not direct:
-            raise ValueError("Judge cannot establish direct precedent absent Phase 6 direct chain")
-        if judge.proposed_gate_c == "SUBSTANTIALLY_REPRODUCED_WITH_RESIDUAL_DELTA" and not partial:
-            raise ValueError("Judge cannot establish substantial reproduction absent Phase 6 chain")
+    accepted_judge = judge is not None
+    if judge is not None and judge_gate_c_unproved(
+        judge.proposed_gate_c, bool(direct), bool(partial)
+    ):
+        # ADR-082: a judge's DIRECT_ESTABLISHED or SUBSTANTIALLY_REPRODUCED proposal without
+        # its Phase 6 chain is an unusable contribution. Gate C keeps the Phase 6 baseline,
+        # exactly as for a judge that proposed no Gate C, the finding is not accepted, and
+        # the unproved claim is recorded by name (the report states it). It no longer ends
+        # the run after the retry guard has pinned the judge's proposed_gate_c.
+        accepted_judge = False
+        limits.append("judge_gate_c_claim_unproved")  # JUDGE_GATE_C_UNPROVED
+    elif judge is not None and judge.proposed_gate_c is not None:
         if judge.proposed_gate_c != state:
             state = "DISPUTED"
             chosen = None
@@ -656,7 +677,9 @@ def evaluate_gate_c(
         passage_ids=passage_ids,
         residual_delta=residual_delta,
         basis_ids=tuple((*comparison_ids, *graph_relation_ids, *passage_ids)),
-        accepted_judge_finding_ids=(judge.finding_id,) if judge is not None else (),
+        accepted_judge_finding_ids=(judge.finding_id,)
+        if judge is not None and accepted_judge
+        else (),
         limiting_factors=limiting_factors,
         provenance="PHASE6_VERIFIED_CHAIN_AND_AUTHORIZED_GRAPH",
     )
@@ -689,6 +712,11 @@ def evaluate_gate_d(
         nearest = gate_c.comparison_ids
     elif judge is None or localization is None:
         limits.append("contribution_not_localized")
+    elif JUDGE_GATE_C_UNPROVED in gate_c.limiting_factors:
+        # ADR-082: a judge whose positive Gate C claim lacks its own chain (refused before
+        # ADR-082) contradicts the evidence it rests on; no gate takes anything else from
+        # it for this target. A claim that has its chain is unchanged.
+        limits.append("judge_contribution_unresolved")
     else:
         judge = JudgeFinding.model_validate_json(judge.model_dump_json())
         if (
