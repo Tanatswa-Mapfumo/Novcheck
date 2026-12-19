@@ -97,7 +97,7 @@ class RequestNotRendered(RuntimeError):
 BATCH_RECOVERIES = ("named-rule-v1", "patch-v1")
 # ADR-087: the batch recovery selector of this process's runs (set once by main()). Under
 # patch-v1 a first pass rejected by the role passage rule gets a patch attempt 2.
-BATCH_RECOVERY = ["named-rule-v1"]
+BATCH_RECOVERY = ["patch-v1"]
 
 
 def set_batch_recovery(value: str) -> None:
@@ -834,7 +834,7 @@ def parse(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument(
         "--batch-recovery",
         choices=BATCH_RECOVERIES,
-        default="named-rule-v1",
+        default="patch-v1",  # as the reference profile, once ADR-087 is switched on
         help="patch-v1 (ADR-087): a first pass refused by the passage rule gets a patch retry",
     )
     parser.add_argument("--overall-cap", type=int, default=live_smoke.OVERALL_CALL_CAP)

@@ -298,7 +298,7 @@ async def test_explicit_profile_composes_native_inputs_without_claiming_a_report
             assert ports.batch_roles_factory is not None
             # The batch retry names attempt 1's rule (reference profile only).
             batch_metadata = ports.batch_roles_factory.runner().config.metadata
-            assert batch_metadata["batch_recovery_note"] == "named-rule-v1"
+            assert batch_metadata["batch_recovery_note"] == "patch-v1"
             # ADR-065: the compact display selects the p7-batch-*-v3 methods, and the
             # rebuttal and judge runners select the compact display and v4 methods.
             assert batch_metadata["batch_packet_projection"] == "compact-role-display-v1"
