@@ -68,6 +68,7 @@ import os
 import sqlite3
 import sys
 import tempfile
+from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -193,7 +194,7 @@ class Reuse:
             )
         ):
             raise ContinuationRefused("reused session's first passes were not both accepted")
-        if record.get("first_passes") is not None:
+        if record.get("first_passes") is not None or record.get("reused_session") is not None:
             raise ContinuationRefused(
                 "reused session itself reused first passes; name the original"
             )
@@ -281,11 +282,16 @@ def saved_answers_by_request(path: Path) -> dict[str, str]:
             value: Any = cast(dict[str, Any], row)["result"]
             result: Any = ast.literal_eval(value) if isinstance(value, str) else value
             raw: Any = cast(dict[str, Any], result)["raw_text"]
-            request_hash: Any = cast(dict[str, Any], cast(dict[str, Any], result)["call"])[
-                "request_hash"
-            ]
-            if not isinstance(raw, str) or not isinstance(request_hash, str):
-                raise TypeError("raw_text or request_hash")
+            call: Any = cast(dict[str, Any], result)["call"]
+            request_hash: Any = cast(dict[str, Any], call)["request_hash"]
+            if not isinstance(request_hash, str):
+                raise TypeError("request_hash")
+            # A failed call (transport failure, timeout, unreadable answer) has no answer:
+            # its request stays unanswered and becomes a call of the carried-on run.
+            if raw is None or cast(dict[str, Any], call).get("status") == "FAILURE":
+                continue
+            if not isinstance(raw, str):
+                raise TypeError("raw_text")
             if answers.setdefault(request_hash, raw) != raw:
                 raise ContinuationRefused("saved session has two answers for one request")
     except (OSError, ValueError, SyntaxError, KeyError, TypeError, RecursionError) as error:
@@ -310,8 +316,9 @@ class SessionReuse:
     answers: dict[str, str]  # canonical request hash -> raw answer text
     offline_hashes: set[str] = field(default_factory=set[str])
     consumed: list[str] = field(default_factory=list[str])  # body sha256, in order
-    walked: frozenset[str] | None = None  # paid mode: the render's walk (body sha256)
+    walked: Counter[str] | None = None  # paid mode: the render's walk (body sha256, uses)
     stops: frozenset[str] = frozenset()  # paid mode: the render's unanswered requests
+    reserved: Counter[str] = field(default_factory=Counter[str])  # paid: walk uses taken
 
     @classmethod
     def load(cls, source: Path, job: Job) -> SessionReuse:
@@ -349,7 +356,9 @@ class SessionReuse:
         return cls(source, str(record["started_at"]), pairs, {h: saved[h] for h in pairs})
 
     def in_process_limit(self) -> int:
-        return len(self.bodies)
+        """In-process answers allowed on top of the call cap: the rendered walk in paid
+        mode, every saved request in a render."""
+        return len(self.bodies) if self.walked is None else sum(self.walked.values())
 
     def _match(self, request: httpx.Request) -> str | None:
         from novelty_harness.runtime.tracing.hashing import canonical_hash
@@ -377,12 +386,15 @@ class SessionReuse:
         A saved request outside the render's walk, or a call before the walk is done
         that the render did not also stop at, is refused before anything is sent."""
         sha = hashlib.sha256(request.content).hexdigest()
-        walked = self.walked or frozenset()
+        walked = self.walked if self.walked is not None else Counter[str]()
         if self.matches(request):
-            if sha not in walked or sha in self.consumed:
+            # Reserved here, before the request goes on: two requests in flight together
+            # (the rebuttals) cannot both take one walk use.
+            if self.reserved[sha] >= walked[sha]:
                 raise RequestNotRendered("a saved request outside the rendered walk")
+            self.reserved[sha] += 1
             return True
-        if not walked <= set(self.consumed) and sha not in self.stops:
+        if self.reserved != walked and sha not in self.stops:
             raise RequestNotRendered("a call before the rendered walk is done")
         return False
 
@@ -403,6 +415,9 @@ class SessionReuse:
             "source_started_at": self.started_at,
             "saved_requests": len(self.bodies),
             "saved_sha256": sorted(hashlib.sha256(b).hexdigest() for b in self.bodies.values()),
+            "answer_sha256": sorted(
+                hashlib.sha256(a.encode()).hexdigest() for a in self.answers.values()
+            ),
             "calls": 0,
         }
 
@@ -1224,7 +1239,11 @@ def reuse_record(result: Continued, reuse: AnyReuse | None) -> dict[str, Any]:
             "walk": walk,
             "walk_calls": 0,
             "requests_after_walk": stops,
-        }
+        } | (
+            {}
+            if reuse.walked is None
+            else {"walk_as_rendered": Counter(r["request_sha256"] for r in walk) == reuse.walked}
+        )
     return {"first_passes": reuse.describe()}
 
 
@@ -1335,10 +1354,18 @@ def _rendered_pins(
         try:
             walk: Any = cast(dict[str, Any], rendered)["walk"]
             after: Any = cast(dict[str, Any], rendered)["requests_after_walk"]
-            reuse.walked = frozenset(str(cast(dict[str, Any], r)["request_sha256"]) for r in walk)
+            rows = [cast(dict[str, str], r) for r in walk]
+            reuse.walked = Counter(str(r["request_sha256"]) for r in rows)
             reuse.stops = frozenset(str(h) for h in after)
         except (KeyError, TypeError) as error:
             raise ContinuationRefused("render has no walk record") from error
+        # Each walked request's answer is the one the render showed.
+        answers = {
+            hashlib.sha256(b).hexdigest(): hashlib.sha256(reuse.answers[h].encode()).hexdigest()
+            for h, b in reuse.bodies.items()
+        }
+        if any(answers.get(r["request_sha256"]) != r.get("answer_sha256") for r in rows):
+            raise ContinuationRefused("render walked other saved answers than this session's")
     return {str(k): str(v) for k, v in cast(dict[str, Any], pins).items()}
 
 

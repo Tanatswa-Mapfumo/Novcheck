@@ -8,6 +8,7 @@ Mock data only: no network, no credential."""
 
 import asyncio
 import json
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -149,7 +150,7 @@ def _sha(content: bytes) -> str:
 def test_the_paid_guard_walks_only_the_rendered_requests(tmp_path: Path) -> None:
     reuse = load(tmp_path, answered=3)
     sent = bodies()
-    reuse.walked = frozenset(_sha(b) for b in sent[:3])
+    reuse.walked = Counter(_sha(b) for b in sent[:3])
     reuse.stops = frozenset({_sha(sent[3])})
     # The render's stop request may be sent while the walk is still running (the two
     # rebuttals run together).
@@ -170,7 +171,7 @@ def test_the_paid_guard_walks_only_the_rendered_requests(tmp_path: Path) -> None
 def test_a_saved_request_the_render_did_not_walk_is_refused(tmp_path: Path) -> None:
     reuse = load(tmp_path)
     sent = bodies()
-    reuse.walked = frozenset(_sha(b) for b in sent[:2])
+    reuse.walked = Counter(_sha(b) for b in sent[:2])
     with pytest.raises(cont.RequestNotRendered, match="outside the rendered walk"):
         reuse.check(request(sent[2]))
 
@@ -238,3 +239,89 @@ def test_the_command_line_refuses_both_kinds_of_reuse(
     argv += ["--reuse-session", str(tmp_path / "b")]
     assert cont.main(argv) == 2
     assert "already covers the first passes" in capsys.readouterr().out
+
+
+def _failure_row(content: bytes) -> str:
+    return (
+        json.dumps(
+            {
+                "task": "phase7_rebuttal",
+                "result": {
+                    "raw_text": None,
+                    "call": {
+                        "request_hash": canonical_hash(json.loads(content)),
+                        "status": "FAILURE",
+                        "failure_code": "DEEPSEEK_TRANSPORT_FAILURE",
+                    },
+                },
+            }
+        )
+        + "\n"
+    )
+
+
+def test_a_failed_call_leaves_its_request_unanswered(tmp_path: Path) -> None:
+    source = session(tmp_path, answered=3)
+    results = source / "work" / "model-results.jsonl"
+    results.write_text(results.read_text() + _failure_row(bodies()[3]))
+    reuse = cont.SessionReuse.load(source, FakeJob(tmp_path / JOB))  # type: ignore[arg-type]
+    assert [reuse.matches(request(b)) for b in bodies()] == [True, True, True, False]
+
+
+def test_a_failed_call_then_answered_on_resend_keeps_the_answer(tmp_path: Path) -> None:
+    source = session(tmp_path)
+    results = source / "work" / "model-results.jsonl"
+    lines = results.read_text().splitlines(keepends=True)
+    results.write_text("".join(lines[:3]) + _failure_row(bodies()[3]) + lines[3])
+    reuse = cont.SessionReuse.load(source, FakeJob(tmp_path / JOB))  # type: ignore[arg-type]
+    assert reuse.matches(request(bodies()[3]))
+
+
+def test_the_paid_gate_refuses_a_render_with_other_answers(tmp_path: Path) -> None:
+    import argparse
+
+    reuse = load(tmp_path, answered=3)
+    sent = bodies()
+    walk = [
+        {"task": t, "request_sha256": _sha(b), "answer_sha256": "0" * 64}
+        for t, b in zip(SAVED[:3], sent[:3], strict=True)
+    ]
+    rendered = tmp_path / "render.json"
+    rendered.write_text(
+        json.dumps(
+            {
+                "kind": cont.KIND,
+                "job": JOB,
+                "packet_digest": DIGEST,
+                "complete": True,
+                "batch_recovery": cont.BATCH_RECOVERY[0],
+                "first_pass_pins": reuse.request_pins(),
+                "reused_session": reuse.describe(),
+                "walk": walk,
+                "requests_after_walk": [_sha(sent[3])],
+            }
+        )
+    )
+    args = argparse.Namespace(rendered=rendered)
+    with pytest.raises(cont.ContinuationRefused, match="other saved answers"):
+        cont._rendered_pins(args, FakeJob(tmp_path / JOB), reuse)  # type: ignore[arg-type]  # pyright: ignore[reportPrivateUsage]
+
+
+def test_two_requests_in_flight_cannot_take_one_walk_use(tmp_path: Path) -> None:
+    reuse = load(tmp_path, answered=3)
+    sent = bodies()
+    reuse.walked = Counter(_sha(b) for b in sent[:3])
+    # Both checked before either is answered (the hooks of two concurrent requests).
+    assert reuse.check(request(sent[2])) is True
+    with pytest.raises(cont.RequestNotRendered, match="outside the rendered walk"):
+        reuse.check(request(sent[2]))
+
+
+def test_a_carried_on_session_is_not_an_adr_093_source(tmp_path: Path) -> None:
+    source = session(
+        tmp_path,
+        first_pass_outcomes=[{"status": "ACCEPTED"}, {"status": "ACCEPTED"}],
+        reused_session={"reused": True},
+    )
+    with pytest.raises(cont.ContinuationRefused, match="name the original"):
+        cont.Reuse.load(source, FakeJob(tmp_path / JOB))  # type: ignore[arg-type]

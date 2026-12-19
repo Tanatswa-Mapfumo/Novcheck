@@ -1,6 +1,6 @@
 # ADR-096: A continuation can carry on from a stopped paid session
 
-- Status: **Proposed**. Needs the owner's card. Branch `claude/job-continuation-carry-on` on ADR-094 (`claude/job-continuation-split`, which holds ADR-093).
+- Status: **Proposed**. Needs the owner's card. Independent review 19 Dec: CHANGES REQUIRED (a failed call made the session unloadable; answers not pinned; walk uses taken late; ADR-093 source check; walk slack), all fixed. Branch `claude/job-continuation-carry-on` on ADR-094 (`claude/job-continuation-split`, which holds ADR-093).
 - Date: 19 December 2026
 - Follows: ADR-093 (reuse of accepted first passes) and ADR-094 (the paid step ends at freeze).
 
@@ -19,27 +19,30 @@ Two facts make reuse exact:
 1. **Loading.** The source must be a paid continuation of the same job, packet and kind, with a start time. Its sent bodies are indexed by canonical request hash, and so are its saved answers.
    - It is refused if one request was sent twice with different bytes, or if one request hash has two different answers.
    - Only requests with both a sent body and a saved answer are reusable. Both opening cases must be among them.
+   - A failed call (transport failure, timeout, unreadable answer) is saved with no answer. Its request counts as unanswered and becomes the first call of the carried-on run. If it was resent and answered, the answer is kept.
    - Refused answers are reusable too: replaying a refused answer leads to the same retry request as before, whose saved answer is reused in turn.
 2. **Matching.** A request is answered in process only when its canonical hash equals a saved request's and its bytes are identical. The same canonical JSON with other bytes is refused before anything is sent.
 3. **Render.** The render walks the saved answers and stops at the first request with no saved answer. It records:
    - the walk, as task, request sha256 and answer sha256 in order;
    - the requests after the walk;
-   - the session record.
+   - the session record, which pins the saved requests' and answers' hashes.
    A render is complete under the usual rule (ADR-094).
 4. **Paid gate and guard.**
    - The paid run needs a render of the same saved session.
    - The opening cases are pinned to the render as always.
-   - A saved request is answered in process, with no ledger row and no live-usage row, only if it is in the rendered walk and not yet answered.
+   - The render's walk must show this session's own answers (answer hashes checked).
+   - A saved request is answered in process, with no ledger row and no live-usage row, only if the rendered walk still has an unused use of it. The use is reserved when the guard passes it, so two requests in flight together cannot take one use.
    - Any other request is a call, allowed only if the render also stopped at it (the two rebuttals run together) or once the whole walk is done.
    - Everything else is refused before it is sent.
-   - The call cap, spend stop, deadline and ledger count only real calls. The wire budget allows the in-process answers on top, as ADR-093 does.
+   - The call cap, spend stop, deadline and ledger count only real calls. The wire budget allows the rendered walk on top, as ADR-093 does.
+   - The paid summary states `walk_as_rendered` (whether the paid walk equals the render's).
 5. **Shown plainly.**
    - The render and the paid summary carry `reused_session`, the `walk` and `walk_calls: 0`.
    - Sent files of reused requests are named `*.reused-not-sent.json`.
    - The reader report, through the ADR-094 report step, opens with "How this run was made", carried on from an earlier session, with the count of reused answers. Appendix G, "Reused earlier answers", lists each reused request with both hashes and 0 calls.
    - The ADR-093 wording and bytes are unchanged; the notice gains a `scope` field whose default keeps them.
 6. **Chaining.** The carried-on session records the reused bodies in `sent/` and their answers in its own `model-results.jsonl`. A later stop can therefore be carried on from it alone.
-7. `--reuse-session` and `--reuse-first-passes` cannot be combined. The session option already covers the opening cases.
+7. `--reuse-session` and `--reuse-first-passes` cannot be combined. The session option already covers the opening cases. A carried-on session cannot be an ADR-093 source, since its opening cases were never sent.
 
 ## What does not change
 
@@ -47,7 +50,7 @@ No product code, prompt, validator, guard, store rule or limit changes. Phase 7 
 
 ## Tests
 
-- **Fast** (`tests/unit/web/test_job_continuation_session_reuse.py`, 14):
+- **Fast** (`tests/unit/web/test_job_continuation_session_reuse.py`, 19):
   - only answered requests are reusable;
   - refusals of another job, packet, mode or start time;
   - both opening answers required;
@@ -57,7 +60,11 @@ No product code, prompt, validator, guard, store rule or limit changes. Phase 7 
   - the transport sends only unanswered requests;
   - the render walks then stops;
   - the session wording of the notice;
-  - the command line refuses both reuse options together.
+  - the command line refuses both reuse options together;
+  - a failed call row leaves its request unanswered, and a resend answer is kept;
+  - a render showing other answers is refused;
+  - two in-flight requests cannot take one walk use;
+  - a carried-on session is refused as an ADR-093 source.
 - **Slow** (the equivalence test, `check_session`):
   - a paid run stops at its first judge request (a transport failure);
   - the render walks exactly the answered requests and stops at the judge;
