@@ -373,3 +373,34 @@ _WAIT_FOR = asyncio.wait_for
 
 async def _short_wait(awaitable: Any, timeout: float) -> Any:
     return await _WAIT_FOR(awaitable, timeout=0.5)
+
+
+def test_patch_for_names_only_the_changed_findings() -> None:
+    answer = json.dumps(
+        {
+            "items": [
+                {"challenges": [{"comparison_ids": ["c1"], "passage_ids": ["p1"]}]},
+                {
+                    "points": [
+                        {"comparison_ids": ["c2"], "passage_ids": ["p2"]},
+                        {"comparison_ids": ["c2"], "passage_ids": ["p9", "p2"]},
+                    ]
+                },
+            ]
+        }
+    )
+    allowed = {"c1": frozenset({"p1"}), "c2": frozenset({"p2"})}
+    assert json.loads(job_probe.patch_for(answer, allowed)) == {
+        "patches": [{"item_index": 1, "finding_index": 1, "passage_ids": ["p2"]}]
+    }
+
+
+def test_batch_recovery_selector_is_checked() -> None:
+    try:
+        job_probe.set_batch_recovery("patch-v1")
+        assert probe.BATCH_METADATA["batch_recovery_note"] == "patch-v1"
+        with pytest.raises(probe.ProbeRefused):
+            job_probe.set_batch_recovery("patch-v2")
+    finally:
+        job_probe.set_batch_recovery("named-rule-v1")
+    assert job_probe.batch_recovery() == "named-rule-v1"

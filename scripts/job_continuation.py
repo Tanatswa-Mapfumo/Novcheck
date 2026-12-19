@@ -35,6 +35,11 @@ only, the kit's execution lock, off-peak only, the ledger rows and the spend sto
 every call. The credential is read only after every gate passes. A failure is recorded
 as the summary's stop; the summary and every sent body are written in every case, and
 the exit status is 1 if the continuation stopped.
+
+``--batch-recovery patch-v1`` (ADR-087) runs the continuation under the patch selector:
+a first pass refused by the role passage rule gets a patch attempt 2 (only the corrected
+passage_ids lists). The first-pass request bytes and pins are the same under either
+selector; render and paid run must use the same one.
 """
 
 from __future__ import annotations
@@ -87,6 +92,18 @@ class ContinuationRefused(RuntimeError):
 
 class RequestNotRendered(RuntimeError):
     """A first-pass request differs from the rendered one; it was not sent."""
+
+
+BATCH_RECOVERIES = ("named-rule-v1", "patch-v1")
+# ADR-087: the batch recovery selector of this process's runs (set once by main()). Under
+# patch-v1 a first pass rejected by the role passage rule gets a patch attempt 2.
+BATCH_RECOVERY = ["named-rule-v1"]
+
+
+def set_batch_recovery(value: str) -> None:
+    if value not in BATCH_RECOVERIES:
+        raise ContinuationRefused("unknown batch recovery selector")
+    BATCH_RECOVERY[0] = value
 
 
 def first_answers(path: Path) -> dict[str, str]:
@@ -347,7 +364,7 @@ async def continue_job(
                     metadata[STEP_RECOVERY_KEY] = "named-items-v1"
                 if batch:
                     metadata["batch_packet_projection"] = COMPACT_DISPLAY_VERSION
-                    metadata["batch_recovery_note"] = "named-rule-v1"
+                    metadata["batch_recovery_note"] = BATCH_RECOVERY[0]
                 made = SemanticRunner(
                     audited,
                     config=LLMCallConfig(model=fsp.MODEL, temperature=0, metadata=metadata),
@@ -590,6 +607,7 @@ def render(job: Job, out: Path) -> dict[str, Any]:
         "kind": KIND,
         "job": job.path.name,
         "packet_digest": job.packet_digest,
+        "batch_recovery": BATCH_RECOVERY[0],
         **_outcome(result),
         "first_pass_pins": first_pass_pins(result),
         "complete": render_complete(result),
@@ -646,6 +664,8 @@ def _rendered_pins(args: argparse.Namespace, job: Job) -> dict[str, str]:
         or cast(dict[str, Any], rendered).get("complete") is not True
     ):
         raise ContinuationRefused("render is of another job or packet, or incomplete")
+    if cast(dict[str, Any], rendered).get("batch_recovery", "named-rule-v1") != BATCH_RECOVERY[0]:
+        raise ContinuationRefused("render is of another batch recovery selector")
     pins: Any = cast(dict[str, Any], rendered).get("first_pass_pins")
     if not isinstance(pins, dict) or set(cast(dict[str, Any], pins)) != set(FIRST_PASS_TASKS):
         raise ContinuationRefused("render has no first-pass pins")
@@ -771,6 +791,7 @@ def paid(
             "owner_card_id": record["owner_card_id"],
             "approval_sha256": hashlib.sha256(approval_bytes).hexdigest(),
             "method_set": fsp.METHOD_SET,
+            "batch_recovery": BATCH_RECOVERY[0],
             **_outcome(result),
             "spend": live_smoke.running_spend(
                 ledger_dir, price_in=price_in, price_out=price_out, worst_call=ledger.worst_call
@@ -810,6 +831,12 @@ def parse(argv: Sequence[str] | None) -> argparse.Namespace:
         "--assumed-input-tokens-per-call", type=int, default=fsp.DEFAULT_ASSUMED_INPUT_TOKENS
     )
     parser.add_argument("--deadline-seconds", type=int, default=3600)
+    parser.add_argument(
+        "--batch-recovery",
+        choices=BATCH_RECOVERIES,
+        default="named-rule-v1",
+        help="patch-v1 (ADR-087): a first pass refused by the passage rule gets a patch retry",
+    )
     parser.add_argument("--overall-cap", type=int, default=live_smoke.OVERALL_CALL_CAP)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--render", action="store_true")
@@ -820,6 +847,7 @@ def parse(argv: Sequence[str] | None) -> argparse.Namespace:
 def main(argv: Sequence[str] | None = None) -> int:
     args = parse(argv)
     try:
+        set_batch_recovery(args.batch_recovery)
         job = Job.load(args.job, expect_packet_digest=args.expect_packet_digest, need_answers=True)
         if args.render:
             if args.out is None:

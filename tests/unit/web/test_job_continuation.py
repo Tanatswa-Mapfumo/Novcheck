@@ -274,6 +274,7 @@ def _fake_render(path: Path, job: Path, pins: dict[str, str]) -> Path:
                 "packet_digest": RUN11_DIGEST,
                 "complete": True,
                 "first_pass_pins": pins,
+                "batch_recovery": cont.BATCH_RECOVERY[0],
             }
         )
     )
@@ -495,3 +496,28 @@ def test_the_runner_metadata_mirrors_the_reference_profile() -> None:
     assert "STEP_RECOVERY_KEY" in branches["compact_role"]
     assert "STEP_RECOVERY_KEY" not in branches["batch"]
     assert STEP_RECOVERY_KEY == "phase7_step_recovery_note"
+
+
+def test_paid_refuses_a_render_of_another_batch_recovery_selector(
+    job11: Path, tmp_path: Path
+) -> None:
+    kit = _kit(tmp_path)
+    job = cont.Job.load(job11, expect_packet_digest=RUN11_DIGEST, need_answers=True)
+    args = _args(kit, job11, RUN11_DIGEST, _record(RUN11_DIGEST))
+    before = cont.BATCH_RECOVERY[0]
+    never = httpx.MockTransport(lambda _r: pytest.fail("sent before the render check"))
+    try:
+        for selector in cont.BATCH_RECOVERIES:
+            cont.set_batch_recovery(selector)
+            other = next(s for s in cont.BATCH_RECOVERIES if s != selector)
+            args.rendered = _fake_render(
+                tmp_path / "render.json", job11, dict.fromkeys(cont.FIRST_PASS_TASKS, "0" * 64)
+            )
+            cont.set_batch_recovery(other)  # the render was made under the other one
+            with pytest.raises(cont.ContinuationRefused, match="batch recovery selector"):
+                cont.paid(args, job, transport=never, read_key=lambda _c: FAKE_KEY, now=OFF_PEAK)
+        with pytest.raises(cont.ContinuationRefused):
+            cont.set_batch_recovery("patch-v2")
+    finally:
+        cont.set_batch_recovery(before)
+    assert not list(kit["evidence"].rglob("*"))

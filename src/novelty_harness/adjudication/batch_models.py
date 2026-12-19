@@ -113,6 +113,19 @@ class RecoveryCitationItemV1(BudgetRecord):
         return self
 
 
+# ADR-087 (option P): the patch answer of a patch-v1 attempt 2 under the role passage
+# rule. Only the corrected passage_ids list of each named finding; the application
+# applies it to the stored attempt-1 answer. No docstring: it would enter the schema.
+class BatchCitationPatchEntryV1(BudgetRecord):
+    item_index: Annotated[int, Field(ge=0)]
+    finding_index: Annotated[int, Field(ge=0)]
+    passage_ids: tuple[NonBlankText, ...]
+
+
+class BatchCitationPatchV1(BudgetRecord):
+    patches: tuple[BatchCitationPatchEntryV1, ...] = Field(min_length=1)
+
+
 class RoleBatchAttemptV1(Phase7Scoped):
     contract_kind: Literal["phase7-role-batch-attempt-v1"] = "phase7-role-batch-attempt-v1"
     invocation_id: NonBlankText
@@ -179,6 +192,14 @@ class RoleBatchAttemptOutcomeV1(BudgetRecord):
     guard_difference: RoleBatchGuardDifferenceV1 | None = Field(
         default=None, exclude_if=lambda v: v is None
     )
+    # ADR-087 (option P), patch-v1 attempt 2 only: ``response`` is the model's patch
+    # exactly as observed (its hash is the audited response hash); this is the stored
+    # attempt-1 answer with the patch applied, which the batch store re-derives from
+    # those two and refuses if it differs. Omitted when absent, so every earlier
+    # outcome keeps its bytes and its content-derived outcome ID.
+    applied_response: dict[str, JsonValue] | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
 
     @model_validator(mode="after")
     def guard_difference_only_on_guard_rejection(self) -> "RoleBatchAttemptOutcomeV1":
@@ -188,6 +209,12 @@ class RoleBatchAttemptOutcomeV1(BudgetRecord):
         ):
             raise ValueError("GUARD_REJECTED requires a rejected outcome and its difference")
         return self
+
+
+def outcome_answer(outcome: RoleBatchAttemptOutcomeV1) -> JsonValue:
+    """The role answer an outcome stands for: the applied answer of an ADR-087 patch
+    attempt, otherwise the observed response itself."""
+    return outcome.response if outcome.applied_response is None else outcome.applied_response
 
 
 class RoleBatchItemExecutionV1(BudgetRecord):

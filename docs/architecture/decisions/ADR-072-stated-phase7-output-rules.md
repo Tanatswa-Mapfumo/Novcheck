@@ -37,3 +37,7 @@ An audit of every check a role answer meets (schemas, `needs.py`, `roles.py` cit
 - A model that follows the rules can no longer be sent toward a Gate D gap that the packet cannot support.
 - Run 11's packet digest is unchanged; the probe's request digests change, so a re-probe needs a new owner approval record.
 - If rejected: point the compact set back at v4 / batch-v3 and remove the v5 entries, `output_rules.py`, `shared_value_error` and the keep sentence. No stored record depends on them.
+
+## Amendment (18 Dec 2026, Proposed, ADR-087)
+
+A third value of the batch recovery selector, `patch-v1`, behaves as `named-rule-v1` except for attempt 2 under the role passage rule, which becomes a patch attempt (ADR-087). `named-rule-v1` stays the reference profile's value.
