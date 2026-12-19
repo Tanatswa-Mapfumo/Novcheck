@@ -740,7 +740,14 @@ def file_sha256(path: Path) -> str | None:
         return None
 
 
-def report_only(job: Job, source: Path, out: Path) -> dict[str, Any]:
+def report_only(
+    job: Job,
+    source: Path,
+    out: Path,
+    *,
+    expect_adjudication_id: str | None = None,
+    expect_frozen_store_sha256: str | None = None,
+) -> dict[str, Any]:
     """ADR-094: the zero-call report step on a paid continuation's frozen store. The
     paid store is only read: it is copied (SQLite online backup) into ``out`` each time,
     so the step can be repeated after a crash or a code fix without paying again. No
@@ -773,6 +780,15 @@ def report_only(job: Job, source: Path, out: Path) -> dict[str, Any]:
         or cast(dict[str, Any], step).get("owed") is not True
     ):
         raise ContinuationRefused("the paid step did not end at a frozen adjudication")
+    # The values the paid step printed, passed by hand, so a packed summary and store
+    # from another paid step cannot stand in for this one.
+    if expect_adjudication_id is not None and adjudication_id != expect_adjudication_id:
+        raise ContinuationRefused("frozen adjudication ID differs from the expected one")
+    if (
+        expect_frozen_store_sha256 is not None
+        and record.get("frozen_store_sha256") != expect_frozen_store_sha256
+    ):
+        raise ContinuationRefused("frozen store hash differs from the expected one")
     store = source / "work" / PAID_STORE
     if not store.is_file():
         raise ContinuationRefused("the paid step's frozen store is missing")
@@ -1271,6 +1287,14 @@ def parse(argv: Sequence[str] | None) -> argparse.Namespace:
         help="ADR-094: the zero-call report step on --report-from's frozen store",
     )
     parser.add_argument("--report-from", type=Path, help="paid evidence directory (probe-NN)")
+    parser.add_argument(
+        "--expect-adjudication-id",
+        help="--report-only: the adjudication_id the paid step printed (required)",
+    )
+    parser.add_argument(
+        "--expect-frozen-store-sha256",
+        help="--report-only: the frozen_store_sha256 the paid step printed (required)",
+    )
     return parser.parse_args(argv)
 
 
@@ -1289,7 +1313,19 @@ def main(argv: Sequence[str] | None = None) -> int:
             if args.out is None or args.report_from is None:
                 print("REFUSED: --report-only needs --report-from and --out")
                 return 2
-            summary = report_only(job, args.report_from, args.out)
+            if args.expect_adjudication_id is None or args.expect_frozen_store_sha256 is None:
+                print(
+                    "REFUSED: --report-only needs --expect-adjudication-id and "
+                    "--expect-frozen-store-sha256 (both printed by the paid step)"
+                )
+                return 2
+            summary = report_only(
+                job,
+                args.report_from,
+                args.out,
+                expect_adjudication_id=args.expect_adjudication_id,
+                expect_frozen_store_sha256=args.expect_frozen_store_sha256,
+            )
             print(json.dumps(summary, indent=2))
             return 0 if summary["stop"] is None else 1
         if args.render:
