@@ -288,9 +288,11 @@ async def run_rebuttals(
                 )
             )
         prosecution_rebuttal, defense_rebuttal = await asyncio.gather(
-            prosecutor_port.propose(authoritative_packet, selected_ids, defenses[selected_target]),
+            prosecutor_port.propose(
+                authoritative_packet, selected_ids, defenses[selected_target], disputes=selected
+            ),
             defender_port.propose(
-                authoritative_packet, selected_ids, prosecutions[selected_target]
+                authoritative_packet, selected_ids, prosecutions[selected_target], disputes=selected
             ),
         )
         rebuttals = (
@@ -327,6 +329,10 @@ async def run_rebuttals(
                         {
                             "packet": authoritative_packet.model_dump(mode="json"),
                             "disputed_ids": list(selected_ids),
+                            "dispute_arguments": [
+                                {"dispute_id": d.dispute_id, "argument_ids": list(d.argument_ids)}
+                                for d in selected
+                            ],
                             "other_case": (
                                 defenses[selected_target]
                                 if rebuttal.role == "PROSECUTOR"

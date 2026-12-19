@@ -40,6 +40,7 @@ from novelty_harness.adjudication.roles import (
     DEFENSE_RESPONSE_MODELS,
     PROSECUTION_RESPONSE_MODELS,
     DefenseCase,
+    Dispute,
     ProsecutionCase,
     RebuttalCase,
     RoleArgument,
@@ -450,8 +451,31 @@ class RebuttalModelAdapter(Phase7ModelAdapter):
         packet: AdjudicationCasePacket,
         disputed_ids: tuple[str, ...],
         other_case: ProsecutionCase | DefenseCase,
+        *,
+        disputes: tuple[Dispute, ...] = (),
     ) -> RebuttalCase:
+        """ADR-091: with ``disputes`` (the selected disputes), the request also shows
+        both sides' argument IDs of each dispute, the only IDs ``argument_ids`` may
+        name, and the validator checks them, so a wrong link is a named retry instead
+        of the authority check ending the run."""
         method = current_method("REBUTTAL", self.method_set)
+        if tuple(d.dispute_id for d in disputes) not in ((), tuple(disputed_ids)):
+            raise ValueError("Rebuttal disputes differ from the selected dispute IDs")
+        arguments = {d.dispute_id: frozenset(d.argument_ids) for d in disputes}
+
+        def validate(case: RebuttalCase) -> RebuttalCase:
+            case = validate_rebuttal_case(clarify_unproved_gate_d(case, packet), packet)
+            # The same rule as the store's check (phase7_store, "Rebuttal links differ
+            # from committed disputes"): named disputes are selected ones, and each
+            # argument ID belongs to one of the named disputes.
+            if disputes and not (
+                set(case.dispute_ids) <= set(arguments)
+                and set(case.argument_ids)
+                <= {a for dispute_id in case.dispute_ids for a in arguments[dispute_id]}
+            ):
+                raise ValueError("Rebuttal links differ from validated dispute arguments")
+            return case
+
         return await self._run(
             SemanticTaskSpec("phase7_rebuttal", method.version, RebuttalCase),
             method.instruction,
@@ -461,9 +485,30 @@ class RebuttalModelAdapter(Phase7ModelAdapter):
                     label="selected_disputes",
                     text=canonical_json(cast(JsonValue, list(disputed_ids))),
                 ),
+                *(
+                    (
+                        ContextBlock(
+                            label="selected_dispute_arguments",
+                            text=canonical_json(
+                                cast(
+                                    JsonValue,
+                                    [
+                                        {
+                                            "dispute_id": d.dispute_id,
+                                            "argument_ids": list(d.argument_ids),
+                                        }
+                                        for d in disputes
+                                    ],
+                                )
+                            ),
+                        ),
+                    )
+                    if disputes
+                    else ()
+                ),
                 ContextBlock(label="other_case", text=canonical_json(other_case)),
             ),
-            lambda case: validate_rebuttal_case(clarify_unproved_gate_d(case, packet), packet),
+            validate,
             rebuttal_guard(),
             lambda rule, data: rebuttal_items(rule, data, packet, other_case.target_id),
         )

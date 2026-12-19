@@ -782,7 +782,7 @@ def _real_ports(packet, *, disputed=False):
             )
 
     class NoRebuttal:
-        async def propose(self, packet, disputed_ids, other_case):
+        async def propose(self, packet, disputed_ids, other_case, **_kwargs):
             from novelty_harness.adjudication.roles import RebuttalCase
 
             role = "DEFENDER" if isinstance(other_case, ProsecutionCase) else "PROSECUTOR"
