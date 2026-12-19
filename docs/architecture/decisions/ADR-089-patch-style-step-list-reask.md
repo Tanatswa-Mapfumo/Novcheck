@@ -1,6 +1,6 @@
 # ADR-089: A rebuttal or judge retry for a list rule asks only for the corrected lists
 
-- Status: **Proposed**. Needs the owner's card. Branch `claude/p7-step-patch-reask` on ADR-084 (`claude/p7-step-named-items` 860152fe). The switch that turns it on is a separate commit.
+- Status: **Proposed**. Needs the owner's card. Independent review 19 Dec: CONFORMING WITH FINDINGS (schema docstrings, journal marker, proposal binding, strict read, error labels, test gaps; all fixed). Branch `claude/p7-step-patch-reask` on ADR-084 (`claude/p7-step-named-items` 860152fe). The switch that turns it on is a separate commit.
 - Date: 19 December 2026
 - Follows: ADR-083 (named rule), ADR-084 (named entries), ADR-087 (patch-style batch retry).
 
@@ -29,7 +29,10 @@ A fourth selector value, `phase7_step_recovery_note: patch-items-v1`, works like
 - `execution.py` admits a patch exactly when the configuration selects patch-items-v1 and items are stored.
 - The approved invocation text is then exactly `patch_instruction(...)`, and the patch's lists must be exactly `patch_fields(items)`.
 - `phase7_store` checks the same on record and freeze.
-- The proposal stored is the applied answer, and its hash is bound as before.
+- The proposal stored is the applied answer, and its hash is bound as before. The store also checks that the proposal holds exactly each patched list.
+- The merged answer is read as the runner reads an answer: from JSON, in strict mode.
+- The patch models carry no docstrings, so no ADR text enters the schema sent to the model.
+- The re-ask journal (reask-notes.jsonl) gains the marker "\nRejected rule: ", so a patch retry's note is journaled from the rule on. This also covers ADR-087's batch patch, once merged.
 
 ## What does not change
 
@@ -39,5 +42,7 @@ No validator, guard, limit, prompt, rubric or method version changes. Attempt-1 
 
 - The store cannot re-derive the applied answer from attempt 1, because attempt 1's answer is not stored on the artifact (the ADR-084 limit). It checks the patch's shape and the final proposal.
 - The guard still refuses what it refused before. For example, removing a held basis ID ends the step, as it should.
-- The model still chooses the IDs. A patch that keeps a refused ID ends the step.
+- The model still chooses the IDs. A patch that keeps a refused ID ends the step. A patch may also add IDs the rule allows (for example another allowed passage, or a comparison of the same target). The validator accepts them, and the guard allows them where it does not pin the list (rebuttal citations). This is the same as ADR-087.
+- The rejected_lists block shows the model its own lists as untrusted context, as ADR-087 shows its findings.
+- Untested end to end: freezing a run that holds a patched artifact, and a provider failure or budget refusal on the patch call. That call goes through the same runner as any attempt 2, and a provider failure is passed through with its own message.
 - Not live-tested. No run has reached rebuttals or judges. The tests drive the real adapter with queued answers.

@@ -139,18 +139,17 @@ class StepRecoveryItemV1(ContractModel):
         return self
 
 
+# ADR-089: one corrected top-level ID list of a rebuttal or judge answer. No docstring:
+# it would enter the JSON schema sent to the model.
 class StepListPatchEntryV1(ContractModel):
-    """ADR-089: one corrected top-level ID list of a rebuttal or judge answer."""
-
     model_config = ConfigDict(frozen=True)
     field: StepItemField
     ids: tuple[Annotated[str, Field(min_length=1, max_length=200)], ...] = Field(max_length=200)
 
 
+# ADR-089: the patch-items-v1 attempt 2 answer: only the corrected lists, one entry
+# per list, which the application writes into attempt 1's answer. No docstring.
 class StepListPatchV1(ContractModel):
-    """ADR-089: the patch-items-v1 attempt 2 answer: only the corrected lists, one
-    entry per list, which the application writes into attempt 1's answer."""
-
     model_config = ConfigDict(frozen=True)
     lists: tuple[StepListPatchEntryV1, ...] = Field(min_length=1, max_length=11)
 

@@ -184,6 +184,10 @@ def validate_semantic_execution(
     proposal = document["finding"] if artifact.kind == "JUDGE_RUN" else document
     if execution.proposal_hash != canonical_hash(proposal):
         raise ValueError("Semantic execution proposal hash differs")
+    if execution.recovery_patch is not None and any(
+        proposal.get(entry.field) != list(entry.ids) for entry in execution.recovery_patch.lists
+    ):  # ADR-089: the stored proposal holds exactly the patched lists
+        raise ValueError("Semantic execution proposal differs from its list patch")
     if "prompt_version" in proposal and proposal["prompt_version"] != execution.prompt_version:
         raise ValueError("Proposal prompt version differs from actual execution")
     if artifact.kind == "JUDGE_RUN" and (

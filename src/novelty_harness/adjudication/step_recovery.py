@@ -518,6 +518,9 @@ def check_step_items(
 # --- ADR-089: patch-style list retry (selector value patch-items-v1) ---
 
 PATCH_NOTE = "patch-items-v1"
+# Where a patch retry's note starts (also the batch patch's, ADR-087): the re-ask journal
+# marker for retries that carry no RECOVERY_INSTRUCTION.
+REJECTED_RULE_MARKER = "\nRejected rule: "
 STEP_PATCH_HEAD = (
     "\nYour previous answer was rejected only for the lists named below. The application "
     "keeps that answer and changes nothing else in it, so do not follow the output format "
@@ -555,7 +558,7 @@ def patch_instruction(instruction: str, rule: str, items: Sequence[StepRecoveryI
     )
     return (
         instruction
-        + "\nRejected rule: "
+        + REJECTED_RULE_MARKER
         + rule
         + "."
         + STEP_PATCH_HEAD

@@ -439,8 +439,14 @@ class Phase7ModelAdapter:
         try:
             patch = await self._runner.run(patch_spec, text, patch_blocks)
             merged = apply_step_patch(items, first_data, patch)
-            result = spec.output_model.model_validate(merged)
-        except (SemanticOutputValidationError, StepPatchMismatch, ValidationError) as error:
+            # As the runner reads an answer: strict, from JSON (structured.py).
+            result = spec.output_model.model_validate_json(canonical_json(merged), strict=True)
+        except SemanticOutputValidationError as error:
+            if error.audit.validation_state != "INVALID":
+                raise Phase7ModelOutputError(str(error), self.audits) from error
+            self._record(spec.task_name, 1, PHASE7_SCHEMA_CATEGORY, STEP_PATCH_REJECTED, False)
+            raise Phase7ModelOutputError(STEP_PATCH_REJECTED, self.audits) from error
+        except (StepPatchMismatch, ValidationError) as error:
             self._record(spec.task_name, 1, PHASE7_SCHEMA_CATEGORY, STEP_PATCH_REJECTED, False)
             raise Phase7ModelOutputError(STEP_PATCH_REJECTED, self.audits) from error
         if guarded is not None and first_facts is not None:
@@ -462,7 +468,9 @@ class Phase7ModelAdapter:
                 "Phase 7 proposal failed packet membership validation", self.audits
             ) from error
         if self.model_config_id != config_id:
-            raise ValueError("Semantic model configuration changed during execution")
+            raise Phase7ModelOutputError(
+                "Semantic model configuration changed during execution", self.audits
+            )
         matching = [
             a
             for a in self.audits
@@ -471,7 +479,7 @@ class Phase7ModelAdapter:
             and a.validation_state == "VALIDATED"
         ]
         if not matching:
-            raise ValueError("Semantic invocation audit is missing")
+            raise Phase7ModelOutputError("Semantic invocation audit is missing", self.audits)
         audit = matching[-1]
         self._executions[canonical_hash(proposal)] = SemanticExecutionRecord(
             invocation_prompt_hash=canonical_hash(actual_blocks[0].text),
