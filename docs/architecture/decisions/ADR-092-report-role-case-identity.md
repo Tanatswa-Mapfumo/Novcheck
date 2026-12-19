@@ -1,6 +1,6 @@
 # ADR-092: The report keys a role case by role and target as well as its case_id
 
-- Status: **Proposed**. Needs the owner's card. Branch `claude/report-role-identity` on the card set 38da431a.
+- Status: **Proposed**. Needs the owner's card. Independent review 19 Dec: CONFORMING WITH FINDINGS (cross-target challenge binding, saved-report digests, test wording; fixed). Branch `claude/report-role-identity` on the card set 38da431a.
 - Date: 19 December 2026
 - Follows: ADR-091 (found by the same zero-call replay).
 
