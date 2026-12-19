@@ -20,13 +20,14 @@ A py-spy profile of the compile: about 69% of the time is `revalidate_report_bun
    - It copies the paid store with SQLite's online backup into `--out` each time and works on the copy: the paid store is never written, so the step can be repeated after a crash or a code fix without paying again.
    - No credential is read, no client or provider is built, `REPORT_CALLS` must be 0, and socket connects, sends to an address and the socket module's name lookups raise in the process while it runs (`no_network`).
    - No approval record, ledger row, lock or deadline. It writes `report-summary.json` (paid step, the paid summary's SHA-256, adjudication and report IDs, outputs, `model_calls` 0, stop, times).
+   - On the command line it needs `--expect-adjudication-id` and `--expect-frozen-store-sha256`, the values the paid step printed, passed by hand, so a packed summary and store from another paid step cannot stand in for this one. The step may run on another machine from a packed copy of the paid evidence directory.
 3. The render's and paid summary's `report_step` say plainly that the report is separate and still owed.
 
 No product code changes.
 
 ## Tests
 
-Fast (`tests/unit/web/test_job_continuation_report_step.py`): refusals (another job, packet or mode; no adjudication; a stop; no store; a used directory), the network block and its restore, the `report_step` statement. Slow (the equivalence test): the paid step ends at freeze with no outputs; the report step produces every export; a second report step from the same store gives byte-identical `summary.md`, `evidence.md` and `report.md`, the paid store unchanged; the ADR-093 reuse run's report step carries section G.
+Fast (`tests/unit/web/test_job_continuation_report_step.py`): refusals (another job, packet or mode; no adjudication; a stop; no store; a used directory; an adjudication ID or store hash other than the expected one; the command line without both expected values), the network block and its restore, the `report_step` statement. Slow (the equivalence test): the paid step ends at freeze with no outputs; the report step produces every export; a second report step from the same store gives byte-identical `summary.md`, `evidence.md` and `report.md`, the paid store unchanged; the ADR-093 reuse run's report step carries section G.
 
 ## Limits
 

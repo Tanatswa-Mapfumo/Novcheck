@@ -104,3 +104,29 @@ def test_render_and_paid_state_that_the_report_is_separate_and_owed() -> None:
     step = cont.report_step(owed=True)
     assert step["separate"] is True and step["owed"] is True and step["model_calls"] == 0
     assert "--report-only" in step["how"]
+
+
+def test_the_values_the_paid_step_printed_must_match(tmp_path: Path) -> None:
+    job = FakeJob(tmp_path / JOB)
+    source = paid_dir(tmp_path)
+    with pytest.raises(cont.ContinuationRefused, match="adjudication ID differs"):
+        cont.report_only(job, source, tmp_path / "out", expect_adjudication_id="p7frozen_other")  # type: ignore[arg-type]
+    with pytest.raises(cont.ContinuationRefused, match="store hash differs"):
+        cont.report_only(job, source, tmp_path / "out", expect_frozen_store_sha256="0" * 64)  # type: ignore[arg-type]
+    assert not (tmp_path / "out").exists()
+
+
+def test_the_command_line_report_step_needs_both_expected_values(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def load(*_args: object, **_kwargs: object) -> FakeJob:
+        return FakeJob(tmp_path / JOB)
+
+    monkeypatch.setattr(cont.Job, "load", load)
+    base = ["--job", str(tmp_path / JOB), "--expect-packet-digest", DIGEST, "--report-only"]
+    base += ["--report-from", str(paid_dir(tmp_path)), "--out", str(tmp_path / "out")]
+    assert cont.main([*base, "--expect-adjudication-id", "p7frozen_test"]) == 2
+    assert (
+        "needs --expect-adjudication-id and --expect-frozen-store-sha256" in capsys.readouterr().out
+    )
+    assert not (tmp_path / "out").exists()
