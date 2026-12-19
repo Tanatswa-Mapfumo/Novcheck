@@ -309,12 +309,15 @@ class Phase7ModelAdapter:
     ) -> T:
         # ADR-056: the first answer's verdict facts, read from plain JSON, so an
         # answer rejected by a nested validator (a schema error) is guarded too.
+        # Local aliases: the merged loop is past the type checker's inference depth.
+        runner: SemanticRunner = self._runner
+        step_version: str | None = spec.prompt_version
         guarded = guard if self.reask is not None else None
         first_data: Any = None
         first_facts: Any = None
         # ADR-083: under named-rule-v1 a rebuttal or judge attempt 2 names attempt
         # 1's rule (an exact constant or a fixed phrase) and what the guard keeps.
-        note = step_recovery_note(self._runner.config.metadata)
+        note = step_recovery_note(runner.config.metadata)
         keep: str | None = NAMED_TASKS.get(spec.task_name) if note != "generic-v1" else None
         rule: str | None = None
         # ADR-084: under named-items-v1 a list rule also names the refused entries.
@@ -329,7 +332,7 @@ class Phase7ModelAdapter:
         # ADR-099: only a judge step of a configuration selecting record-v1 records a
         # refused answer; absent the selector every error is exactly as before.
         recording: bool = spec.task_name == JUDGE_TASK and judge_no_decision_selected(
-            self._runner.config.metadata
+            runner.config.metadata
         )
         start: int = len(self.audits)
         for attempt in range(2):
@@ -376,7 +379,9 @@ class Phase7ModelAdapter:
                             "Phase 7 named recovery lacks the observed rejection", self.audits
                         )
                     current_instruction += named_step_note(
-                        keep, rule, prompt_version=spec.prompt_version
+                        keep,  # pyright: ignore[reportUnknownArgumentType]
+                        rule,
+                        prompt_version=step_version,
                     )
                     if items is not None:
                         current_instruction += items_note(items)
@@ -385,9 +390,9 @@ class Phase7ModelAdapter:
                 config_id = self.model_config_id
                 call_config = LLMCallConfig.model_validate(
                     {
-                        **self._runner.config.model_dump(),
+                        **runner.config.model_dump(),
                         "metadata": {
-                            **self._runner.config.metadata,
+                            **runner.config.metadata,
                             "task_name": spec.task_name,
                             "prompt_version": spec.prompt_version,
                         },
@@ -410,7 +415,7 @@ class Phase7ModelAdapter:
                     }
                 )
                 if not attempt and note in PATCH_NOTES and keep is not None:
-                    result, first_response = await self._runner.run_with_answer(
+                    result, first_response = await runner.run_with_answer(
                         spec, current_instruction, blocks
                     )
                     first_response_hash = next(
@@ -422,7 +427,7 @@ class Phase7ModelAdapter:
                         None,
                     )
                 else:
-                    result = await self._runner.run(spec, current_instruction, blocks)
+                    result = await runner.run(spec, current_instruction, blocks)
                 if not attempt:
                     first_data = result.model_dump(mode="json")
                 elif guarded is not None and first_facts is not None:
@@ -474,7 +479,7 @@ class Phase7ModelAdapter:
                     request_hash=audit.request_hash,
                     response_hash=audit.response_hash,
                     proposal_hash=canonical_hash(proposal),
-                    model_name=self._runner.config.model,
+                    model_name=runner.config.model,
                     provider_version=audit.call.provider_version,
                     latency_ms=max(
                         0.0, (audit.call.finished_at - audit.call.started_at).total_seconds() * 1000

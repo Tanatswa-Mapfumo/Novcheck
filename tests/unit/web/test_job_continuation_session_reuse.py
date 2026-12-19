@@ -127,6 +127,17 @@ def test_two_different_answers_for_one_request_are_refused(tmp_path: Path) -> No
         cont.SessionReuse.load(source, FakeJob(tmp_path / JOB))  # type: ignore[arg-type]
 
 
+def test_mac_appledouble_files_in_the_saved_session_are_skipped(tmp_path: Path) -> None:
+    # A copy made on a Mac can carry "._01-..." resource-fork files beside each request;
+    # they are not JSON and are not requests, so the loader must not read them.
+    source = session(tmp_path)
+    for path in list((source / "sent").glob("*.json")):
+        (source / "sent" / f"._{path.name}").write_bytes(b"\x00\x05\x16\x07\xff\xfe")
+    reuse = cont.SessionReuse.load(source, FakeJob(tmp_path / JOB))  # type: ignore[arg-type]
+    assert reuse.in_process_limit() == len(SAVED)
+    assert set(reuse.request_pins()) == set(TASKS)
+
+
 def test_a_saved_answer_is_given_only_for_the_identical_request(tmp_path: Path) -> None:
     reuse = load(tmp_path)
     sent = bodies()
