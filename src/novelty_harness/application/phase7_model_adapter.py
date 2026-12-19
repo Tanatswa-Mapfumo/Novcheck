@@ -12,6 +12,16 @@ from novelty_harness.adjudication.compact_display import (
     role_packet_projection,
 )
 from novelty_harness.adjudication.judge import JudgeFinding, validate_judge_finding
+from novelty_harness.adjudication.judge_no_decision import (
+    JUDGE_TASK,
+    JudgeRefusal,
+    RefusalKind,
+    RefusedAttempt,
+    judge_no_decision_selected,
+)
+from novelty_harness.adjudication.judge_no_decision import (
+    STEP_PATCH_REJECTED as PATCH_RULE,
+)
 from novelty_harness.adjudication.method_registry import (
     Phase7Method,
     Phase7MethodSet,
@@ -86,16 +96,37 @@ from novelty_harness.runtime.semantic.structured import (
 )
 from novelty_harness.runtime.tracing.hashing import canonical_hash, canonical_json
 
-# ADR-089: the fixed log line of a patch that could not be applied or read.
-STEP_PATCH_REJECTED = "Phase 7 list patch could not be applied"
+# ADR-089: the fixed log line of a patch that could not be applied or read (defined
+# with the ADR-099 refusal rules; same text).
+STEP_PATCH_REJECTED = PATCH_RULE
+# Raised inside the attempt but about the system, never the answer (ADR-099: a step
+# ending on one of these is never recorded as a refused judge answer).
+_INTEGRITY_MESSAGES = frozenset(
+    {
+        "Semantic model configuration changed during execution",
+        "Semantic invocation audit is missing",
+    }
+)
 
 
 class Phase7ModelOutputError(ValueError):
-    """Operational model failure; it is never a semantic UNASSESSABLE finding."""
+    """Operational model failure; it is never a semantic UNASSESSABLE finding.
 
-    def __init__(self, message: str, audits: tuple[SemanticCallAudit, ...]) -> None:
+    ``refusal`` (ADR-099) is set only for a judge step of a configuration that selects
+    ``phase7_judge_no_decision=record-v1`` and only when a model-output check refused
+    the answer after its one retry (or its facts were unreadable). Every other failure
+    leaves it None and still ends the run."""
+
+    def __init__(
+        self,
+        message: str,
+        audits: tuple[SemanticCallAudit, ...],
+        *,
+        refusal: JudgeRefusal | None = None,
+    ) -> None:
         super().__init__(message)
         self.audits = audits
+        self.refusal = refusal
 
 
 class Phase7ModelCallRecord(ContractModel):
@@ -140,6 +171,41 @@ class Phase7ModelAdapter:
             return guard.facts(data)
         except FactsUnreadable:
             return False
+
+    def _refused(
+        self,
+        message: str,
+        recording: bool,
+        start: int,
+        task: str,
+        kind: RefusalKind,
+        first_rule: str | None,
+        final_rule: str,
+    ) -> Phase7ModelOutputError:
+        """ADR-099: the step's terminal error, carrying the refusal only when the
+        configuration records it. A refusal that cannot be built (an unexpected audit
+        count, a rule that is not a fixed constant) is left off: the run then ends as
+        before, never records something unchecked."""
+        refusal: JudgeRefusal | None = None
+        if recording:
+            try:
+                refusal = JudgeRefusal(
+                    kind=kind,
+                    first_rule=first_rule if first_rule is not None else final_rule,
+                    final_rule=final_rule,
+                    attempts=tuple(
+                        RefusedAttempt(
+                            request_hash=a.request_hash,
+                            response_hash=a.response_hash,
+                            validation_state=a.validation_state,
+                        )
+                        for a in self.audits[start:]
+                        if a.task_name == task and a.validation_state != "PROVIDER_FAILURE"
+                    ),
+                ).checked()
+            except ValueError:  # JudgeNoDecisionRejected or a pydantic ValidationError
+                refusal = None
+        return Phase7ModelOutputError(message, self.audits, refusal=refusal)
 
     def _record(self, task: str, attempt: int, category: str, message: str, retry: bool) -> None:
         if self.reask is not None:
@@ -245,6 +311,12 @@ class Phase7ModelAdapter:
         # kept under patch-items-v1 so the patch record can be re-derived by the store.
         first_response: JsonValue = None
         first_response_hash: str | None = None
+        # ADR-099: only a judge step of a configuration selecting record-v1 records a
+        # refused answer; absent the selector every error is exactly as before.
+        recording = spec.task_name == JUDGE_TASK and judge_no_decision_selected(
+            self._runner.config.metadata
+        )
+        start = len(self.audits)
         for attempt in range(2):
             current_instruction = instruction
             if attempt and note == PATCH_NOTE and keep is not None and items is not None:
@@ -262,6 +334,8 @@ class Phase7ModelAdapter:
                     items,
                     first_response,
                     first_response_hash,
+                    recording=recording,
+                    start=start,
                 )
             if attempt:
                 current_instruction += RECOVERY_INSTRUCTION
@@ -275,6 +349,7 @@ class Phase7ModelAdapter:
                     )
                     if items is not None:
                         current_instruction += items_note(items)
+            validating = False  # ADR-099: True only while the validator reads the answer
             try:
                 config_id = self.model_config_id
                 call_config = LLMCallConfig.model_validate(
@@ -334,10 +409,18 @@ class Phase7ModelAdapter:
                             STEP_VERDICT_CHANGED,
                             False,
                         )
-                        raise Phase7ModelOutputError(
-                            "Phase 7 re-ask changed a verdict or finding", self.audits
+                        raise self._refused(
+                            "Phase 7 re-ask changed a verdict or finding",
+                            recording,
+                            start,
+                            spec.task_name,
+                            "GUARD",
+                            rule,
+                            STEP_VERDICT_CHANGED,
                         ) from changed
+                validating = True
                 proposal = validate(result)
+                validating = False
                 if self.model_config_id != config_id:
                     raise ValueError("Semantic model configuration changed during execution")
                 matching = [
@@ -383,7 +466,25 @@ class Phase7ModelAdapter:
                         rule = step_rejected_rule(error, schema=True)
                         continue
                     if readable is False:
-                        raise Phase7ModelOutputError(UNREADABLE_MESSAGE, self.audits) from error
+                        raise self._refused(
+                            UNREADABLE_MESSAGE,
+                            recording,
+                            start,
+                            spec.task_name,
+                            "UNREADABLE",
+                            step_rejected_rule(error, schema=True),
+                            UNREADABLE_MESSAGE,
+                        ) from error
+                    # ADR-099: attempt 2's answer broke the schema.
+                    raise self._refused(
+                        str(error),
+                        recording,
+                        start,
+                        spec.task_name,
+                        "SCHEMA",
+                        rule,
+                        step_rejected_rule(error, schema=True),
+                    ) from error
                 raise Phase7ModelOutputError(str(error), self.audits) from error
             except ValueError as error:
                 if isinstance(error, Phase7ModelOutputError):
@@ -396,8 +497,19 @@ class Phase7ModelAdapter:
                     logged_message(error),
                     not attempt and readable is not False,
                 )
+                # ADR-099: only the validator's refusal of an answer may be recorded,
+                # never a provider, configuration or audit error raised as a ValueError.
+                integrity = not validating or str(error) in _INTEGRITY_MESSAGES
                 if readable is False:
-                    raise Phase7ModelOutputError(UNREADABLE_MESSAGE, self.audits) from error
+                    raise self._refused(
+                        UNREADABLE_MESSAGE,
+                        recording and not integrity,
+                        start,
+                        spec.task_name,
+                        "UNREADABLE",
+                        step_rejected_rule(error, schema=False),
+                        UNREADABLE_MESSAGE,
+                    ) from error
                 if not attempt:
                     first_facts = readable
                     rule = step_rejected_rule(error, schema=False)
@@ -414,8 +526,14 @@ class Phase7ModelAdapter:
                         except Exception:
                             items = None
                 if attempt:
-                    raise Phase7ModelOutputError(
-                        "Phase 7 proposal failed packet membership validation", self.audits
+                    raise self._refused(
+                        "Phase 7 proposal failed packet membership validation",
+                        recording and not integrity,
+                        start,
+                        spec.task_name,
+                        "VALIDATOR",
+                        rule,
+                        step_rejected_rule(error, schema=False),
                     ) from error
         raise Phase7ModelOutputError("Phase 7 model recovery exhausted", self.audits)
 
@@ -432,6 +550,9 @@ class Phase7ModelAdapter:
         items: tuple[StepRecoveryItemV1, ...],
         first_response: JsonValue,
         first_response_hash: str | None,
+        *,
+        recording: bool = False,
+        start: int = 0,
     ) -> T:
         """ADR-089 attempt 2: the model returns only the corrected lists; the application
         writes them into attempt 1's answer, which then meets the unchanged schema,
@@ -487,10 +608,26 @@ class Phase7ModelAdapter:
             if error.audit.validation_state != "INVALID":
                 raise Phase7ModelOutputError(str(error), self.audits) from error
             self._record(spec.task_name, 1, PHASE7_SCHEMA_CATEGORY, STEP_PATCH_REJECTED, False)
-            raise Phase7ModelOutputError(STEP_PATCH_REJECTED, self.audits) from error
+            raise self._refused(
+                STEP_PATCH_REJECTED,
+                recording,
+                start,
+                spec.task_name,
+                "PATCH",
+                rule,
+                STEP_PATCH_REJECTED,
+            ) from error
         except (StepPatchMismatch, ValidationError) as error:
             self._record(spec.task_name, 1, PHASE7_SCHEMA_CATEGORY, STEP_PATCH_REJECTED, False)
-            raise Phase7ModelOutputError(STEP_PATCH_REJECTED, self.audits) from error
+            raise self._refused(
+                STEP_PATCH_REJECTED,
+                recording,
+                start,
+                spec.task_name,
+                "PATCH",
+                rule,
+                STEP_PATCH_REJECTED,
+            ) from error
         if guarded is not None and first_facts is not None:
             try:
                 after = guarded.facts(result.model_dump(mode="json"))
@@ -499,15 +636,27 @@ class Phase7ModelAdapter:
                 guarded.keep(first_facts, after)
             except (StepVerdictChanged, FactsUnreadable) as changed:
                 self._record(spec.task_name, 1, STEP_VERDICT_CATEGORY, STEP_VERDICT_CHANGED, False)
-                raise Phase7ModelOutputError(
-                    "Phase 7 re-ask changed a verdict or finding", self.audits
+                raise self._refused(
+                    "Phase 7 re-ask changed a verdict or finding",
+                    recording,
+                    start,
+                    spec.task_name,
+                    "GUARD",
+                    rule,
+                    STEP_VERDICT_CHANGED,
                 ) from changed
         try:
             proposal = validate(result)
         except ValueError as error:
             self._record(spec.task_name, 1, PHASE7_NATIVE_CATEGORY, logged_message(error), False)
-            raise Phase7ModelOutputError(
-                "Phase 7 proposal failed packet membership validation", self.audits
+            raise self._refused(
+                "Phase 7 proposal failed packet membership validation",
+                recording,
+                start,
+                spec.task_name,
+                "VALIDATOR",
+                rule,
+                step_rejected_rule(error, schema=False),
             ) from error
         if self.model_config_id != config_id:
             raise Phase7ModelOutputError(

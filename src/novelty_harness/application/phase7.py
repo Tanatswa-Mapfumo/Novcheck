@@ -37,6 +37,11 @@ from novelty_harness.adjudication.judge import (
     compare_counterbalance,
     resolve_judge_comparisons,
 )
+from novelty_harness.adjudication.judge_no_decision import (
+    JUDGE_NO_DECISION_KIND,
+    JudgeNoDecision,
+    with_no_judge_decisions,
+)
 from novelty_harness.adjudication.method_registry import (
     NO_JUDGE_RUBRIC_LABELS,
     VALIDATORS_V1,
@@ -447,7 +452,17 @@ async def _run_phase7_attempt(
             )
         comparisons: list[CounterbalanceComparison] = []
         resolutions: list[JudgeResolution] = []
+        # ADR-099: refused judge answers recorded under record-v1. A dispute holding one
+        # gets no comparison and no resolution; its target is order-unstable below.
+        no_decisions = tuple(
+            JudgeNoDecision.model_validate_json(a.document_json)
+            for a in repository.load_phase7_artifacts(run_id)
+            if a.kind == JUDGE_NO_DECISION_KIND
+        )
+        undecided = {r.dispute_id for r in no_decisions}
         for dispute in disputes:
+            if dispute.dispute_id in undecided:
+                continue
             primary_pair = tuple(r for r in judge_runs if r.dispute_id == dispute.dispute_id)
             primary = compare_counterbalance(*primary_pair)
             alternate_pair = tuple(r for r in alternate_runs if r.dispute_id == dispute.dispute_id)
@@ -530,6 +545,10 @@ async def _run_phase7_attempt(
                 tuple(c for c in comparisons if c.target_id == target.id),
                 tuple(r for r in resolutions if r.target_id == target.id),
             )
+            target_no_decisions = tuple(r for r in no_decisions if r.target_id == target.id)
+            if target_no_decisions:
+                # ADR-099: as a judge pair whose orders disagree; nothing is used.
+                witness, stability = None, JudgeStability.MATERIAL_ORDER_INSTABILITY
             proposed_needs, proposed_gaps = artifact_proposed_needs(
                 semantic_artifacts, target.id, packet=packet
             )
@@ -564,15 +583,18 @@ async def _run_phase7_attempt(
             record("ROBUSTNESS_QUALIFICATION", robustness)
             record("DOMAIN_QUALIFICATION", domain)
             findings.append(
-                VerdictPermissionPolicy().evaluate(
-                    packet=packet,
-                    gate_a=gates[0],
-                    gate_b=gates[1],
-                    gate_c=gates[2],
-                    gate_d=gates[3],
-                    stability=stability,
-                    robustness=robustness,
-                    domain=domain,
+                with_no_judge_decisions(
+                    VerdictPermissionPolicy().evaluate(
+                        packet=packet,
+                        gate_a=gates[0],
+                        gate_b=gates[1],
+                        gate_c=gates[2],
+                        gate_d=gates[3],
+                        stability=stability,
+                        robustness=robustness,
+                        domain=domain,
+                    ),
+                    target_no_decisions,
                 )
             )
         overall = compose_assessment(tuple(findings), targets)
