@@ -7,13 +7,15 @@ own, byte for byte. Mock transports only: no network, no credential, no paid cal
 
 import argparse
 import asyncio
+import contextlib
 import hashlib
 import json
 import re
+import sqlite3
 from collections import Counter
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import pytest
@@ -656,10 +658,40 @@ def _paid_run(
         )
 
 
+_RUN_IDENTITY = re.compile(
+    r"^(p7batchinvoke|p7batchoutcome|p7batchitem|wirereservation|wirecheckpoint)_[0-9a-f]+$"
+)
+
+
+def _frozen_findings(paid: Path, adjudication_id: str) -> Any:
+    """The frozen document with the run's own identities masked by kind and position."""
+    with contextlib.closing(
+        sqlite3.connect(f"file:{paid / 'work' / 'phase6.sqlite3'}?mode=ro", uri=True)
+    ) as store:
+        (document,) = store.execute(
+            "select document_json from phase7_frozen_manifests where adjudication_id = ?",
+            (adjudication_id,),
+        ).fetchone()
+    frozen = json.loads(document)
+    del frozen["adjudication_id"], frozen["frozen_at"]
+    seen: dict[str, str] = {}
+
+    def mask(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {k: mask(v) for k, v in cast(dict[str, Any], value).items()}
+        if isinstance(value, list):
+            return [mask(v) for v in cast(list[Any], value)]
+        if isinstance(value, str) and (match := _RUN_IDENTITY.match(value)):
+            return seen.setdefault(value, f"{match.group(1)}#{len(seen)}")
+        return value
+
+    return mask(frozen)
+
+
 def check_session(directory: Path, bodies: list[tuple[str, str]], tmp_path: Path) -> None:
     """ADR-096: a paid continuation that stopped at its first judge is carried on from
     every answer it received. The carried-on run sends only the requests from the stop
-    on, writes ledger rows only for those, freezes the same adjudication as the full run,
+    on, writes ledger rows only for those, freezes the same findings as the full run,
     and its reader report states the reused answers."""
     original = [(t, h) for t, h in bodies if t in PHASE7]
     first = next((tmp_path / "evidence").glob("*/probe-01"))
@@ -695,7 +727,7 @@ def check_session(directory: Path, bodies: list[tuple[str, str]], tmp_path: Path
     assert not Counter(stopping.bodies) - Counter(original)  # the workflow's own requests
     assert len(rendered["requests_after_walk"]) == 1
 
-    # 3. The carried-on paid run sends only the rest, and freezes the same adjudication.
+    # 3. The carried-on paid run sends only the rest, and freezes the same findings.
     (tmp_path / "kit-session").mkdir()
     kit["root"] = tmp_path / "kit-session"
     before = live_smoke.ledger_total(kit["jobs"])[0]
@@ -712,13 +744,18 @@ def check_session(directory: Path, bodies: list[tuple[str, str]], tmp_path: Path
         reuse=reuse,
     )
     assert summary["stop"] is None, summary["stop"]
-    assert summary["adjudication_id"] == full["adjudication_id"]
+    # Each run draws its own batch invocation, outcome, item and wire identities, so the
+    # frozen ID differs (it does for an ADR-093 reuse run too); the frozen findings match.
+    second = next(kit["evidence"].glob("*/probe-04"))
+    assert summary["adjudication_id"] and summary["adjudication_id"] != full["adjudication_id"]
+    assert _frozen_findings(second, summary["adjudication_id"]) == _frozen_findings(
+        first, full["adjudication_id"]
+    )
     assert Counter(carry.bodies) == Counter(original) - Counter(stopping.bodies)
     sent = len(carry.bodies)
     assert live_smoke.ledger_total(kit["jobs"])[0] == before + sent
     ledger = kit["jobs"] / "probe-continuation-test-04"
     assert len((ledger / "model-usage-live.jsonl").read_text().splitlines()) == sent
-    second = next(kit["evidence"].glob("*/probe-04"))
     assert len(list((second / "sent").glob("*.reused-not-sent.json"))) == len(walked)
     assert summary["walk"] == rendered["walk"] and summary["walk_calls"] == 0
     reported = cont.report_only(job, second, tmp_path / "report-session")

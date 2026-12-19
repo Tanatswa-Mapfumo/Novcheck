@@ -68,7 +68,7 @@ No product code, prompt, validator, guard, store rule or limit changes. Phase 7 
 - **Slow** (the equivalence test, `check_session`):
   - a paid run stops at its first judge request (a transport failure);
   - the render walks exactly the answered requests and stops at the judge;
-  - the carried-on paid run sends only the remaining requests, writes ledger and usage rows only for those, and freezes the same adjudication ID as the uninterrupted run;
+  - the carried-on paid run sends only the remaining requests, writes ledger and usage rows only for those, and freezes the same findings as the uninterrupted run (the frozen ID itself differs, as it does after an ADR-093 reuse, because every run draws its own batch invocation, outcome, item and wire identities; the test compares the frozen document with those masked);
   - the report step's reader report states the reuse and lists it in G.
 
 ## Limits
