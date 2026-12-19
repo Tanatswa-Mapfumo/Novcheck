@@ -307,7 +307,8 @@ async def test_explicit_profile_composes_native_inputs_without_claiming_a_report
                 assert adapter.method_set == "compact-role-display-v1"
                 # ADR-083/084: their attempt 2 names attempt 1's rule and entries.
                 assert (
-                    adapter._runner.config.metadata["phase7_step_recovery_note"] == "patch-items-v1"
+                    adapter._runner.config.metadata["phase7_step_recovery_note"]
+                    == "patch-fields-v1"
                 )
             assert "phase7_step_recovery_note" not in batch_metadata
             # ADR-056 review M3: first-pass roles run only through the guarded batch
