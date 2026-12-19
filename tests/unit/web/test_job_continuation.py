@@ -439,8 +439,28 @@ def check_continuation(
         now=OFF_PEAK,
     )
     assert summary["stop"] is None, summary["stop"]
-    assert summary["report_id"] and summary["adjudication_id"]
-    assert {"md", "json", "yaml", "summary.md", "evidence.md"} <= set(summary["outputs"])
+    # ADR-094: the paid step ends at freeze; the report is owed to the zero-call step.
+    assert summary["adjudication_id"] and summary["report_id"] is None
+    assert summary["report_step"]["owed"] is True and not summary["outputs"]
+    paid_dir = next(kit["evidence"].glob("*/probe-01"))
+    store_before = (paid_dir / "work" / cont.PAID_STORE).read_bytes()
+    reported = cont.report_only(job, paid_dir, tmp_path / "report-1")
+    assert reported["stop"] is None, reported["stop"]
+    assert (
+        reported["model_calls"] == 0 and reported["adjudication_id"] == summary["adjudication_id"]
+    )
+    assert {"md", "json", "yaml", "summary.md", "evidence.md"} <= set(reported["outputs"])
+    # Repeatable from the same frozen store, which it never changes.
+    again = cont.report_only(job, paid_dir, tmp_path / "report-2")
+    assert again["report_id"] == reported["report_id"]
+    for name in ("summary.md", "evidence.md", "md"):
+        assert (
+            Path(again["output_paths"][name]).read_bytes()
+            == Path(reported["output_paths"][name]).read_bytes()
+        )
+    assert (paid_dir / "work" / cont.PAID_STORE).read_bytes() == store_before
+    with pytest.raises(cont.ContinuationRefused, match="not empty"):
+        cont.report_only(job, paid_dir, tmp_path / "report-2")
     # Every Phase 7 request equals the live workflow's own, byte for byte, and nothing else
     # (no Phase 1 to 6 request, no report request) was sent.
     assert Counter(replay.bodies) == Counter(original)
@@ -559,7 +579,7 @@ def check_reuse(directory: Path, bodies: list[tuple[str, str]], tmp_path: Path) 
         reuse=reuse,
     )
     assert summary["stop"] is None, summary["stop"]
-    assert summary["report_id"] and summary["first_passes"] == reuse.describe()
+    assert summary["adjudication_id"] and summary["first_passes"] == reuse.describe()
     assert not [b for b in replay.bodies if b[0] in cont.FIRST_PASS_TASKS]
     assert Counter(replay.bodies) == Counter(later)
     sent = len(replay.bodies)
@@ -570,7 +590,9 @@ def check_reuse(directory: Path, bodies: list[tuple[str, str]], tmp_path: Path) 
     second = next(kit["evidence"].glob("*/probe-02"))
     assert len(list((second / "sent").glob("*.reused-not-sent.json"))) == 2
     assert sum(1 for r in summary["requests"] if r.get("reused_not_sent")) == 2
-    summary_md = next(second.rglob("summary.md")).read_text()
-    evidence_md = next(second.rglob("evidence.md")).read_text()
+    reported = cont.report_only(job, second, tmp_path / "report-reuse")
+    assert reported["stop"] is None, reported["stop"]
+    summary_md = Path(reported["output_paths"]["summary.md"]).read_text()
+    evidence_md = Path(reported["output_paths"]["evidence.md"]).read_text()
     assert "**How this run was made.**" in summary_md and "probe-01" in summary_md
     assert "## G. Reused first passes" in evidence_md

@@ -1,0 +1,34 @@
+# ADR-094: The paid continuation ends at freeze; the report is a separate zero-call step
+
+- Status: **Proposed**. Needs the owner's card. Branch `claude/job-continuation-split` on ADR-093 (`claude/job-continuation-reuse-first`), card set 38da431a. Decision by the build thread, 19 Dec 04:40 UTC: split, keep the 3600 s paid deadline.
+- Date: 19 December 2026
+- Follows: ADR-093.
+
+## Context
+
+A zero-call replay of run 15 (19 Dec, cloud) passed rebuttals, judges, gates and freeze in about 25 minutes, then spent more than 85 minutes compiling the zero-call report on run 15's real packet (single thread, peak memory about 1.4 GB, store 14 MB to 136 MB). The paid continuation's deadline is 3600 s for the whole run, and the Mac ran the slow tests slower than the cloud. A third try could pass every model step and then be cut off by the deadline inside the report, which makes no model call.
+
+A py-spy profile of the compile: about 69% of the time is `revalidate_report_bundle_in_session` (each recorded report artifact reloads and revalidates the whole report input bundle), and about 60% is rebuilding the batch first-pass requests inside it (`role_batch_request` → `render_compact_display` → Gate A and Gate D checks per research gap). A speed fix is a separate question; this ADR removes the deadline risk.
+
+## Decision
+
+`scripts/job_continuation.py` (tooling only):
+
+1. The paid step (and the render) ends after freeze: first passes, rebuttals, judges, gates, freeze, the frozen export and `assessment.json`. The denied-call check still runs. Calls, spend and ledger are final there. The summary has `adjudication_id`, `report_id` null, and `report_step` (`separate`, `owed`, `model_calls` 0, how to run it). The 3600 s deadline is unchanged and now covers only paid work.
+2. `--report-only --report-from <paid evidence dir> --out <new dir>` compiles the report and its exports (`report.md/json/yaml`, the reader report `summary.md` and `evidence.md`, with ADR-093's notice from the paid summary's `first_passes`) from that frozen store:
+   - It refuses unless the paid summary is of the same job, packet and kind, with an adjudication ID and no stop, and its store exists; and unless `--out` is new or empty.
+   - It copies the paid store with SQLite's online backup into `--out` each time and works on the copy: the paid store is never written, so the step can be repeated after a crash or a code fix without paying again.
+   - No credential is read, no client or provider is built, `REPORT_CALLS` must be 0, and every socket connect and name lookup in the process raises while it runs (`no_network`).
+   - No approval record, ledger row, lock or deadline. It writes `report-summary.json` (paid step, the paid summary's SHA-256, adjudication and report IDs, outputs, `model_calls` 0, stop, times).
+3. The render's and paid summary's `report_step` say plainly that the report is separate and still owed.
+
+No product code changes.
+
+## Tests
+
+Fast (`tests/unit/web/test_job_continuation_report_step.py`): refusals (another job, packet or mode; no adjudication; a stop; no store; a used directory), the network block and its restore, the `report_step` statement. Slow (the equivalence test): the paid step ends at freeze with no outputs; the report step produces every export; a second report step from the same store gives byte-identical `summary.md`, `evidence.md` and `report.md`, the paid store unchanged; the ADR-093 reuse run's report step carries section G.
+
+## Limits
+
+- The report step's time is not bounded; on the Mac it may take well over an hour on run 15's packet (measure before the card).
+- `no_network` patches the socket module in-process; a subprocess would not be covered (the step starts none).
