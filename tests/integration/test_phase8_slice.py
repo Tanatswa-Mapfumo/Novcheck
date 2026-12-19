@@ -484,7 +484,7 @@ async def _run_real_slice(tmp_path, phase8=None):
     class Unused:
         model_config_id = "unused"
 
-        async def propose(self, *args):
+        async def propose(self, *args, **_kwargs):
             raise AssertionError("No disputed arguments")
 
     class NeutralJudge:

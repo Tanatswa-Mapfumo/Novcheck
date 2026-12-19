@@ -20,7 +20,12 @@ from novelty_harness.adjudication.models import (
     SemanticConfiguration,
     SemanticExecutionRecord,
 )
-from novelty_harness.adjudication.step_recovery import approved_invocation_texts
+from novelty_harness.adjudication.step_recovery import (
+    PATCH_NOTE,
+    approved_invocation_texts,
+    check_step_patch,
+    step_recovery_note,
+)
 from novelty_harness.runtime.tracing.hashing import canonical_hash
 
 if TYPE_CHECKING:
@@ -158,6 +163,16 @@ def validate_semantic_execution(
             raise ValueError(
                 "Semantic invocation prompt hash is not the approved instruction/recovery"
             )
+        # ADR-089: a patch is stored exactly when a patch-items-v1 retry named items,
+        # and it holds exactly the lists that retry asked for.
+        patched = (
+            execution.recovery_items is not None
+            and step_recovery_note(metadata if isinstance(metadata, dict) else {}) == PATCH_NOTE
+        )
+        if patched != (execution.recovery_patch is not None):
+            raise ValueError("Semantic execution list patch differs from its configuration")
+        if execution.recovery_patch is not None and execution.recovery_items is not None:
+            check_step_patch(execution.recovery_items, execution.recovery_patch)
         actual_config = config.configuration.get("config")
         if not isinstance(actual_config, dict) or execution.model_name != actual_config.get(
             "model"
@@ -169,6 +184,10 @@ def validate_semantic_execution(
     proposal = document["finding"] if artifact.kind == "JUDGE_RUN" else document
     if execution.proposal_hash != canonical_hash(proposal):
         raise ValueError("Semantic execution proposal hash differs")
+    if execution.recovery_patch is not None and any(
+        proposal.get(entry.field) != list(entry.ids) for entry in execution.recovery_patch.lists
+    ):  # ADR-089: the stored proposal holds exactly the patched lists
+        raise ValueError("Semantic execution proposal differs from its list patch")
     if "prompt_version" in proposal and proposal["prompt_version"] != execution.prompt_version:
         raise ValueError("Proposal prompt version differs from actual execution")
     if artifact.kind == "JUDGE_RUN" and (

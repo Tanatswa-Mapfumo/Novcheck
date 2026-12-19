@@ -21,6 +21,15 @@ from novelty_harness.domain.enums import EvidenceFamily, ValueMaturity, VerdictS
 from novelty_harness.reporting.citations import ReportCitation
 from novelty_harness.reporting.ir import CompiledAssessmentReport
 from novelty_harness.reporting.models import ReportProposalError
+from novelty_harness.reporting.reused_first_pass_notice import (
+    ReusedFirstPassNotice,
+)
+from novelty_harness.reporting.reused_first_pass_notice import (
+    appendix_lines as reused_appendix_lines,
+)
+from novelty_harness.reporting.reused_first_pass_notice import (
+    statement_lines as reused_statement_lines,
+)
 from novelty_harness.reporting.review_failure_notice import (
     ReviewFailureIssue as ReviewFailureIssue,
 )
@@ -290,10 +299,14 @@ class _View:
     """Indexes over one accepted report; every value is read, none is inferred."""
 
     def __init__(
-        self, report: CompiledAssessmentReport, review_failure: ReviewFailureNotice | None = None
+        self,
+        report: CompiledAssessmentReport,
+        review_failure: ReviewFailureNotice | None = None,
+        reused_first_passes: ReusedFirstPassNotice | None = None,
     ) -> None:
         self.report = report
         self.review_failure = review_failure
+        self.reused_first_passes = reused_first_passes
         self.ir = report.ir
         self.as_of = self.ir.as_of.isoformat()
         self.parts = tuple(_Part(i, f) for i, f in enumerate(self.ir.target_findings, 1))
@@ -445,6 +458,9 @@ def _summary(view: _View, idea_text: str | None, sources_per_unit: int | None = 
     if view.review_failure is not None:
         # ADR-062: the failed review is the first thing the reader sees.
         lines += [*_review_failure_statement(view.review_failure), ""]
+    if view.reused_first_passes is not None:
+        # ADR-093: how the run was made, before any finding.
+        lines += [*reused_statement_lines(view.reused_first_passes), ""]
     if idea_text is not None and idea_text.strip():
         lines += [f"> {_text(idea_text)}", ""]
     providers = view.recorded("PROVIDERS_ATTEMPTED")
@@ -776,6 +792,11 @@ def _evidence(view: _View) -> str:
         "with their size and digest; their full text is in report.json.",
         "",
         *(_review_failure_appendix(view.review_failure) if view.review_failure is not None else ()),
+        *(
+            reused_appendix_lines(view.reused_first_passes)
+            if view.reused_first_passes is not None
+            else ()
+        ),
         "## E. Findings by part",
         "",
         f"Overall: {ir.overall_finding.verdict.value} "
@@ -929,13 +950,14 @@ def render_reader_report(
     idea_text: str | None = None,
     sources_per_unit: int | None = None,
     review_failure: ReviewFailureNotice | None = None,
+    reused_first_passes: ReusedFirstPassNotice | None = None,
 ) -> ReaderRenditions:
     """Render the reader report and its evidence appendix from one accepted report.
 
     ``sources_per_unit`` (ADR-059) is set only for a run whose Phase 6 compared fewer
     sources per unit than the default; when absent the output bytes are unchanged.
     """
-    view = _View(report, review_failure)
+    view = _View(report, review_failure, reused_first_passes)
     summary = _summary(view, idea_text, sources_per_unit)
     evidence = _evidence(view)
     return ReaderRenditions(
@@ -957,6 +979,7 @@ def validate_reader_renditions(
     idea_text: str | None = None,
     sources_per_unit: int | None = None,
     review_failure: ReviewFailureNotice | None = None,
+    reused_first_passes: ReusedFirstPassNotice | None = None,
 ) -> None:
     """Re-render and require identical bytes, and that every summary reference resolves."""
     expected = render_reader_report(
@@ -964,6 +987,7 @@ def validate_reader_renditions(
         idea_text=idea_text,
         sources_per_unit=sources_per_unit,
         review_failure=review_failure,
+        reused_first_passes=reused_first_passes,
     )
     if expected != renditions:
         raise ReportProposalError("reader rendition differs from its deterministic re-render")

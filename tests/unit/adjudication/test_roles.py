@@ -689,12 +689,12 @@ def test_second_rebuttal_for_role_is_rejected(tmp_path) -> None:
     calls: list[str] = []
 
     class Prosecutor:
-        async def propose(self, given, disputed_ids, other_case):
+        async def propose(self, given, disputed_ids, other_case, **_kwargs):
             calls.append("prosecutor")
             return prosecutor_reply
 
     class Defender:
-        async def propose(self, given, disputed_ids, other_case):
+        async def propose(self, given, disputed_ids, other_case, **_kwargs):
             calls.append("defender")
             return defender_reply
 
@@ -753,11 +753,11 @@ def test_rebuttal_rejects_cross_context_and_new_source(tmp_path, tamper: str) ->
     )
 
     class Prosecutor:
-        async def propose(self, given, disputed_ids, other_case):
+        async def propose(self, given, disputed_ids, other_case, **_kwargs):
             return changed
 
     class Defender:
-        async def propose(self, given, disputed_ids, other_case):
+        async def propose(self, given, disputed_ids, other_case, **_kwargs):
             return defender_reply
 
     try:

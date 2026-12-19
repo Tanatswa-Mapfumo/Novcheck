@@ -448,3 +448,52 @@ def test_a_non_packet_comparison_is_never_printed(packet):
         "passage_ids": ["x"],
     }
     assert rebuttal_items(PASSAGE_RULE, data, packet, target(packet)) is None
+
+
+async def test_the_store_wrapper_refuses_forged_items(packet):
+    """Mac review 19 Dec: a stored artifact whose items were forged (an allowed set the
+    packet does not give) is refused by the store's record and freeze check."""
+    from novelty_harness.evidence.graph.phase7_store import (
+        Phase7AuthorityError,
+        _check_step_items,  # pyright: ignore[reportPrivateUsage]
+    )
+
+    adapter, proposal, _ = await rebuttal_run(packet, bad_passages(packet), ITEMS)
+    registration, execution = stored(adapter, proposal, "REBUTTAL")
+    artifact = make_phase7_artifact("review-run", "REBUTTAL", proposal, execution=execution)
+    _check_step_items(artifact, packet)
+    (item,) = execution.recovery_items
+    forged = execution.model_copy(
+        update={"recovery_items": (item.model_copy(update={"allowed_ids": ("pass_forged",)}),)}
+    )
+    forged_artifact = make_phase7_artifact("review-run", "REBUTTAL", proposal, execution=forged)
+    with pytest.raises(Phase7AuthorityError, match="allowed set"):
+        _check_step_items(forged_artifact, packet)
+    assert registration is not None
+
+
+async def test_a_fault_while_naming_entries_falls_back_to_the_rule_note(packet, monkeypatch):
+    """Mac review 19 Dec: naming entries is optional; a fault in it never ends the step."""
+    import novelty_harness.application.phase7_model_adapter as adapter_module
+
+    def broken(*_args, **_kwargs):
+        raise TypeError("unexpected shape")
+
+    monkeypatch.setattr(adapter_module, "rebuttal_items", broken)
+    adapter, result, provider = await rebuttal_run(packet, bad_passages(packet), ITEMS)
+    first, retry = texts(provider)
+    assert retry == (
+        first.removesuffix(UNTRUSTED_CONTEXT_SUFFIX)
+        + RECOVERY_INSTRUCTION
+        + named_step_note(REBUTTAL_KEEP, PASSAGE_RULE)
+        + UNTRUSTED_CONTEXT_SUFFIX
+    )
+    assert adapter.execution_for(result).recovery_items is None
+
+
+def test_one_definition_of_the_judge_basis(packet):
+    from novelty_harness.adjudication.reask_guard import judge_basis_ids
+    from novelty_harness.adjudication.step_recovery import judge_basis
+
+    for profile in packet.target_profiles:
+        assert judge_basis(packet, profile.target_id) == judge_basis_ids(packet, profile.target_id)

@@ -11,6 +11,7 @@ Prosecution and defence single-target calls keep their generic bytes; absent the
 selector every task keeps its exact attempt-2 bytes.
 """
 
+import copy
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any, Literal, cast
 
@@ -25,19 +26,22 @@ from novelty_harness.adjudication.batch_prompts import (
 from novelty_harness.adjudication.models import (
     CITATION_FIELDS,
     GROUP_FIELDS,
+    StepListPatchV1,
     StepRecoveryItemsRejected,
     StepRecoveryItemV1,
 )
 from novelty_harness.adjudication.prompts import RECOVERY_INSTRUCTION, UNTRUSTED_CONTEXT_SUFFIX
 from novelty_harness.adjudication.rejection_messages import PHASE7_MESSAGES
+from novelty_harness.ports.models import ContextBlock
 from novelty_harness.runtime.semantic.reask import native_value_error
+from novelty_harness.runtime.tracing.hashing import canonical_json
 
 if TYPE_CHECKING:
     from novelty_harness.adjudication.packet import AdjudicationCasePacket
     from novelty_harness.evidence.graph.assessment_view import CommittedComparisonView
 
 STEP_RECOVERY_KEY = "phase7_step_recovery_note"
-StepRecoveryNote = Literal["generic-v1", "named-rule-v1", "named-items-v1"]
+StepRecoveryNote = Literal["generic-v1", "named-rule-v1", "named-items-v1", "patch-items-v1"]
 
 # The facts each task's retry guard compares (reask_guard.rebuttal_guard and
 # judge_guard). A keep line never invites a change the guard refuses.
@@ -69,6 +73,8 @@ def step_recovery_note(metadata: Mapping[str, JsonValue]) -> StepRecoveryNote:
         return "named-rule-v1"
     if selected == "named-items-v1":  # ADR-084: named-rule-v1 plus the refused entries
         return "named-items-v1"
+    if selected == "patch-items-v1":  # ADR-089: named-items-v1, but a list rule's retry
+        return "patch-items-v1"  # asks only for the corrected lists
     raise ValueError("unsupported Phase 7 step recovery note")
 
 
@@ -139,11 +145,15 @@ def approved_invocation_texts(
     note = step_recovery_note(metadata)  # an unknown value is refused for every kind
     keep = NAMED_KINDS.get(semantic_kind)
     if items is not None:
-        if keep is None or note != ITEMS_NOTE:
+        if keep is None or note not in (ITEMS_NOTE, PATCH_NOTE):
             raise StepRecoveryItemsRejected("Step recovery items need a named-items configuration")
         rule = rule_of_items(items)
         if rule not in ITEM_RULES[semantic_kind]:
             raise StepRecoveryItemsRejected("Step recovery items answer another task's rule")
+        if note == PATCH_NOTE:  # ADR-089: the patch request's text only
+            return frozenset(
+                {patch_instruction(instruction, rule, items) + UNTRUSTED_CONTEXT_SUFFIX}
+            )
         suffix = items_note(items) + UNTRUSTED_CONTEXT_SUFFIX
         return frozenset(
             {"".join((instruction, RECOVERY_INSTRUCTION, named_step_note(keep, rule), suffix))}
@@ -456,17 +466,11 @@ def judge_items(
 
 
 def judge_basis(packet: "AdjudicationCasePacket", target_id: str) -> frozenset[str]:
-    """The Phase 6 IDs a judge finding may cite (mirror of validate_judge_finding)."""
-    comparisons = _target_comparisons(packet, target_id, judge=True)
-    return frozenset(
-        set(comparisons)
-        | {str(p.passage.passage_id) for item in comparisons.values() for p in item.cited_passages}
-        | {
-            r.edge.edge_id
-            for r in packet.authorized_relations
-            if str(r.classification_id) in comparisons
-        }
-    )
+    """The Phase 6 IDs a judge finding may cite (``reask_guard.judge_basis_ids``, the
+    one definition ``validate_judge_finding`` reads)."""
+    from novelty_harness.adjudication.reask_guard import judge_basis_ids
+
+    return judge_basis_ids(packet, target_id)
 
 
 def check_step_items(
@@ -503,3 +507,95 @@ def check_step_items(
                 raise StepRecoveryItemsRejected("Stored step recovery allowed set differs")
         if item.reason == "NOT_HELD" and set(item.named_ids) & judge_basis(packet, target_id):
             raise StepRecoveryItemsRejected("Stored step recovery item names a held ID")
+
+
+# --- ADR-089: patch-style list retry (selector value patch-items-v1) ---
+
+PATCH_NOTE = "patch-items-v1"
+# Where a patch retry's note starts (also the batch patch's, ADR-087): the re-ask journal
+# marker for retries that carry no RECOVERY_INSTRUCTION.
+REJECTED_RULE_MARKER = "\nRejected rule: "
+STEP_PATCH_HEAD = (
+    "\nYour previous answer was rejected only for the lists named below. The application "
+    "keeps that answer and changes nothing else in it, so do not follow the output format "
+    "above and do not return the answer again. Return only the corrected lists; each list "
+    "as you wrote it is in the rejected_lists context block."
+)
+
+
+def patch_fields(items: Sequence[StepRecoveryItemV1]) -> tuple[str, ...]:
+    """The top-level lists a patch must return: every named list, plus
+    uncertain_challenge_ids when an argument must move there, plus every citation list
+    when the comparison list itself is refused (the others are allowed by it)."""
+    fields = {item.field for item in items}
+    if any(item.reason == "IN_TWO_GROUPS" for item in items):
+        fields.add("uncertain_challenge_ids")
+    if any(item.field == "comparison_ids" and item.reason == "NOT_ALLOWED" for item in items):
+        fields |= CITATION_FIELDS
+    order = (*_CITATION_ORDER, "dispute_ids", "argument_ids", "phase6_basis_ids", *_GROUPS)
+    return tuple(field for field in order if field in fields)
+
+
+def patch_instruction(instruction: str, rule: str, items: Sequence[StepRecoveryItemV1]) -> str:
+    """The exact attempt-2 instruction of a patch-items-v1 retry: none of the whole-answer
+    recovery text; the rule, the named entries (ADR-084 lines) and the lists to return."""
+    if rule not in ALLOWED_RULES or rule != rule_of_items(items):
+        raise StepRecoveryItemsRejected("Step list patch rule differs from its items")
+    lines = items_note(items).split("\n")[:-1]  # the ADR-084 lines, without its closing
+    fields = patch_fields(items)
+    tail = (
+        "Return one object whose lists entry has one element for each of these lists, "
+        "with its field name and the full corrected list: "
+        + ", ".join(fields)
+        + ". An empty list is valid. The application puts each list in place of that "
+        "list in your previous answer and changes nothing else."
+    )
+    return (
+        instruction
+        + REJECTED_RULE_MARKER
+        + rule
+        + "."
+        + STEP_PATCH_HEAD
+        + "\n".join(lines)
+        + "\n"
+        + tail
+    )
+
+
+def rejected_lists_block(items: Sequence[StepRecoveryItemV1], first_answer: Any) -> ContextBlock:
+    """The lists a patch must return, exactly as attempt 1 wrote them (untrusted)."""
+    if not isinstance(first_answer, Mapping):
+        raise StepPatchMismatch("the first answer cannot be read")
+    record = cast(Mapping[str, Any], first_answer)
+    shown: dict[str, Any] = {}
+    for field in patch_fields(items):
+        try:
+            shown[field] = _texts(record, field)
+        except _Unreadable as error:
+            raise StepPatchMismatch("the first answer lacks a named list") from error
+    return ContextBlock(label="rejected_lists", text=canonical_json(cast(Any, shown)))
+
+
+class StepPatchMismatch(ValueError):
+    """ADR-089: a patch that cannot be applied (its lists are not exactly the lists
+    asked for, or the first answer lacks one). A rejection of the patch, never a Phase 7
+    rule message."""
+
+
+def check_step_patch(items: Sequence[StepRecoveryItemV1], patch: StepListPatchV1) -> None:
+    if tuple(entry.field for entry in patch.lists) != patch_fields(items):
+        raise StepPatchMismatch("the patch lists are not exactly the lists asked for")
+
+
+def apply_step_patch(
+    items: Sequence[StepRecoveryItemV1], first_answer: Any, patch: StepListPatchV1
+) -> dict[str, Any]:
+    """Attempt 1's answer with each asked-for top-level list replaced by the patch's.
+    Mechanical only: the result is then judged by the unchanged schema, validators and
+    retry guard."""
+    check_step_patch(items, patch)
+    rejected_lists_block(items, first_answer)  # every asked-for list exists and is readable
+    merged = copy.deepcopy(dict(cast(Mapping[str, Any], first_answer)))
+    for entry in patch.lists:
+        merged[entry.field] = list(entry.ids)
+    return merged

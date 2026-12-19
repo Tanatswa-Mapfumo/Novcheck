@@ -26,7 +26,7 @@ async def test_both_required_rebuttals_are_reserved_before_either_role_dispatch(
     observed = []
 
     class Rebuttal:
-        async def propose(self, *args):
+        async def propose(self, *args, **_kwargs):
             calls.append(args)
             pytest.fail("budget failure reached semantic rebuttal dispatch")
 

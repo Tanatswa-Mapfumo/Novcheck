@@ -544,3 +544,29 @@ def test_adr088_only_whole_ids_are_replaced() -> None:
             bundled["text"] = cited["text"]
     text, _ = _aliased_render(packet, view)
     assert f"{uncited}x and {UNCITED_PASSAGE_ALIAS}1" in text
+
+
+def test_adr088_production_check_refuses_a_shown_uncited_id() -> None:
+    """The typed-packet check fails closed if a rendered text ever shows an uncited ID,
+    computed independently of the renderer."""
+    from types import SimpleNamespace as NS
+
+    from novelty_harness.adjudication.compact_display import (
+        _check_uncited_ids_hidden,  # pyright: ignore[reportPrivateUsage]
+    )
+
+    def item(cited, bundled):
+        return NS(
+            cited_passages=[NS(passage=NS(passage_id=c)) for c in cited],
+            comparison=NS(
+                comparison=NS(chain=NS(bundle=NS(passages=[NS(passage_id=b) for b in bundled])))
+            ),
+        )
+
+    packet = NS(comparisons=[item([], ["pass_a"]), item(["pass_b"], ["pass_b"])])
+    _check_uncited_ids_hidden(packet, 'shown "pass_b" and "NOT-CITABLE-PASSAGE-1"')  # type: ignore[arg-type]
+    _check_uncited_ids_hidden(packet, "a longer token pass_ax is kept")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="uncited passage ID"):
+        _check_uncited_ids_hidden(packet, 'leak "pass_a"')  # type: ignore[arg-type]
+    # A real render passes the check (run 11, every passage cited).
+    render_compact_display(run11_packet(), role="PROSECUTION", target_ids=())

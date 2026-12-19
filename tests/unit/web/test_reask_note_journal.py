@@ -116,6 +116,7 @@ async def test_the_request_hash_matches_model_results(tmp_path):
         "\nRecovery policy alpha-step-reask-v1: fixed.",
         "\nThe previous response failed strict validation. Return one exact schema "
         "object using only the same supplied packet references.\nRejected rule: R.",
+        "\nRejected rule: R.\nYour previous answer was rejected only for the lists named.",
         "\nReturn a schema-valid proposal for the same task using only the unchanged "
         "authority context. Do not expand permissions or evidence. This is the single "
         "schema recovery invocation.",
@@ -132,7 +133,9 @@ def test_every_reask_family_is_recognised_and_untrusted_text_is_ignored(tmp_path
 
 def test_markers_are_the_live_recovery_constants():
     from novelty_harness.adjudication.prompts import RECOVERY_INSTRUCTION as P7
+    from novelty_harness.adjudication.step_recovery import REJECTED_RULE_MARKER
     from novelty_harness.reporting.prompts import RECOVERY_INSTRUCTION as P8
     from novelty_harness.web.assessment import REASK_MARKERS
 
     assert REASK_MARKERS[1] is P7 and REASK_MARKERS[2] is P8
+    assert REASK_MARKERS[3] is REJECTED_RULE_MARKER  # ADR-089 / ADR-087 patch retries

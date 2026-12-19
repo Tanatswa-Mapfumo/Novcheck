@@ -40,6 +40,14 @@ the exit status is 1 if the continuation stopped.
 a first pass refused by the role passage rule gets a patch attempt 2 (only the corrected
 passage_ids lists). The first-pass request bytes and pins are the same under either
 selector; render and paid run must use the same one.
+
+``--reuse-first-passes <evidence dir>`` (ADR-093) answers both first passes from an
+earlier paid continuation of the same job and packet, whose first passes were both
+accepted at attempt 1: its saved answers, used only when this run's first-pass request is
+byte for byte the earlier session's sent request. Those two requests are never sent: no
+ledger row, no live usage row, 0 calls; the render, the paid summary and the reader
+report say so (the reader report's section G). Render and paid run must reuse the same
+session.
 """
 
 from __future__ import annotations
@@ -98,6 +106,10 @@ BATCH_RECOVERIES = ("named-rule-v1", "patch-v1")
 # ADR-087: the batch recovery selector of this process's runs (set once by main()). Under
 # patch-v1 a first pass rejected by the role passage rule gets a patch attempt 2.
 BATCH_RECOVERY = ["patch-v1"]
+# A render without a "batch_recovery" key was made before ADR-087 added it, when every
+# render used named-rule-v1. Reading it so is fail-safe: under patch-v1 such a render is
+# refused ("another batch recovery selector") and must be made again (Mac review, 19 Dec).
+LEGACY_RENDER_BATCH_RECOVERY = "named-rule-v1"
 
 
 def set_batch_recovery(value: str) -> None:
@@ -130,6 +142,165 @@ def first_answers(path: Path) -> dict[str, str]:
             f"saved model results unreadable: {type(error).__name__}"
         ) from error
     return answers
+
+
+@dataclass
+class Reuse:
+    """ADR-093: an earlier paid continuation's accepted first passes, for reuse."""
+
+    source: Path
+    started_at: str
+    bodies: dict[str, bytes]
+    answers: dict[str, str]
+    # canonical request hashes answered in process (the live usage journal skips them)
+    offline_hashes: set[str] = field(default_factory=set[str])
+
+    @classmethod
+    def load(cls, source: Path, job: Job) -> Reuse:
+        try:
+            summary: Any = json.loads((source / "summary.json").read_text())
+            sent = sorted((source / "sent").glob("*.json"))
+            bodies: dict[str, bytes] = {}
+            for path in sent:
+                body = path.read_bytes()
+                task = fsp.task_of(json.loads(body))
+                if task in FIRST_PASS_TASKS and task not in bodies:
+                    bodies[task] = body
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+            raise ContinuationRefused(
+                f"reused session unreadable: {type(error).__name__}"
+            ) from error
+        if not isinstance(summary, dict):
+            raise ContinuationRefused("reused session summary unreadable")
+        record = cast(dict[str, Any], summary)
+        outcomes: Any = record.get("first_pass_outcomes")
+        if (
+            record.get("mode") != "paid-continuation"
+            or record.get("kind") != KIND
+            or record.get("job") != job.path.name
+            or record.get("packet_digest") != job.packet_digest
+        ):
+            raise ContinuationRefused("reused session is of another job, packet or kind")
+        # Both first passes accepted at attempt 1: exactly one outcome per role, both
+        # ACCEPTED, so each role's first saved answer is the accepted one.
+        if (
+            not isinstance(outcomes, list)
+            or len(cast(list[Any], outcomes)) != len(FIRST_PASS_TASKS)
+            or any(
+                not isinstance(o, dict) or cast(dict[str, Any], o).get("status") != "ACCEPTED"
+                for o in cast(list[Any], outcomes)
+            )
+        ):
+            raise ContinuationRefused("reused session's first passes were not both accepted")
+        if record.get("first_passes") is not None:
+            raise ContinuationRefused(
+                "reused session itself reused first passes; name the original"
+            )
+        if not isinstance(record.get("started_at"), str):
+            raise ContinuationRefused("reused session summary has no start time")
+        if set(bodies) != set(FIRST_PASS_TASKS):
+            raise ContinuationRefused("reused session has no sent first-pass request per role")
+        answers = first_answers(source / "work" / "model-results.jsonl")
+        if set(answers) != set(FIRST_PASS_TASKS):
+            raise ContinuationRefused("reused session has no saved first answer per role")
+        started = record.get("started_at")
+        return cls(source, str(started), bodies, answers)
+
+    def request_pins(self) -> dict[str, str]:
+        return {t: hashlib.sha256(b).hexdigest() for t, b in sorted(self.bodies.items())}
+
+    def answer_pins(self) -> dict[str, str]:
+        return {t: hashlib.sha256(a.encode()).hexdigest() for t, a in sorted(self.answers.items())}
+
+    def describe(self) -> dict[str, Any]:
+        """What the render, the paid summary and the reader report state."""
+        return {
+            "reused": True,
+            "source": self.source.name,
+            "source_started_at": self.started_at,
+            "request_sha256": self.request_pins(),
+            "answer_sha256": self.answer_pins(),
+            "calls": 0,
+        }
+
+    def answer(self, request: httpx.Request) -> httpx.Response:
+        """The saved answer for a first-pass request identical to the earlier one."""
+        task = fsp.task_of(json.loads(request.content))
+        if request.content != self.bodies[task]:
+            raise RequestNotRendered(f"{task} request differs from the reused session's")
+        from novelty_harness.runtime.tracing.hashing import canonical_hash
+
+        self.offline_hashes.add(canonical_hash(json.loads(request.content)))
+        return jfsp._stream(self.answers[task])  # pyright: ignore[reportPrivateUsage]
+
+    def notice(self) -> Any:
+        from novelty_harness.reporting.reused_first_pass_notice import ReusedFirstPassNotice
+
+        return ReusedFirstPassNotice(
+            source=self.source.name,
+            source_started_at=self.started_at,
+            requests=tuple(self.request_pins().items()),
+            answers=tuple(self.answer_pins().items()),
+        )
+
+
+@dataclass
+class ReuseFirstPasses(httpx.AsyncBaseTransport):
+    """Paid mode: each role's first request is answered from the reused session (never
+    sent); every other request goes to ``inner``."""
+
+    reuse: Reuse
+    inner: httpx.AsyncBaseTransport
+    answered: set[str] = field(default_factory=set[str])
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        task = fsp.task_of(json.loads(request.content))
+        if task in FIRST_PASS_TASKS and task not in self.answered:
+            self.answered.add(task)
+            return self.reuse.answer(request)
+        return await self.inner.handle_async_request(request)
+
+    async def aclose(self) -> None:
+        await self.inner.aclose()
+
+
+class _SkipReused:
+    """The live usage journal without the rows of requests answered in process."""
+
+    def __init__(self, journal: Callable[[Any], None], reuse: Reuse) -> None:
+        self.journal, self.reuse = journal, reuse
+
+    def __call__(self, observation: Any) -> None:
+        if observation.request_hash not in self.reuse.offline_hashes:
+            self.journal(observation)
+
+
+PROXY_VARIABLES = ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY")
+
+
+def network_transport() -> httpx.AsyncBaseTransport:
+    """The real network under the reuse wrapper. Paid reuse is refused when any proxy
+    variable is set (``refuse_proxied_reuse``), so a direct transport is what httpx's
+    default client would use too."""
+    return httpx.AsyncHTTPTransport()
+
+
+def refuse_proxied_reuse() -> None:
+    if any(os.environ.get(v) or os.environ.get(v.lower()) for v in PROXY_VARIABLES):
+        raise ContinuationRefused("first-pass reuse is not supported behind a proxy variable")
+
+
+def reused_indexes(result: Continued, reuse: Reuse | None) -> set[int]:
+    """Positions in ``result.sent`` answered in process (each role's first request)."""
+    if reuse is None:
+        return set()
+    seen: set[str] = set()
+    indexes: set[int] = set()
+    for index, item in enumerate(result.sent):
+        if item.task in FIRST_PASS_TASKS and item.task not in seen:
+            seen.add(item.task)
+            indexes.add(index)
+    return indexes
 
 
 @dataclass(frozen=True)
@@ -206,6 +377,7 @@ class Continued:
     report_id: str | None = None
     outputs: dict[str, str] = field(default_factory=dict[str, str])
     first_pass_outcomes: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
+    report_owed: bool = False
 
 
 # Refusals whose messages are this tool's own fixed text (IDs, task names, caps).
@@ -267,6 +439,8 @@ async def continue_job(
     guard: Callable[[httpx.Request], Any] | None = None,
     usage_journal: Path | None = None,
     result: Continued | None = None,
+    reuse: Reuse | None = None,
+    stop_after_freeze: bool = False,
 ) -> Continued:
     """Phase 7 to an exported report on a copy of the job's store. ``transport`` None is
     the real network (paid mode only). ``result`` is filled as the work proceeds, so a
@@ -278,21 +452,13 @@ async def continue_job(
         EvidenceJudgeModelAdapter,
         RebuttalModelAdapter,
     )
-    from novelty_harness.application.phase8 import compile_assessment_report
-    from novelty_harness.application.phase8_exports import (
-        export_compiled_report,
-        export_reader_report,
-    )
     from novelty_harness.evidence.graph.sqlalchemy_repository import (
         SqlAlchemyEvidenceGraphRepository,
     )
     from novelty_harness.ports.adjudication import Phase7Ports
     from novelty_harness.ports.models import LLMCallConfig
-    from novelty_harness.ports.reporting import ReportPorts
     from novelty_harness.providers.deepseek import DeepSeekProvider
     from novelty_harness.reporting.minimal import summarize_frozen_phase7
-    from novelty_harness.reporting.models import ReportGenerationLimits, ReportOptions
-    from novelty_harness.research.review_failure import REVIEW_FAILURE_PATH
     from novelty_harness.runtime.artifacts.writer import RunArtifactWriter
     from novelty_harness.runtime.semantic.reask import StepReask
     from novelty_harness.runtime.semantic.structured import SemanticRunner
@@ -322,8 +488,10 @@ async def continue_job(
         if packet.digest != job.packet_digest:
             raise ContinuationRefused("rebuilt packet differs from --expect-packet-digest")
         result.packet_digest, result.run_id = packet.digest, run.run_id
-        # The production wire hook reserves each attempt; prefix + cap is its limit.
-        budget = WireBudget(journal, limit=prefix + call_limit, category="model")
+        # The production wire hook reserves each attempt; prefix + cap is its limit. Reused
+        # first passes (ADR-093) pass the hook too but are not calls of this run's cap.
+        in_process = len(FIRST_PASS_TASKS) if reuse is not None else 0
+        budget = WireBudget(journal, limit=prefix + call_limit + in_process, category="model")
 
         async def gate(request: httpx.Request) -> None:
             if guard is not None:
@@ -345,9 +513,13 @@ async def continue_job(
                 client,
                 api_key=api_key,
                 model=fsp.MODEL,
-                max_calls=call_limit,
+                max_calls=call_limit + in_process,
                 max_output_tokens=fsp.MAX_OUTPUT_TOKENS,
-                on_observation=None if usage_journal is None else LiveUsageJournal(usage_journal),
+                on_observation=None
+                if usage_journal is None
+                else LiveUsageJournal(usage_journal)
+                if reuse is None
+                else _SkipReused(LiveUsageJournal(usage_journal), reuse),
                 on_unreadable=UnreadableAnswerJournal(workdir / "model-unreadable.jsonl"),
             )
             audited = assessment._AuditedModelProvider(  # pyright: ignore[reportPrivateUsage]
@@ -361,7 +533,7 @@ async def continue_job(
                 metadata: dict[str, Any] = {}
                 if compact_role:
                     metadata[ROLE_PACKET_PROJECTION_KEY] = COMPACT_DISPLAY_VERSION
-                    metadata[STEP_RECOVERY_KEY] = "named-items-v1"
+                    metadata[STEP_RECOVERY_KEY] = "patch-items-v1"
                 if batch:
                     metadata["batch_packet_projection"] = COMPACT_DISPLAY_VERSION
                     metadata["batch_recovery_note"] = BATCH_RECOVERY[0]
@@ -414,68 +586,26 @@ async def continue_job(
                     },
                 )
                 writer.write_json(run.assessment_id, "assessment.json", summary)
-                report = await compile_assessment_report(
-                    run.assessment_id,
-                    adjudication_id=frozen.adjudication_id,
-                    repository=repository,
-                    ports=ReportPorts(trace_sink=sink),  # pyright: ignore[reportArgumentType]
-                    options=ReportOptions(
-                        detail=REPORT_DETAIL,
-                        limits=ReportGenerationLimits(
-                            max_calls=REPORT_CALLS, max_repairs_total=REPORT_REPAIRS
-                        ),
-                    ),
-                    bundle_version=BUNDLE_VERSION,
-                    fallback_version=FALLBACK_VERSION,
-                )
-                result.report_id = report.report_id
                 # As the web job: no report is claimed or exported after a denied call.
                 if budget.exhausted or any(
                     o.outcome == "DEEPSEEK_CALL_BUDGET" for o in provider.observations
                 ):
                     raise ContinuationRefused("a model call was denied by the call budget")
-                permission = job.settings.get("search_review_failure_permission")
-                failure = (
-                    assessment.bound_review_failure(
-                        job.asm_dir,
+                if stop_after_freeze:
+                    # ADR-094: the paid step ends here; the report is the separate,
+                    # zero-call --report-only step on this frozen store.
+                    result.report_owed = True
+                else:
+                    await compile_and_export(
+                        job,
                         repository,
-                        assessment_id=run.assessment_id,
-                        assessment_context_id=report.scope.assessment_context_id,
-                        permission_id=permission if isinstance(permission, str) else None,
-                    )
-                    if (job.asm_dir / REVIEW_FAILURE_PATH).exists()
-                    or (job.asm_dir / REVIEW_FAILURE_PATH).is_symlink()
-                    else None
-                )
-                notice = None if failure is None else assessment.review_failure_notice(failure)
-                json_path, yaml_path, md_path = export_compiled_report(
-                    run.assessment_id,
-                    report_id=report.report_id,
-                    repository=repository,
-                    artifact_writer=writer,
-                    trace_sink=sink,  # pyright: ignore[reportArgumentType]
-                    review_failure=notice,
-                )
-                outputs = {"md": md_path, "json": json_path, "yaml": yaml_path}
-                if failure is not None:
-                    outputs[assessment.REVIEW_FAILURE_FORMAT] = writer.write_json(
                         run.assessment_id,
-                        f"reports/{report.report_id}/{assessment.REVIEW_FAILURE_FORMAT}",
-                        failure,
+                        frozen.adjudication_id,
+                        workdir,
+                        sink,
+                        None if reuse is None else reuse.notice(),
+                        result,
                     )
-                sources = job.settings.get("phase6_max_sources_per_mcu")
-                result.outputs = {k: str(v) for k, v in outputs.items()}
-                summary_path, evidence_path = export_reader_report(
-                    run.assessment_id,
-                    report_id=report.report_id,
-                    repository=repository,
-                    artifact_writer=writer,
-                    idea_text=job.idea_text,
-                    sources_per_unit=sources if isinstance(sources, int) else None,
-                    review_failure=notice,
-                )
-                outputs |= {"summary.md": summary_path, "evidence.md": evidence_path}
-                result.outputs = {k: str(v) for k, v in outputs.items()}
             except Exception as error:  # the continuation's own stop, recorded, never hidden
                 result.stop = stop_text(error, workdir / "stop-detail.txt")
             finally:
@@ -484,6 +614,260 @@ async def continue_job(
         return result
     finally:
         repository.close()
+
+
+async def compile_and_export(
+    job: Job,
+    repository: Any,
+    assessment_id: Any,
+    adjudication_id: str,
+    workdir: Path,
+    sink: Any,
+    reused_notice: Any,
+    result: Continued,
+) -> None:
+    """The zero-call report (p8-bundle-v3, p8-fallback-v2, SHORT, 0 report calls) and its
+    exports, including the reader report, from a frozen adjudication in ``repository``."""
+    from novelty_harness.application.phase8 import compile_assessment_report
+    from novelty_harness.application.phase8_exports import (
+        export_compiled_report,
+        export_reader_report,
+    )
+    from novelty_harness.ports.reporting import ReportPorts
+    from novelty_harness.reporting.models import ReportGenerationLimits, ReportOptions
+    from novelty_harness.research.review_failure import REVIEW_FAILURE_PATH
+    from novelty_harness.runtime.artifacts.writer import RunArtifactWriter
+    from novelty_harness.web import assessment
+
+    if REPORT_CALLS != 0:
+        raise ContinuationRefused("the report step must make no model call")
+    writer = RunArtifactWriter(workdir / "runs")
+    report = await compile_assessment_report(
+        assessment_id,
+        adjudication_id=adjudication_id,
+        repository=repository,
+        ports=ReportPorts(trace_sink=sink),
+        options=ReportOptions(
+            detail=REPORT_DETAIL,
+            limits=ReportGenerationLimits(max_calls=REPORT_CALLS, max_repairs_total=REPORT_REPAIRS),
+        ),
+        bundle_version=BUNDLE_VERSION,
+        fallback_version=FALLBACK_VERSION,
+    )
+    result.report_id = report.report_id
+    permission = job.settings.get("search_review_failure_permission")
+    failure = (
+        assessment.bound_review_failure(
+            job.asm_dir,
+            repository,
+            assessment_id=assessment_id,
+            assessment_context_id=report.scope.assessment_context_id,
+            permission_id=permission if isinstance(permission, str) else None,
+        )
+        if (job.asm_dir / REVIEW_FAILURE_PATH).exists()
+        or (job.asm_dir / REVIEW_FAILURE_PATH).is_symlink()
+        else None
+    )
+    notice = None if failure is None else assessment.review_failure_notice(failure)
+    json_path, yaml_path, md_path = export_compiled_report(
+        assessment_id,
+        report_id=report.report_id,
+        repository=repository,
+        artifact_writer=writer,
+        trace_sink=sink,
+        review_failure=notice,
+    )
+    outputs = {"md": md_path, "json": json_path, "yaml": yaml_path}
+    if failure is not None:
+        outputs[assessment.REVIEW_FAILURE_FORMAT] = writer.write_json(
+            assessment_id,
+            f"reports/{report.report_id}/{assessment.REVIEW_FAILURE_FORMAT}",
+            failure,
+        )
+    sources = job.settings.get("phase6_max_sources_per_mcu")
+    result.outputs = {k: str(v) for k, v in outputs.items()}
+    summary_path, evidence_path = export_reader_report(
+        assessment_id,
+        report_id=report.report_id,
+        repository=repository,
+        artifact_writer=writer,
+        idea_text=job.idea_text,
+        sources_per_unit=sources if isinstance(sources, int) else None,
+        review_failure=notice,
+        reused_first_passes=reused_notice,
+    )
+    outputs |= {"summary.md": summary_path, "evidence.md": evidence_path}
+    result.outputs = {k: str(v) for k, v in outputs.items()}
+
+
+@contextlib.contextmanager
+def no_network() -> Any:
+    """ADR-094: the report step can reach no host: socket connects, sends to an address
+    and the socket module's name lookups raise in this process while it runs (a C
+    extension using its own sockets is not covered; the step uses none)."""
+    import socket
+
+    def refuse(*_args: Any, **_kwargs: Any) -> Any:
+        raise ContinuationRefused("the report step attempted a network connection")
+
+    module_names = (
+        "getaddrinfo",
+        "gethostbyname",
+        "gethostbyname_ex",
+        "gethostbyaddr",
+        "getnameinfo",
+    )
+    method_names = ("connect", "connect_ex", "sendto", "sendmsg")
+    saved_module = {n: getattr(socket, n) for n in module_names}
+    saved_methods = {n: getattr(socket.socket, n) for n in method_names}
+    for name in module_names:
+        setattr(socket, name, refuse)
+    for name in method_names:
+        setattr(socket.socket, name, refuse)
+    try:
+        yield
+    finally:
+        for name, value in saved_module.items():
+            setattr(socket, name, value)
+        for name, value in saved_methods.items():
+            setattr(socket.socket, name, value)
+
+
+PAID_STORE = "phase6.sqlite3"
+
+
+def file_sha256(path: Path) -> str | None:
+    try:
+        with path.open("rb") as stream:
+            return hashlib.file_digest(stream, "sha256").hexdigest()
+    except OSError:
+        return None
+
+
+def report_only(
+    job: Job,
+    source: Path,
+    out: Path,
+    *,
+    expect_adjudication_id: str | None = None,
+    expect_frozen_store_sha256: str | None = None,
+) -> dict[str, Any]:
+    """ADR-094: the zero-call report step on a paid continuation's frozen store. The
+    paid store is only read: it is copied (SQLite online backup) into ``out`` each time,
+    so the step can be repeated after a crash or a code fix without paying again. No
+    credential is read, no network is reachable, no ledger row is written."""
+    from novelty_harness.evidence.graph.sqlalchemy_repository import (
+        SqlAlchemyEvidenceGraphRepository,
+    )
+    from novelty_harness.reporting.reused_first_pass_notice import ReusedFirstPassNotice
+
+    try:
+        summary_bytes = (source / "summary.json").read_bytes()
+        paid_summary: Any = json.loads(summary_bytes)
+    except (OSError, ValueError) as error:
+        raise ContinuationRefused(f"paid summary unreadable: {type(error).__name__}") from error
+    record = cast(dict[str, Any], paid_summary) if isinstance(paid_summary, dict) else {}
+    adjudication_id = record.get("adjudication_id")
+    if (
+        record.get("mode") != "paid-continuation"
+        or record.get("kind") != KIND
+        or record.get("job") != job.path.name
+        or record.get("packet_digest") != job.packet_digest
+    ):
+        raise ContinuationRefused("paid summary is of another job, packet or kind")
+    step: Any = record.get("report_step")
+    if (
+        not isinstance(adjudication_id, str)
+        or record.get("stop") is not None
+        or record.get("report_id") is not None
+        or not isinstance(step, dict)
+        or cast(dict[str, Any], step).get("owed") is not True
+    ):
+        raise ContinuationRefused("the paid step did not end at a frozen adjudication")
+    # The values the paid step printed, passed by hand, so a packed summary and store
+    # from another paid step cannot stand in for this one.
+    if expect_adjudication_id is not None and adjudication_id != expect_adjudication_id:
+        raise ContinuationRefused("frozen adjudication ID differs from the expected one")
+    if (
+        expect_frozen_store_sha256 is not None
+        and record.get("frozen_store_sha256") != expect_frozen_store_sha256
+    ):
+        raise ContinuationRefused("frozen store hash differs from the expected one")
+    store = source / "work" / PAID_STORE
+    if not store.is_file():
+        raise ContinuationRefused("the paid step's frozen store is missing")
+    # The store is the one the paid step froze (its hash is in the paid summary).
+    if file_sha256(store) != record.get("frozen_store_sha256"):
+        raise ContinuationRefused("the frozen store differs from the paid step's")
+    if out.exists() and any(out.iterdir()):
+        raise ContinuationRefused(f"report directory is not empty: {out}")
+    workdir = out / "work"
+    workdir.mkdir(parents=True, mode=0o700)
+    copy = workdir / PAID_STORE
+    reused: Any = record.get("first_passes")
+    try:
+        with (
+            contextlib.closing(sqlite3.connect(f"file:{store}?mode=ro", uri=True)) as original,
+            contextlib.closing(sqlite3.connect(copy)) as target,
+        ):
+            original.backup(target)
+        notice = (
+            None
+            if reused is None
+            else ReusedFirstPassNotice(
+                source=str(cast(dict[str, Any], reused)["source"]),
+                source_started_at=str(cast(dict[str, Any], reused)["source_started_at"]),
+                requests=tuple(sorted(cast(dict[str, str], reused["request_sha256"]).items())),
+                answers=tuple(sorted(cast(dict[str, str], reused["answer_sha256"]).items())),
+            )
+        )
+    except (sqlite3.Error, KeyError, TypeError, AttributeError) as error:
+        raise ContinuationRefused(
+            f"frozen store or reuse record unreadable: {type(error).__name__}"
+        ) from error
+    result = Continued(adjudication_id=adjudication_id, run_id=str(record.get("run_id")))
+    started = datetime.now(UTC)
+    repository = SqlAlchemyEvidenceGraphRepository(copy)
+    try:
+        with no_network():
+            frozen = repository.load_frozen_adjudication(
+                job.assessment_id, adjudication_id=adjudication_id
+            )
+            asyncio.run(
+                compile_and_export(
+                    job,
+                    repository,
+                    frozen.assessment_id,
+                    adjudication_id,
+                    workdir,
+                    _Trace(workdir / "trace-stages.jsonl"),
+                    notice,
+                    result,
+                )
+            )
+    except Exception as error:  # recorded; the summary below is still written
+        result.stop = stop_text(error, workdir / "stop-detail.txt")
+    finally:
+        repository.close()
+    summary = {
+        "mode": "report-only",
+        "kind": KIND,
+        "job": job.path.name,
+        "packet_digest": job.packet_digest,
+        "paid_step": source.name,
+        "paid_summary_sha256": hashlib.sha256(summary_bytes).hexdigest(),
+        "frozen_store_sha256": record.get("frozen_store_sha256"),
+        "adjudication_id": adjudication_id,
+        "report_id": result.report_id,
+        "outputs": sorted(result.outputs),
+        "output_paths": result.outputs,
+        "model_calls": 0,
+        "stop": result.stop,
+        "started_at": started.isoformat(),
+        "finished_at": datetime.now(UTC).isoformat(),
+    }
+    live_smoke.dump(out / "report-summary.json", summary)
+    return summary
 
 
 def _journals(workdir: Path, runners: Sequence[Any], provider: Any) -> None:
@@ -539,6 +923,7 @@ class RenderFirstPasses(httpx.AsyncBaseTransport):
     job: Job
     allowed: dict[str, frozenset[str]]
     answered: set[str] = field(default_factory=set[str])
+    reuse: Reuse | None = None  # ADR-093: answer from the reused session instead
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         if str(request.url) != fsp.ENDPOINT or request.method != "POST":
@@ -546,6 +931,8 @@ class RenderFirstPasses(httpx.AsyncBaseTransport):
         task = fsp.task_of(json.loads(request.content))
         if task in FIRST_PASS_TASKS and task not in self.answered:
             self.answered.add(task)
+            if self.reuse is not None:
+                return self.reuse.answer(request)
             return jfsp._stream(  # pyright: ignore[reportPrivateUsage]
                 jfsp.repaired(self.job.answers[task], self.allowed)
             )
@@ -567,13 +954,15 @@ def _allowed(job: Job, workdir: Path) -> dict[str, frozenset[str]]:
     )
 
 
-def _outcome(result: Continued) -> dict[str, Any]:
+def _outcome(result: Continued, reuse: Reuse | None = None) -> dict[str, Any]:
+    reused = reused_indexes(result, reuse)
     return {
         "packet_digest": result.packet_digest,
         "run_id": result.run_id,
         "requests": [
             {"task": s.task, "body_sha256": s.body_sha256, "bytes": len(s.body)}
-            for s in result.sent
+            | ({"reused_not_sent": True} if index in reused else {})
+            for index, s in enumerate(result.sent)
         ],
         "first_pass_outcomes": result.first_pass_outcomes,
         "adjudication_id": result.adjudication_id,
@@ -583,12 +972,24 @@ def _outcome(result: Continued) -> dict[str, Any]:
     }
 
 
-def render(job: Job, out: Path) -> dict[str, Any]:
+def report_step(*, owed: bool) -> dict[str, Any]:
+    """ADR-094: what the render and the paid summary say about the separate report step."""
+    return {
+        "separate": True,
+        "owed": owed,
+        "model_calls": 0,
+        "how": "scripts/job_continuation.py --report-only --report-from <the paid evidence "
+        "directory> --out <a new directory>: zero calls, no credential, no network; it can "
+        "be repeated from the same frozen store",
+    }
+
+
+def render(job: Job, out: Path, reuse: Reuse | None = None) -> dict[str, Any]:
     """Nothing is sent and no credential is read."""
     if out.exists() and any(out.iterdir()):
         raise ContinuationRefused(f"render directory is not empty: {out}")
     out.mkdir(parents=True, exist_ok=True, mode=0o700)
-    transport = RenderFirstPasses(job, _allowed(job, out / "scratch"))
+    transport = RenderFirstPasses(job, _allowed(job, out / "scratch"), reuse=reuse)
     result = asyncio.run(
         continue_job(
             job,
@@ -596,6 +997,8 @@ def render(job: Job, out: Path) -> dict[str, Any]:
             transport=transport,
             api_key=fsp.PLACEHOLDER_KEY,
             call_limit=HARD_CALL_CAP,
+            reuse=reuse,
+            stop_after_freeze=True,
         )
     )
     rendered = out / "rendered"
@@ -608,9 +1011,13 @@ def render(job: Job, out: Path) -> dict[str, Any]:
         "job": job.path.name,
         "packet_digest": job.packet_digest,
         "batch_recovery": BATCH_RECOVERY[0],
-        **_outcome(result),
+        **_outcome(result, reuse),
         "first_pass_pins": first_pass_pins(result),
-        "complete": render_complete(result),
+        **({} if reuse is None else {"first_passes": reuse.describe()}),
+        # ADR-094: the paid step ends at freeze; the report is a separate zero-call step.
+        "report_step": report_step(owed=True),
+        "complete": render_complete(result)
+        and (reuse is None or first_pass_pins(result) == reuse.request_pins()),
     }
     live_smoke.dump(out / "render.json", summary)
     return summary
@@ -642,14 +1049,16 @@ def render_complete(result: Continued) -> bool:
     return (
         set(pins) == set(FIRST_PASS_TASKS)
         and accepted == len(FIRST_PASS_TASKS)
-        and (stopped_later or result.report_id is not None)
+        and (stopped_later or (result.adjudication_id is not None and result.stop is None))
     )
 
 
 # --- paid mode -------------------------------------------------------------------------
 
 
-def _rendered_pins(args: argparse.Namespace, job: Job) -> dict[str, str]:
+def _rendered_pins(
+    args: argparse.Namespace, job: Job, reuse: Reuse | None = None
+) -> dict[str, str]:
     if args.rendered is None:
         raise ContinuationRefused("paid mode needs --rendered <render.json>")
     try:
@@ -664,11 +1073,19 @@ def _rendered_pins(args: argparse.Namespace, job: Job) -> dict[str, str]:
         or cast(dict[str, Any], rendered).get("complete") is not True
     ):
         raise ContinuationRefused("render is of another job or packet, or incomplete")
-    if cast(dict[str, Any], rendered).get("batch_recovery", "named-rule-v1") != BATCH_RECOVERY[0]:
+    if (
+        cast(dict[str, Any], rendered).get("batch_recovery", LEGACY_RENDER_BATCH_RECOVERY)
+        != BATCH_RECOVERY[0]
+    ):
         raise ContinuationRefused("render is of another batch recovery selector")
     pins: Any = cast(dict[str, Any], rendered).get("first_pass_pins")
     if not isinstance(pins, dict) or set(cast(dict[str, Any], pins)) != set(FIRST_PASS_TASKS):
         raise ContinuationRefused("render has no first-pass pins")
+    # ADR-093: render and paid run reuse the same session's first passes, or neither does.
+    if cast(dict[str, Any], rendered).get("first_passes") != (
+        None if reuse is None else reuse.describe()
+    ):
+        raise ContinuationRefused("render reuses other first passes than this run")
     return {str(k): str(v) for k, v in cast(dict[str, Any], pins).items()}
 
 
@@ -679,9 +1096,12 @@ def paid(
     transport: httpx.AsyncBaseTransport | None = None,
     read_key: Callable[[Path], str] | None = None,
     now: datetime | None = None,
+    reuse: Reuse | None = None,
 ) -> dict[str, Any]:
     """Refused (nothing sent, no credential read) unless the render and every gate pass.
-    ``transport`` None is the real network; tests inject a mock."""
+    ``transport`` None is the real network; tests inject a mock. With ``reuse``
+    (ADR-093) each role's first request is answered from the reused session, never sent
+    and never a ledger row."""
     if not args.i_approve_paid_continuation:
         raise ContinuationRefused("a paid continuation requires --i-approve-paid-continuation")
     # The packet digest check, before any gate or credential, on a scratch copy of the
@@ -691,7 +1111,9 @@ def paid(
         scratch.mkdir(parents=True, exist_ok=True, mode=0o700)
     with tempfile.TemporaryDirectory(prefix="job-continuation-", dir=scratch) as copy_dir:
         _ = _allowed(job, Path(copy_dir))
-    pins = _rendered_pins(args, job)
+    pins = _rendered_pins(args, job, reuse)
+    if reuse is not None:
+        refuse_proxied_reuse()
 
     def refuse(checks: list[fsp.Gate]) -> ContinuationRefused:
         failed = "; ".join(f"{c.name}: {c.detail}" for c in checks if not c.ok)
@@ -750,6 +1172,12 @@ def paid(
                     raise RequestNotRendered(
                         f"{task} request {digest[:16]} differs from the render"
                     )
+                if reuse is not None:
+                    return  # answered in process from the reused session: not a call
+            elif task in FIRST_PASS_TASKS and reuse is not None:
+                # A reused answer refused under this code: no paid retry under reuse
+                # (the reader report states that no first-pass call was made).
+                raise RequestNotRendered(f"{task}: a reused first pass was not accepted")
             ledger(request)
 
         result = Continued()
@@ -762,12 +1190,16 @@ def paid(
                     continue_job(
                         job,
                         evidence / "work",
-                        transport=transport,
+                        transport=transport
+                        if reuse is None
+                        else ReuseFirstPasses(reuse, transport or network_transport()),
                         api_key=key,
                         call_limit=ledger.cap,
                         guard=guard,
                         usage_journal=ledger_dir / "model-usage-live.jsonl",
                         result=result,
+                        reuse=reuse,
+                        stop_after_freeze=True,
                     ),
                     timeout=args.deadline_seconds,
                 )
@@ -780,8 +1212,11 @@ def paid(
             del key
         sent = evidence / "sent"
         sent.mkdir(mode=0o700)
+        reused = reused_indexes(result, reuse)
         for index, item in enumerate(result.sent, start=1):
-            (sent / f"{index:02d}-{item.task}.json").write_bytes(item.body)
+            # ADR-093: a reused first pass was never sent; its file says so.
+            suffix = ".reused-not-sent" if index - 1 in reused else ""
+            (sent / f"{index:02d}-{item.task}{suffix}.json").write_bytes(item.body)
         total, _jobs = live_smoke.ledger_total(jobs_dir)
         summary = {
             "mode": "paid-continuation",
@@ -792,7 +1227,13 @@ def paid(
             "approval_sha256": hashlib.sha256(approval_bytes).hexdigest(),
             "method_set": fsp.METHOD_SET,
             "batch_recovery": BATCH_RECOVERY[0],
-            **_outcome(result),
+            **_outcome(result, reuse),
+            **({} if reuse is None else {"first_passes": reuse.describe()}),
+            "report_step": report_step(owed=result.report_owed and result.stop is None),
+            # ADR-094: the report step compiles only from this exact frozen store.
+            "frozen_store_sha256": file_sha256(evidence / "work" / PAID_STORE)
+            if result.report_owed and result.stop is None
+            else None,
             "spend": live_smoke.running_spend(
                 ledger_dir, price_in=price_in, price_out=price_out, worst_call=ledger.worst_call
             ),
@@ -838,9 +1279,29 @@ def parse(argv: Sequence[str] | None) -> argparse.Namespace:
         help="patch-v1 (ADR-087): a first pass refused by the passage rule gets a patch retry",
     )
     parser.add_argument("--overall-cap", type=int, default=live_smoke.OVERALL_CALL_CAP)
+    parser.add_argument(
+        "--reuse-first-passes",
+        type=Path,
+        help="ADR-093: an earlier paid continuation's evidence directory (probe-NN) of this "
+        "job and packet; its accepted first answers are reused, its requests must match",
+    )
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--render", action="store_true")
     mode.add_argument("--i-approve-paid-continuation", action="store_true")
+    mode.add_argument(
+        "--report-only",
+        action="store_true",
+        help="ADR-094: the zero-call report step on --report-from's frozen store",
+    )
+    parser.add_argument("--report-from", type=Path, help="paid evidence directory (probe-NN)")
+    parser.add_argument(
+        "--expect-adjudication-id",
+        help="--report-only: the adjudication_id the paid step printed (required)",
+    )
+    parser.add_argument(
+        "--expect-frozen-store-sha256",
+        help="--report-only: the frozen_store_sha256 the paid step printed (required)",
+    )
     return parser.parse_args(argv)
 
 
@@ -849,14 +1310,39 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         set_batch_recovery(args.batch_recovery)
         job = Job.load(args.job, expect_packet_digest=args.expect_packet_digest, need_answers=True)
+        reuse = (
+            None if args.reuse_first_passes is None else Reuse.load(args.reuse_first_passes, job)
+        )
+        if args.report_only:
+            if args.reuse_first_passes is not None:
+                print("REFUSED: --report-only reads the reuse from the paid summary")
+                return 2
+            if args.out is None or args.report_from is None:
+                print("REFUSED: --report-only needs --report-from and --out")
+                return 2
+            if args.expect_adjudication_id is None or args.expect_frozen_store_sha256 is None:
+                print(
+                    "REFUSED: --report-only needs --expect-adjudication-id and "
+                    "--expect-frozen-store-sha256 (both printed by the paid step)"
+                )
+                return 2
+            summary = report_only(
+                job,
+                args.report_from,
+                args.out,
+                expect_adjudication_id=args.expect_adjudication_id,
+                expect_frozen_store_sha256=args.expect_frozen_store_sha256,
+            )
+            print(json.dumps(summary, indent=2))
+            return 0 if summary["stop"] is None else 1
         if args.render:
             if args.out is None:
                 print("REFUSED: --render needs --out")
                 return 2
-            summary = render(job, args.out)
+            summary = render(job, args.out, reuse)
             print(json.dumps(summary, indent=2))
             return 0 if summary["complete"] else 1
-        summary = paid(args, job)
+        summary = paid(args, job, reuse=reuse)
     except (ContinuationRefused, jfsp.JobRefused, fsp.ProbeRefused) as error:
         print(f"REFUSED: {error}")
         return 2

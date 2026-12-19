@@ -9,6 +9,7 @@ import argparse
 import asyncio
 import hashlib
 import json
+import re
 from collections import Counter
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -388,6 +389,18 @@ def test_continuation_reproduces_the_recorded_workflow_from_its_saved_store(
 ) -> None:
     directory, workflow, result = _workflow(tmp_path / ("c" * 32))
     check_continuation(directory, workflow.bodies, result.report_id, tmp_path)
+    check_reuse(directory, workflow.bodies, tmp_path)
+
+
+_FRESH_IDS = re.compile(
+    rb"p8report\\?_[0-9a-f]{64}|p8invoke\\?_[0-9a-f]{32}"
+    rb"|[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+(?:\+00:00|Z)?"
+)
+
+
+def _fresh_ids_masked(path: Path) -> bytes:
+    """A report export with the report ID, invocation IDs and times masked."""
+    return _FRESH_IDS.sub(b"*", path.read_bytes())
 
 
 def check_continuation(
@@ -438,8 +451,29 @@ def check_continuation(
         now=OFF_PEAK,
     )
     assert summary["stop"] is None, summary["stop"]
-    assert summary["report_id"] and summary["adjudication_id"]
-    assert {"md", "json", "yaml", "summary.md", "evidence.md"} <= set(summary["outputs"])
+    # ADR-094: the paid step ends at freeze; the report is owed to the zero-call step.
+    assert summary["adjudication_id"] and summary["report_id"] is None
+    assert summary["report_step"]["owed"] is True and not summary["outputs"]
+    paid_dir = next(kit["evidence"].glob("*/probe-01"))
+    store_before = (paid_dir / "work" / cont.PAID_STORE).read_bytes()
+    reported = cont.report_only(job, paid_dir, tmp_path / "report-1")
+    assert reported["stop"] is None, reported["stop"]
+    assert (
+        reported["model_calls"] == 0 and reported["adjudication_id"] == summary["adjudication_id"]
+    )
+    assert {"md", "json", "yaml", "summary.md", "evidence.md"} <= set(reported["outputs"])
+    # Repeatable from the same frozen store, which it never changes.
+    again = cont.report_only(job, paid_dir, tmp_path / "report-2")
+    assert again["stop"] is None and again["adjudication_id"] == reported["adjudication_id"]
+    # Each compile draws fresh report invocation IDs and times (phase8_execution and
+    # phase8_sections), so the report ID differs; everything else is the same.
+    for name in ("summary.md", "evidence.md", "md"):
+        assert _fresh_ids_masked(Path(again["output_paths"][name])) == _fresh_ids_masked(
+            Path(reported["output_paths"][name])
+        )
+    assert (paid_dir / "work" / cont.PAID_STORE).read_bytes() == store_before
+    with pytest.raises(cont.ContinuationRefused, match="not empty"):
+        cont.report_only(job, paid_dir, tmp_path / "report-2")
     # Every Phase 7 request equals the live workflow's own, byte for byte, and nothing else
     # (no Phase 1 to 6 request, no report request) was sent.
     assert Counter(replay.bodies) == Counter(original)
@@ -457,7 +491,7 @@ def check_continuation(
         if path.is_file():
             assert FAKE_KEY.encode() not in path.read_bytes()
     assert _snapshot(directory) == before  # the job folder is only read
-    assert report_id != summary["report_id"]  # a new run beside the job's own
+    assert report_id != reported["report_id"]  # a new run beside the job's own
     with pytest.raises(cont.ContinuationRefused, match="already used"):
         again = _args(
             kit, directory, digest, _record(digest, prior_actual_calls=PRIOR_JOB_CALLS + sent)
@@ -518,6 +552,93 @@ def test_paid_refuses_a_render_of_another_batch_recovery_selector(
                 cont.paid(args, job, transport=never, read_key=lambda _c: FAKE_KEY, now=OFF_PEAK)
         with pytest.raises(cont.ContinuationRefused):
             cont.set_batch_recovery("patch-v2")
+    finally:
+        cont.set_batch_recovery(before)
+    assert not list(kit["evidence"].rglob("*"))
+
+
+def check_reuse(directory: Path, bodies: list[tuple[str, str]], tmp_path: Path) -> None:
+    """ADR-093: a second continuation reuses the first one's accepted first passes. No
+    first-pass request reaches the transport, the ledger or the live usage journal; every
+    later request is the workflow's own; the reader report states the reuse."""
+    original = [tuple(b) for b in bodies if b[0] in PHASE7]
+    later = [b for b in original if b[0] not in cont.FIRST_PASS_TASKS]
+    first = next((tmp_path / "evidence").glob("*/probe-01"))
+    digest = json.loads((first / "summary.json").read_text())["packet_digest"]
+    job = cont.Job.load(directory, expect_packet_digest=digest, need_answers=True)
+    reuse = cont.Reuse.load(first, job)
+    rendered = cont.render(job, tmp_path / "render-reuse", reuse)
+    assert rendered["complete"], rendered["stop"]
+    assert rendered["first_passes"] == reuse.describe()
+    assert rendered["first_pass_pins"] == reuse.request_pins()
+
+    kit = {
+        "jobs": tmp_path / "jobs",
+        "evidence": tmp_path / "evidence",
+        "root": tmp_path / "kit-reuse",
+    }
+    kit["root"].mkdir()
+    before = live_smoke.ledger_total(kit["jobs"])[0]
+    record = _record(digest, probe_permission="continuation-test-02", prior_actual_calls=before)
+    args = _args(kit, directory, digest, record)
+    args.rendered = tmp_path / "render-reuse" / "render.json"
+    replay = _Capture()
+    with pytest.MonkeyPatch.context() as env:
+        # Paid reuse refuses any proxy variable; the mock transport sends nothing, so the
+        # test clears them (a CI or cloud runner may set one).
+        for name in cont.PROXY_VARIABLES:
+            env.delenv(name, raising=False)
+            env.delenv(name.lower(), raising=False)
+        summary = cont.paid(
+            args,
+            job,
+            transport=httpx.MockTransport(replay),
+            read_key=lambda _c: FAKE_KEY,
+            now=OFF_PEAK,
+            reuse=reuse,
+        )
+    assert summary["stop"] is None, summary["stop"]
+    assert summary["adjudication_id"] and summary["first_passes"] == reuse.describe()
+    assert not [b for b in replay.bodies if b[0] in cont.FIRST_PASS_TASKS]
+    assert Counter(replay.bodies) == Counter(later)
+    sent = len(replay.bodies)
+    ledger = kit["jobs"] / "probe-continuation-test-02"
+    assert len((ledger / "model-attempts.jsonl").read_text().splitlines()) == sent
+    assert len((ledger / "model-usage-live.jsonl").read_text().splitlines()) == sent
+    assert live_smoke.ledger_total(kit["jobs"])[0] == before + sent
+    second = next(kit["evidence"].glob("*/probe-02"))
+    assert len(list((second / "sent").glob("*.reused-not-sent.json"))) == 2
+    assert sum(1 for r in summary["requests"] if r.get("reused_not_sent")) == 2
+    reported = cont.report_only(job, second, tmp_path / "report-reuse")
+    assert reported["stop"] is None, reported["stop"]
+    summary_md = Path(reported["output_paths"]["summary.md"]).read_text()
+    evidence_md = Path(reported["output_paths"]["evidence.md"]).read_text()
+    assert "**How this run was made.**" in summary_md and "probe-01" in summary_md
+    assert "## G. Reused first passes" in evidence_md
+
+
+def test_a_render_without_the_selector_key_is_read_as_named_rule_v1(
+    job11: Path, tmp_path: Path
+) -> None:
+    """A render made before ADR-087 has no "batch_recovery" key: it was named-rule-v1,
+    so a patch-v1 paid step refuses it (fail-safe), and nothing is sent."""
+    assert cont.LEGACY_RENDER_BATCH_RECOVERY == "named-rule-v1"
+    kit = _kit(tmp_path)
+    job = cont.Job.load(job11, expect_packet_digest=RUN11_DIGEST, need_answers=True)
+    args = _args(kit, job11, RUN11_DIGEST, _record(RUN11_DIGEST))
+    before = cont.BATCH_RECOVERY[0]
+    never = httpx.MockTransport(lambda _r: pytest.fail("sent before the render check"))
+    path = _fake_render(
+        tmp_path / "render.json", job11, dict.fromkeys(cont.FIRST_PASS_TASKS, "0" * 64)
+    )
+    legacy = json.loads(path.read_text())
+    del legacy["batch_recovery"]
+    path.write_text(json.dumps(legacy))
+    args.rendered = path
+    try:
+        cont.set_batch_recovery("patch-v1")
+        with pytest.raises(cont.ContinuationRefused, match="batch recovery selector"):
+            cont.paid(args, job, transport=never, read_key=lambda _c: FAKE_KEY, now=OFF_PEAK)
     finally:
         cont.set_batch_recovery(before)
     assert not list(kit["evidence"].rglob("*"))
