@@ -1201,3 +1201,9 @@ run15_continuation_decision_20261218:
   reviews: "independent Mac reviews, one per part, all CONFORMING WITH FINDINGS: ADR-080 c65f21b, ADR-081 3c60f04, job probe loader 51fbf08, job continuation tool 376b1e7 (material finding: no clean-tree gate in the continuation's gates; the Mac checks a clean tree itself before launch), ADR-083 5376632"
   merged: "claude/p7-run15-adr083 5376632 into main as 1dc0c75"
   adr082: "d52ad61 reviewed CONFORMING WITH FINDINGS; NOT merged: gates.py:628-633 lets a judge's claim of the other positive chain turn a proven Phase 6 baseline into DISPUTED, which goes beyond the owner's yes ('recorded as unproven, not used')"
+run15_continuation_2_decision_20261219:
+  cards: "card cmsg_013vPvbKqECnSwXDG4Wp1FhmJYgJyGRpmhffaKpMVWykfx answered 2026-12-19T01:01:06Z ('Done, adopt both and try again'); ADR-082 rides on card cmsg_013vPvbKqECnSwXDG4Wp1FhmAUB4a11wexirEmmcChtT7b answered 2026-12-18T21:06:01Z"
+  bundle: "novcheck-next-card-v3.bundle, 200255 bytes, sha256 f8fd2c1be527aa0bb806e04660a761dc17b6d906bc41d8feb4a881c8e654014b"
+  reviews: "independent Mac reviews, all CONFORMING WITH FINDINGS: ADR-082 d88feb7 (open point: the unproved claim still feeds the order-stability check), ADR-084 860152f, ADR-087 febee37, switch 52447b0, ADR-088 9c44c39"
+  merged: "in order 082, 084, 087, switch, 088 onto a696c6f; one test-file conflict (tests/unit/web/test_job_continuation.py) resolved by keeping both added tests; code differs from the cloud's claude/v3-all only by ADR-085 and ADR-086"
+  not_merged: "ADR-085 (transport resend) and ADR-086 (failed verification): not approved"

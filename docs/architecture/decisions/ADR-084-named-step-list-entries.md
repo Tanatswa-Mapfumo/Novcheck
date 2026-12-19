@@ -1,6 +1,6 @@
 # ADR-084: A rebuttal or judge re-ask names the list entries a list rule refused
 
-- Status: **Proposed**. Needs the owner's card. Branch `claude/p7-step-named-items` on ADR-083 (`claude/p7-step-named-rule` 53766323, on 376b1e7). It is built on ADR-083, so it needs ADR-083 first.
+- Status: **Accepted**. Owner card cmsg_013vPvbKqECnSwXDG4Wp1FhmJYgJyGRpmhffaKpMVWykfx answered 2026-12-19T01:01:06Z ("Done, adopt both and try again": a retry returns only the corrected list, and a passage that may not be cited is shown without an ID; then up to 24 calls, at most 2 dollars, normal price). Independent Mac review 19 Dec of 860152f: CONFORMING WITH FINDINGS (minor: a third copy of the judge basis set in step_recovery.judge_basis; derive's exception scope inside the ValueError handler; no forged-items test through record_phase7_artifact or freeze). 62 tests passed. Merged into main (merges 016e726, 32dd69d, 393f077, 3f5ea42, 886a79d; ADR-085 and ADR-086 not merged). Earlier history: Needs the owner's card. Branch `claude/p7-step-named-items` on ADR-083 (`claude/p7-step-named-rule` 53766323, on 376b1e7). It is built on ADR-083, so it needs ADR-083 first.
 - Date: 18 December 2026
 - Follows: ADR-080 (named batch passage findings), ADR-083 (named rebuttal and judge rule).
 

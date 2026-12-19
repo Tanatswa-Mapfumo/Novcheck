@@ -1,6 +1,6 @@
 # ADR-088: A passage no comparison cites is shown without its ID
 
-- Status: **Proposed**. Needs the owner's card. Independent review 19 Dec: CONFORMING WITH FINDINGS (substring replace, test gaps, ADR wording; all fixed). Branch `claude/p7-uncited-passage-alias` on 376b1e7 (ADR-080, ADR-081 and the continuation tool).
+- Status: **Accepted**. Owner card cmsg_013vPvbKqECnSwXDG4Wp1FhmJYgJyGRpmhffaKpMVWykfx answered 2026-12-19T01:01:06Z ("Done, adopt both and try again": a retry returns only the corrected list, and a passage that may not be cited is shown without an ID; then up to 24 calls, at most 2 dollars, normal price). Independent Mac review 19 Dec of 9c44c39: CONFORMING WITH FINDINGS (minor: production code does not assert the real ID is gone after aliasing, only the fidelity test does; alias numbers are per render). Run 11 renders byte-identically (4b5e4a26...9c01, 2f6989d2...2a1e, 011888167e...5476). Display version stays compact-role-display-v1; run 15's earlier digests are superseded. Merged into main (merges 016e726, 32dd69d, 393f077, 3f5ea42, 886a79d; ADR-085 and ADR-086 not merged). Earlier history: Needs the owner's card. Independent review 19 Dec: CONFORMING WITH FINDINGS (substring replace, test gaps, ADR wording; all fixed). Branch `claude/p7-uncited-passage-alias` on 376b1e7 (ADR-080, ADR-081 and the continuation tool).
 - Date: 19 December 2026
 - Follows: ADR-076, ADR-079 and ADR-081.
 
