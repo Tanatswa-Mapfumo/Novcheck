@@ -67,6 +67,30 @@ NAMED_TASKS: Mapping[str, str] = {"phase7_rebuttal": REBUTTAL_KEEP, "phase7_judg
 NAMED_KINDS: Mapping[str, str] = {"REBUTTAL": REBUTTAL_KEEP, "JUDGE_RUN": JUDGE_KEEP}
 
 
+# Previous answer (Proposed, later file): a whole-answer named retry asks the model to
+# keep values of "your previous answer" but did not show it; with this selector the
+# retry carries a previous_answer block (attempt 1's answer as canonical JSON) and the
+# note below. Absent: today's bytes. Patch retries are unchanged (the app keeps values).
+PREVIOUS_ANSWER_KEY = "phase7_step_previous_answer"
+PREVIOUS_ANSWER_SELECTOR = "show-v1"
+PREVIOUS_ANSWER_LABEL = "previous_answer"
+PREVIOUS_ANSWER_NOTE = (
+    " Your previous answer is in the previous_answer block. Copy every value named "
+    "above from it unchanged, and change only what the rejected rule needs."
+)
+
+
+def previous_answer_selected(metadata: Mapping[str, JsonValue]) -> bool:
+    """Whether a whole-answer named retry shows attempt 1's answer; any value other
+    than ``show-v1`` is refused."""
+    selected = metadata.get(PREVIOUS_ANSWER_KEY)
+    if selected is None:
+        return False
+    if selected == PREVIOUS_ANSWER_SELECTOR:
+        return True
+    raise StepRecoveryItemsRejected("unsupported previous-answer selector")
+
+
 def step_recovery_note(metadata: Mapping[str, JsonValue]) -> StepRecoveryNote:
     """The rebuttal/judge attempt-2 selector; absent means the legacy generic bytes."""
     selected = metadata.get(STEP_RECOVERY_KEY, "generic-v1")
@@ -159,6 +183,12 @@ def rule_of_items(items: Sequence[StepRecoveryItemV1]) -> str:
     return rules.pop()
 
 
+def _previous_answer_notes(metadata: Mapping[str, JsonValue]) -> tuple[str, ...]:
+    """The previous-answer note a named whole retry may carry: none unless selected;
+    when selected, the note, or none when attempt 1 had no readable answer to show."""
+    return (PREVIOUS_ANSWER_NOTE, "") if previous_answer_selected(metadata) else ("",)
+
+
 def approved_invocation_texts(
     instruction: str,
     semantic_kind: str,
@@ -198,16 +228,16 @@ def approved_invocation_texts(
             )
         suffix = items_note(items) + UNTRUSTED_CONTEXT_SUFFIX
         return frozenset(
-            {
-                "".join(
-                    (
-                        instruction,
-                        RECOVERY_INSTRUCTION,
-                        named_step_note(keep, rule, prompt_version=prompt_version),
-                        suffix,
-                    )
+            "".join(
+                (
+                    instruction,
+                    RECOVERY_INSTRUCTION,
+                    named_step_note(keep, rule, prompt_version=prompt_version),
+                    shown,
+                    suffix,
                 )
-            }
+            )
+            for shown in _previous_answer_notes(metadata)
         )
     trail = UNTRUSTED_CONTEXT_SUFFIX
     if keep is None or note == "generic-v1":
@@ -220,10 +250,12 @@ def approved_invocation_texts(
                     instruction,
                     RECOVERY_INSTRUCTION,
                     named_step_note(keep, rule, prompt_version=prompt_version),
+                    shown,
                     UNTRUSTED_CONTEXT_SUFFIX,
                 )
             )
             for rule in ALLOWED_RULES
+            for shown in _previous_answer_notes(metadata)
         }
     )
 
