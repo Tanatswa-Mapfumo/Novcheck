@@ -16,7 +16,13 @@ from typing import Literal
 
 from pydantic import JsonValue
 
+from novelty_harness.adjudication.batch_prompts import SCHEMA_RULE, UNNAMED_RULE
 from novelty_harness.adjudication.frozen import LanguagePermissionClass, TargetFinding
+from novelty_harness.adjudication.judge_no_decision import (
+    STEP_PATCH_REJECTED,
+    parse_no_decision_code,
+)
+from novelty_harness.adjudication.reask_guard import UNREADABLE_MESSAGE
 from novelty_harness.domain.enums import EvidenceFamily, ValueMaturity, VerdictState
 from novelty_harness.reporting.citations import ReportCitation
 from novelty_harness.reporting.ir import CompiledAssessmentReport
@@ -38,6 +44,7 @@ from novelty_harness.reporting.review_failure_notice import (
     statement_lines,
 )
 from novelty_harness.reporting.uncertainty import UncertaintyItem
+from novelty_harness.runtime.semantic.reask import STEP_VERDICT_CHANGED
 
 READER_RENDERER_VERSION = "p8-render-reader-v1"
 
@@ -156,6 +163,44 @@ LIMITATION_WORDS: dict[str, str] = {
         "A comparison with earlier work was unresolved or contradictory."
     ),
 }
+
+# ADR-099: plain words for the fixed refusal phrases of a judge answer that could not
+# be used. Any other rule is an exact validator constant and is quoted as it is.
+REFUSAL_WORDS: dict[str, str] = {
+    SCHEMA_RULE: "the answer did not match the required answer format",
+    UNNAMED_RULE: "the answer failed a check that has no stated rule",
+    STEP_VERDICT_CHANGED: (
+        "the retry changed the decision the first answer had given, which a retry may not do"
+    ),
+    UNREADABLE_MESSAGE: "its decision could not be read from the answer",
+    STEP_PATCH_REJECTED: "the corrected lists of its retry could not be applied",
+}
+
+
+def _refusal_words(rule: str) -> str:
+    words = REFUSAL_WORDS.get(rule)
+    return words if words is not None else f'the answer broke the rule "{_text(rule)}"'
+
+
+def no_decision_reason(code: str) -> str | None:
+    """ADR-099: the main reason of a part whose judge answer could not be used."""
+    parsed = parse_no_decision_code(code)
+    if parsed is None:
+        return None
+    first, retry = parsed
+    text = "The judge's answer for this part could not be used: " + _refusal_words(first)
+    if retry is not None:
+        text += ", and its one retry was refused because " + _refusal_words(retry)
+    return text
+
+
+def no_decision_sentence(code: str) -> str | None:
+    """ADR-099: the reader sentence for a judge answer that could not be used."""
+    reason = no_decision_reason(code)
+    if reason is None:
+        return None
+    return reason + ". No judge decision was used for this part, so it is left unassessed."
+
 
 FAMILY_WORDS: dict[EvidenceFamily, str] = {
     EvidenceFamily.SCHOLARLY: "research papers",
@@ -349,6 +394,9 @@ class _View:
     def words(self, code: str) -> str | None:
         if code == "research_plan_unreviewed" and self.review_failure is not None:
             return FAILED_REVIEW_WORDS
+        no_decision = no_decision_sentence(code)  # ADR-099
+        if no_decision is not None:
+            return no_decision
         return LIMITATION_WORDS.get(code)
 
     def scope_label(self, target_id: str) -> str:
@@ -432,6 +480,11 @@ def _main_reason(view: _View, part: _Part) -> str:
     ]
     if finding.verdict == VerdictState.NOT_NOVEL_AT_CLAIMED_LEVEL and decisive:
         return "Earlier work was judged to cover this part"
+    # ADR-099: a judge answer that could not be used is the part's main reason.
+    for code in finding.limiting_factors:
+        reason = no_decision_reason(code)
+        if reason is not None:
+            return reason
     # ADR-082: an unproved judge claim is the part's main reason whenever it is recorded,
     # so the summary states it rather than a baseline limitation recorded before it.
     if "judge_gate_c_claim_unproved" in finding.limiting_factors:

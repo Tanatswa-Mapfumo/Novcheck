@@ -15,6 +15,11 @@ from novelty_harness.adjudication.judge import (
     judge_probe_id,
     validate_judge_finding,
 )
+from novelty_harness.adjudication.judge_no_decision import (
+    JUDGE_NO_DECISION_KIND,
+    JudgeNoDecision,
+    with_record_id,
+)
 from novelty_harness.adjudication.method_registry import current_method
 from novelty_harness.adjudication.models import (
     Phase7Artifact,
@@ -46,6 +51,7 @@ from novelty_harness.application.phase7_execution import (
     invocation_configuration,
     port_method_set,
 )
+from novelty_harness.application.phase7_model_adapter import Phase7ModelOutputError
 from novelty_harness.ports.adjudication import (
     DefensePort,
     EvidenceJudgePort,
@@ -516,6 +522,7 @@ async def run_neutral_judging(
         for dispute, _, orders in schedules
         for order in orders
     )
+    dispatched = 0  # judge calls made (a run or an ADR-099 no-decision record each)
     try:
         for dispute, arguments, orders in schedules:
             pair: list[CounterbalanceRun] = []
@@ -525,13 +532,56 @@ async def run_neutral_judging(
                         "Judge model/config changed between counterbalanced calls"
                     )
                 if before_dispatch is not None:
-                    before_dispatch((*scheduled_work[len(results) :], *future_work))
-                finding = await judge_port.judge(
-                    authoritative,
-                    arguments,
-                    order=order,
-                    rubric_version=rubric_version,
+                    before_dispatch((*scheduled_work[dispatched:], *future_work))
+                judge_run_id = "p7judge_" + canonical_hash(
+                    {
+                        "run_id": run_id,
+                        "dispute_id": dispute.dispute_id,
+                        "packet_id": authoritative.case_id,
+                        "arguments": [item.model_dump(mode="json") for item in arguments],
+                        "order": list(order),
+                        "model_config_id": config_id,
+                        "rubric": rubric_version,
+                    }
                 )
+                dispatched += 1
+                try:
+                    finding = await judge_port.judge(
+                        authoritative,
+                        arguments,
+                        order=order,
+                        rubric_version=rubric_version,
+                    )
+                except Phase7ModelOutputError as error:
+                    # ADR-099: a refused judge answer is recorded only when the adapter
+                    # attached a refusal (record-v1 configurations, model-output
+                    # refusals only); every other failure still ends the run below.
+                    if error.refusal is None or judge_port.model_config_id != config_id:
+                        raise
+                    configuration, configuration_id = judge_configurations[dispute.target_id]
+                    record = with_record_id(
+                        JudgeNoDecision(
+                            assessment_id=run.assessment_id,
+                            assessment_context_id=run.assessment_context_id,
+                            phase6_snapshot_id=run.phase6_snapshot_id,
+                            target_id=dispute.target_id,
+                            record_id="pending",
+                            run_id=judge_run_id,
+                            dispute_id=dispute.dispute_id,
+                            packet_id=authoritative.case_id,
+                            argument_ids=(arguments[0].argument_id, arguments[1].argument_id),
+                            order=order,
+                            evidence_digest=authoritative.digest,
+                            rubric_version=rubric_version,
+                            model_config_id=configuration.model_config_id,
+                            configuration_id=configuration_id,
+                            refusal=error.refusal,
+                        )
+                    )
+                    repository.record_phase7_artifact(
+                        run_id, make_phase7_artifact(run_id, JUDGE_NO_DECISION_KIND, record)
+                    )
+                    continue
                 if judge_port.model_config_id != config_id:
                     raise Phase7AuthorityError(
                         "Judge model/config changed during counterbalanced call"
@@ -544,18 +594,7 @@ async def run_neutral_judging(
                     assessment_context_id=run.assessment_context_id,
                     phase6_snapshot_id=run.phase6_snapshot_id,
                     target_id=dispute.target_id,
-                    run_id="p7judge_"
-                    + canonical_hash(
-                        {
-                            "run_id": run_id,
-                            "dispute_id": dispute.dispute_id,
-                            "packet_id": authoritative.case_id,
-                            "arguments": [item.model_dump(mode="json") for item in arguments],
-                            "order": list(order),
-                            "model_config_id": config_id,
-                            "rubric": rubric_version,
-                        }
-                    ),
+                    run_id=judge_run_id,
                     dispute_id=dispute.dispute_id,
                     packet_id=authoritative.case_id,
                     argument_ids=(arguments[0].argument_id, arguments[1].argument_id),
