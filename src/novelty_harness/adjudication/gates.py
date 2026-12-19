@@ -46,6 +46,7 @@ GateBPermission = Literal[
 
 
 # ADR-095: distinct (packet, target) inputs kept; a packet has at most a few dozen targets.
+# Each entry holds its packet JSON as key (run 15: about 0.4 MB), so at most about 25 MB.
 GATE_A_MEMO_SIZE = 64
 
 
