@@ -73,6 +73,7 @@ def render_compact_display(
     text = _render(
         _display_json(packet), index, tuple(canonical_hash(p) for p in packet.target_profiles)
     )
+    _check_uncited_ids_hidden(packet, text)
     return CompactDisplay(
         projection_version="compact-role-display-v1",
         role=role,
@@ -81,6 +82,21 @@ def render_compact_display(
         display_digest=canonical_hash(text),
         index_digest=canonical_hash(cast(JsonValue, [e.model_dump(mode="json") for e in index])),
     )
+
+
+def _check_uncited_ids_hidden(packet: AdjudicationCasePacket, text: str) -> None:
+    """ADR-088 (Mac review 19 Dec): computed from the typed packet, independently of the
+    renderer, no ID of a bundle passage that no comparison cites appears as a whole
+    token in the text sent to a model."""
+    cited = {str(c.passage.passage_id) for item in packet.comparisons for c in item.cited_passages}
+    bundled = {
+        str(p.passage_id)
+        for item in packet.comparisons
+        for p in item.comparison.comparison.chain.bundle.passages
+    }
+    for passage_id in bundled - cited:
+        if re.search(rf"(?<![\w-]){re.escape(passage_id)}(?![\w-])", text):
+            raise ValueError("compact display shows an uncited passage ID")
 
 
 # --- JSON helpers -----------------------------------------------------------------
