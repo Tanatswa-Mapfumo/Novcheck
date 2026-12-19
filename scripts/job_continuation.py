@@ -188,6 +188,12 @@ class Reuse:
             )
         ):
             raise ContinuationRefused("reused session's first passes were not both accepted")
+        if record.get("first_passes") is not None:
+            raise ContinuationRefused(
+                "reused session itself reused first passes; name the original"
+            )
+        if not isinstance(record.get("started_at"), str):
+            raise ContinuationRefused("reused session summary has no start time")
         if set(bodies) != set(FIRST_PASS_TASKS):
             raise ContinuationRefused("reused session has no sent first-pass request per role")
         answers = first_answers(source / "work" / "model-results.jsonl")
@@ -265,11 +271,32 @@ class _SkipReused:
             self.journal(observation)
 
 
+PROXY_VARIABLES = ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY")
+
+
 def network_transport() -> httpx.AsyncBaseTransport:
-    """The real network under the reuse wrapper, with the environment's HTTPS proxy as
-    httpx's default client would use."""
-    proxy = os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
-    return httpx.AsyncHTTPTransport(proxy=proxy) if proxy else httpx.AsyncHTTPTransport()
+    """The real network under the reuse wrapper. Paid reuse is refused when any proxy
+    variable is set (``refuse_proxied_reuse``), so a direct transport is what httpx's
+    default client would use too."""
+    return httpx.AsyncHTTPTransport()
+
+
+def refuse_proxied_reuse() -> None:
+    if any(os.environ.get(v) or os.environ.get(v.lower()) for v in PROXY_VARIABLES):
+        raise ContinuationRefused("first-pass reuse is not supported behind a proxy variable")
+
+
+def reused_indexes(result: Continued, reuse: Reuse | None) -> set[int]:
+    """Positions in ``result.sent`` answered in process (each role's first request)."""
+    if reuse is None:
+        return set()
+    seen: set[str] = set()
+    indexes: set[int] = set()
+    for index, item in enumerate(result.sent):
+        if item.task in FIRST_PASS_TASKS and item.task not in seen:
+            seen.add(item.task)
+            indexes.add(index)
+    return indexes
 
 
 @dataclass(frozen=True)
@@ -718,13 +745,15 @@ def _allowed(job: Job, workdir: Path) -> dict[str, frozenset[str]]:
     )
 
 
-def _outcome(result: Continued) -> dict[str, Any]:
+def _outcome(result: Continued, reuse: Reuse | None = None) -> dict[str, Any]:
+    reused = reused_indexes(result, reuse)
     return {
         "packet_digest": result.packet_digest,
         "run_id": result.run_id,
         "requests": [
             {"task": s.task, "body_sha256": s.body_sha256, "bytes": len(s.body)}
-            for s in result.sent
+            | ({"reused_not_sent": True} if index in reused else {})
+            for index, s in enumerate(result.sent)
         ],
         "first_pass_outcomes": result.first_pass_outcomes,
         "adjudication_id": result.adjudication_id,
@@ -760,7 +789,7 @@ def render(job: Job, out: Path, reuse: Reuse | None = None) -> dict[str, Any]:
         "job": job.path.name,
         "packet_digest": job.packet_digest,
         "batch_recovery": BATCH_RECOVERY[0],
-        **_outcome(result),
+        **_outcome(result, reuse),
         "first_pass_pins": first_pass_pins(result),
         **({} if reuse is None else {"first_passes": reuse.describe()}),
         "complete": render_complete(result)
@@ -856,6 +885,8 @@ def paid(
     with tempfile.TemporaryDirectory(prefix="job-continuation-", dir=scratch) as copy_dir:
         _ = _allowed(job, Path(copy_dir))
     pins = _rendered_pins(args, job, reuse)
+    if reuse is not None:
+        refuse_proxied_reuse()
 
     def refuse(checks: list[fsp.Gate]) -> ContinuationRefused:
         failed = "; ".join(f"{c.name}: {c.detail}" for c in checks if not c.ok)
@@ -916,6 +947,10 @@ def paid(
                     )
                 if reuse is not None:
                     return  # answered in process from the reused session: not a call
+            elif task in FIRST_PASS_TASKS and reuse is not None:
+                # A reused answer refused under this code: no paid retry under reuse
+                # (the reader report states that no first-pass call was made).
+                raise RequestNotRendered(f"{task}: a reused first pass was not accepted")
             ledger(request)
 
         result = Continued()
@@ -949,8 +984,11 @@ def paid(
             del key
         sent = evidence / "sent"
         sent.mkdir(mode=0o700)
+        reused = reused_indexes(result, reuse)
         for index, item in enumerate(result.sent, start=1):
-            (sent / f"{index:02d}-{item.task}.json").write_bytes(item.body)
+            # ADR-093: a reused first pass was never sent; its file says so.
+            suffix = ".reused-not-sent" if index - 1 in reused else ""
+            (sent / f"{index:02d}-{item.task}{suffix}.json").write_bytes(item.body)
         total, _jobs = live_smoke.ledger_total(jobs_dir)
         summary = {
             "mode": "paid-continuation",
@@ -961,7 +999,7 @@ def paid(
             "approval_sha256": hashlib.sha256(approval_bytes).hexdigest(),
             "method_set": fsp.METHOD_SET,
             "batch_recovery": BATCH_RECOVERY[0],
-            **_outcome(result),
+            **_outcome(result, reuse),
             **({} if reuse is None else {"first_passes": reuse.describe()}),
             "spend": live_smoke.running_spend(
                 ledger_dir, price_in=price_in, price_out=price_out, worst_call=ledger.worst_call

@@ -92,6 +92,8 @@ def test_a_session_of_this_job_and_packet_is_loaded(tmp_path: Path) -> None:
         ({"kind": "final-stage-probe-v1"}, "another job"),
         ({"mode": "render"}, "another job"),
         ({"first_pass_outcomes": [{"status": "ACCEPTED"}, {"status": "REJECTED"}]}, "accepted"),
+        ({"first_passes": {"reused": True}}, "itself reused"),
+        ({"started_at": None}, "no start time"),
         (
             {"first_pass_outcomes": [{"status": "ACCEPTED"}] * 3},  # a retry was made
             "accepted",
@@ -139,7 +141,8 @@ def test_the_transport_answers_each_first_pass_once_and_sends_the_rest(tmp_path:
             await transport.handle_async_request(request(content))
 
     asyncio.run(run())
-    # A second first-pass request (a retry) is a real call; the first ones never are.
+    # The transport answers only each role's first request; paid mode's guard refuses a
+    # first-pass retry under reuse before it reaches the transport.
     assert sent == [TASKS[0], "phase7_rebuttal"]
 
 
@@ -214,3 +217,23 @@ def test_the_reader_notice_states_the_reuse(tmp_path: Path) -> None:
     appendix = "\n".join(appendix_lines(notice))
     assert appendix.startswith("## G. Reused first passes")
     assert appendix.count("model calls in this run 0") == len(TASKS)
+
+
+def test_paid_reuse_is_refused_behind_a_proxy_variable(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "ALL_PROXY", "all_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    cont.refuse_proxied_reuse()
+    monkeypatch.setenv("all_proxy", "socks5://example.invalid:1080")
+    with pytest.raises(cont.ContinuationRefused, match="proxy"):
+        cont.refuse_proxied_reuse()
+
+
+def test_reused_requests_are_marked_not_sent(tmp_path: Path) -> None:
+    reuse = load(tmp_path)
+    result = cont.Continued()
+    for task in (*TASKS, "phase7_rebuttal", TASKS[0]):
+        content = body(task)
+        result.sent.append(probe.Sent(task, "0" * 64, content))
+    requests = cont._outcome(result, reuse)["requests"]  # pyright: ignore[reportPrivateUsage]
+    assert [r.get("reused_not_sent", False) for r in requests] == [True, True, False, False]
+    assert not any("reused_not_sent" in r for r in cont._outcome(result)["requests"])  # pyright: ignore[reportPrivateUsage]

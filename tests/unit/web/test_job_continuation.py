@@ -568,6 +568,8 @@ def check_reuse(directory: Path, bodies: list[tuple[str, str]], tmp_path: Path) 
     assert len((ledger / "model-usage-live.jsonl").read_text().splitlines()) == sent
     assert live_smoke.ledger_total(kit["jobs"])[0] == before + sent
     second = next(kit["evidence"].glob("*/probe-02"))
+    assert len(list((second / "sent").glob("*.reused-not-sent.json"))) == 2
+    assert sum(1 for r in summary["requests"] if r.get("reused_not_sent")) == 2
     summary_md = next(second.rglob("summary.md")).read_text()
     evidence_md = next(second.rglob("evidence.md")).read_text()
     assert "**How this run was made.**" in summary_md and "probe-01" in summary_md
