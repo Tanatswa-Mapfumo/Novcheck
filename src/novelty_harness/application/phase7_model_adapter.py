@@ -18,7 +18,7 @@ from novelty_harness.adjudication.method_registry import (
     current_method,
     method_set_for_projection,
 )
-from novelty_harness.adjudication.models import SemanticExecutionRecord
+from novelty_harness.adjudication.models import SemanticExecutionRecord, StepRecoveryItemV1
 from novelty_harness.adjudication.needs import clarify_unproved_gate_d, gate_d_external_fact_bases
 from novelty_harness.adjudication.packet import AdjudicationCasePacket
 from novelty_harness.adjudication.prompts import (
@@ -48,8 +48,12 @@ from novelty_harness.adjudication.roles import (
     validate_rebuttal_case,
 )
 from novelty_harness.adjudication.step_recovery import (
+    ITEMS_NOTE,
     NAMED_TASKS,
+    items_note,
+    judge_items,
     named_step_note,
+    rebuttal_items,
     step_recovery_note,
     step_rejected_rule,
 )
@@ -210,6 +214,7 @@ class Phase7ModelAdapter:
         blocks: Sequence[ContextBlock],
         validate: Callable[[T], T],
         guard: StepGuard[Any] | None = None,
+        derive: "Callable[[str, Any], tuple[StepRecoveryItemV1, ...] | None] | None" = None,
     ) -> T:
         # ADR-056: the first answer's verdict facts, read from plain JSON, so an
         # answer rejected by a nested validator (a schema error) is guarded too.
@@ -218,12 +223,11 @@ class Phase7ModelAdapter:
         first_facts: Any = None
         # ADR-083: under named-rule-v1 a rebuttal or judge attempt 2 names attempt
         # 1's rule (an exact constant or a fixed phrase) and what the guard keeps.
-        keep = (
-            NAMED_TASKS.get(spec.task_name)
-            if step_recovery_note(self._runner.config.metadata) == "named-rule-v1"
-            else None
-        )
+        note = step_recovery_note(self._runner.config.metadata)
+        keep = NAMED_TASKS.get(spec.task_name) if note != "generic-v1" else None
         rule: str | None = None
+        # ADR-084: under named-items-v1 a list rule also names the refused entries.
+        items: tuple[StepRecoveryItemV1, ...] | None = None
         for attempt in range(2):
             current_instruction = instruction
             if attempt:
@@ -234,6 +238,8 @@ class Phase7ModelAdapter:
                             "Phase 7 named recovery lacks the observed rejection", self.audits
                         )
                     current_instruction += named_step_note(keep, rule)
+                    if items is not None:
+                        current_instruction += items_note(items)
             try:
                 config_id = self.model_config_id
                 call_config = LLMCallConfig.model_validate(
@@ -311,6 +317,7 @@ class Phase7ModelAdapter:
                     latency_ms=max(
                         0.0, (audit.call.finished_at - audit.call.started_at).total_seconds() * 1000
                     ),
+                    recovery_items=items if attempt else None,
                 )
                 return proposal
             except SemanticOutputValidationError as error:
@@ -346,6 +353,8 @@ class Phase7ModelAdapter:
                 if not attempt:
                     first_facts = readable
                     rule = step_rejected_rule(error, schema=False)
+                    if keep is not None and note == ITEMS_NOTE and derive is not None:
+                        items = derive(rule, first_data)
                 if attempt:
                     raise Phase7ModelOutputError(
                         "Phase 7 proposal failed packet membership validation", self.audits
@@ -456,6 +465,7 @@ class RebuttalModelAdapter(Phase7ModelAdapter):
             ),
             lambda case: validate_rebuttal_case(clarify_unproved_gate_d(case, packet), packet),
             rebuttal_guard(),
+            lambda rule, data: rebuttal_items(rule, data, packet, other_case.target_id),
         )
 
 
@@ -502,5 +512,12 @@ class EvidenceJudgeModelAdapter(Phase7ModelAdapter):
             judge_guard(
                 frozenset(item.argument_id for item in arguments),
                 judge_basis_ids(packet, arguments[0].target_id),
+            ),
+            lambda rule, data: judge_items(
+                rule,
+                data,
+                packet,
+                arguments[0].target_id,
+                frozenset(item.argument_id for item in arguments),
             ),
         )
