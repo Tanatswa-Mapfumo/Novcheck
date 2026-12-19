@@ -1,6 +1,6 @@
 # ADR-092: The report keys a role case by role and target as well as its case_id
 
-- Status: **Proposed**. Needs the owner's card. Independent review 19 Dec: CONFORMING WITH FINDINGS (cross-target challenge binding, saved-report digests, test wording; fixed). Branch `claude/report-role-identity` on the card set 38da431a.
+- Status: **Accepted**. Owner card cmsg_013vPvbKqECnSwXDG4Wp1FhmBxQ8DBqG58pSHFxZcKJQNf answered 2026-12-19T10:29:20Z ("Done, try a third time": after the Mac's review, paid work only from the rebuttals on, up to 20 calls, at most 2 dollars, normal price, up to 90 minutes; then the report is written at no cost; Mac open and plugged in). Merged into main at f664983 (claude/v4-card-but-090; ADR-085, 086, 090 not merged). Independent Mac review 19 Dec of 858713fb: CONFORMING WITH FINDINGS (minor: is_role_ref accepts any non-role-tag path, safe because native_id and target are checked; two identical role-case copies now get a role path; no cross-version digest test or cross-target repeated-argument test). Fixture replay: bundle and JSON digests unchanged against 38da431a. 23 tests passed. Earlier history: Needs the owner's card. Independent review 19 Dec: CONFORMING WITH FINDINGS (cross-target challenge binding, saved-report digests, test wording; fixed). Branch `claude/report-role-identity` on the card set 38da431a.
 - Date: 19 December 2026
 - Follows: ADR-091 (found by the same zero-call replay).
 

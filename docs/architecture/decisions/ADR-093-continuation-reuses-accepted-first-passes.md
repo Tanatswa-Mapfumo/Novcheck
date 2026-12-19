@@ -1,6 +1,6 @@
 # ADR-093: A continuation may reuse an earlier continuation's accepted first passes
 
-- Status: **Proposed**. Needs the owner's card. Independent review 19 Dec: CONFORMING WITH FINDINGS (sent-list marking, notice after a retry, proxy handling, ADR wording; all fixed). Branch `claude/job-continuation-reuse-first` on the card set 38da431a.
+- Status: **Accepted**. Owner card cmsg_013vPvbKqECnSwXDG4Wp1FhmBxQ8DBqG58pSHFxZcKJQNf answered 2026-12-19T10:29:20Z ("Done, try a third time": after the Mac's review, paid work only from the rebuttals on, up to 20 calls, at most 2 dollars, normal price, up to 90 minutes; then the report is written at no cost; Mac open and plugged in). Merged into main at f664983 (claude/v4-card-but-090; ADR-085, 086, 090 not merged). Independent Mac review 19 Dec of 1c69b13b: CONFORMING WITH FINDINGS (minor: the paid-guard first-pass retry refusal has no test; the ADR says 14 fast tests where the file runs 18; Reuse.load does not check one first-pass request per role, fail-safe). Render with reuse: 0 calls, pins unchanged. 18 tests passed; the slow reproduces test was not completed on the Mac. Earlier history: Needs the owner's card. Independent review 19 Dec: CONFORMING WITH FINDINGS (sent-list marking, notice after a retry, proxy handling, ADR wording; all fixed). Branch `claude/job-continuation-reuse-first` on the card set 38da431a.
 - Date: 19 December 2026
 - Follows: the continuation tool (`scripts/job_continuation.py`), ADR-091, ADR-092.
 

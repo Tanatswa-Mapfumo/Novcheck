@@ -1213,3 +1213,9 @@ run15_continuation_2_20261219:
   result: "STOPPED Phase7AuthorityError 'Rebuttal scope or links differ from selected disputes' (application/phase7_roles.py:313). Both first passes ACCEPTED at attempt 1 (no patch retry); both rebuttals passed validate_rebuttal_case but each cited an argument ID that exists in neither case (prosecutor prosecution-<target>-1, defender defense-<target>-arg-1; the real IDs are prosecution-<target>-arg-1 and defense-<target>-1). Each rebuttal request shows only the other side's argument IDs, not the role's own. A hard authority stop: no ADR-083/084 named retry could fire. No judge, gate, report or export."
   spend: "4 calls, 358898 input / 23404 output tokens, 0.2832 USD; ledger 418 -> 422 of 485; about 7.314 of 10 USD committed"
   evidence: "novcheck-run15-continuation-b-evidence-20261219.tgz, 1118469 bytes, sha256 005f63d4fb5869adb2953124ae05782be3e60c633de294e162192748de2c5cf7"
+run15_continuation_3_decision_20261219:
+  cards: "card A cmsg_013vPvbKqECnSwXDG4Wp1FhmBxQ8DBqG58pSHFxZcKJQNf answered 2026-12-19T10:29:20Z ('Done, try a third time'); card B cmsg_013vPvbKqECnSwXDG4Wp1FhmAzGSkr9jpZYeYPDoyRCh38 answered 2026-12-19T10:30:44Z ('Keep it in the order check', ADR-090 not merged)"
+  bundle: "novcheck-next-card-v4.bundle, 279486 bytes, sha256 6903e989e9c2771c9f9d0a7ec7cb36bdd68f1f06f458737ae0271b600269d45a"
+  reviews: "independent Mac reviews, all CONFORMING WITH FINDINGS: ADR-091 7ba0c600, ADR-092 858713fb, ADR-093 1c69b13b, ADR-094 a6d24983, ADR-089 with switch 1f52455b (material: store does not re-derive the merged rebuttal/judge answer), fix refs 1f314024, 9ddf50ce, d7150a0d"
+  merged: "claude/v4-card-but-090 onto 1862360 at f664983; one test-file hunk resolved by taking the card set's copy; src, scripts and tests byte-identical to the card set"
+  not_merged: "ADR-085, ADR-086, ADR-090"
