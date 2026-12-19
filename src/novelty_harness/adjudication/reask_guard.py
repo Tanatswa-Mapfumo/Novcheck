@@ -304,8 +304,8 @@ def rebuttal_guard() -> StepGuard[Facts]:
 
 
 def judge_basis_ids(packet: AdjudicationCasePacket, target_id: str) -> frozenset[str]:
-    """The Phase 6 IDs a judge finding for ``target_id`` may cite (read-only mirror of
-    ``validate_judge_finding``'s basis set, used only to tell which cited IDs exist)."""
+    """The Phase 6 IDs a judge finding for ``target_id`` may cite: the one definition,
+    read by ``validate_judge_finding``, the judge retry guard and the ADR-084 items."""
     comparisons = [
         item for item in packet.comparisons if item.comparison.classification.mcu_id == target_id
     ]
