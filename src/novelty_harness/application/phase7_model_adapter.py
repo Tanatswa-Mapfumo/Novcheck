@@ -3,7 +3,7 @@
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, cast
 
-from pydantic import BaseModel, ConfigDict, JsonValue
+from pydantic import BaseModel, ConfigDict, JsonValue, ValidationError
 
 from novelty_harness.adjudication.compact_display import (
     COMPACT_DISPLAY_VERSION,
@@ -18,7 +18,11 @@ from novelty_harness.adjudication.method_registry import (
     current_method,
     method_set_for_projection,
 )
-from novelty_harness.adjudication.models import SemanticExecutionRecord, StepRecoveryItemV1
+from novelty_harness.adjudication.models import (
+    SemanticExecutionRecord,
+    StepListPatchV1,
+    StepRecoveryItemV1,
+)
 from novelty_harness.adjudication.needs import clarify_unproved_gate_d, gate_d_external_fact_bases
 from novelty_harness.adjudication.packet import AdjudicationCasePacket
 from novelty_harness.adjudication.prompts import (
@@ -50,10 +54,15 @@ from novelty_harness.adjudication.roles import (
 from novelty_harness.adjudication.step_recovery import (
     ITEMS_NOTE,
     NAMED_TASKS,
+    PATCH_NOTE,
+    StepPatchMismatch,
+    apply_step_patch,
     items_note,
     judge_items,
     named_step_note,
+    patch_instruction,
     rebuttal_items,
+    rejected_lists_block,
     step_recovery_note,
     step_rejected_rule,
 )
@@ -75,6 +84,9 @@ from novelty_harness.runtime.semantic.structured import (
     SemanticTaskSpec,
 )
 from novelty_harness.runtime.tracing.hashing import canonical_hash, canonical_json
+
+# ADR-089: the fixed log line of a patch that could not be applied or read.
+STEP_PATCH_REJECTED = "Phase 7 list patch could not be applied"
 
 
 class Phase7ModelOutputError(ValueError):
@@ -230,6 +242,20 @@ class Phase7ModelAdapter:
         items: tuple[StepRecoveryItemV1, ...] | None = None
         for attempt in range(2):
             current_instruction = instruction
+            if attempt and note == PATCH_NOTE and keep is not None and items is not None:
+                # ADR-089: a list rule's retry asks only for the corrected lists.
+                assert rule is not None
+                return await self._run_patch(
+                    spec,
+                    instruction,
+                    blocks,
+                    validate,
+                    guarded,
+                    first_facts,
+                    first_data,
+                    rule,
+                    items,
+                )
             if attempt:
                 current_instruction += RECOVERY_INSTRUCTION
                 if keep is not None:
@@ -353,13 +379,119 @@ class Phase7ModelAdapter:
                 if not attempt:
                     first_facts = readable
                     rule = step_rejected_rule(error, schema=False)
-                    if keep is not None and note == ITEMS_NOTE and derive is not None:
+                    if keep is not None and note in (ITEMS_NOTE, PATCH_NOTE) and derive is not None:
                         items = derive(rule, first_data)
                 if attempt:
                     raise Phase7ModelOutputError(
                         "Phase 7 proposal failed packet membership validation", self.audits
                     ) from error
         raise Phase7ModelOutputError("Phase 7 model recovery exhausted", self.audits)
+
+    async def _run_patch[T: BaseModel](
+        self,
+        spec: SemanticTaskSpec[T],
+        instruction: str,
+        blocks: Sequence[ContextBlock],
+        validate: Callable[[T], T],
+        guarded: StepGuard[Any] | None,
+        first_facts: Any,
+        first_data: Any,
+        rule: str,
+        items: tuple[StepRecoveryItemV1, ...],
+    ) -> T:
+        """ADR-089 attempt 2: the model returns only the corrected lists; the application
+        writes them into attempt 1's answer, which then meets the unchanged schema,
+        retry guard and validator. Every failure here is terminal, as on attempt 2."""
+        config_id = self.model_config_id
+        text = patch_instruction(instruction, rule, items)
+        try:
+            shown = rejected_lists_block(items, first_data)
+        except StepPatchMismatch as error:
+            raise Phase7ModelOutputError(UNREADABLE_MESSAGE, self.audits) from error
+        patch_blocks = (*blocks, shown)
+        patch_spec = SemanticTaskSpec(spec.task_name, spec.prompt_version, StepListPatchV1)
+        call_config = LLMCallConfig.model_validate(
+            {
+                **self._runner.config.model_dump(),
+                "metadata": {
+                    **self._runner.config.metadata,
+                    "task_name": spec.task_name,
+                    "prompt_version": spec.prompt_version,
+                },
+            }
+        )
+        actual_blocks = [
+            ContextBlock(
+                label="system_instruction",
+                trusted_instruction=True,
+                text=text + UNTRUSTED_CONTEXT_SUFFIX,
+            ),
+            *(ContextBlock(label=b.label, text=b.text) for b in patch_blocks),
+        ]
+        request_hash = canonical_hash(
+            {
+                "task": spec.task_name,
+                "schema": StepListPatchV1.model_json_schema(),
+                "context": [b.model_dump(mode="json") for b in actual_blocks],
+                "config": call_config.model_dump(mode="json"),
+            }
+        )
+        try:
+            patch = await self._runner.run(patch_spec, text, patch_blocks)
+            merged = apply_step_patch(items, first_data, patch)
+            result = spec.output_model.model_validate(merged)
+        except (SemanticOutputValidationError, StepPatchMismatch, ValidationError) as error:
+            self._record(spec.task_name, 1, PHASE7_SCHEMA_CATEGORY, STEP_PATCH_REJECTED, False)
+            raise Phase7ModelOutputError(STEP_PATCH_REJECTED, self.audits) from error
+        if guarded is not None and first_facts is not None:
+            try:
+                after = guarded.facts(result.model_dump(mode="json"))
+                if after is None:
+                    raise StepVerdictChanged()
+                guarded.keep(first_facts, after)
+            except (StepVerdictChanged, FactsUnreadable) as changed:
+                self._record(spec.task_name, 1, STEP_VERDICT_CATEGORY, STEP_VERDICT_CHANGED, False)
+                raise Phase7ModelOutputError(
+                    "Phase 7 re-ask changed a verdict or finding", self.audits
+                ) from changed
+        try:
+            proposal = validate(result)
+        except ValueError as error:
+            self._record(spec.task_name, 1, PHASE7_NATIVE_CATEGORY, logged_message(error), False)
+            raise Phase7ModelOutputError(
+                "Phase 7 proposal failed packet membership validation", self.audits
+            ) from error
+        if self.model_config_id != config_id:
+            raise ValueError("Semantic model configuration changed during execution")
+        matching = [
+            a
+            for a in self.audits
+            if a.task_name == spec.task_name
+            and a.request_hash == request_hash
+            and a.validation_state == "VALIDATED"
+        ]
+        if not matching:
+            raise ValueError("Semantic invocation audit is missing")
+        audit = matching[-1]
+        self._executions[canonical_hash(proposal)] = SemanticExecutionRecord(
+            invocation_prompt_hash=canonical_hash(actual_blocks[0].text),
+            prompt_version=audit.prompt_version,
+            prompt_hash=canonical_hash(instruction),
+            model_config_id=config_id,
+            provider_name=audit.call.provider_name,
+            execution_mode="SEMANTIC_RUNNER",
+            request_hash=audit.request_hash,
+            response_hash=audit.response_hash,
+            proposal_hash=canonical_hash(proposal),
+            model_name=self._runner.config.model,
+            provider_version=audit.call.provider_version,
+            latency_ms=max(
+                0.0, (audit.call.finished_at - audit.call.started_at).total_seconds() * 1000
+            ),
+            recovery_items=items,
+            recovery_patch=patch,
+        )
+        return proposal
 
 
 def _packet_block(

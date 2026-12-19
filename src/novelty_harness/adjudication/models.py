@@ -139,6 +139,29 @@ class StepRecoveryItemV1(ContractModel):
         return self
 
 
+class StepListPatchEntryV1(ContractModel):
+    """ADR-089: one corrected top-level ID list of a rebuttal or judge answer."""
+
+    model_config = ConfigDict(frozen=True)
+    field: StepItemField
+    ids: tuple[Annotated[str, Field(min_length=1, max_length=200)], ...] = Field(max_length=200)
+
+
+class StepListPatchV1(ContractModel):
+    """ADR-089: the patch-items-v1 attempt 2 answer: only the corrected lists, one
+    entry per list, which the application writes into attempt 1's answer."""
+
+    model_config = ConfigDict(frozen=True)
+    lists: tuple[StepListPatchEntryV1, ...] = Field(min_length=1, max_length=11)
+
+    @model_validator(mode="after")
+    def _one_per_field(self) -> "StepListPatchV1":
+        fields = [entry.field for entry in self.lists]
+        if len(set(fields)) != len(fields):
+            raise ValueError("Step list patch names a list twice")
+        return self
+
+
 class SemanticExecutionRecord(ContractModel):
     """Actual invocation and validated output; never model-proposed authority."""
 
@@ -162,6 +185,15 @@ class SemanticExecutionRecord(ContractModel):
     recovery_items: tuple[StepRecoveryItemV1, ...] | None = Field(
         default=None, min_length=1, exclude_if=lambda v: v is None
     )
+    # ADR-089: the patch a patch-items-v1 attempt 2 returned (the proposal is attempt
+    # 1's answer with these lists written in). Omitted when absent.
+    recovery_patch: StepListPatchV1 | None = Field(default=None, exclude_if=lambda v: v is None)
+
+    @model_validator(mode="after")
+    def _patch_has_items(self) -> "SemanticExecutionRecord":
+        if self.recovery_patch is not None and self.recovery_items is None:
+            raise StepRecoveryItemsRejected("A step list patch needs its recovery items")
+        return self
 
 
 class Phase7Artifact(TargetScoped):
