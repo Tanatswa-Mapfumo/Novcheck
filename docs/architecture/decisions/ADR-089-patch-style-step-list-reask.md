@@ -40,9 +40,19 @@ No validator, guard, limit, prompt, rubric or method version changes. Attempt-1 
 
 ## Limits
 
-- The store cannot re-derive the applied answer from attempt 1, because attempt 1's answer is not stored on the artifact (the ADR-084 limit). It checks the patch's shape and the final proposal.
+- The store re-derives the applied answer from attempt 1 since the review fixes below. It does not re-hash the patch against the patch call's own response_hash: the stored patch is the parsed model, not the raw reply. The trace records still carry that hash.
 - The guard still refuses what it refused before. For example, removing a held basis ID ends the step, as it should.
 - The model still chooses the IDs. A patch that keeps a refused ID ends the step. A patch may also add IDs the rule allows (for example another allowed passage, or a comparison of the same target). The validator accepts them, and the guard allows them where it does not pin the list (rebuttal citations). This is the same as ADR-087.
 - The rejected_lists block shows the model its own lists as untrusted context, as ADR-087 shows its findings.
 - Untested end to end: freezing a run that holds a patched artifact, and a provider failure or budget refusal on the patch call. That call goes through the same runner as any attempt 2, and a provider failure is passed through with its own message.
 - Not live-tested. No run has reached rebuttals or judges. The tests drive the real adapter with queued answers.
+
+## Review fixes (19 Dec, Mac)
+
+The Mac's independent review (CONFORMING WITH FINDINGS) raised four points.
+
+1. **The store re-derives the merged answer.** A patch record now also stores `recovery_first_response` (attempt 1's raw answer, exactly as its call audit hashed it) and `recovery_first_response_hash` (that audit's response_hash). Both are present exactly when `recovery_patch` is, are omitted otherwise (earlier records keep their bytes), and the record refuses a stored answer whose hash differs. The adapter reads the raw answer through a new `SemanticRunner.run_with_answer` (only on attempt 1 under patch-items-v1) and refuses the patch call if the answer's hash differs from the audit's. `phase7_store` (on record and on load or freeze) now re-derives the proposal: read attempt 1 strictly, apply the patch, read strictly again, project unproved gate D gaps, and compare to `proposal_hash`. A merged answer or an attempt 1 that does not re-derive is refused. This is a store schema change: two optional fields on `SemanticExecutionRecord`. A patch record written before this change has neither field and is now refused. No live run has written one.
+2. **The instruction states the order.** The patch tail now says to give the lists in exactly the order named, that positions count from 0 in each list as shown in rejected_lists, and to keep unchanged entries in their original order. The list order was already enforced. The entry order inside a list is only asked for, not enforced; enforcing it would change what is accepted.
+3. **The rejected_lists failure is journaled.** That path now records the fixed line "Phase 7 list patch could not be applied", as the other patch failures do.
+4. **ADR-091's link rule stays a whole-answer retry.** "Rebuttal links differ from validated dispute arguments" is not added to ITEM_RULES. Making it patchable needs a new item reason (no existing reason fits an argument ID outside the named disputes), which changes the ADR-084 item schema and the named-items-v1 retry text. ADR-091's Limits also note that a link fix usually needs the research gap links changed too, which a list patch cannot do. A test now pins the pairing: under patch-items-v1 that rule gets the named whole-answer retry, with no items and no patch.
+
