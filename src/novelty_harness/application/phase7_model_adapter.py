@@ -11,7 +11,10 @@ from novelty_harness.adjudication.compact_display import (
     render_compact_display,
     role_packet_projection,
 )
-from novelty_harness.adjudication.counterfactual import counterfactual_choices
+from novelty_harness.adjudication.counterfactual import (
+    counterfactual_choices,
+    resolve_counterfactual_choice,
+)
 from novelty_harness.adjudication.judge import JudgeFinding, validate_judge_finding
 from novelty_harness.adjudication.judge_no_decision import (
     JUDGE_TASK,
@@ -39,6 +42,7 @@ from novelty_harness.adjudication.needs import clarify_unproved_gate_d, gate_d_e
 from novelty_harness.adjudication.packet import AdjudicationCasePacket
 from novelty_harness.adjudication.prompts import (
     JUDGE_RUBRIC_VERSION_V6,
+    JUDGE_RUBRIC_VERSION_V7,
     RECOVERY_INSTRUCTION,
     UNTRUSTED_CONTEXT_SUFFIX,
 )
@@ -920,7 +924,19 @@ def basis_choices_block(packet: AdjudicationCasePacket, target_id: str) -> Conte
     )
 
 
-def counterfactual_choices_block(packet: AdjudicationCasePacket, target_id: str) -> ContextBlock:
+def resolve_judge_choices(
+    version: str, finding: JudgeFinding, packet: AdjudicationCasePacket
+) -> JudgeFinding:
+    """ADR-101: under rubric v7 a counterfactual named "choice N" gets its text written
+    in by the application; every other version reads the answer unchanged."""
+    if version != JUDGE_RUBRIC_VERSION_V7:
+        return finding
+    return resolve_counterfactual_choice(finding, packet)
+
+
+def counterfactual_choices_block(
+    packet: AdjudicationCasePacket, target_id: str, *, numbered: bool = False
+) -> ContextBlock:
     """Rubric v6: every difference the counterfactual of ``target_id`` may name, per
     comparison, exactly as ``validate_counterfactual`` compares them."""
     choices = counterfactual_choices(packet, target_id)
@@ -930,7 +946,17 @@ def counterfactual_choices_block(packet: AdjudicationCasePacket, target_id: str)
             {
                 "target_id": target_id,
                 "comparisons": [
-                    {"nearest_comparison_id": cls_id, "choices": list(items)}
+                    {
+                        "nearest_comparison_id": cls_id,
+                        "choices": (
+                            [
+                                {"number": f"choice {n}", "text": text}
+                                for n, text in enumerate(items, start=1)
+                            ]
+                            if numbered
+                            else list(items)
+                        ),
+                    }
                     for cls_id, items in choices.items()
                 ],
             }
@@ -1128,14 +1154,22 @@ class EvidenceJudgeModelAdapter(Phase7ModelAdapter):
                 *(
                     (
                         basis_choices_block(packet, arguments[0].target_id),
-                        counterfactual_choices_block(packet, arguments[0].target_id),
+                        counterfactual_choices_block(
+                            packet,
+                            arguments[0].target_id,
+                            numbered=method.version == JUDGE_RUBRIC_VERSION_V7,
+                        ),
                     )
-                    if method.version == JUDGE_RUBRIC_VERSION_V6
+                    if method.version in (JUDGE_RUBRIC_VERSION_V6, JUDGE_RUBRIC_VERSION_V7)
                     else ()
                 ),
             ),
             lambda finding: validate_judge_finding(
-                clarify_unproved_gate_d(finding, packet), packet, arguments
+                clarify_unproved_gate_d(
+                    resolve_judge_choices(method.version, finding, packet), packet
+                ),
+                packet,
+                arguments,
             ),
             judge_guard(
                 frozenset(item.argument_id for item in arguments),

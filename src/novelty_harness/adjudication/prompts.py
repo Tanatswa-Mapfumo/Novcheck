@@ -252,3 +252,25 @@ JUDGE_INSTRUCTION_V6 = (
     )
     .replace(JUDGE_BASIS_SENTENCE_V5, JUDGE_BASIS_SENTENCE_V6)
 )
+
+# ADR-101: rubric v7 is v6 with the counterfactual named by number. The judge gives
+# removed_element "choice N" and leaves remaining_differences empty; the application
+# writes the choice's text and the other choices (counterfactual.py), then the
+# unchanged validator and retry guard read the result. Verbatim text stays valid.
+JUDGE_RUBRIC_VERSION_V7 = "p7-judge-rubric-v7"
+JUDGE_COUNTERFACTUAL_SENTENCE_V7 = (
+    "A counterfactual names nearest_comparison_id, a comparison of this target that "
+    "also appears in phase6_basis_ids. The counterfactual_choices block lists, for each "
+    "comparison of this target, every difference the counterfactual may use, each with "
+    'a number. Set removed_element to "choice N", where N is the number of the one '
+    "difference you remove from that comparison's choices, and leave "
+    "remaining_differences empty: the application writes that difference's text and "
+    "fills remaining_differences with all the other choices. If no choice fits, or the "
+    "target has no comparison, give counterfactual null; a counterfactual with a null "
+    "nearest_comparison_id is always rejected."
+)
+if JUDGE_INSTRUCTION_V6.count(JUDGE_COUNTERFACTUAL_SENTENCE_V6) != 1:
+    raise RuntimeError("judge v6 instruction lacks the counterfactual sentence v7 replaces")
+JUDGE_INSTRUCTION_V7 = JUDGE_INSTRUCTION_V6.replace(
+    JUDGE_COUNTERFACTUAL_SENTENCE_V6, JUDGE_COUNTERFACTUAL_SENTENCE_V7
+)

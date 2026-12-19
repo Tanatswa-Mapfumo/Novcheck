@@ -6,7 +6,7 @@ from functools import partial
 from typing import cast
 from uuid import uuid4
 
-from pydantic import JsonValue
+from pydantic import BaseModel, JsonValue
 from sqlalchemy import Engine, inspect, select
 from sqlalchemy.orm import Session
 
@@ -30,6 +30,7 @@ from novelty_harness.adjudication.context import (
 )
 from novelty_harness.adjudication.counterfactual import (
     CounterfactualLocalization,
+    resolve_counterfactual_choice,
     validate_counterfactual,
 )
 from novelty_harness.adjudication.execution import (
@@ -108,6 +109,7 @@ from novelty_harness.adjudication.needs import (
 )
 from novelty_harness.adjudication.packet import AdjudicationCasePacket, build_adjudication_case
 from novelty_harness.adjudication.policy import POLICY_VERSION, VerdictPermissionPolicy
+from novelty_harness.adjudication.prompts import JUDGE_RUBRIC_VERSION_V7
 from novelty_harness.adjudication.qualifications import DomainQualification, RobustnessQualification
 from novelty_harness.adjudication.repository import Phase7AuthorityError
 from novelty_harness.adjudication.roles import (
@@ -775,12 +777,25 @@ def _check_step_patch_derivation(
             execution.recovery_items, first.model_dump(mode="json"), execution.recovery_patch
         )
         derived = clarify_unproved_gate_d(
-            model.model_validate_json(canonical_json(merged), strict=True), packet
+            _resolve_choices(
+                execution, model.model_validate_json(canonical_json(merged), strict=True), packet
+            ),
+            packet,
         )
     except ValueError as error:  # pydantic ValidationError is a ValueError
         raise StepRecoveryItemsRejected("Stored step list patch does not re-derive") from error
     if canonical_hash(derived) != execution.proposal_hash:
         raise StepRecoveryItemsRejected("Stored step list patch does not re-derive the proposal")
+
+
+def _resolve_choices[M: BaseModel](
+    execution: SemanticExecutionRecord, proposal: M, packet: AdjudicationCasePacket
+) -> M:
+    """ADR-101: a rubric v7 judge answer is re-derived as the adapter read it, with a
+    counterfactual named "choice N" written out from the packet's choices."""
+    if isinstance(proposal, JudgeFinding) and execution.prompt_version == JUDGE_RUBRIC_VERSION_V7:
+        return cast(M, resolve_counterfactual_choice(proposal, packet))
+    return proposal
 
 
 def _check_field_patch_derivation(
@@ -804,7 +819,10 @@ def _check_field_patch_derivation(
     try:
         merged = apply_field_patch(fields, first, patch)
         derived = clarify_unproved_gate_d(
-            model.model_validate_json(canonical_json(merged), strict=True), packet
+            _resolve_choices(
+                execution, model.model_validate_json(canonical_json(merged), strict=True), packet
+            ),
+            packet,
         )
     except ValueError as error:  # pydantic ValidationError is a ValueError
         raise StepRecoveryItemsRejected("Stored step field patch does not re-derive") from error

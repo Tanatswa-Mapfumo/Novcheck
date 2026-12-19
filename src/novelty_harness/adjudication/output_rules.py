@@ -284,6 +284,8 @@ OUTPUT_RULES: tuple[OutputRule, ...] = (
                 "Counterfactual nearest comparison is absent from target packet",
                 "Counterfactual removed element is not a localized Phase 6 difference",
                 "Counterfactual must completely account for remaining Phase 6 differences",
+                # ADR-101 (rubric v7): "choice N" with N past the comparison's choices.
+                "Counterfactual choice number is not listed",
             }
         ),
     ),

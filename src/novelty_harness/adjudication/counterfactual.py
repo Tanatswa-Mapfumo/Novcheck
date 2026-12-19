@@ -1,10 +1,12 @@
 """Structured contribution localization without editing the claim or evidence."""
 
+import re
 from typing import TYPE_CHECKING, Literal
 
 from novelty_harness.adjudication.models import TargetRef, TargetScoped
 
 if TYPE_CHECKING:
+    from novelty_harness.adjudication.judge import JudgeFinding
     from novelty_harness.adjudication.packet import AdjudicationCasePacket
 
 
@@ -96,3 +98,44 @@ def counterfactual_choices(
         }
         choices[str(classification.classification_id)] = tuple(sorted(differences))
     return dict(sorted(choices.items()))
+
+
+# ADR-101 (rubric v7): the judge names its counterfactual by the number of a listed
+# choice; the application writes the choice's text and the remaining differences, then
+# the unchanged validator and retry guard read the result. Verbatim text stays valid.
+COUNTERFACTUAL_CHOICE_PATTERN = re.compile(r"choice ([1-9][0-9]{0,3})")
+COUNTERFACTUAL_CHOICE_UNLISTED = "Counterfactual choice number is not listed"
+
+
+def resolve_counterfactual_choice[F: "JudgeFinding"](
+    finding: F, packet: "AdjudicationCasePacket"
+) -> F:
+    """Rubric v7: replace ``removed_element`` "choice N" by entry N (1-based) of the
+    nearest comparison's ``counterfactual_choices`` and set ``remaining_differences`` to
+    every other entry. Anything else (null counterfactual, verbatim text, an unknown
+    comparison) is returned unchanged for the validator to judge. Idempotent."""
+    counterfactual = finding.counterfactual
+    if counterfactual is None or counterfactual.nearest_comparison_id is None:
+        return finding
+    match = COUNTERFACTUAL_CHOICE_PATTERN.fullmatch(counterfactual.removed_element)
+    if match is None:
+        return finding
+    choices = counterfactual_choices(packet, counterfactual.target_id).get(
+        counterfactual.nearest_comparison_id
+    )
+    if choices is None or counterfactual.removed_element in choices:
+        return finding
+    number = int(match.group(1))
+    if number > len(choices):
+        raise ValueError("Counterfactual choice number is not listed")
+    removed = choices[number - 1]
+    return finding.model_copy(
+        update={
+            "counterfactual": counterfactual.model_copy(
+                update={
+                    "removed_element": removed,
+                    "remaining_differences": tuple(c for c in choices if c != removed),
+                }
+            )
+        }
+    )
