@@ -15,7 +15,7 @@ import copy
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any, Literal, cast
 
-from pydantic import JsonValue, ValidationError
+from pydantic import BaseModel, JsonValue, ValidationError
 
 from novelty_harness.adjudication.batch_prompts import (
     ALLOWED_RULES,
@@ -26,6 +26,7 @@ from novelty_harness.adjudication.batch_prompts import (
 from novelty_harness.adjudication.models import (
     CITATION_FIELDS,
     GROUP_FIELDS,
+    StepFieldPatchV1,
     StepListPatchV1,
     StepRecoveryItemsRejected,
     StepRecoveryItemV1,
@@ -41,7 +42,9 @@ if TYPE_CHECKING:
     from novelty_harness.evidence.graph.assessment_view import CommittedComparisonView
 
 STEP_RECOVERY_KEY = "phase7_step_recovery_note"
-StepRecoveryNote = Literal["generic-v1", "named-rule-v1", "named-items-v1", "patch-items-v1"]
+StepRecoveryNote = Literal[
+    "generic-v1", "named-rule-v1", "named-items-v1", "patch-items-v1", "patch-fields-v1"
+]
 
 # The facts each task's retry guard compares (reask_guard.rebuttal_guard and
 # judge_guard). A keep line never invites a change the guard refuses.
@@ -75,6 +78,8 @@ def step_recovery_note(metadata: Mapping[str, JsonValue]) -> StepRecoveryNote:
         return "named-items-v1"
     if selected == "patch-items-v1":  # ADR-089: named-items-v1, but a list rule's retry
         return "patch-items-v1"  # asks only for the corrected lists
+    if selected == "patch-fields-v1":  # ADR-098: patch-items-v1, and a schema fault in
+        return "patch-fields-v1"  # top-level enum fields asks only for those fields
     raise ValueError("unsupported Phase 7 step recovery note")
 
 
@@ -161,23 +166,33 @@ def approved_invocation_texts(
     items: Sequence[StepRecoveryItemV1] | None = None,
     *,
     prompt_version: str | None = None,
+    fields: Sequence[str] | None = None,
 ) -> frozenset[str]:
     """Every system text a stored execution of this configuration may carry: the
     first instruction and the generic recovery; for a named rebuttal or judge
     configuration the first instruction and one named recovery per allowed rule
     instead (the generic recovery is then refused). Stored ``items`` (ADR-084, only
     under named-items-v1) admit instead exactly one named recovery: the one list rule
-    the items answer, followed by the items' fixed text."""
+    the items answer, followed by the items' fixed text. Stored ``fields`` (ADR-098,
+    only under patch-fields-v1) admit exactly the field patch request's text."""
     first = instruction + UNTRUSTED_CONTEXT_SUFFIX
     note = step_recovery_note(metadata)  # an unknown value is refused for every kind
     keep = NAMED_KINDS.get(semantic_kind)
+    if fields is not None:
+        if keep is None or note != FIELDS_NOTE or items is not None:
+            raise StepRecoveryItemsRejected(
+                "Step recovery fields need a patch-fields configuration"
+            )
+        return frozenset(
+            {field_patch_instruction(instruction, semantic_kind, fields) + UNTRUSTED_CONTEXT_SUFFIX}
+        )
     if items is not None:
-        if keep is None or note not in (ITEMS_NOTE, PATCH_NOTE):
+        if keep is None or note not in (ITEMS_NOTE, *PATCH_NOTES):
             raise StepRecoveryItemsRejected("Step recovery items need a named-items configuration")
         rule = rule_of_items(items)
         if rule not in ITEM_RULES[semantic_kind]:
             raise StepRecoveryItemsRejected("Step recovery items answer another task's rule")
-        if note == PATCH_NOTE:  # ADR-089: the patch request's text only
+        if note in PATCH_NOTES:  # ADR-089: the patch request's text only
             return frozenset(
                 {patch_instruction(instruction, rule, items) + UNTRUSTED_CONTEXT_SUFFIX}
             )
@@ -637,4 +652,151 @@ def apply_step_patch(
     merged = copy.deepcopy(dict(cast(Mapping[str, Any], first_answer)))
     for entry in patch.lists:
         merged[entry.field] = list(entry.ids)
+    return merged
+
+
+# --- ADR-098: field-level patch retry for schema faults (selector patch-fields-v1) ---
+
+FIELDS_NOTE = "patch-fields-v1"
+# The selector values under which a list rule's retry is a list patch (ADR-089).
+PATCH_NOTES = frozenset({PATCH_NOTE, FIELDS_NOTE})
+# More faulty fields than this keep the whole-answer retry.
+MAX_PATCH_FIELDS = 3
+STEP_FIELD_PATCH_HEAD = (
+    "\nYour previous answer was rejected only because the fields named below hold a value "
+    "that the output schema does not allow. The application keeps that answer and changes "
+    "nothing else in it, so do not follow the output format above and do not return the "
+    "answer again. Return only the named fields; the value you gave for each is in the "
+    "rejected_fields context block."
+)
+STEP_FIELD_PATCH_TAIL = (
+    "Return one object whose fields entry has one element for each named field, in exactly "
+    "the order named, with its field name and one of its allowed values. Use null only "
+    "where null is an allowed value. The application puts each value in place of that "
+    "field in your previous answer and changes nothing else."
+)
+
+
+def field_patch_model(kind: str) -> type[BaseModel]:
+    """The output model whose fields a field patch of this semantic kind corrects."""
+    from novelty_harness.adjudication.judge import JudgeFinding
+    from novelty_harness.adjudication.roles import RebuttalCase
+
+    models: dict[str, type[BaseModel]] = {"REBUTTAL": RebuttalCase, "JUDGE_RUN": JudgeFinding}
+    if kind not in models:
+        raise StepPatchMismatch("this kind has no field patch")
+    return models[kind]
+
+
+def field_choices(model: type[BaseModel]) -> dict[str, tuple[JsonValue, ...]]:
+    """Each top-level enum field of ``model`` and its allowed values, read verbatim from
+    the model's JSON schema in schema order (null last, when the field may be null)."""
+    found: dict[str, tuple[JsonValue, ...]] = {}
+    properties = cast(dict[str, Any], model.model_json_schema()["properties"])
+    for name, schema in properties.items():
+        options = cast(list[dict[str, Any]], schema.get("anyOf", [schema]))
+        enums = [o["enum"] for o in options if "enum" in o]
+        nullable = any(o.get("type") == "null" for o in options)
+        if len(enums) == 1 and len(options) == 1 + nullable:
+            found[name] = (*cast(list[JsonValue], enums[0]), *((None,) if nullable else ()))
+    return found
+
+
+def _allowed(value: object, choices: Sequence[JsonValue]) -> bool:
+    # Exact JSON equality: a JSON true is never the number 1.
+    return any(type(value) is type(c) and value == c for c in choices)
+
+
+def field_faults(model: type[BaseModel], data: Any) -> tuple[str, ...] | None:
+    """The top-level fields whose values alone made ``data`` fail ``model`` (read as the
+    runner reads an answer: strict, from JSON), in schema order. None when the answer
+    validates, when any fault is elsewhere (another field, a nested item, a missing or
+    extra field, a whole-answer check), or when more than MAX_PATCH_FIELDS fields fail."""
+    if not isinstance(data, Mapping):
+        return None
+    record = cast(Mapping[str, Any], data)
+    try:
+        model.model_validate_json(canonical_json(cast(Any, dict(record))), strict=True)
+    except ValidationError as error:
+        faults = error.errors()
+    else:
+        return None
+    choices = field_choices(model)
+    named: set[str] = set()
+    for fault in faults:
+        location = fault["loc"]
+        if not location or location[0] not in choices:
+            return None
+        named.add(str(location[0]))
+    if not named or len(named) > MAX_PATCH_FIELDS:
+        return None
+    if any(f not in record or _allowed(record[f], choices[f]) for f in named):
+        return None
+    return tuple(f for f in choices if f in named)
+
+
+def _value_text(value: JsonValue) -> str:
+    return canonical_json(value)
+
+
+def field_patch_instruction(instruction: str, kind: str, fields: Sequence[str]) -> str:
+    """The exact attempt-2 instruction of a patch-fields-v1 retry: fixed text, the named
+    fields and each field's allowed values from the output model's schema. The refused
+    values are model text: they are shown only in the untrusted rejected_fields block."""
+    choices = field_choices(field_patch_model(kind))
+    if (
+        not fields
+        or len(fields) > MAX_PATCH_FIELDS
+        or tuple(fields) != tuple(f for f in choices if f in fields)
+    ):
+        raise StepPatchMismatch("the named fields are not enum fields in schema order")
+    lines = [
+        f"- {field}: allowed values are " + ", ".join(_value_text(v) for v in choices[field]) + "."
+        for field in fields
+    ]
+    return (
+        instruction
+        + REJECTED_RULE_MARKER
+        + SCHEMA_RULE
+        + "."
+        + STEP_FIELD_PATCH_HEAD
+        + "\nRejected fields:\n"
+        + "\n".join(lines)
+        + "\n"
+        + STEP_FIELD_PATCH_TAIL
+        + " Named fields: "
+        + ", ".join(fields)
+        + "."
+    )
+
+
+def rejected_fields_block(fields: Sequence[str], first_answer: Any) -> ContextBlock:
+    """The named fields exactly as attempt 1 wrote them (untrusted)."""
+    if not isinstance(first_answer, Mapping):
+        raise StepPatchMismatch("the first answer cannot be read")
+    record = cast(Mapping[str, Any], first_answer)
+    if not all(field in record for field in fields):
+        raise StepPatchMismatch("the first answer lacks a named field")
+    return ContextBlock(
+        label="rejected_fields",
+        text=canonical_json(cast(Any, {field: record[field] for field in fields})),
+    )
+
+
+def check_field_patch(fields: Sequence[str], patch: StepFieldPatchV1) -> None:
+    if tuple(entry.field for entry in patch.fields) != tuple(fields):
+        raise StepPatchMismatch("the patch fields are not exactly the fields asked for")
+
+
+def apply_field_patch(
+    fields: Sequence[str], first_answer: Any, patch: StepFieldPatchV1
+) -> dict[str, Any]:
+    """Attempt 1's answer with each named top-level field set to the patch's value.
+    Mechanical only: the result is then judged by the unchanged schema, validators and
+    retry guard (with the field correction rule of ``reask_guard.keep_field_correction``)."""
+    check_field_patch(fields, patch)
+    rejected_fields_block(fields, first_answer)  # every named field exists
+    merged = copy.deepcopy(dict(cast(Mapping[str, Any], first_answer)))
+    for entry in patch.fields:
+        merged[entry.field] = entry.value
     return merged

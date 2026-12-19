@@ -115,9 +115,13 @@ from novelty_harness.adjudication.roles import (
 )
 from novelty_harness.adjudication.step_recovery import (
     StepPatchMismatch,
+    apply_field_patch,
     apply_step_patch,
+    check_field_patch,
     check_step_items,
     check_step_patch,
+    field_faults,
+    field_patch_model,
 )
 from novelty_harness.domain.enums import VerdictState
 from novelty_harness.domain.ids import AssessmentId
@@ -729,6 +733,11 @@ def load_phase7_artifacts_in_session(
 def _check_step_items(artifact: Phase7Artifact, packet: AdjudicationCasePacket) -> None:
     """ADR-084: a stored execution's step recovery items must fit the packet."""
     execution = artifact.execution
+    if execution is not None and execution.recovery_field_patch is not None:
+        try:  # ADR-098
+            _check_field_patch_derivation(artifact.kind, execution, packet)
+        except (StepRecoveryItemsRejected, StepPatchMismatch) as error:
+            raise Phase7AuthorityError(str(error)) from error
     if execution is None or execution.recovery_items is None:
         return
     try:
@@ -763,6 +772,35 @@ def _check_step_patch_derivation(
         raise StepRecoveryItemsRejected("Stored step list patch does not re-derive") from error
     if canonical_hash(derived) != execution.proposal_hash:
         raise StepRecoveryItemsRejected("Stored step list patch does not re-derive the proposal")
+
+
+def _check_field_patch_derivation(
+    kind: str, execution: SemanticExecutionRecord, packet: AdjudicationCasePacket
+) -> None:
+    """ADR-098: re-derive a field patch's proposal from attempt 1's stored answer (bound
+    to its response_hash by the record): attempt 1 must fail the schema in exactly the
+    named fields, and the patch written in, read strictly and with unproved gate D gaps
+    projected, must be the stored proposal."""
+    fields = execution.recovery_fields
+    patch = execution.recovery_field_patch
+    if fields is None or patch is None:
+        raise StepRecoveryItemsRejected("Stored step field patch has no derivation")
+    model = {"REBUTTAL": RebuttalCase, "JUDGE_RUN": JudgeFinding}.get(kind)
+    if model is None or model is not field_patch_model(kind):
+        raise StepRecoveryItemsRejected("Stored step field patch has no derivation")
+    first = execution.recovery_first_response
+    if field_faults(model, first) != fields:
+        raise StepRecoveryItemsRejected("Stored step field patch names other fields")
+    check_field_patch(fields, patch)
+    try:
+        merged = apply_field_patch(fields, first, patch)
+        derived = clarify_unproved_gate_d(
+            model.model_validate_json(canonical_json(merged), strict=True), packet
+        )
+    except ValueError as error:  # pydantic ValidationError is a ValueError
+        raise StepRecoveryItemsRejected("Stored step field patch does not re-derive") from error
+    if canonical_hash(derived) != execution.proposal_hash:
+        raise StepRecoveryItemsRejected("Stored step field patch does not re-derive the proposal")
 
 
 def record_phase7_artifact(

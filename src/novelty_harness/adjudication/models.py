@@ -162,6 +162,34 @@ class StepListPatchV1(ContractModel):
         return self
 
 
+# ADR-098: the top-level enum fields of a rebuttal or judge answer that a
+# patch-fields-v1 retry may ask for (a test checks they are exactly the enum fields
+# of RebuttalCase and JudgeFinding).
+StepFieldName = Literal["role", "proposed_gate_c", "proposed_gate_d"]
+
+
+# ADR-098: one corrected top-level field of a rebuttal or judge answer. No docstring:
+# it would enter the JSON schema sent to the model.
+class StepFieldPatchEntryV1(ContractModel):
+    model_config = ConfigDict(frozen=True)
+    field: StepFieldName
+    value: Annotated[str, Field(min_length=1, max_length=200)] | None
+
+
+# ADR-098: the patch-fields-v1 attempt 2 answer: only the corrected fields, one entry
+# per field, which the application writes into attempt 1's answer. No docstring.
+class StepFieldPatchV1(ContractModel):
+    model_config = ConfigDict(frozen=True)
+    fields: tuple[StepFieldPatchEntryV1, ...] = Field(min_length=1, max_length=3)
+
+    @model_validator(mode="after")
+    def _one_per_field(self) -> "StepFieldPatchV1":
+        names = [entry.field for entry in self.fields]
+        if len(set(names)) != len(names):
+            raise StepRecoveryItemsRejected("Step field patch names a field twice")
+        return self
+
+
 class SemanticExecutionRecord(ContractModel):
     """Actual invocation and validated output; never model-proposed authority."""
 
@@ -195,12 +223,29 @@ class SemanticExecutionRecord(ContractModel):
         default=None, exclude_if=lambda v: v is None
     )
     recovery_first_response_hash: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    # ADR-098: the fields a patch-fields-v1 attempt 2 asked for (attempt 1 failed the
+    # schema only in these top-level enum fields) and the patch it returned. Present
+    # together, never with list items; attempt 1's answer and hash are then stored
+    # too. Omitted when absent, so every earlier record keeps its bytes.
+    recovery_fields: tuple[StepFieldName, ...] | None = Field(
+        default=None, min_length=1, max_length=3, exclude_if=lambda v: v is None
+    )
+    recovery_field_patch: StepFieldPatchV1 | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
 
     @model_validator(mode="after")
     def _patch_has_items(self) -> "SemanticExecutionRecord":
         if self.recovery_patch is not None and self.recovery_items is None:
             raise StepRecoveryItemsRejected("A step list patch needs its recovery items")
-        patched = self.recovery_patch is not None
+        if (self.recovery_fields is None) != (self.recovery_field_patch is None):
+            raise StepRecoveryItemsRejected("A step field patch needs its named fields")
+        if self.recovery_field_patch is not None:
+            if self.recovery_items is not None or self.recovery_patch is not None:
+                raise StepRecoveryItemsRejected("A step field patch carries no list items")
+            if tuple(e.field for e in self.recovery_field_patch.fields) != self.recovery_fields:
+                raise StepRecoveryItemsRejected("Step field patch differs from its named fields")
+        patched = self.recovery_patch is not None or self.recovery_field_patch is not None
         if patched != (self.recovery_first_response is not None) or patched != (
             self.recovery_first_response_hash is not None
         ):
