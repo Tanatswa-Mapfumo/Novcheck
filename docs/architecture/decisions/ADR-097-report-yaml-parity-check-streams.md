@@ -45,11 +45,18 @@ Option M3 (drop the YAML re-parse) was rejected because it removes a check. This
   - The review's six inputs where the streamed check met a different first error (`!!timestamp x`, a 200-part base-60 float) now raise the old error class.
   - The reviewer's random fuzz found no difference in the boolean answer.
 - Existing report validation and YAML tests pass unchanged except one hook name (the parse-count test now counts calls to `report_yaml_matches`).
-- Measurement on the run 15 replay store: see the section below.
+- Measurement on the run 15 replay store: see below.
 
 ## Measurement
 
-(to be filled from the replay-store measurement)
+Loading the saved run 15 replay report (zero calls; this change applied on the card set without ADR-090, which the store needs for ADR-092):
+
+| | Before | With ADR-097 |
+|---|---|---|
+| Peak memory | 5.52 GB | 3.67 GB |
+| Time | 511 s | 578 s |
+
+The new peak, 3.67 GB, is reached before the YAML check (the old run showed the same 3.67 GB at the moment its YAML load began), so the YAML check no longer adds to the peak. The streamed check is about a minute slower than the C loader's whole load, because it walks the parser's events in Python. The whole report step was not re-measured; its 6.47 GB peak includes the compile, which ADR-097 does not change.
 
 ## Consequences
 
