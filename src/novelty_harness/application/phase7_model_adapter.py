@@ -381,11 +381,13 @@ class Phase7ModelAdapter:
                     first_facts = readable
                     rule = step_rejected_rule(error, schema=False)
                     if keep is not None and note in (ITEMS_NOTE, PATCH_NOTE) and derive is not None:
-                        # Naming entries is optional: any fault while reading attempt 1's
-                        # plain JSON falls back to the ADR-083 note (Mac review, 19 Dec).
+                        # Naming entries is optional and fail-safe: any fault while reading
+                        # attempt 1's plain JSON, of any Exception type, falls back to the
+                        # ADR-083 note (Mac review, 19 Dec). BaseException (cancellation,
+                        # KeyboardInterrupt, SystemExit) still ends the step.
                         try:
                             items = derive(rule, first_data)
-                        except (ValueError, TypeError, KeyError, AttributeError, IndexError):
+                        except Exception:
                             items = None
                 if attempt:
                     raise Phase7ModelOutputError(

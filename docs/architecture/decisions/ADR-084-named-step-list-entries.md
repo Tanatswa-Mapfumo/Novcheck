@@ -84,3 +84,7 @@ Independent review 18 Dec: CONFORMING WITH FINDINGS. Findings fixed:
 Tests were added for each.
 
 Re-review: CONFORMING WITH FINDINGS. The cited comparison IDs printed in a citation item are now required to be packet comparisons of the target before the item is built (the validator order already guaranteed it; this is defence in depth), with a test. Still not added: a test through `record_phase7_artifact` and freeze with a forged item. Those paths call the unit-tested `check_step_items` and `validate_semantic_execution` directly.
+
+## Review fixes (19 Dec, Mac)
+
+Naming the refused entries is optional and meant to be fail-safe: it must never itself end a run. Follow-up 1f314024 caught only five exception types (`ValueError`, `TypeError`, `KeyError`, `AttributeError`, `IndexError`) around the item derivation in `Phase7ModelAdapter`, so any other fault there (for example a `RecursionError` or a `ZeroDivisionError`) ended the step. It now catches `Exception`, and any fault falls back to the ADR-083 rule note with no items, as before. `BaseException` (cancellation, `KeyboardInterrupt`, `SystemExit`) still propagates. Tests: the fall-back test now runs with four exception types, including one the code was never written to raise, and a new test checks that `KeyboardInterrupt` is not swallowed. Nothing else changes: the retry text, the stored items and every guard are as before.
