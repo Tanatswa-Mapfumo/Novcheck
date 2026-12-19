@@ -663,6 +663,7 @@ async def continue_job(
     """Phase 7 to an exported report on a copy of the job's store. ``transport`` None is
     the real network (paid mode only). ``result`` is filled as the work proceeds, so a
     caller that cuts the work at its deadline still has every sent body."""
+    from novelty_harness.adjudication.judge_no_decision import JUDGE_NO_DECISION_KEY, RECORD_NOTE
     from novelty_harness.adjudication.packet import build_adjudication_case
     from novelty_harness.adjudication.step_recovery import STEP_RECOVERY_KEY
     from novelty_harness.application import phase7
@@ -752,6 +753,8 @@ async def continue_job(
                 if compact_role:
                     metadata[ROLE_PACKET_PROJECTION_KEY] = COMPACT_DISPLAY_VERSION
                     metadata[STEP_RECOVERY_KEY] = "patch-fields-v1"
+                    # ADR-099: a judge answer refused after its retry is recorded.
+                    metadata[JUDGE_NO_DECISION_KEY] = RECORD_NOTE
                 if batch:
                     metadata["batch_packet_projection"] = COMPACT_DISPLAY_VERSION
                     metadata["batch_recovery_note"] = BATCH_RECOVERY[0]
