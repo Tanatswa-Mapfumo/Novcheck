@@ -135,7 +135,8 @@ def test_compact_set_uses_the_v5_methods_on_the_same_rule_set() -> None:
     expected = {
         "PROSECUTION_CASE": ("p7-prosecutor-v5", V5_INSTRUCTIONS["PROSECUTION"]),
         "DEFENSE_CASE": ("p7-defender-v5", V5_INSTRUCTIONS["DEFENSE"]),
-        "REBUTTAL": ("p7-rebuttal-v5", V5_INSTRUCTIONS["REBUTTAL"]),
+        # ADR-091: v6 keeps v5's instruction; the request shows the dispute arguments.
+        "REBUTTAL": ("p7-rebuttal-v6", V5_INSTRUCTIONS["REBUTTAL"]),
         "JUDGE_RUN": ("p7-judge-rubric-v5", V5_INSTRUCTIONS["JUDGE"]),
         "BATCH_PROSECUTION": ("p7-batch-prosecution-v4", V5_INSTRUCTIONS["PROSECUTION"]),
         "BATCH_DEFENSE": ("p7-batch-defense-v4", V5_INSTRUCTIONS["DEFENSE"]),
@@ -148,6 +149,9 @@ def test_compact_set_uses_the_v5_methods_on_the_same_rule_set() -> None:
     # v4 stays registered so frozen records re-verify.
     assert PHASE7_METHODS.lookup("PROSECUTION_CASE", "p7-prosecutor-v4") is not None
     assert PHASE7_METHODS.lookup("BATCH_DEFENSE", "p7-batch-defense-v3") is not None
+    v5 = PHASE7_METHODS.lookup("REBUTTAL", "p7-rebuttal-v5")
+    v6 = current_method("REBUTTAL", COMPACT_METHOD_SET)
+    assert v5 is not None and v5.instruction_hash == v6.instruction_hash
     assert NAMED_RULE_KEEP_VERSIONS == {
         current_method("BATCH_PROSECUTION", COMPACT_METHOD_SET).version,
         current_method("BATCH_DEFENSE", COMPACT_METHOD_SET).version,

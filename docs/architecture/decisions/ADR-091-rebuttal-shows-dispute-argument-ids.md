@@ -1,6 +1,6 @@
 # ADR-091: A rebuttal request shows the dispute's argument IDs, and the validator checks them
 
-- Status: **Proposed**. Needs the owner's card. Independent review 19 Dec: CONFORMING WITH FINDINGS (low: test gaps, now partly covered; named items give no allowed IDs for this rule). Branch `claude/p7-rebuttal-dispute-args` on the card set 38da431a (ADR-080, 081, 083, 084, corrected 082, 087 with its switch, 088).
+- Status: **Proposed**. Needs the owner's card. Independent review 19 Dec: CONFORMING WITH FINDINGS (low: test gaps, now partly covered; named items give no allowed IDs for this rule). Mac review 19 Dec: findings 1-2 fixed on `claude/v5-fix-b` (see Review fixes). Branch `claude/p7-rebuttal-dispute-args` on the card set 38da431a (ADR-080, 081, 083, 084, corrected 082, 087 with its switch, 088).
 - Date: 19 December 2026
 - Follows: ADR-083 and ADR-084 (named rebuttal retries).
 
@@ -28,6 +28,13 @@ Replay on a copy of continuation B's store (zero calls, `r15/cb/replay_rebuttal.
 
 ## Limits
 
-- A retry must change the argument ID everywhere it appears. Each research gap carries argument links; correcting only `argument_ids` fails with "Proposed research gap links absent role argument". The named note names the rule, not the gap links. A patch-style rebuttal retry (ADR-089, patch-items-v1) would not cover gap links either unless they are named items.
+- A retry must change the argument ID everywhere it appears. Each research gap carries argument links; correcting only `argument_ids` fails with "Proposed research gap links absent role argument". The named note now names both places (Review fixes, 2). A patch-style rebuttal retry (ADR-089, patch-items-v1) would not cover gap links either unless they are named items.
 - Role and target are pinned by the rebuttal guard to attempt 1; a wrong role or target in attempt 1 still ends the step (ADR-083 Limits).
 - Not measured live.
+
+## Review fixes (19 Dec, Mac)
+
+1. **Version.** The rebuttal request body changed, so the compact set's rebuttal method is now `p7-rebuttal-v6` (`prompts.REBUTTAL_PROMPT_VERSION_V6`). Its instruction is v5's byte for byte (same instruction hash `a85ba195…a669`, same output schema hash, same rule set `p7-validators-v2`); only the version names the new request shape. v5 stays registered, so a frozen v5 rebuttal configuration reverifies. A rebuttal case carries no `prompt_version`, so no model answer is accepted or refused differently; new rebuttal configurations name v6. The default method set (`p7-rebuttal-v3`) is not bumped: see Limits. First-pass request bodies are unchanged (the paid render pins `2f6989d2…2a1e` and `01188816…5476` still reproduce).
+2. **Retry note names the gap links.** Under a named note (`named-rule-v1` and later), a rebuttal's attempt 2 for "Rebuttal links differ from validated dispute arguments" now adds one fixed sentence (`step_recovery.REBUTTAL_LINKS_NOTE`): correct each wrong argument ID in both `argument_ids` and every `research_gaps[].linked_argument_ids`, using only IDs that `selected_dispute_arguments` lists for a named dispute. Only the note text changes; what is accepted does not (a retry that corrects only `argument_ids` still ends the step with "Proposed research gap links absent role argument"). Judge notes and every other rule's note keep their bytes. Before ADR-091 no rebuttal attempt 1 could fail with this rule inside the adapter, so no stored rebuttal execution carries the old note for it.
+
+Owner decision left open: the default method set's rebuttal requests (adapter without a projection) also show the new block but keep `p7-rebuttal-v3`, since live runs use `compact-role-display-v1` and the v4/v5 names are taken.

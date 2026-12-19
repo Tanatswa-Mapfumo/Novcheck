@@ -87,6 +87,8 @@ def test_shipped_registry_holds_exactly_todays_methods():
         ("JUDGE_RUN", "p7-judge-rubric-v5"),
         ("BATCH_PROSECUTION", "p7-batch-prosecution-v4"),
         ("BATCH_DEFENSE", "p7-batch-defense-v4"),
+        # ADR-091: the rebuttal request shows selected_dispute_arguments (v5's text).
+        ("REBUTTAL", "p7-rebuttal-v6"),
     }
     assert dict(PHASE7_METHODS.current_versions) == {
         "PROSECUTION_CASE": prompts.PROSECUTOR_PROMPT_VERSION,

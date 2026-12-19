@@ -99,12 +99,28 @@ def step_rejected_rule(error: BaseException, *, schema: bool) -> str:
     return UNNAMED_RULE
 
 
+# ADR-091 (review fixes 19 Dec): a rebuttal's argument IDs also appear in its research
+# gaps' links, and the gap-links rule refuses a retry that corrects only argument_ids.
+# The rebuttal note for the link rule therefore names both places. Fixed text only.
+REBUTTAL_LINKS_RULE = "Rebuttal links differ from validated dispute arguments"
+REBUTTAL_LINKS_NOTE = (
+    " Correct each wrong argument ID in both places it appears: argument_ids and every "
+    "research_gaps[].linked_argument_ids. Use only argument IDs that "
+    "selected_dispute_arguments lists for a dispute named in dispute_ids."
+)
+
+
 def named_step_note(keep: str, rule: str) -> str:
     """The text appended after ``RECOVERY_INSTRUCTION`` on a named attempt 2."""
     if rule not in ALLOWED_RULES:
         raise ValueError("step named recovery rule is not an allowed constant")
+    where = REBUTTAL_LINKS_NOTE if keep == REBUTTAL_KEEP and rule == REBUTTAL_LINKS_RULE else ""
     return (
-        "\nRejected rule: " + rule + ". A retry may not add, remove or change any finding." + keep
+        "\nRejected rule: "
+        + rule
+        + ". A retry may not add, remove or change any finding."
+        + keep
+        + where
     )
 
 

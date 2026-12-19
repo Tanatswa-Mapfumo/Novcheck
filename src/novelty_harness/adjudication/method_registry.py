@@ -42,9 +42,11 @@ from novelty_harness.adjudication.prompts import (
     REBUTTAL_INSTRUCTION,
     REBUTTAL_INSTRUCTION_V4,
     REBUTTAL_INSTRUCTION_V5,
+    REBUTTAL_INSTRUCTION_V6,
     REBUTTAL_PROMPT_VERSION,
     REBUTTAL_PROMPT_VERSION_V4,
     REBUTTAL_PROMPT_VERSION_V5,
+    REBUTTAL_PROMPT_VERSION_V6,
     SELECTED_TARGET_SUFFIX,
 )
 from novelty_harness.runtime.tracing.hashing import canonical_hash
@@ -353,6 +355,17 @@ PHASE7_METHODS = Phase7MethodRegistry(
             task_name="phase7_batch_defense",
             item_prompt_version=DEFENDER_PROMPT_VERSION_V5,
         ),
+        # ADR-091: the rebuttal request shows selected_dispute_arguments. The
+        # instruction is v5's (same hash); v5 stays registered so frozen records
+        # reverify.
+        Phase7Method(
+            role="REBUTTAL",
+            version=REBUTTAL_PROMPT_VERSION_V6,
+            instruction=REBUTTAL_INSTRUCTION_V6,
+            instruction_hash="a85ba195f5d651083dd7256070d3ccc6eb7da36e0f92c83775e7f5b52108a669",
+            output_schema_hash="82316e26f18a34e81a9dbb76e0171611c1899e153f3560067e50b8cc7cdc8efd",
+            rule_set_id=VALIDATORS_V2,
+        ),
     ),
     {
         "PROSECUTION_CASE": PROSECUTOR_PROMPT_VERSION,
@@ -366,7 +379,7 @@ PHASE7_METHODS = Phase7MethodRegistry(
         COMPACT_METHOD_SET: {
             "PROSECUTION_CASE": PROSECUTOR_PROMPT_VERSION_V5,
             "DEFENSE_CASE": DEFENDER_PROMPT_VERSION_V5,
-            "REBUTTAL": REBUTTAL_PROMPT_VERSION_V5,
+            "REBUTTAL": REBUTTAL_PROMPT_VERSION_V6,
             "JUDGE_RUN": JUDGE_RUBRIC_VERSION_V5,
             "BATCH_PROSECUTION": "p7-batch-prosecution-v4",
             "BATCH_DEFENSE": "p7-batch-defense-v4",
