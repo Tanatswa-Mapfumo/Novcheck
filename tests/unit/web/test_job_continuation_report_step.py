@@ -7,6 +7,7 @@ from the same frozen store (byte-identical outputs, the store unchanged)."""
 import hashlib
 import json
 import socket
+import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -130,3 +131,183 @@ def test_the_command_line_report_step_needs_both_expected_values(
         "needs --expect-adjudication-id and --expect-frozen-store-sha256" in capsys.readouterr().out
     )
     assert not (tmp_path / "out").exists()
+
+
+# --- review fixes (19 Dec, Mac) ------------------------------------------------------------
+
+
+def _returns(value: Any) -> Any:
+    def stand_in(*_args: Any, **_kwargs: Any) -> Any:
+        return value
+
+    return stand_in
+
+
+def _fake_continue(*, adjudication: bool = True, owed: bool = True, stop: str | None = None) -> Any:
+    """Stands in for ``continue_job``: writes a small SQLite store where the paid step's
+    frozen store lives and fills the result as a run that froze (or stopped) would."""
+
+    async def fake(job: Any, workdir: Path, **kwargs: Any) -> cont.Continued:
+        result: cont.Continued = kwargs.get("result") or cont.Continued()
+        workdir.mkdir(parents=True, exist_ok=True)
+        with sqlite3.connect(workdir / cont.PAID_STORE) as db:
+            db.execute("CREATE TABLE frozen (adjudication_id TEXT)")
+            db.execute("INSERT INTO frozen VALUES ('p7frozen_fake')")
+        db.close()
+        result.packet_digest = job.packet_digest
+        result.run_id = "p7run_fake"
+        result.adjudication_id = "p7frozen_fake" if adjudication else None
+        result.report_owed = owed and kwargs.get("stop_after_freeze", False)
+        result.stop = stop
+        return result
+
+    return fake
+
+
+@pytest.mark.parametrize(
+    ("adjudication", "owed", "stop", "expected"),
+    [
+        (True, True, None, True),
+        # A render that stopped at a later request (complete) or a first pass (incomplete).
+        (False, False, "RenderStop: x | RenderStop: render stops at phase7_rebuttal: y", False),
+        (
+            False,
+            False,
+            "RenderStop: x | RenderStop: render stops at phase7_batch_defense: y",
+            False,
+        ),
+        # Froze, then stopped (the denied-call check).
+        (True, True, "ContinuationRefused: a model call was denied by the call budget", False),
+    ],
+)
+def test_the_render_says_the_report_is_owed_only_when_it_reached_freeze(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    adjudication: bool,
+    owed: bool,
+    stop: str | None,
+    expected: bool,
+) -> None:
+    """Review fixes 19 Dec: the render's ``report_step.owed`` reflects the render, as the
+    paid summary's does (it was true even for a render that stopped)."""
+    monkeypatch.setattr(cont, "_allowed", _returns({}))
+    monkeypatch.setattr(cont, "RenderFirstPasses", _returns(None))
+    monkeypatch.setattr(
+        cont, "continue_job", _fake_continue(adjudication=adjudication, owed=owed, stop=stop)
+    )
+    summary = cont.render(FakeJob(tmp_path / JOB), tmp_path / "render")  # type: ignore[arg-type]
+    assert summary["report_step"] == cont.report_step(owed=expected)
+    stored = json.loads((tmp_path / "render" / "render.json").read_text())
+    assert stored["report_step"]["owed"] is expected
+
+
+def _paid_summary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **fake: Any
+) -> tuple[dict[str, Any], Path, cont.Job]:
+    from tests.unit.web.test_job_continuation import (
+        OFF_PEAK,
+        RUN11_DIGEST,
+        _args,  # pyright: ignore[reportPrivateUsage]
+        _fake_render,  # pyright: ignore[reportPrivateUsage]
+        _kit,  # pyright: ignore[reportPrivateUsage]
+        _record,  # pyright: ignore[reportPrivateUsage]
+        _request,  # pyright: ignore[reportPrivateUsage]
+        run11_job,  # pyright: ignore[reportPrivateUsage]
+    )
+
+    folder = run11_job(tmp_path / "jobfolder")
+    _request(folder)
+    kit = _kit(tmp_path)
+    job = cont.Job.load(folder, expect_packet_digest=RUN11_DIGEST, need_answers=True)
+    args = _args(kit, folder, RUN11_DIGEST, _record(RUN11_DIGEST))
+    args.rendered = _fake_render(
+        tmp_path / "render.json", folder, dict.fromkeys(cont.FIRST_PASS_TASKS, "0" * 64)
+    )
+    monkeypatch.setattr(cont, "continue_job", _fake_continue(**fake))
+    summary = cont.paid(args, job, transport=None, read_key=lambda _c: "sk-fake", now=OFF_PEAK)
+    return summary, next(kit["evidence"].glob("*/probe-01")), job
+
+
+def test_the_paid_summary_binds_the_frozen_store_by_its_sha256(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review fixes 19 Dec: the paid summary's ``frozen_store_sha256`` is the SHA-256 of
+    the frozen store file the paid step left, and the report is owed."""
+    summary, evidence, _ = _paid_summary(tmp_path, monkeypatch)
+    store = evidence / "work" / cont.PAID_STORE
+    assert summary["frozen_store_sha256"] == hashlib.sha256(store.read_bytes()).hexdigest()
+    assert summary["adjudication_id"] == "p7frozen_fake" and summary["stop"] is None
+    assert summary["report_step"] == cont.report_step(owed=True)
+    assert json.loads((evidence / "summary.json").read_text()) == summary
+
+
+def test_a_paid_step_that_stopped_binds_no_store(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    summary, _, _ = _paid_summary(tmp_path, monkeypatch, stop="TimeoutError: deadline")
+    assert summary["frozen_store_sha256"] is None
+    assert summary["report_step"] == cont.report_step(owed=False)
+
+
+class _FakeRepository:
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+    def load_frozen_adjudication(self, assessment_id: Any, *, adjudication_id: str) -> Any:
+        from types import SimpleNamespace
+
+        return SimpleNamespace(assessment_id=assessment_id, adjudication_id=adjudication_id)
+
+    def close(self) -> None:
+        pass
+
+
+def test_the_report_step_accepts_the_values_the_paid_step_printed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Review fixes 19 Dec: from a paid summary written by ``paid``, the command line
+    ``--report-only`` with the printed adjudication ID and store hash runs the report step
+    (the compile is faked); a wrong ID or hash is refused before any work."""
+    import novelty_harness.evidence.graph.sqlalchemy_repository as repository_module
+
+    summary, evidence, job = _paid_summary(tmp_path, monkeypatch)
+    store = evidence / "work" / cont.PAID_STORE
+    before = store.read_bytes()
+    compiled: list[str] = []
+
+    async def compile_fake(
+        _job: Any, _repo: Any, _asm: Any, adjudication_id: str, workdir: Path, *_rest: Any
+    ) -> None:
+        compiled.append(adjudication_id)
+        result: cont.Continued = _rest[-1]
+        result.report_id = "p8report_fake"
+        result.outputs = {"md": str(workdir / "report.md")}
+
+    monkeypatch.setattr(repository_module, "SqlAlchemyEvidenceGraphRepository", _FakeRepository)
+    monkeypatch.setattr(cont, "compile_and_export", compile_fake)
+    monkeypatch.setattr(cont.Job, "load", _returns(job))
+    base = ["--job", str(job.path), "--expect-packet-digest", job.packet_digest, "--report-only"]
+    base += ["--report-from", str(evidence)]
+    right_id = ["--expect-adjudication-id", str(summary["adjudication_id"])]
+    right_hash = ["--expect-frozen-store-sha256", str(summary["frozen_store_sha256"])]
+    wrong_id = ["--expect-adjudication-id", "p7frozen_other"]
+    wrong_hash = ["--expect-frozen-store-sha256", "0" * 64]
+    for argv, message in (
+        ([*wrong_id, *right_hash], "frozen adjudication ID differs"),
+        ([*right_id, *wrong_hash], "frozen store hash differs"),
+    ):
+        out = tmp_path / "refused"
+        assert cont.main([*base, "--out", str(out), *argv]) == 2
+        assert message in capsys.readouterr().out
+        assert not out.exists() and compiled == []
+    out = tmp_path / "report"
+    assert cont.main([*base, "--out", str(out), *right_id, *right_hash]) == 0
+    capsys.readouterr()
+    assert compiled == ["p7frozen_fake"]
+    report = json.loads((out / "report-summary.json").read_text())
+    assert report["adjudication_id"] == summary["adjudication_id"]
+    assert report["frozen_store_sha256"] == summary["frozen_store_sha256"]
+    assert report["report_id"] == "p8report_fake" and report["stop"] is None
+    assert report["model_calls"] == 0
+    assert (out / "work" / cont.PAID_STORE).is_file()
+    assert store.read_bytes() == before

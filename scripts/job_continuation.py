@@ -1281,8 +1281,10 @@ def render(job: Job, out: Path, reuse: AnyReuse | None = None) -> dict[str, Any]
         **_outcome(result, reuse),
         "first_pass_pins": first_pass_pins(result),
         **reuse_record(result, reuse),
-        # ADR-094: the paid step ends at freeze; the report is a separate zero-call step.
-        "report_step": report_step(owed=True),
+        # ADR-094: the paid step ends at freeze; the report is a separate zero-call step,
+        # owed only when this render reached freeze without a stop (review fixes 19 Dec:
+        # a render that stopped, complete or not, owes no report).
+        "report_step": report_step(owed=result.report_owed and result.stop is None),
         "complete": render_complete(result)
         and (reuse is None or first_pass_pins(result) == reuse.request_pins()),
     }
