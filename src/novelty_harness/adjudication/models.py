@@ -7,6 +7,7 @@ from pydantic import ConfigDict, Field, JsonValue, model_validator
 
 from novelty_harness.domain.base import ContractModel
 from novelty_harness.domain.ids import AssessmentId
+from novelty_harness.runtime.tracing.hashing import canonical_hash
 
 
 class Phase7RunState(StrEnum):
@@ -187,11 +188,27 @@ class SemanticExecutionRecord(ContractModel):
     # ADR-089: the patch a patch-items-v1 attempt 2 returned (the proposal is attempt
     # 1's answer with these lists written in). Omitted when absent.
     recovery_patch: StepListPatchV1 | None = Field(default=None, exclude_if=lambda v: v is None)
+    # ADR-089 review (19 Dec, Mac): attempt 1's raw answer, exactly as its call audit
+    # hashed it, and that response_hash, so the store can re-derive the proposal from
+    # attempt 1 and the patch. Present exactly with a patch; omitted when absent.
+    recovery_first_response: dict[str, JsonValue] | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
+    recovery_first_response_hash: str | None = Field(default=None, exclude_if=lambda v: v is None)
 
     @model_validator(mode="after")
     def _patch_has_items(self) -> "SemanticExecutionRecord":
         if self.recovery_patch is not None and self.recovery_items is None:
             raise StepRecoveryItemsRejected("A step list patch needs its recovery items")
+        patched = self.recovery_patch is not None
+        if patched != (self.recovery_first_response is not None) or patched != (
+            self.recovery_first_response_hash is not None
+        ):
+            raise StepRecoveryItemsRejected("A step list patch needs attempt 1's answer")
+        if self.recovery_first_response is not None and self.recovery_first_response_hash != (
+            canonical_hash(self.recovery_first_response)
+        ):
+            raise StepRecoveryItemsRejected("Stored attempt 1 answer differs from its hash")
         return self
 
 

@@ -241,6 +241,10 @@ class Phase7ModelAdapter:
         rule: str | None = None
         # ADR-084: under named-items-v1 a list rule also names the refused entries.
         items: tuple[StepRecoveryItemV1, ...] | None = None
+        # ADR-089 review (19 Dec, Mac): attempt 1's raw answer and its audited hash,
+        # kept under patch-items-v1 so the patch record can be re-derived by the store.
+        first_response: JsonValue = None
+        first_response_hash: str | None = None
         for attempt in range(2):
             current_instruction = instruction
             if attempt and note == PATCH_NOTE and keep is not None and items is not None:
@@ -256,6 +260,8 @@ class Phase7ModelAdapter:
                     first_data,
                     rule,
                     items,
+                    first_response,
+                    first_response_hash,
                 )
             if attempt:
                 current_instruction += RECOVERY_INSTRUCTION
@@ -295,7 +301,20 @@ class Phase7ModelAdapter:
                         "config": call_config.model_dump(mode="json"),
                     }
                 )
-                result = await self._runner.run(spec, current_instruction, blocks)
+                if not attempt and note == PATCH_NOTE and keep is not None:
+                    result, first_response = await self._runner.run_with_answer(
+                        spec, current_instruction, blocks
+                    )
+                    first_response_hash = next(
+                        (
+                            a.response_hash
+                            for a in reversed(self.audits)
+                            if a.request_hash == request_hash and a.validation_state == "VALIDATED"
+                        ),
+                        None,
+                    )
+                else:
+                    result = await self._runner.run(spec, current_instruction, blocks)
                 if not attempt:
                     first_data = result.model_dump(mode="json")
                 elif guarded is not None and first_facts is not None:
@@ -404,6 +423,8 @@ class Phase7ModelAdapter:
         first_data: Any,
         rule: str,
         items: tuple[StepRecoveryItemV1, ...],
+        first_response: JsonValue,
+        first_response_hash: str | None,
     ) -> T:
         """ADR-089 attempt 2: the model returns only the corrected lists; the application
         writes them into attempt 1's answer, which then meets the unchanged schema,
@@ -411,8 +432,16 @@ class Phase7ModelAdapter:
         config_id = self.model_config_id
         text = patch_instruction(instruction, rule, items)
         try:
+            if (
+                not isinstance(first_response, dict)
+                or first_response_hash is None
+                or canonical_hash(first_response) != first_response_hash
+            ):  # the stored attempt 1 must be exactly the audited answer
+                raise StepPatchMismatch("the first answer differs from its audit")
             shown = rejected_lists_block(items, first_data)
         except StepPatchMismatch as error:
+            # Recorded like every other patch failure (Mac review, 19 Dec).
+            self._record(spec.task_name, 1, PHASE7_SCHEMA_CATEGORY, STEP_PATCH_REJECTED, False)
             raise Phase7ModelOutputError(UNREADABLE_MESSAGE, self.audits) from error
         patch_blocks = (*blocks, shown)
         patch_spec = SemanticTaskSpec(spec.task_name, spec.prompt_version, StepListPatchV1)
@@ -504,6 +533,8 @@ class Phase7ModelAdapter:
             ),
             recovery_items=items,
             recovery_patch=patch,
+            recovery_first_response=first_response,
+            recovery_first_response_hash=first_response_hash,
         )
         return proposal
 

@@ -82,6 +82,7 @@ from novelty_harness.adjudication.models import (
     Phase7RunState,
     Phase7RunTransition,
     SemanticConfiguration,
+    SemanticExecutionRecord,
     StepRecoveryItemsRejected,
     TargetRef,
     TargetScoped,
@@ -114,6 +115,7 @@ from novelty_harness.adjudication.roles import (
 )
 from novelty_harness.adjudication.step_recovery import (
     StepPatchMismatch,
+    apply_step_patch,
     check_step_items,
     check_step_patch,
 )
@@ -733,8 +735,34 @@ def _check_step_items(artifact: Phase7Artifact, packet: AdjudicationCasePacket) 
         check_step_items(artifact.kind, execution.recovery_items, packet, artifact.target_id)
         if execution.recovery_patch is not None:  # ADR-089
             check_step_patch(execution.recovery_items, execution.recovery_patch)
+            _check_step_patch_derivation(artifact.kind, execution, packet)
     except (StepRecoveryItemsRejected, StepPatchMismatch) as error:
         raise Phase7AuthorityError(str(error)) from error
+
+
+def _check_step_patch_derivation(
+    kind: str, execution: SemanticExecutionRecord, packet: AdjudicationCasePacket
+) -> None:
+    """ADR-089 review (19 Dec, Mac): re-derive the proposal as the adapter did, from
+    attempt 1's stored answer (bound to its response_hash by the record) and the patch:
+    read strictly, apply the patch, read strictly again, project unproved gate D gaps."""
+    model = {"REBUTTAL": RebuttalCase, "JUDGE_RUN": JudgeFinding}.get(kind)
+    if model is None or execution.recovery_items is None or execution.recovery_patch is None:
+        raise StepRecoveryItemsRejected("Stored step list patch has no derivation")
+    try:
+        first = model.model_validate_json(
+            canonical_json(execution.recovery_first_response), strict=True
+        )
+        merged = apply_step_patch(
+            execution.recovery_items, first.model_dump(mode="json"), execution.recovery_patch
+        )
+        derived = clarify_unproved_gate_d(
+            model.model_validate_json(canonical_json(merged), strict=True), packet
+        )
+    except ValueError as error:  # pydantic ValidationError is a ValueError
+        raise StepRecoveryItemsRejected("Stored step list patch does not re-derive") from error
+    if canonical_hash(derived) != execution.proposal_hash:
+        raise StepRecoveryItemsRejected("Stored step list patch does not re-derive the proposal")
 
 
 def record_phase7_artifact(

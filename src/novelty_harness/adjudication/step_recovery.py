@@ -547,8 +547,11 @@ def patch_instruction(instruction: str, rule: str, items: Sequence[StepRecoveryI
         "Return one object whose lists entry has one element for each of these lists, "
         "with its field name and the full corrected list: "
         + ", ".join(fields)
-        + ". An empty list is valid. The application puts each list in place of that "
-        "list in your previous answer and changes nothing else."
+        + ". Give the lists elements in exactly that order. Positions count from 0 in "
+        "each list as shown in the rejected_lists block. In each corrected list keep the "
+        "entries you do not change in their original order. An empty list is valid. The "
+        "application puts each list in place of that list in your previous answer and "
+        "changes nothing else."
     )
     return (
         instruction
