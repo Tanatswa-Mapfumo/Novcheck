@@ -11,7 +11,7 @@ from pydantic import BaseModel, JsonValue
 from novelty_harness.adjudication.roles import DefenseCase, ProsecutionCase
 from novelty_harness.domain.reporting import CANONICAL_QUESTIONS
 from novelty_harness.evidence.passages.models import PassageRecord
-from novelty_harness.reporting.bundle import ReportBundle, native_ref
+from novelty_harness.reporting.bundle import ReportBundle, is_role_ref, native_ref, role_ref
 from novelty_harness.reporting.claims import (
     ClaimBasisLink,
     ClaimTarget,
@@ -486,7 +486,7 @@ def _render_fallback_for_run(
             )
         for case in sorted(closure.role_cases, key=lambda c: (c.target_id, c.contract_kind)):
             if isinstance(case, DefenseCase):
-                ref = native_ref(bundle, AuthorityKind.ROLE, native_id=case.case_id)
+                ref = role_ref(bundle, case)
                 for point in case.points:
                     add(
                         f"Recorded defense disposition: {point.disposition}. "
@@ -498,7 +498,7 @@ def _render_fallback_for_run(
                     )
             if not isinstance(case, ProsecutionCase):
                 continue
-            ref = native_ref(bundle, AuthorityKind.ROLE, native_id=case.case_id)
+            ref = role_ref(bundle, case)
             add(
                 record_text(
                     "Prosecution position; accepted challenge IDs "
@@ -609,7 +609,7 @@ def _render_fallback_for_run(
             role = next(
                 c
                 for c in bundle.judge_resolutions_and_limitations.role_cases
-                if any(r.native_id == c.case_id for r in obligation.authority_refs)
+                if any(is_role_ref(r, c) for r in obligation.authority_refs)
             )
             argument_ref = next(
                 r for r in obligation.authority_refs if r.kind == AuthorityKind.ROLE

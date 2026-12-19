@@ -48,6 +48,7 @@ from novelty_harness.reporting.bundle import (
     derive_language_envelopes,
     project_source_metadata,
     report_bundle_digest,
+    role_ref_path,
 )
 from novelty_harness.reporting.models import (
     AnyBundlePolicyVersion,
@@ -248,6 +249,8 @@ def load_report_input_bundle_in_session(
                 artifact,
                 path=("dependency_artifacts", artifact.artifact_id),
             )
+        case_ids = [role.case_id for role in roles]
+        repeated_case_ids = frozenset(c for c in case_ids if case_ids.count(c) > 1)
         for kind, documents, id_field in (
             (AuthorityKind.GATE, gates, "gate_id"),
             (AuthorityKind.QUALIFICATION, qualifications, "qualification_id"),
@@ -266,6 +269,12 @@ def load_report_input_bundle_in_session(
                     str(getattr(document, id_field)),
                     document,
                     target=targets[document.target_id],
+                    # ADR-092: a role case is keyed by role and target as well as its
+                    # case_id, which the model writes and may repeat. Two different
+                    # contents under the same role, target and case_id are still refused.
+                    path=role_ref_path(document, repeated_case_ids)
+                    if isinstance(document, ProsecutionCase | DefenseCase)
+                    else (),
                 )
         history: list[AuthorityRef] = []
         for identifier in frozen.superseded_context_ids:
