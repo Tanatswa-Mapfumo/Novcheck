@@ -388,11 +388,23 @@ def native_ref(
     return matches[0]
 
 
+ROLE_PATH_TAGS = ("PROSECUTION", "DEFENSE")
+
+
 def role_path(case: ProsecutionCase | DefenseCase) -> tuple[str, str]:
     """ADR-092: a role case is one role's record for one target. Its ``case_id`` is the
     model's own label and may repeat across roles and targets (every live run 15 answer
-    used the packet's case ID for all items), so its reference path names both."""
-    return ("PROSECUTION" if isinstance(case, ProsecutionCase) else "DEFENSE", case.target_id)
+    used the packet's case ID for all items). A repeated case_id's reference path names
+    role and target; a case_id used once keeps the empty path, so the bundle of every run
+    without a repeat is byte for byte unchanged."""
+    return (
+        ROLE_PATH_TAGS[0] if isinstance(case, ProsecutionCase) else ROLE_PATH_TAGS[1],
+        case.target_id,
+    )
+
+
+def role_ref_path(case: ProsecutionCase | DefenseCase, repeated: frozenset[str]) -> tuple[str, ...]:
+    return role_path(case) if case.case_id in repeated else ()
 
 
 def role_ref(bundle: ReportBundle, case: ProsecutionCase | DefenseCase) -> AuthorityRef:
@@ -403,7 +415,9 @@ def role_ref(bundle: ReportBundle, case: ProsecutionCase | DefenseCase) -> Autho
         if d.authority_ref is not None
         and d.authority_ref.kind == AuthorityKind.ROLE
         and d.authority_ref.native_id == case.case_id
-        and d.authority_ref.path == role_path(case)
+        and d.authority_ref.target is not None
+        and d.authority_ref.target.id == case.target_id
+        and d.authority_ref.path in ((), role_path(case))
     )
     if len(matches) != 1:
         raise ValueError("report native reference is absent or ambiguous")
@@ -415,7 +429,13 @@ def is_role_ref(ref: AuthorityRef, case: ProsecutionCase | DefenseCase) -> bool:
     return (
         ref.kind == AuthorityKind.ROLE
         and ref.native_id == case.case_id
-        and ref.path[:2] == role_path(case)
+        and ref.target is not None
+        and ref.target.id == case.target_id
+        and (
+            not ref.path
+            or ref.path[0] not in ROLE_PATH_TAGS
+            or tuple(ref.path[:2]) == role_path(case)
+        )
     )
 
 

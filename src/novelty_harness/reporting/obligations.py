@@ -129,7 +129,9 @@ def derive_coverage_obligations(bundle: "ReportBundle") -> tuple[CoverageObligat
         if resolution.resolved_semantics is not None:
             for identifier in resolution.resolved_semantics.accepted_challenge_ids:
                 for role in bundle.judge_resolutions_and_limitations.role_cases:
-                    if isinstance(role, ProsecutionCase):
+                    # ADR-092: argument IDs are unique only within one case; bind an
+                    # accepted challenge to the resolution's own target.
+                    if isinstance(role, ProsecutionCase) and role.target_id == resolution.target_id:
                         for index, argument in enumerate(role.challenges):
                             if argument.argument_id == identifier:
                                 basis = field_ref(

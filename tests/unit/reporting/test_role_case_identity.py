@@ -41,9 +41,11 @@ def test_the_fixture_has_both_roles(frozen_case):  # noqa: F811
     )
     cases = bundle.judge_resolutions_and_limitations.role_cases
     assert {role_path(c)[0] for c in cases} == {"PROSECUTION", "DEFENSE"}
+    assert len({c.case_id for c in cases}) == len(cases)
     for case in cases:
         ref = role_ref(bundle, case)
-        assert ref.path == role_path(case) and ref.target is not None
+        # A case_id used once keeps the empty path: the bundle is as before ADR-092.
+        assert ref.path == () and ref.target is not None
         assert ref.target.id == case.target_id and is_role_ref(ref, case)
 
 
@@ -63,6 +65,7 @@ def test_one_case_id_shared_by_every_role_case_is_accepted(frozen_case, monkeypa
     cases = bundle.judge_resolutions_and_limitations.role_cases
     assert len(cases) >= 2 and {c.case_id for c in cases} == {packet.case_id}
     refs = [role_ref(bundle, c) for c in cases]
+    assert all(r.path == role_path(c) for r, c in zip(refs, cases, strict=True))
     assert len({(r.path, r.digest) for r in refs}) == len(cases)
     roles = [
         d.authority_ref
@@ -88,7 +91,7 @@ def test_two_contents_under_one_role_target_and_case_id_are_refused(
         return (*artifacts, twin)
 
     _rewrite(monkeypatch, duplicate)
-    with pytest.raises(ReportAuthorityError, match="conflicting content"):
+    with pytest.raises(ReportAuthorityError, match="native field dependency has conflicting"):
         repository.load_report_input_bundle(
             packet.assessment_id, adjudication_id=frozen.adjudication_id
         )
@@ -102,7 +105,8 @@ def test_a_role_ref_does_not_match_the_other_role_or_target(frozen_case):  # noq
     cases = bundle.judge_resolutions_and_limitations.role_cases
     prosecution = next(c for c in cases if role_path(c)[0] == "PROSECUTION")
     defense_like = next(c for c in cases if role_path(c)[0] == "DEFENSE")
-    ref = role_ref(bundle, prosecution)
+    ref = role_ref(bundle, prosecution).model_copy(update={"path": role_path(prosecution)})
+    assert is_role_ref(ref, prosecution)
     other = ref.model_copy(update={"native_id": defense_like.case_id})
     assert not is_role_ref(other.model_copy(update={"path": role_path(defense_like)}), prosecution)
     moved = ref.model_copy(update={"path": ("PROSECUTION", "mcu_some_other_target")})
