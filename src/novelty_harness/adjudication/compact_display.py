@@ -70,10 +70,10 @@ def render_compact_display(
     if role not in ("PROSECUTION", "DEFENSE", "REBUTTAL", "JUDGE"):
         raise ValueError("unsupported compact display role")
     index = target_citation_index(packet)
-    text = _render(
+    text, aliased = _render_aliased(
         _display_json(packet), index, tuple(canonical_hash(p) for p in packet.target_profiles)
     )
-    _check_uncited_ids_hidden(packet, text)
+    _check_uncited_ids_hidden(packet, text, aliased)
     return CompactDisplay(
         projection_version="compact-role-display-v1",
         role=role,
@@ -84,17 +84,22 @@ def render_compact_display(
     )
 
 
-def _check_uncited_ids_hidden(packet: AdjudicationCasePacket, text: str) -> None:
-    """ADR-088 (Mac review 19 Dec): computed from the typed packet, independently of the
-    renderer, no ID of a bundle passage that no comparison cites appears as a whole
-    token in the text sent to a model."""
+def _check_uncited_ids_hidden(
+    packet: AdjudicationCasePacket, text: str, aliased: tuple[str, ...] = ()
+) -> None:
+    """ADR-088 (Mac review 19 Dec): no ID of a passage no comparison cites appears as a
+    whole token in the text sent to a model. The IDs checked are those computed from the
+    typed packet, independently of the renderer, together with ``aliased``, the IDs the
+    renderer actually aliased (its ``_passages_seen`` minus its cited set), so a passage
+    one side counts as uncited and the other does not is still checked (review fixes,
+    19 Dec)."""
     cited = {str(c.passage.passage_id) for item in packet.comparisons for c in item.cited_passages}
     bundled = {
         str(p.passage_id)
         for item in packet.comparisons
         for p in item.comparison.comparison.chain.bundle.passages
     }
-    for passage_id in bundled - cited:
+    for passage_id in sorted((bundled - cited) | set(aliased)):
         if re.search(rf"(?<![\w-]){re.escape(passage_id)}(?![\w-])", text):
             raise ValueError("compact display shows an uncited passage ID")
 
@@ -229,18 +234,12 @@ def _display_json(packet: AdjudicationCasePacket) -> JsonObj:
     return display
 
 
-def _render(
-    display: JsonObj, index: tuple[TargetCitationEntry, ...], profile_digests: tuple[str, ...]
-) -> str:
-    """Render a canonical packet view (separate from the typed packet so the fidelity
-    tests can render altered views)."""
-    return _render_aliased(display, index, profile_digests)[0]
-
-
 def _render_aliased(
     display: JsonObj, index: tuple[TargetCitationEntry, ...], profile_digests: tuple[str, ...]
 ) -> tuple[str, tuple[str, ...]]:
-    """`_render`, also returning the aliased passage IDs in alias order (ADR-088): the
+    """Render a canonical packet view (separate from the typed packet so the fidelity
+    tests can render altered views), also returning the aliased passage IDs in alias
+    order (ADR-088): the
     ID at position n - 1 is shown as `UNCITED_PASSAGE_ALIAS` followed by n."""
     renderer = _Renderer(display, index, profile_digests)
     text = renderer.render()
