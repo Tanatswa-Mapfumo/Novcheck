@@ -583,14 +583,20 @@ def check_reuse(directory: Path, bodies: list[tuple[str, str]], tmp_path: Path) 
     args = _args(kit, directory, digest, record)
     args.rendered = tmp_path / "render-reuse" / "render.json"
     replay = _Capture()
-    summary = cont.paid(
-        args,
-        job,
-        transport=httpx.MockTransport(replay),
-        read_key=lambda _c: FAKE_KEY,
-        now=OFF_PEAK,
-        reuse=reuse,
-    )
+    with pytest.MonkeyPatch.context() as env:
+        # Paid reuse refuses any proxy variable; the mock transport sends nothing, so the
+        # test clears them (a CI or cloud runner may set one).
+        for name in cont.PROXY_VARIABLES:
+            env.delenv(name, raising=False)
+            env.delenv(name.lower(), raising=False)
+        summary = cont.paid(
+            args,
+            job,
+            transport=httpx.MockTransport(replay),
+            read_key=lambda _c: FAKE_KEY,
+            now=OFF_PEAK,
+            reuse=reuse,
+        )
     assert summary["stop"] is None, summary["stop"]
     assert summary["adjudication_id"] and summary["first_passes"] == reuse.describe()
     assert not [b for b in replay.bodies if b[0] in cont.FIRST_PASS_TASKS]
