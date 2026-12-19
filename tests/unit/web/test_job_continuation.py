@@ -478,7 +478,7 @@ def check_continuation(
         if path.is_file():
             assert FAKE_KEY.encode() not in path.read_bytes()
     assert _snapshot(directory) == before  # the job folder is only read
-    assert report_id != summary["report_id"]  # a new run beside the job's own
+    assert report_id != reported["report_id"]  # a new run beside the job's own
     with pytest.raises(cont.ContinuationRefused, match="already used"):
         again = _args(
             kit, directory, digest, _record(digest, prior_actual_calls=PRIOR_JOB_CALLS + sent)

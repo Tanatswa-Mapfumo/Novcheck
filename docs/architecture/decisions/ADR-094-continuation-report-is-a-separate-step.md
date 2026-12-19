@@ -1,6 +1,6 @@
 # ADR-094: The paid continuation ends at freeze; the report is a separate zero-call step
 
-- Status: **Proposed**. Needs the owner's card. Branch `claude/job-continuation-split` on ADR-093 (`claude/job-continuation-reuse-first`), card set 38da431a. Decision by the build thread, 19 Dec 04:40 UTC: split, keep the 3600 s paid deadline.
+- Status: **Proposed**. Needs the owner's card. Branch `claude/job-continuation-split` on ADR-093 (`claude/job-continuation-reuse-first`), card set 38da431a. Decision by the build thread, 19 Dec 04:40 UTC: split, keep the 3600 s paid deadline. Independent review 19 Dec: CONFORMING WITH FINDINGS (store not hash-bound, network block wording, refusals; fixed).
 - Date: 19 December 2026
 - Follows: ADR-093.
 
@@ -14,11 +14,11 @@ A py-spy profile of the compile: about 69% of the time is `revalidate_report_bun
 
 `scripts/job_continuation.py` (tooling only):
 
-1. The paid step (and the render) ends after freeze: first passes, rebuttals, judges, gates, freeze, the frozen export and `assessment.json`. The denied-call check still runs. Calls, spend and ledger are final there. The summary has `adjudication_id`, `report_id` null, and `report_step` (`separate`, `owed`, `model_calls` 0, how to run it). The 3600 s deadline is unchanged and now covers only paid work.
+1. The paid step (and the render) ends after freeze: first passes, rebuttals, judges, gates, freeze, the frozen export and `assessment.json`. The denied-call check still runs. Calls, spend and ledger are final there. The summary has `adjudication_id`, `report_id` null, `report_step` (`separate`, `owed` true only when the step froze without a stop, `model_calls` 0, how to run it) and `frozen_store_sha256`, the SHA-256 of the closed paid store. The 3600 s deadline is unchanged and now covers only paid work.
 2. `--report-only --report-from <paid evidence dir> --out <new dir>` compiles the report and its exports (`report.md/json/yaml`, the reader report `summary.md` and `evidence.md`, with ADR-093's notice from the paid summary's `first_passes`) from that frozen store:
-   - It refuses unless the paid summary is of the same job, packet and kind, with an adjudication ID and no stop, and its store exists; and unless `--out` is new or empty.
+   - It refuses unless the paid summary is of the same job, packet and kind, with an adjudication ID, no stop, no report and the report owed; unless the store exists and its SHA-256 equals the summary's `frozen_store_sha256`; and unless `--out` is new or empty. An unreadable store or reuse record is a refusal, not a traceback. `--reuse-first-passes` is refused with it (the reuse is read from the paid summary).
    - It copies the paid store with SQLite's online backup into `--out` each time and works on the copy: the paid store is never written, so the step can be repeated after a crash or a code fix without paying again.
-   - No credential is read, no client or provider is built, `REPORT_CALLS` must be 0, and every socket connect and name lookup in the process raises while it runs (`no_network`).
+   - No credential is read, no client or provider is built, `REPORT_CALLS` must be 0, and socket connects, sends to an address and the socket module's name lookups raise in the process while it runs (`no_network`).
    - No approval record, ledger row, lock or deadline. It writes `report-summary.json` (paid step, the paid summary's SHA-256, adjudication and report IDs, outputs, `model_calls` 0, stop, times).
 3. The render's and paid summary's `report_step` say plainly that the report is separate and still owed.
 
@@ -31,4 +31,5 @@ Fast (`tests/unit/web/test_job_continuation_report_step.py`): refusals (another 
 ## Limits
 
 - The report step's time is not bounded; on the Mac it may take well over an hour on run 15's packet (measure before the card).
-- `no_network` patches the socket module in-process; a subprocess would not be covered (the step starts none).
+- `no_network` patches the socket module in-process; a subprocess or a C extension with its own sockets would not be covered (the step uses neither).
+- A render is complete only with an adjudication and no stop, or a render stop at a later request (the review's L6).

@@ -698,24 +698,46 @@ async def compile_and_export(
 
 @contextlib.contextmanager
 def no_network() -> Any:
-    """ADR-094: the report step can reach no host: every socket connect and name lookup
-    in this process raises while it runs."""
+    """ADR-094: the report step can reach no host: socket connects, sends to an address
+    and the socket module's name lookups raise in this process while it runs (a C
+    extension using its own sockets is not covered; the step uses none)."""
     import socket
 
     def refuse(*_args: Any, **_kwargs: Any) -> Any:
         raise ContinuationRefused("the report step attempted a network connection")
 
-    saved = (socket.socket.connect, socket.socket.connect_ex, socket.getaddrinfo)
-    socket.socket.connect = refuse  # type: ignore[method-assign]
-    socket.socket.connect_ex = refuse  # type: ignore[method-assign]
-    socket.getaddrinfo = refuse  # type: ignore[assignment]
+    module_names = (
+        "getaddrinfo",
+        "gethostbyname",
+        "gethostbyname_ex",
+        "gethostbyaddr",
+        "getnameinfo",
+    )
+    method_names = ("connect", "connect_ex", "sendto", "sendmsg")
+    saved_module = {n: getattr(socket, n) for n in module_names}
+    saved_methods = {n: getattr(socket.socket, n) for n in method_names}
+    for name in module_names:
+        setattr(socket, name, refuse)
+    for name in method_names:
+        setattr(socket.socket, name, refuse)
     try:
         yield
     finally:
-        socket.socket.connect, socket.socket.connect_ex, socket.getaddrinfo = saved  # type: ignore[method-assign,assignment]
+        for name, value in saved_module.items():
+            setattr(socket, name, value)
+        for name, value in saved_methods.items():
+            setattr(socket.socket, name, value)
 
 
 PAID_STORE = "phase6.sqlite3"
+
+
+def file_sha256(path: Path) -> str | None:
+    try:
+        with path.open("rb") as stream:
+            return hashlib.file_digest(stream, "sha256").hexdigest()
+    except OSError:
+        return None
 
 
 def report_only(job: Job, source: Path, out: Path) -> dict[str, Any]:
@@ -729,7 +751,8 @@ def report_only(job: Job, source: Path, out: Path) -> dict[str, Any]:
     from novelty_harness.reporting.reused_first_pass_notice import ReusedFirstPassNotice
 
     try:
-        paid_summary: Any = json.loads((source / "summary.json").read_text())
+        summary_bytes = (source / "summary.json").read_bytes()
+        paid_summary: Any = json.loads(summary_bytes)
     except (OSError, ValueError) as error:
         raise ContinuationRefused(f"paid summary unreadable: {type(error).__name__}") from error
     record = cast(dict[str, Any], paid_summary) if isinstance(paid_summary, dict) else {}
@@ -741,32 +764,47 @@ def report_only(job: Job, source: Path, out: Path) -> dict[str, Any]:
         or record.get("packet_digest") != job.packet_digest
     ):
         raise ContinuationRefused("paid summary is of another job, packet or kind")
-    if not isinstance(adjudication_id, str) or record.get("stop") is not None:
+    step: Any = record.get("report_step")
+    if (
+        not isinstance(adjudication_id, str)
+        or record.get("stop") is not None
+        or record.get("report_id") is not None
+        or not isinstance(step, dict)
+        or cast(dict[str, Any], step).get("owed") is not True
+    ):
         raise ContinuationRefused("the paid step did not end at a frozen adjudication")
     store = source / "work" / PAID_STORE
     if not store.is_file():
         raise ContinuationRefused("the paid step's frozen store is missing")
+    # The store is the one the paid step froze (its hash is in the paid summary).
+    if file_sha256(store) != record.get("frozen_store_sha256"):
+        raise ContinuationRefused("the frozen store differs from the paid step's")
     if out.exists() and any(out.iterdir()):
         raise ContinuationRefused(f"report directory is not empty: {out}")
     workdir = out / "work"
     workdir.mkdir(parents=True, mode=0o700)
     copy = workdir / PAID_STORE
-    with (
-        contextlib.closing(sqlite3.connect(f"file:{store}?mode=ro", uri=True)) as original,
-        contextlib.closing(sqlite3.connect(copy)) as target,
-    ):
-        original.backup(target)
     reused: Any = record.get("first_passes")
-    notice = (
-        None
-        if not isinstance(reused, dict)
-        else ReusedFirstPassNotice(
-            source=str(cast(dict[str, Any], reused)["source"]),
-            source_started_at=str(cast(dict[str, Any], reused)["source_started_at"]),
-            requests=tuple(sorted(cast(dict[str, str], reused["request_sha256"]).items())),
-            answers=tuple(sorted(cast(dict[str, str], reused["answer_sha256"]).items())),
+    try:
+        with (
+            contextlib.closing(sqlite3.connect(f"file:{store}?mode=ro", uri=True)) as original,
+            contextlib.closing(sqlite3.connect(copy)) as target,
+        ):
+            original.backup(target)
+        notice = (
+            None
+            if reused is None
+            else ReusedFirstPassNotice(
+                source=str(cast(dict[str, Any], reused)["source"]),
+                source_started_at=str(cast(dict[str, Any], reused)["source_started_at"]),
+                requests=tuple(sorted(cast(dict[str, str], reused["request_sha256"]).items())),
+                answers=tuple(sorted(cast(dict[str, str], reused["answer_sha256"]).items())),
+            )
         )
-    )
+    except (sqlite3.Error, KeyError, TypeError, AttributeError) as error:
+        raise ContinuationRefused(
+            f"frozen store or reuse record unreadable: {type(error).__name__}"
+        ) from error
     result = Continued(adjudication_id=adjudication_id, run_id=str(record.get("run_id")))
     started = datetime.now(UTC)
     repository = SqlAlchemyEvidenceGraphRepository(copy)
@@ -797,7 +835,8 @@ def report_only(job: Job, source: Path, out: Path) -> dict[str, Any]:
         "job": job.path.name,
         "packet_digest": job.packet_digest,
         "paid_step": source.name,
-        "paid_summary_sha256": hashlib.sha256((source / "summary.json").read_bytes()).hexdigest(),
+        "paid_summary_sha256": hashlib.sha256(summary_bytes).hexdigest(),
+        "frozen_store_sha256": record.get("frozen_store_sha256"),
         "adjudication_id": adjudication_id,
         "report_id": result.report_id,
         "outputs": sorted(result.outputs),
@@ -990,7 +1029,7 @@ def render_complete(result: Continued) -> bool:
     return (
         set(pins) == set(FIRST_PASS_TASKS)
         and accepted == len(FIRST_PASS_TASKS)
-        and (stopped_later or result.adjudication_id is not None)
+        and (stopped_later or (result.adjudication_id is not None and result.stop is None))
     )
 
 
@@ -1167,7 +1206,11 @@ def paid(
             "batch_recovery": BATCH_RECOVERY[0],
             **_outcome(result, reuse),
             **({} if reuse is None else {"first_passes": reuse.describe()}),
-            "report_step": report_step(owed=result.report_owed),
+            "report_step": report_step(owed=result.report_owed and result.stop is None),
+            # ADR-094: the report step compiles only from this exact frozen store.
+            "frozen_store_sha256": file_sha256(evidence / "work" / PAID_STORE)
+            if result.report_owed and result.stop is None
+            else None,
             "spend": live_smoke.running_spend(
                 ledger_dir, price_in=price_in, price_out=price_out, worst_call=ledger.worst_call
             ),
@@ -1240,6 +1283,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             None if args.reuse_first_passes is None else Reuse.load(args.reuse_first_passes, job)
         )
         if args.report_only:
+            if args.reuse_first_passes is not None:
+                print("REFUSED: --report-only reads the reuse from the paid summary")
+                return 2
             if args.out is None or args.report_from is None:
                 print("REFUSED: --report-only needs --report-from and --out")
                 return 2

@@ -4,6 +4,7 @@ Fast checks of the report step's refusals and its network block. The slow equiva
 test in test_job_continuation.py runs the paid step to freeze, then the report step twice
 from the same frozen store (byte-identical outputs, the store unchanged)."""
 
+import hashlib
 import json
 import socket
 from dataclasses import dataclass
@@ -36,10 +37,13 @@ def paid_dir(tmp_path: Path, *, store: bool = True, **changes: Any) -> Path:
         "adjudication_id": "p7frozen_test",
         "run_id": "p7run_test",
         "stop": None,
+        "report_id": None,
+        "report_step": cont.report_step(owed=True),
+        "frozen_store_sha256": hashlib.sha256(b"frozen").hexdigest(),
     } | changes
     (source / "summary.json").write_text(json.dumps(record))
     if store:
-        (source / "work" / cont.PAID_STORE).write_bytes(b"")
+        (source / "work" / cont.PAID_STORE).write_bytes(b"frozen")
     return source
 
 
@@ -51,6 +55,9 @@ def paid_dir(tmp_path: Path, *, store: bool = True, **changes: Any) -> Path:
         ({"mode": "render"}, "another job"),
         ({"adjudication_id": None}, "did not end at a frozen adjudication"),
         ({"stop": "TimeoutError: deadline"}, "did not end at a frozen adjudication"),
+        ({"report_id": "p8report_x"}, "did not end at a frozen adjudication"),
+        ({"report_step": cont.report_step(owed=False)}, "did not end at a frozen adjudication"),
+        ({"frozen_store_sha256": "0" * 64}, "frozen store differs"),
     ],
 )
 def test_the_report_step_needs_a_frozen_paid_step_of_this_job(
@@ -77,17 +84,20 @@ def test_a_missing_store_or_a_used_directory_is_refused(tmp_path: Path) -> None:
 
 
 def test_no_network_blocks_every_connection_and_restores_after() -> None:
-    connect = socket.socket.connect
+    names = ("getaddrinfo", "gethostbyname", "gethostbyname_ex", "gethostbyaddr", "getnameinfo")
+    methods = ("connect", "connect_ex", "sendto", "sendmsg")
+    before = [getattr(socket, n) for n in names] + [getattr(socket.socket, n) for n in methods]
     with cont.no_network():
-        with pytest.raises(cont.ContinuationRefused, match="network"):
-            socket.getaddrinfo("example.invalid", 443)
+        for name in names:
+            with pytest.raises(cont.ContinuationRefused, match="network"):
+                getattr(socket, name)("example.invalid")
         # pytest-socket forbids creating a socket here; the patched methods refuse
         # before using their socket argument.
-        with pytest.raises(cont.ContinuationRefused, match="network"):
-            socket.socket.connect(object(), ("127.0.0.1", 9))  # type: ignore[arg-type]
-        with pytest.raises(cont.ContinuationRefused, match="network"):
-            socket.socket.connect_ex(object(), ("127.0.0.1", 9))  # type: ignore[arg-type]
-    assert socket.socket.connect is connect
+        for name in methods:
+            with pytest.raises(cont.ContinuationRefused, match="network"):
+                getattr(socket.socket, name)(object(), ("127.0.0.1", 9))
+    after = [getattr(socket, n) for n in names] + [getattr(socket.socket, n) for n in methods]
+    assert all(x is y for x, y in zip(before, after, strict=True))
 
 
 def test_render_and_paid_state_that_the_report_is_separate_and_owed() -> None:
