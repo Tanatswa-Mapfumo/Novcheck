@@ -354,7 +354,12 @@ class Phase7ModelAdapter:
                     first_facts = readable
                     rule = step_rejected_rule(error, schema=False)
                     if keep is not None and note == ITEMS_NOTE and derive is not None:
-                        items = derive(rule, first_data)
+                        # Naming entries is optional: any fault while reading attempt 1's
+                        # plain JSON falls back to the ADR-083 note (Mac review, 19 Dec).
+                        try:
+                            items = derive(rule, first_data)
+                        except (ValueError, TypeError, KeyError, AttributeError, IndexError):
+                            items = None
                 if attempt:
                     raise Phase7ModelOutputError(
                         "Phase 7 proposal failed packet membership validation", self.audits

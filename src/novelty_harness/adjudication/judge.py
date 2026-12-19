@@ -299,21 +299,10 @@ def validate_judge_finding(
         item.argument_id for item in arguments
     }:
         raise ValueError("Judge proposal cites an absent or contradictory argument")
-    comparisons = tuple(
-        item
-        for item in packet.comparisons
-        if item.comparison.classification.mcu_id == finding.target_id
-    )
-    comparison_ids = {str(item.comparison.classification.classification_id) for item in comparisons}
-    basis_ids = (
-        comparison_ids
-        | {str(p.passage.passage_id) for item in comparisons for p in item.cited_passages}
-        | {
-            r.edge.edge_id
-            for r in packet.authorized_relations
-            if str(r.classification_id) in comparison_ids
-        }
-    )
+    # The one definition of the basis set; the retry guard and the ADR-084 items read it too.
+    from novelty_harness.adjudication.reask_guard import judge_basis_ids
+
+    basis_ids = judge_basis_ids(packet, finding.target_id)
     if set(finding.phase6_basis_ids) - basis_ids:
         raise ValueError("Judge proposal cites Phase 6 ID absent from target packet")
     if finding.counterfactual is not None:

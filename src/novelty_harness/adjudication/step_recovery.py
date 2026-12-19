@@ -456,17 +456,11 @@ def judge_items(
 
 
 def judge_basis(packet: "AdjudicationCasePacket", target_id: str) -> frozenset[str]:
-    """The Phase 6 IDs a judge finding may cite (mirror of validate_judge_finding)."""
-    comparisons = _target_comparisons(packet, target_id, judge=True)
-    return frozenset(
-        set(comparisons)
-        | {str(p.passage.passage_id) for item in comparisons.values() for p in item.cited_passages}
-        | {
-            r.edge.edge_id
-            for r in packet.authorized_relations
-            if str(r.classification_id) in comparisons
-        }
-    )
+    """The Phase 6 IDs a judge finding may cite (``reask_guard.judge_basis_ids``, the
+    one definition ``validate_judge_finding`` reads)."""
+    from novelty_harness.adjudication.reask_guard import judge_basis_ids
+
+    return judge_basis_ids(packet, target_id)
 
 
 def check_step_items(
