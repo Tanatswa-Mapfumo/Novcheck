@@ -388,6 +388,37 @@ def native_ref(
     return matches[0]
 
 
+def role_path(case: ProsecutionCase | DefenseCase) -> tuple[str, str]:
+    """ADR-092: a role case is one role's record for one target. Its ``case_id`` is the
+    model's own label and may repeat across roles and targets (every live run 15 answer
+    used the packet's case ID for all items), so its reference path names both."""
+    return ("PROSECUTION" if isinstance(case, ProsecutionCase) else "DEFENSE", case.target_id)
+
+
+def role_ref(bundle: ReportBundle, case: ProsecutionCase | DefenseCase) -> AuthorityRef:
+    """The one admitted reference of this role's case for its target."""
+    matches = tuple(
+        d.authority_ref
+        for d in bundle.dependency_manifest
+        if d.authority_ref is not None
+        and d.authority_ref.kind == AuthorityKind.ROLE
+        and d.authority_ref.native_id == case.case_id
+        and d.authority_ref.path == role_path(case)
+    )
+    if len(matches) != 1:
+        raise ValueError("report native reference is absent or ambiguous")
+    return matches[0]
+
+
+def is_role_ref(ref: AuthorityRef, case: ProsecutionCase | DefenseCase) -> bool:
+    """Whether ``ref`` is this case's reference or one of its field references."""
+    return (
+        ref.kind == AuthorityKind.ROLE
+        and ref.native_id == case.case_id
+        and ref.path[:2] == role_path(case)
+    )
+
+
 def field_ref(parent: AuthorityRef, value: object, *path: str | int) -> AuthorityRef:
     """An exact recorded field has its own digest and retains its parent's scope."""
     return parent.model_copy(

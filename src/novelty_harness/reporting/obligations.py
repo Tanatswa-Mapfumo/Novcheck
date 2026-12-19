@@ -55,7 +55,7 @@ def derive_coverage_obligations(bundle: "ReportBundle") -> tuple[CoverageObligat
     """Mandatory authority is independent of any planner or display configuration."""
     from novelty_harness.adjudication.roles import ProsecutionCase
     from novelty_harness.domain.enums import VerdictState
-    from novelty_harness.reporting.bundle import field_ref, native_ref
+    from novelty_harness.reporting.bundle import field_ref, native_ref, role_ref
     from novelty_harness.reporting.models import AuthorityKind
     from novelty_harness.reporting.uncertainty import project_uncertainty
     from novelty_harness.reporting.value import project_value
@@ -133,7 +133,7 @@ def derive_coverage_obligations(bundle: "ReportBundle") -> tuple[CoverageObligat
                         for index, argument in enumerate(role.challenges):
                             if argument.argument_id == identifier:
                                 basis = field_ref(
-                                    native_ref(bundle, AuthorityKind.ROLE, native_id=role.case_id),
+                                    role_ref(bundle, role),
                                     argument,
                                     "challenges",
                                     index,

@@ -48,6 +48,7 @@ from novelty_harness.reporting.bundle import (
     derive_language_envelopes,
     project_source_metadata,
     report_bundle_digest,
+    role_path,
 )
 from novelty_harness.reporting.models import (
     AnyBundlePolicyVersion,
@@ -266,6 +267,12 @@ def load_report_input_bundle_in_session(
                     str(getattr(document, id_field)),
                     document,
                     target=targets[document.target_id],
+                    # ADR-092: a role case is keyed by role and target as well as its
+                    # case_id, which the model writes and may repeat. Two different
+                    # contents under the same role, target and case_id are still refused.
+                    path=role_path(document)
+                    if isinstance(document, ProsecutionCase | DefenseCase)
+                    else (),
                 )
         history: list[AuthorityRef] = []
         for identifier in frozen.superseded_context_ids:

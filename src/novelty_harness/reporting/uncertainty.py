@@ -31,7 +31,7 @@ class UncertaintyItem(ReportContract):
 
 def project_uncertainty(bundle: "ReportBundle") -> tuple[UncertaintyItem, ...]:
     """Describe recorded uncertainty; do not resolve it or infer search saturation."""
-    from novelty_harness.reporting.bundle import basis_json, field_ref, native_ref
+    from novelty_harness.reporting.bundle import basis_json, field_ref, native_ref, role_ref
     from novelty_harness.reporting.models import AuthorityKind, authority_dependency_id
     from novelty_harness.runtime.tracing.hashing import canonical_hash
 
@@ -91,7 +91,7 @@ def project_uncertainty(bundle: "ReportBundle") -> tuple[UncertaintyItem, ...]:
             limits(ref, gate, field, "GATE_LIMITATION")
     closure = bundle.judge_resolutions_and_limitations
     for case in closure.role_cases:
-        ref = native_ref(bundle, AuthorityKind.ROLE, native_id=case.case_id)
+        ref = role_ref(bundle, case)
         limits(ref, case, "limitations", "ROLE_LIMITATION")
         field = "challenges" if isinstance(case, ProsecutionCase) else "points"
         arguments = case.challenges if isinstance(case, ProsecutionCase) else case.points
