@@ -1219,3 +1219,11 @@ run15_continuation_3_decision_20261219:
   reviews: "independent Mac reviews, all CONFORMING WITH FINDINGS: ADR-091 7ba0c600, ADR-092 858713fb, ADR-093 1c69b13b, ADR-094 a6d24983, ADR-089 with switch 1f52455b (material: store does not re-derive the merged rebuttal/judge answer), fix refs 1f314024, 9ddf50ce, d7150a0d"
   merged: "claude/v4-card-but-090 onto 1862360 at f664983; one test-file hunk resolved by taking the card set's copy; src, scripts and tests byte-identical to the card set"
   not_merged: "ADR-085, ADR-086, ADR-090"
+run15_continuation_3_20261219:
+  record: "alpha-evidence/20261219/job-continuation-approval-run15-c.json sha256 7f69256d6c2893806a9242a6dcc2d2023cd1f09d86e444f5b9c34d25d98b494e; permission job-continuation-run15-20261219-c; main 61539d7; batch_recovery patch-v1; first passes reused from probe-01 (0 calls)"
+  power: "battery start allowed once by card cmsg_013vPvbKqECnSwXDG4Wp1FhmQ5ghjhVuTzqpJgtwbi4HpY answered 2026-12-19T13:19:41Z ('Start on battery now, this once'); battery 72% -> 67%, lid open, caffeinate -dis"
+  ran: "2026-12-19T13:19:45Z to 13:30:02Z"
+  result: "STOPPED Phase7ModelOutputError <- StepVerdictChanged. Both rebuttals VALIDATED at attempt 1 (no retry; ADR-091 fix effective; no ADR-089 patch fired). Judge call 1 (target mcu_comb_ab00fd9e9912bb9d1b78935c) rejected by schema: proposed_gate_c 'UNRESOLVED' is not a GateCState value. One whole-answer re-ask (alpha-step-reask-v1, rule 'the response did not match the output schema') validated but judge_guard (adjudication/reask_guard.py) refused it: both arguments moved to uncertain, Gate C UNRESOLVED -> null, phase6_basis_ids and counterfactual dropped. Structural note: the guard requires the same proposed_gate_c, so a schema error in that field cannot be repaired by any valid retry. Second judge order not sent; no adjudication, no frozen store, no report step owed."
+  spend: "4 calls, 363104 input / 5528 output tokens, 0.2506 USD; ledger 422 -> 426 of 485; about 7.565 of 10 USD committed"
+  evidence: "novcheck-run15-continuation-c-evidence-20261219.tgz, 548531 bytes, sha256 ba898be86b356778cd9bfbe6a1632b5478490350c19b1a92ea24825c41aba120"
+  next: "any guard or validator change is the owner's decision; no further paid try without a new card"
