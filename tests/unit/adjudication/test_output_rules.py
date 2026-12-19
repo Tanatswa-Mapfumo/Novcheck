@@ -46,6 +46,7 @@ VALIDATOR_MODULES = (
 # Literals of those modules that guard sealed system inputs, never a model answer.
 SYSTEM_INPUT_LITERALS = frozenset(
     {
+        "Rebuttal disputes differ from the selected dispute IDs",
         "Case context and Phase 6 view differ",
         "Case packet identity differs from bound world-state",
         "Case target universe differs from sealed input topology",

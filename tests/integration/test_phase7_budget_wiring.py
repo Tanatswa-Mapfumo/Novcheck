@@ -63,7 +63,7 @@ async def test_actual_orchestrator_records_native_infeasible_plan_before_any_req
         return value
 
     class NeverRebuttal:
-        async def propose(self, *args):
+        async def propose(self, *args, **_kwargs):
             calls.append(args)
             pytest.fail("infeasible mandatory rebuttal reached semantic work")
 

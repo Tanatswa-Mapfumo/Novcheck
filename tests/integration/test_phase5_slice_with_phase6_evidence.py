@@ -614,7 +614,7 @@ async def test_vertical_slice_has_explicit_real_phase7_handoff(tmp_path) -> None
     class Unused:
         model_config_id = "unused"
 
-        async def propose(self, *args):
+        async def propose(self, *args, **_kwargs):
             raise AssertionError("No disputed arguments")
 
     class NeutralJudge:

@@ -98,7 +98,7 @@ def _phase7_ports():
     class Unused:
         model_config_id = "unused"
 
-        async def propose(self, *args):
+        async def propose(self, *args, **_kwargs):
             raise AssertionError("No disputed arguments")
 
     class NeutralJudge:

@@ -15,6 +15,7 @@ from novelty_harness.adjudication.needs import (
 from novelty_harness.adjudication.packet import AdjudicationCasePacket
 from novelty_harness.adjudication.roles import (
     DefenseCase,
+    Dispute,
     ProsecutionCase,
     RebuttalCase,
     RoleArgument,
@@ -45,6 +46,8 @@ class RebuttalPort(Protocol):
         packet: AdjudicationCasePacket,
         disputed_ids: tuple[str, ...],
         other_case: ProsecutionCase | DefenseCase,
+        *,
+        disputes: tuple[Dispute, ...] = (),
     ) -> RebuttalCase: ...
 
 
