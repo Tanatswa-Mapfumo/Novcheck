@@ -490,7 +490,7 @@ async def test_a_fault_while_naming_entries_falls_back_to_the_rule_note(packet, 
     type (review fixes 19 Dec: not only the five planned types), never ends the step."""
     import novelty_harness.application.phase7_model_adapter as adapter_module
 
-    def broken(*_args, **_kwargs):
+    def broken(*_args: object, **_kwargs: object) -> None:
         raise fault
 
     monkeypatch.setattr(adapter_module, "rebuttal_items", broken)
@@ -513,12 +513,14 @@ def test_one_definition_of_the_judge_basis(packet):
         assert judge_basis(packet, profile.target_id) == judge_basis_ids(packet, profile.target_id)
 
 
-async def test_a_base_exception_while_naming_entries_is_not_swallowed(packet, monkeypatch):
+async def test_a_base_exception_while_naming_entries_is_not_swallowed(
+    packet, monkeypatch: pytest.MonkeyPatch
+):
     """Review fixes 19 Dec: the fall-back catches Exception, not BaseException, so a
     cancellation or interrupt raised inside the naming code still propagates."""
     import novelty_harness.application.phase7_model_adapter as adapter_module
 
-    def interrupted(*_args, **_kwargs):
+    def interrupted(*_args: object, **_kwargs: object) -> None:
         raise KeyboardInterrupt
 
     monkeypatch.setattr(adapter_module, "rebuttal_items", interrupted)
