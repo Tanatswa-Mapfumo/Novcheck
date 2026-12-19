@@ -2,10 +2,19 @@
 the adapter's validator checks argument_ids against them (a named retry, not a stop)."""
 
 import json
+from typing import Any
 
 import pytest
 
-from novelty_harness.adjudication.roles import Dispute
+from novelty_harness.adjudication.needs import ResearchGapRequest
+from novelty_harness.adjudication.packet import AdjudicationCasePacket
+from novelty_harness.adjudication.roles import Dispute, RebuttalCase
+from novelty_harness.adjudication.step_recovery import (
+    JUDGE_KEEP,
+    REBUTTAL_KEEP,
+    REBUTTAL_LINKS_NOTE,
+    named_step_note,
+)
 from novelty_harness.application.phase7_model_adapter import (
     Phase7ModelOutputError,
     RebuttalModelAdapter,
@@ -134,3 +143,94 @@ async def test_an_argument_of_an_unnamed_selected_dispute_is_a_named_retry(packe
     assert [r.message for r in log.records] == [
         "Rebuttal links differ from validated dispute arguments"
     ]
+
+
+# --- review fixes (19 Dec, Mac): the link rule's retry note names the gap links too ---
+
+
+def gapped_case(packet: AdjudicationCasePacket, argument_id: str) -> RebuttalCase:
+    """The rebuttal case with one research gap linked to its argument ID."""
+    case = rebuttal_case(packet)
+    gap = ResearchGapRequest(
+        **scope(packet, case.target_id),
+        request_id="p7gap_rebuttal_step",
+        requesting_stage="REBUTTAL",
+        gap_type="COVERAGE",
+        material_gate="B",
+        reason="Coverage of the disputed element is incomplete",
+        research_hypothesis="An adjacent source may hold the element",
+        stop_condition="FIND_SOURCE",
+        linked_argument_ids=(argument_id,),
+        linked_comparison_ids=case.comparison_ids,
+    )
+    return case.model_copy(
+        update={
+            "argument_ids": (argument_id,),
+            "research_gaps": (gap,),
+            "research_gap_ids": (gap.request_id,),
+        }
+    )
+
+
+async def gapped_run(
+    packet: AdjudicationCasePacket,
+    queued: list[dict[str, Any]],
+    log: reask.StepReask | None = None,
+) -> tuple[RebuttalCase, RebuttalCase, QueuedLLM, reask.StepReask]:
+    good = gapped_case(packet, rebuttal_case(packet).argument_ids[0])
+    provider = QueuedLLM({"phase7_rebuttal": dumped(good)}, {"phase7_rebuttal": queued})
+    log = reask.StepReask() if log is None else log
+    adapter = RebuttalModelAdapter(
+        SemanticRunner(provider, LLMCallConfig(metadata=dict(NAMED))), reask=log
+    )
+    result = await adapter.propose(
+        packet, ("p7dispute_step",), valid_case(packet), disputes=(dispute(packet),)
+    )
+    return good, result, provider, log
+
+
+async def test_the_link_rule_retry_names_argument_ids_and_gap_links(
+    packet: AdjudicationCasePacket,
+) -> None:
+    """A guessed ID also sits in research_gaps[].linked_argument_ids; the note names both."""
+    wrong = dumped(gapped_case(packet, "prosecution-guessed-1"))
+    good, result, provider, log = await gapped_run(packet, [wrong])
+    assert result == good and len(provider.requests) == 2
+    assert [r.message for r in log.records] == [
+        "Rebuttal links differ from validated dispute arguments"
+    ]
+    retry = provider.requests[1][2][0].text
+    assert (
+        "Rejected rule: Rebuttal links differ from validated dispute arguments." in retry
+        and "argument_ids and every research_gaps[].linked_argument_ids" in retry
+        and "selected_dispute_arguments" in retry
+    )
+    assert "prosecution-guessed-1" not in retry
+
+
+async def test_a_retry_correcting_only_argument_ids_still_ends_the_step(
+    packet: AdjudicationCasePacket,
+) -> None:
+    """The note's wording changes; what is accepted does not: stale gap links fail."""
+    wrong = dumped(gapped_case(packet, "prosecution-guessed-1"))
+    half = wrong | {"argument_ids": list(rebuttal_case(packet).argument_ids)}
+    log = reask.StepReask()
+    with pytest.raises(Phase7ModelOutputError):
+        await gapped_run(packet, [wrong, half], log)
+    assert [(r.message, r.will_retry) for r in log.records] == [
+        ("Rebuttal links differ from validated dispute arguments", True),
+        ("Proposed research gap links absent role argument", False),
+    ]
+
+
+def test_only_the_rebuttal_link_rule_note_names_the_gap_links() -> None:
+    link = "Rebuttal links differ from validated dispute arguments"
+    assert REBUTTAL_LINKS_NOTE in named_step_note(REBUTTAL_KEEP, link)
+    assert REBUTTAL_LINKS_NOTE not in named_step_note(JUDGE_KEEP, link)
+    other = "Rebuttal links must be unique"
+    assert named_step_note(REBUTTAL_KEEP, other) == (
+        "\nRejected rule: "
+        + other
+        + ". A retry may not add, remove or change any finding."
+        + REBUTTAL_KEEP
+    )

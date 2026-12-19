@@ -172,4 +172,10 @@ DEFENDER_INSTRUCTION_V5 = _v5(
     DEFENDER_INSTRUCTION.removesuffix(COMMON_EVIDENCE_RULES), "DEFENSE"
 ) + _with_version(DEFENDER_PROMPT_VERSION_V5)
 REBUTTAL_INSTRUCTION_V5 = _v5(REBUTTAL_INSTRUCTION.removesuffix(COMMON_EVIDENCE_RULES), "REBUTTAL")
+
+# ADR-091 (review fixes 19 Dec): the rebuttal request gains the untrusted block
+# selected_dispute_arguments, so the rebuttal method gets a new version. Its
+# instruction is v5's, byte for byte; only the version names the new request shape.
+REBUTTAL_PROMPT_VERSION_V6 = "p7-rebuttal-v6"
+REBUTTAL_INSTRUCTION_V6 = REBUTTAL_INSTRUCTION_V5
 JUDGE_INSTRUCTION_V5 = _v5(JUDGE_ROLE_V5, "JUDGE")
