@@ -27,9 +27,11 @@ No product code changes.
 
 ## Tests
 
-Fast (`tests/unit/web/test_job_continuation_report_step.py`): refusals (another job, packet or mode; no adjudication; a stop; no store; a used directory; an adjudication ID or store hash other than the expected one; the command line without both expected values), the network block and its restore, the `report_step` statement. Slow (the equivalence test): the paid step ends at freeze with no outputs; the report step produces every export; a second report step from the same store gives byte-identical `summary.md`, `evidence.md` and `report.md`, the paid store unchanged; the ADR-093 reuse run's report step carries section G.
+Fast (`tests/unit/web/test_job_continuation_report_step.py`): refusals (another job, packet or mode; no adjudication; a stop; no store; a used directory; an adjudication ID or store hash other than the expected one; the command line without both expected values), the network block and its restore, the `report_step` statement. Slow (the equivalence test): the paid step ends at freeze with no outputs; the report step produces every export; a second report step from the same store gives the same `summary.md`, `evidence.md` and `report.md` apart from the report ID, the report invocation IDs and times, which every compile draws fresh (`phase8_execution`, `phase8_sections`), so the report ID differs from run to run; the adjudication is the same and the paid store unchanged; the ADR-093 reuse run's report step carries section G.
 
 ## Limits
+
+- A repeated report step gives a new report ID: the report's invocation IDs and observation times are fresh for each compile (existing Phase 8 behaviour). The verdict, the reader text and every other byte are the same.
 
 - The report step's time is not bounded; on the Mac it may take well over an hour on run 15's packet (measure before the card).
 - `no_network` patches the socket module in-process; a subprocess or a C extension with its own sockets would not be covered (the step uses neither).
