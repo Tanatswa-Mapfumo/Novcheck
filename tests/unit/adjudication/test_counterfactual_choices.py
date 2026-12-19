@@ -117,7 +117,11 @@ def test_v6_states_the_copy_rule_and_v5_is_unchanged() -> None:
     assert JUDGE_COUNTERFACTUAL_SENTENCE_V6 in JUDGE_INSTRUCTION_V6
     assert "counterfactual_choices" in JUDGE_INSTRUCTION_V6
     assert "counterfactual null" in JUDGE_COUNTERFACTUAL_SENTENCE_V6
-    assert current_method("JUDGE_RUN", COMPACT_METHOD_SET).instruction == JUDGE_INSTRUCTION_V6
+    # The compact set selects v6 or, with the ADR-101 switch, v7 (v6 plus numbering).
+    assert current_method("JUDGE_RUN", COMPACT_METHOD_SET).version in {
+        "p7-judge-rubric-v6",
+        "p7-judge-rubric-v7",
+    }
 
 
 def test_the_basis_block_lists_exactly_the_ids_the_validator_and_guard_allow(messy) -> None:

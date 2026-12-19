@@ -404,7 +404,7 @@ PHASE7_METHODS = Phase7MethodRegistry(
             "PROSECUTION_CASE": PROSECUTOR_PROMPT_VERSION_V5,
             "DEFENSE_CASE": DEFENDER_PROMPT_VERSION_V5,
             "REBUTTAL": REBUTTAL_PROMPT_VERSION_V6,
-            "JUDGE_RUN": JUDGE_RUBRIC_VERSION_V6,
+            "JUDGE_RUN": JUDGE_RUBRIC_VERSION_V7,
             "BATCH_PROSECUTION": "p7-batch-prosecution-v4",
             "BATCH_DEFENSE": "p7-batch-defense-v4",
         }

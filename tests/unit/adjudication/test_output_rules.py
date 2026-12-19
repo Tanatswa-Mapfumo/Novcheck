@@ -75,6 +75,7 @@ from novelty_harness.adjudication.prompts import (  # noqa: E402
     JUDGE_GATES_SEPARATE_SENTENCE,
     JUDGE_GATES_SHARED_SENTENCE,
     JUDGE_INSTRUCTION_V6,
+    JUDGE_INSTRUCTION_V7,
 )
 
 V5_INSTRUCTIONS: dict[RuleRole, str] = {
@@ -174,7 +175,8 @@ def test_compact_set_uses_the_v5_methods_on_the_same_rule_set() -> None:
         # ADR-091: v6 keeps v5's instruction; the request shows the dispute arguments.
         "REBUTTAL": ("p7-rebuttal-v6", V5_INSTRUCTIONS["REBUTTAL"]),
         # ADR-100: v6 is v5 with the judge-gates sentence split per field.
-        "JUDGE_RUN": ("p7-judge-rubric-v6", JUDGE_INSTRUCTION_V6),
+        # ADR-101 switch: v7 names the counterfactual by number.
+        "JUDGE_RUN": ("p7-judge-rubric-v7", JUDGE_INSTRUCTION_V7),
         "BATCH_PROSECUTION": ("p7-batch-prosecution-v4", V5_INSTRUCTIONS["PROSECUTION"]),
         "BATCH_DEFENSE": ("p7-batch-defense-v4", V5_INSTRUCTIONS["DEFENSE"]),
     }
