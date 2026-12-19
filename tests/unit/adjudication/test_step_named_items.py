@@ -472,12 +472,26 @@ async def test_the_store_wrapper_refuses_forged_items(packet):
     assert registration is not None
 
 
-async def test_a_fault_while_naming_entries_falls_back_to_the_rule_note(packet, monkeypatch):
-    """Mac review 19 Dec: naming entries is optional; a fault in it never ends the step."""
+class _UnexpectedNamingFault(Exception):
+    """An exception type the naming code is not written to raise."""
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        TypeError("unexpected shape"),
+        RecursionError("deep"),
+        ZeroDivisionError("odd"),
+        _UnexpectedNamingFault("never planned for"),
+    ],
+)
+async def test_a_fault_while_naming_entries_falls_back_to_the_rule_note(packet, monkeypatch, fault):
+    """Mac review 19 Dec: naming entries is optional; a fault in it, of any Exception
+    type (review fixes 19 Dec: not only the five planned types), never ends the step."""
     import novelty_harness.application.phase7_model_adapter as adapter_module
 
-    def broken(*_args, **_kwargs):
-        raise TypeError("unexpected shape")
+    def broken(*_args: object, **_kwargs: object) -> None:
+        raise fault
 
     monkeypatch.setattr(adapter_module, "rebuttal_items", broken)
     adapter, result, provider = await rebuttal_run(packet, bad_passages(packet), ITEMS)
@@ -497,3 +511,18 @@ def test_one_definition_of_the_judge_basis(packet):
 
     for profile in packet.target_profiles:
         assert judge_basis(packet, profile.target_id) == judge_basis_ids(packet, profile.target_id)
+
+
+async def test_a_base_exception_while_naming_entries_is_not_swallowed(
+    packet, monkeypatch: pytest.MonkeyPatch
+):
+    """Review fixes 19 Dec: the fall-back catches Exception, not BaseException, so a
+    cancellation or interrupt raised inside the naming code still propagates."""
+    import novelty_harness.application.phase7_model_adapter as adapter_module
+
+    def interrupted(*_args: object, **_kwargs: object) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(adapter_module, "rebuttal_items", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        await rebuttal_run(packet, bad_passages(packet), ITEMS)

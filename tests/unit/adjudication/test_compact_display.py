@@ -570,3 +570,76 @@ def test_adr088_production_check_refuses_a_shown_uncited_id() -> None:
         _check_uncited_ids_hidden(packet, 'leak "pass_a"')  # type: ignore[arg-type]
     # A real render passes the check (run 11, every passage cited).
     render_compact_display(run11_packet(), role="PROSECUTION", target_ids=())
+
+
+def _typed_packet_with_uncited_passage() -> tuple[AdjudicationCasePacket, str]:
+    """Run 11 with the first comparison's cited passage dropped: a typed packet (not an
+    altered view) whose bundle holds one passage no comparison cites."""
+    packet = run11_packet()
+    first = packet.comparisons[0]
+    uncited = str(first.cited_passages[0].passage.passage_id)
+    view = packet.phase6_view.model_copy(
+        update={
+            "committed_comparisons": (
+                first.model_copy(update={"cited_passages": ()}),
+                *packet.comparisons[1:],
+            )
+        }
+    )
+    return packet.model_copy(update={"phase6_view": view}), uncited
+
+
+def test_adr088_renderer_aliases_exactly_the_packet_uncited_set() -> None:
+    """Review fixes 19 Dec: the renderer's aliased set (from its `_passages_seen`) equals
+    the set the production check computes from the typed packet, on run 11 (none) and on
+    a typed packet with an uncited passage (one)."""
+    with_uncited, uncited = _typed_packet_with_uncited_passage()
+    cases: tuple[tuple[AdjudicationCasePacket, set[str]], ...] = (
+        (run11_packet(), set()),
+        (with_uncited, {uncited}),
+    )
+    for packet, expected in cases:
+        _, aliased = _aliased_render(packet, _display_json(packet))
+        cited = {str(c.passage.passage_id) for i in packet.comparisons for c in i.cited_passages}
+        bundled = {
+            str(p.passage_id)
+            for i in packet.comparisons
+            for p in i.comparison.comparison.chain.bundle.passages
+        }
+        assert set(aliased) == bundled - cited == expected
+        assert len(aliased) == len(set(aliased))
+    text = render_compact_display(with_uncited, role="JUDGE", target_ids=()).text
+    assert uncited not in text and f"{UNCITED_PASSAGE_ALIAS}1" in text
+
+
+def test_adr088_production_check_also_reads_the_renderer_aliased_set() -> None:
+    """Review fixes 19 Dec: an ID the renderer aliased is checked even when the typed
+    packet's own computation would not count it as uncited."""
+    from types import SimpleNamespace as NS
+
+    from novelty_harness.adjudication.compact_display import (
+        _check_uncited_ids_hidden,  # pyright: ignore[reportPrivateUsage]
+    )
+
+    packet = NS(comparisons=[])
+    _check_uncited_ids_hidden(packet, 'shown "pass_z"')  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="uncited passage ID"):
+        _check_uncited_ids_hidden(packet, 'shown "pass_z"', ("pass_z",))  # type: ignore[arg-type]
+
+
+def test_adr088_render_passes_the_renderer_aliased_set_to_the_check(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import novelty_harness.adjudication.compact_display as module
+
+    packet, uncited = _typed_packet_with_uncited_passage()
+    seen: list[tuple[str, ...]] = []
+    real = module._check_uncited_ids_hidden  # pyright: ignore[reportPrivateUsage]
+
+    def spy(packet: Any, text: str, aliased: tuple[str, ...] = ()) -> None:
+        seen.append(aliased)
+        real(packet, text, aliased)
+
+    monkeypatch.setattr(module, "_check_uncited_ids_hidden", spy)
+    render_compact_display(packet, role="JUDGE", target_ids=())
+    assert seen == [(uncited,)]
