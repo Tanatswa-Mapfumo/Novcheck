@@ -894,8 +894,9 @@ async def _run_with_clients(
             # Reference profile only: the compact display selects the ADR-065 batch
             # versions (p7-batch-*-v3); without it batches keep canonical-typed-v2.
             metadata["batch_packet_projection"] = COMPACT_DISPLAY_VERSION
-            # Batch attempt 2 names attempt 1's rejected rule (bound in the batch store).
-            metadata["batch_recovery_note"] = "named-rule-v1"
+            # Batch attempt 2 names attempt 1's rejected rule (bound in the batch store);
+            # under the passage rule it asks only for the corrected lists (ADR-087).
+            metadata["batch_recovery_note"] = "patch-v1"
         result = SemanticRunner(
             audited_provider,
             config=LLMCallConfig(
