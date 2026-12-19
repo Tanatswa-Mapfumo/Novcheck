@@ -47,10 +47,12 @@ from novelty_harness.adjudication.prompts import (
     REBUTTAL_INSTRUCTION_V4,
     REBUTTAL_INSTRUCTION_V5,
     REBUTTAL_INSTRUCTION_V6,
+    REBUTTAL_INSTRUCTION_V7,
     REBUTTAL_PROMPT_VERSION,
     REBUTTAL_PROMPT_VERSION_V4,
     REBUTTAL_PROMPT_VERSION_V5,
     REBUTTAL_PROMPT_VERSION_V6,
+    REBUTTAL_PROMPT_VERSION_V7,
     SELECTED_TARGET_SUFFIX,
 )
 from novelty_harness.runtime.tracing.hashing import canonical_hash
@@ -387,6 +389,15 @@ PHASE7_METHODS = Phase7MethodRegistry(
             version=REBUTTAL_PROMPT_VERSION_V6,
             instruction=REBUTTAL_INSTRUCTION_V6,
             instruction_hash="a85ba195f5d651083dd7256070d3ccc6eb7da36e0f92c83775e7f5b52108a669",
+            output_schema_hash="82316e26f18a34e81a9dbb76e0171611c1899e153f3560067e50b8cc7cdc8efd",
+            rule_set_id=VALIDATORS_V2,
+        ),
+        # Rebuttal v7 (Proposed): v6 plus a rebuttal_scope block naming role and target.
+        Phase7Method(
+            role="REBUTTAL",
+            version=REBUTTAL_PROMPT_VERSION_V7,
+            instruction=REBUTTAL_INSTRUCTION_V7,
+            instruction_hash="5b4c4d62ec02952236188943af3ba14351e50efd19af589fc28ecabc31b5daab",
             output_schema_hash="82316e26f18a34e81a9dbb76e0171611c1899e153f3560067e50b8cc7cdc8efd",
             rule_set_id=VALIDATORS_V2,
         ),
