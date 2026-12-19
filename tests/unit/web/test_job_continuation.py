@@ -390,6 +390,7 @@ def test_continuation_reproduces_the_recorded_workflow_from_its_saved_store(
     directory, workflow, result = _workflow(tmp_path / ("c" * 32))
     check_continuation(directory, workflow.bodies, result.report_id, tmp_path)
     check_reuse(directory, workflow.bodies, tmp_path)
+    check_session(directory, workflow.bodies, tmp_path)
 
 
 _FRESH_IDS = re.compile(
@@ -615,3 +616,114 @@ def check_reuse(directory: Path, bodies: list[tuple[str, str]], tmp_path: Path) 
     evidence_md = Path(reported["output_paths"]["evidence.md"]).read_text()
     assert "**How this run was made.**" in summary_md and "probe-01" in summary_md
     assert "## G. Reused first passes" in evidence_md
+
+
+class _StopAtFirstJudge(_Capture):
+    """The recorded transport, failing the first judge request (a stop part-way)."""
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        if probe.task_of(json.loads(request.content)) == "phase7_judge":
+            raise httpx.ConnectError("test stop at the first judge", request=request)
+        return super().__call__(request)
+
+
+def _paid_run(
+    kit: dict[str, Path],
+    directory: Path,
+    digest: str,
+    job: Any,
+    *,
+    permission: str,
+    rendered: Path,
+    transport: _Capture,
+    reuse: Any = None,
+) -> dict[str, Any]:
+    before = live_smoke.ledger_total(kit["jobs"])[0]
+    record = _record(digest, probe_permission=permission, prior_actual_calls=before)
+    args = _args(kit, directory, digest, record)
+    args.rendered = rendered
+    with pytest.MonkeyPatch.context() as env:
+        for name in cont.PROXY_VARIABLES:
+            env.delenv(name, raising=False)
+            env.delenv(name.lower(), raising=False)
+        return cont.paid(
+            args,
+            job,
+            transport=httpx.MockTransport(transport),
+            read_key=lambda _c: FAKE_KEY,
+            now=OFF_PEAK,
+            reuse=reuse,
+        )
+
+
+def check_session(directory: Path, bodies: list[tuple[str, str]], tmp_path: Path) -> None:
+    """ADR-096: a paid continuation that stopped at its first judge is carried on from
+    every answer it received. The carried-on run sends only the requests from the stop
+    on, writes ledger rows only for those, freezes the same adjudication as the full run,
+    and its reader report states the reused answers."""
+    original = [(t, h) for t, h in bodies if t in PHASE7]
+    first = next((tmp_path / "evidence").glob("*/probe-01"))
+    full = json.loads((first / "summary.json").read_text())
+    digest = full["packet_digest"]
+    job = cont.Job.load(directory, expect_packet_digest=digest, need_answers=True)
+    kit = {"jobs": tmp_path / "jobs", "evidence": tmp_path / "evidence", "root": tmp_path}
+
+    # 1. A paid run that stops at its first judge request.
+    (tmp_path / "kit-stop").mkdir()
+    kit["root"] = tmp_path / "kit-stop"
+    stopping = _StopAtFirstJudge()
+    stopped = _paid_run(
+        kit,
+        directory,
+        digest,
+        job,
+        permission="continuation-test-03",
+        rendered=tmp_path / "render" / "render.json",
+        transport=stopping,
+    )
+    assert stopped["stop"] is not None and stopped["adjudication_id"] is None
+    assert not [b for b in stopping.bodies if b[0] == "phase7_judge"]
+    source = next(kit["evidence"].glob("*/probe-03"))
+
+    # 2. The render walks the stopped run's answers and stops at the judge.
+    reuse = cont.SessionReuse.load(source, job)
+    rendered = cont.render(job, tmp_path / "render-session", reuse)
+    assert rendered["complete"], rendered["stop"]
+    assert rendered["reused_session"] == reuse.describe()
+    walked = [r["request_sha256"] for r in rendered["walk"]]
+    assert walked == [h for _t, h in stopping.bodies]  # everything answered before
+    assert not Counter(stopping.bodies) - Counter(original)  # the workflow's own requests
+    assert len(rendered["requests_after_walk"]) == 1
+
+    # 3. The carried-on paid run sends only the rest, and freezes the same adjudication.
+    (tmp_path / "kit-session").mkdir()
+    kit["root"] = tmp_path / "kit-session"
+    before = live_smoke.ledger_total(kit["jobs"])[0]
+    carry = _Capture()
+    reuse = cont.SessionReuse.load(source, job)
+    summary = _paid_run(
+        kit,
+        directory,
+        digest,
+        job,
+        permission="continuation-test-04",
+        rendered=tmp_path / "render-session" / "render.json",
+        transport=carry,
+        reuse=reuse,
+    )
+    assert summary["stop"] is None, summary["stop"]
+    assert summary["adjudication_id"] == full["adjudication_id"]
+    assert Counter(carry.bodies) == Counter(original) - Counter(stopping.bodies)
+    sent = len(carry.bodies)
+    assert live_smoke.ledger_total(kit["jobs"])[0] == before + sent
+    ledger = kit["jobs"] / "probe-continuation-test-04"
+    assert len((ledger / "model-usage-live.jsonl").read_text().splitlines()) == sent
+    second = next(kit["evidence"].glob("*/probe-04"))
+    assert len(list((second / "sent").glob("*.reused-not-sent.json"))) == len(walked)
+    assert summary["walk"] == rendered["walk"] and summary["walk_calls"] == 0
+    reported = cont.report_only(job, second, tmp_path / "report-session")
+    assert reported["stop"] is None, reported["stop"]
+    evidence_md = Path(reported["output_paths"]["evidence.md"]).read_text()
+    summary_md = Path(reported["output_paths"]["summary.md"]).read_text()
+    assert "carried on from an earlier session" in summary_md and "probe-03" in summary_md
+    assert "## G. Reused earlier answers" in evidence_md

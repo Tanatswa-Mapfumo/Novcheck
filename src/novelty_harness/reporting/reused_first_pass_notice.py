@@ -21,6 +21,9 @@ class ReusedFirstPassNotice:
     source_started_at: str
     requests: tuple[tuple[str, str], ...]  # (task, request body sha256)
     answers: tuple[tuple[str, str], ...]  # (task, answer text sha256)
+    # ADR-096: "session" when every earlier answer up to the earlier stop was reused
+    # (labels are "NN-task" in walk order); the default keeps ADR-093's bytes.
+    scope: str = "first-passes"
 
 
 def _text(value: str) -> str:
@@ -31,6 +34,15 @@ def _text(value: str) -> str:
 
 def statement_lines(notice: ReusedFirstPassNotice) -> list[str]:
     """The plain statement, first in the reader report after any review failure."""
+    if notice.scope == "session":
+        return [
+            "**How this run was made.** This run carried on from an earlier session "
+            f"({_text(notice.source)}, started {_text(notice.source_started_at)}) that "
+            f"stopped part-way. Its first {len(notice.requests)} model answers were not "
+            "asked again: they were copied from that session's saved answers, after each "
+            "request this run built was checked to be byte for byte the earlier one. No "
+            "model call was made for them here; every later step was asked afresh. [G]",
+        ]
     return [
         "**How this run was made.** The prosecution and defence first passes were not "
         "asked of the model again in this run. Their answers were copied from an earlier "
@@ -42,6 +54,25 @@ def statement_lines(notice: ReusedFirstPassNotice) -> list[str]:
 
 def appendix_lines(notice: ReusedFirstPassNotice) -> list[str]:
     answers = dict(notice.answers)
+    if notice.scope == "session":
+        lines = [
+            "## G. Reused earlier answers",
+            "",
+            "Copied from the continuation's own record, not from the accepted report: the "
+            "answers below were taken from the earlier session's saved model results, in "
+            "the order this run asked for them. Each request this run built was checked to "
+            "be identical to the earlier session's sent request before its saved answer was "
+            "used, whether that answer was accepted or refused then.",
+            f"- Earlier session: {_text(notice.source)}, started {_text(notice.source_started_at)}",
+        ]
+        for label, request in notice.requests:
+            lines.append(
+                f"- {_text(label)}: request sha256 {_text(request)}; "
+                f"answer sha256 {_text(answers.get(label, 'absent'))}; "
+                "model calls in this run 0"
+            )
+        lines.append("")
+        return lines
     lines = [
         "## G. Reused first passes",
         "",

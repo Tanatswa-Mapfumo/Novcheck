@@ -41,6 +41,11 @@ a first pass refused by the role passage rule gets a patch attempt 2 (only the c
 passage_ids lists). The first-pass request bytes and pins are the same under either
 selector; render and paid run must use the same one.
 
+``--reuse-session <evidence dir>`` (ADR-096) carries on from a stopped paid
+continuation: every request it sent and has a saved answer for (accepted or refused) is
+answered in process when this run builds the identical request, so the run walks forward
+to the earlier stop and pays only from there; render and paid run walk the same requests.
+
 ``--reuse-first-passes <evidence dir>`` (ADR-093) answers both first passes from an
 earlier paid continuation of the same job and packet, whose first passes were both
 accepted at attempt 1: its saved answers, used only when this run's first-pass request is
@@ -202,6 +207,9 @@ class Reuse:
         started = record.get("started_at")
         return cls(source, str(started), bodies, answers)
 
+    def in_process_limit(self) -> int:
+        return len(FIRST_PASS_TASKS)
+
     def request_pins(self) -> dict[str, str]:
         return {t: hashlib.sha256(b).hexdigest() for t, b in sorted(self.bodies.items())}
 
@@ -260,10 +268,201 @@ class ReuseFirstPasses(httpx.AsyncBaseTransport):
         await self.inner.aclose()
 
 
+def saved_answers_by_request(path: Path) -> dict[str, str]:
+    """ADR-096: every saved model answer, keyed by the canonical hash of its request
+    (``call.request_hash``), as the exact raw text the model returned. A request hash
+    with two different answers is refused (the saved session is ambiguous)."""
+    answers: dict[str, str] = {}
+    try:
+        for line in path.read_text().splitlines():
+            if not line.strip():
+                continue
+            row: Any = json.loads(line)
+            value: Any = cast(dict[str, Any], row)["result"]
+            result: Any = ast.literal_eval(value) if isinstance(value, str) else value
+            raw: Any = cast(dict[str, Any], result)["raw_text"]
+            request_hash: Any = cast(dict[str, Any], cast(dict[str, Any], result)["call"])[
+                "request_hash"
+            ]
+            if not isinstance(raw, str) or not isinstance(request_hash, str):
+                raise TypeError("raw_text or request_hash")
+            if answers.setdefault(request_hash, raw) != raw:
+                raise ContinuationRefused("saved session has two answers for one request")
+    except (OSError, ValueError, SyntaxError, KeyError, TypeError, RecursionError) as error:
+        raise ContinuationRefused(
+            f"saved model results unreadable: {type(error).__name__}"
+        ) from error
+    return answers
+
+
+@dataclass
+class SessionReuse:
+    """ADR-096: every answer an earlier paid continuation of this job received, accepted
+    or refused, for reuse. A request is answered in process only when its canonical hash
+    and its bytes equal a request the earlier session sent and has a saved answer for;
+    the run then walks forward exactly as before up to the earlier stop, and every later
+    request goes to the model. The render records the walk; the paid run must walk the
+    same requests (``check``) before any call."""
+
+    source: Path
+    started_at: str
+    bodies: dict[str, bytes]  # canonical request hash -> sent body
+    answers: dict[str, str]  # canonical request hash -> raw answer text
+    offline_hashes: set[str] = field(default_factory=set[str])
+    consumed: list[str] = field(default_factory=list[str])  # body sha256, in order
+    walked: frozenset[str] | None = None  # paid mode: the render's walk (body sha256)
+    stops: frozenset[str] = frozenset()  # paid mode: the render's unanswered requests
+
+    @classmethod
+    def load(cls, source: Path, job: Job) -> SessionReuse:
+        from novelty_harness.runtime.tracing.hashing import canonical_hash
+
+        try:
+            summary: Any = json.loads((source / "summary.json").read_text())
+            bodies: dict[str, bytes] = {}
+            for path in sorted((source / "sent").glob("*.json")):
+                body = path.read_bytes()
+                digest = canonical_hash(json.loads(body))
+                if bodies.setdefault(digest, body) != body:
+                    raise ContinuationRefused("saved session sent one request twice, changed")
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+            raise ContinuationRefused(
+                f"reused session unreadable: {type(error).__name__}"
+            ) from error
+        if not isinstance(summary, dict):
+            raise ContinuationRefused("reused session summary unreadable")
+        record = cast(dict[str, Any], summary)
+        if (
+            record.get("mode") != "paid-continuation"
+            or record.get("kind") != KIND
+            or record.get("job") != job.path.name
+            or record.get("packet_digest") != job.packet_digest
+        ):
+            raise ContinuationRefused("reused session is of another job, packet or kind")
+        if not isinstance(record.get("started_at"), str):
+            raise ContinuationRefused("reused session summary has no start time")
+        saved = saved_answers_by_request(source / "work" / "model-results.jsonl")
+        pairs = {h: b for h, b in bodies.items() if h in saved}
+        tasks = {fsp.task_of(json.loads(b)) for b in pairs.values()}
+        if not set(FIRST_PASS_TASKS) <= tasks:
+            raise ContinuationRefused("reused session has no saved first answer per role")
+        return cls(source, str(record["started_at"]), pairs, {h: saved[h] for h in pairs})
+
+    def in_process_limit(self) -> int:
+        return len(self.bodies)
+
+    def _match(self, request: httpx.Request) -> str | None:
+        from novelty_harness.runtime.tracing.hashing import canonical_hash
+
+        digest = canonical_hash(json.loads(request.content))
+        if digest not in self.bodies:
+            return None
+        if request.content != self.bodies[digest]:
+            raise RequestNotRendered("request matches a saved request's hash, not its bytes")
+        return digest
+
+    def matches(self, request: httpx.Request) -> bool:
+        return self._match(request) is not None
+
+    def answer(self, request: httpx.Request) -> httpx.Response:
+        digest = self._match(request)
+        if digest is None:
+            raise RequestNotRendered("request has no saved answer in the reused session")
+        self.offline_hashes.add(digest)
+        self.consumed.append(hashlib.sha256(request.content).hexdigest())
+        return jfsp._stream(self.answers[digest])  # pyright: ignore[reportPrivateUsage]
+
+    def check(self, request: httpx.Request) -> bool:
+        """Paid mode, before the wire hook: True if answered in process (not a call).
+        A saved request outside the render's walk, or a call before the walk is done
+        that the render did not also stop at, is refused before anything is sent."""
+        sha = hashlib.sha256(request.content).hexdigest()
+        walked = self.walked or frozenset()
+        if self.matches(request):
+            if sha not in walked or sha in self.consumed:
+                raise RequestNotRendered("a saved request outside the rendered walk")
+            return True
+        if not walked <= set(self.consumed) and sha not in self.stops:
+            raise RequestNotRendered("a call before the rendered walk is done")
+        return False
+
+    def request_pins(self) -> dict[str, str]:
+        pins: dict[str, str] = {}
+        for body in self.bodies.values():
+            task = fsp.task_of(json.loads(body))
+            if task in FIRST_PASS_TASKS:
+                pins.setdefault(task, hashlib.sha256(body).hexdigest())
+        return dict(sorted(pins.items()))
+
+    def describe(self) -> dict[str, Any]:
+        """What the render, the paid summary and the reader report state."""
+        return {
+            "reused": True,
+            "scope": "session",
+            "source": self.source.name,
+            "source_started_at": self.started_at,
+            "saved_requests": len(self.bodies),
+            "saved_sha256": sorted(hashlib.sha256(b).hexdigest() for b in self.bodies.values()),
+            "calls": 0,
+        }
+
+    def walk(self, result: Continued) -> list[dict[str, str]]:
+        """The requests of ``result`` answered in process, in order."""
+        consumed = set(self.consumed)
+        rows: list[dict[str, str]] = []
+        for sent in result.sent:
+            if sent.body_sha256 in consumed:
+                digest = next(
+                    h
+                    for h, b in self.bodies.items()
+                    if hashlib.sha256(b).hexdigest() == sent.body_sha256
+                )
+                rows.append(
+                    {
+                        "task": sent.task,
+                        "request_sha256": sent.body_sha256,
+                        "answer_sha256": hashlib.sha256(self.answers[digest].encode()).hexdigest(),
+                    }
+                )
+        return rows
+
+    def notice(self, walk: Sequence[dict[str, str]] = ()) -> Any:
+        from novelty_harness.reporting.reused_first_pass_notice import ReusedFirstPassNotice
+
+        labels = [f"{i:02d}-{row['task']}" for i, row in enumerate(walk, start=1)]
+        return ReusedFirstPassNotice(
+            source=self.source.name,
+            source_started_at=self.started_at,
+            requests=tuple(zip(labels, (r["request_sha256"] for r in walk), strict=True)),
+            answers=tuple(zip(labels, (r["answer_sha256"] for r in walk), strict=True)),
+            scope="session",
+        )
+
+
+@dataclass
+class ReuseSession(httpx.AsyncBaseTransport):
+    """Paid mode (ADR-096): a request with a saved answer is answered in process (never
+    sent); every other request goes to ``inner``."""
+
+    reuse: SessionReuse
+    inner: httpx.AsyncBaseTransport
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        if self.reuse.matches(request):
+            return self.reuse.answer(request)
+        return await self.inner.handle_async_request(request)
+
+    async def aclose(self) -> None:
+        await self.inner.aclose()
+
+
+AnyReuse = Reuse | SessionReuse
+
+
 class _SkipReused:
     """The live usage journal without the rows of requests answered in process."""
 
-    def __init__(self, journal: Callable[[Any], None], reuse: Reuse) -> None:
+    def __init__(self, journal: Callable[[Any], None], reuse: AnyReuse) -> None:
         self.journal, self.reuse = journal, reuse
 
     def __call__(self, observation: Any) -> None:
@@ -286,10 +485,14 @@ def refuse_proxied_reuse() -> None:
         raise ContinuationRefused("first-pass reuse is not supported behind a proxy variable")
 
 
-def reused_indexes(result: Continued, reuse: Reuse | None) -> set[int]:
-    """Positions in ``result.sent`` answered in process (each role's first request)."""
+def reused_indexes(result: Continued, reuse: AnyReuse | None) -> set[int]:
+    """Positions in ``result.sent`` answered in process (each role's first request, or
+    under ADR-096 every request the saved session answered)."""
     if reuse is None:
         return set()
+    if isinstance(reuse, SessionReuse):
+        consumed = set(reuse.consumed)
+        return {i for i, s in enumerate(result.sent) if s.body_sha256 in consumed}
     seen: set[str] = set()
     indexes: set[int] = set()
     for index, item in enumerate(result.sent):
@@ -435,7 +638,7 @@ async def continue_job(
     guard: Callable[[httpx.Request], Any] | None = None,
     usage_journal: Path | None = None,
     result: Continued | None = None,
-    reuse: Reuse | None = None,
+    reuse: AnyReuse | None = None,
     stop_after_freeze: bool = False,
 ) -> Continued:
     """Phase 7 to an exported report on a copy of the job's store. ``transport`` None is
@@ -486,7 +689,7 @@ async def continue_job(
         result.packet_digest, result.run_id = packet.digest, run.run_id
         # The production wire hook reserves each attempt; prefix + cap is its limit. Reused
         # first passes (ADR-093) pass the hook too but are not calls of this run's cap.
-        in_process = len(FIRST_PASS_TASKS) if reuse is not None else 0
+        in_process = 0 if reuse is None else reuse.in_process_limit()
         budget = WireBudget(journal, limit=prefix + call_limit + in_process, category="model")
 
         async def gate(request: httpx.Request) -> None:
@@ -599,7 +802,11 @@ async def continue_job(
                         frozen.adjudication_id,
                         workdir,
                         sink,
-                        None if reuse is None else reuse.notice(),
+                        None
+                        if reuse is None
+                        else reuse.notice(reuse.walk(result))
+                        if isinstance(reuse, SessionReuse)
+                        else reuse.notice(),
                         result,
                     )
             except Exception as error:  # the continuation's own stop, recorded, never hidden
@@ -801,14 +1008,29 @@ def report_only(
     workdir.mkdir(parents=True, mode=0o700)
     copy = workdir / PAID_STORE
     reused: Any = record.get("first_passes")
+    session: Any = record.get("reused_session")
     try:
         with (
             contextlib.closing(sqlite3.connect(f"file:{store}?mode=ro", uri=True)) as original,
             contextlib.closing(sqlite3.connect(copy)) as target,
         ):
             original.backup(target)
+        walk: Any = record.get("walk")
+        labels = (
+            [f"{i:02d}-{cast(dict[str, str], r)['task']}" for i, r in enumerate(walk, start=1)]
+            if session is not None
+            else []
+        )
         notice = (
-            None
+            ReusedFirstPassNotice(
+                source=str(cast(dict[str, Any], session)["source"]),
+                source_started_at=str(cast(dict[str, Any], session)["source_started_at"]),
+                requests=tuple(zip(labels, (str(r["request_sha256"]) for r in walk), strict=True)),
+                answers=tuple(zip(labels, (str(r["answer_sha256"]) for r in walk), strict=True)),
+                scope="session",
+            )
+            if session is not None
+            else None
             if reused is None
             else ReusedFirstPassNotice(
                 source=str(cast(dict[str, Any], reused)["source"]),
@@ -817,7 +1039,7 @@ def report_only(
                 answers=tuple(sorted(cast(dict[str, str], reused["answer_sha256"]).items())),
             )
         )
-    except (sqlite3.Error, KeyError, TypeError, AttributeError) as error:
+    except (sqlite3.Error, KeyError, TypeError, AttributeError, ValueError) as error:
         raise ContinuationRefused(
             f"frozen store or reuse record unreadable: {type(error).__name__}"
         ) from error
@@ -919,12 +1141,18 @@ class RenderFirstPasses(httpx.AsyncBaseTransport):
     job: Job
     allowed: dict[str, frozenset[str]]
     answered: set[str] = field(default_factory=set[str])
-    reuse: Reuse | None = None  # ADR-093: answer from the reused session instead
+    reuse: AnyReuse | None = None  # ADR-093/096: answer from the reused session instead
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         if str(request.url) != fsp.ENDPOINT or request.method != "POST":
             raise fsp.RenderStop(f"render refuses {request.url}")
         task = fsp.task_of(json.loads(request.content))
+        if isinstance(self.reuse, SessionReuse):
+            # ADR-096: walk forward on the saved answers; stop at the first request the
+            # saved session has no answer for.
+            if self.reuse.matches(request):
+                return self.reuse.answer(request)
+            raise fsp.RenderStop(f"render stops at {task}: it depends on a model answer")
         if task in FIRST_PASS_TASKS and task not in self.answered:
             self.answered.add(task)
             if self.reuse is not None:
@@ -950,7 +1178,7 @@ def _allowed(job: Job, workdir: Path) -> dict[str, frozenset[str]]:
     )
 
 
-def _outcome(result: Continued, reuse: Reuse | None = None) -> dict[str, Any]:
+def _outcome(result: Continued, reuse: AnyReuse | None = None) -> dict[str, Any]:
     reused = reused_indexes(result, reuse)
     return {
         "packet_digest": result.packet_digest,
@@ -980,7 +1208,27 @@ def report_step(*, owed: bool) -> dict[str, Any]:
     }
 
 
-def render(job: Job, out: Path, reuse: Reuse | None = None) -> dict[str, Any]:
+def reuse_record(result: Continued, reuse: AnyReuse | None) -> dict[str, Any]:
+    """The render's and paid summary's statement of what was reused (ADR-093/096)."""
+    if reuse is None:
+        return {}
+    if isinstance(reuse, SessionReuse):
+        walk = reuse.walk(result)
+        stops = [
+            s.body_sha256
+            for i, s in enumerate(result.sent)
+            if i not in reused_indexes(result, reuse)
+        ]
+        return {
+            "reused_session": reuse.describe(),
+            "walk": walk,
+            "walk_calls": 0,
+            "requests_after_walk": stops,
+        }
+    return {"first_passes": reuse.describe()}
+
+
+def render(job: Job, out: Path, reuse: AnyReuse | None = None) -> dict[str, Any]:
     """Nothing is sent and no credential is read."""
     if out.exists() and any(out.iterdir()):
         raise ContinuationRefused(f"render directory is not empty: {out}")
@@ -1009,7 +1257,7 @@ def render(job: Job, out: Path, reuse: Reuse | None = None) -> dict[str, Any]:
         "batch_recovery": BATCH_RECOVERY[0],
         **_outcome(result, reuse),
         "first_pass_pins": first_pass_pins(result),
-        **({} if reuse is None else {"first_passes": reuse.describe()}),
+        **reuse_record(result, reuse),
         # ADR-094: the paid step ends at freeze; the report is a separate zero-call step.
         "report_step": report_step(owed=True),
         "complete": render_complete(result)
@@ -1053,7 +1301,7 @@ def render_complete(result: Continued) -> bool:
 
 
 def _rendered_pins(
-    args: argparse.Namespace, job: Job, reuse: Reuse | None = None
+    args: argparse.Namespace, job: Job, reuse: AnyReuse | None = None
 ) -> dict[str, str]:
     if args.rendered is None:
         raise ContinuationRefused("paid mode needs --rendered <render.json>")
@@ -1076,9 +1324,21 @@ def _rendered_pins(
         raise ContinuationRefused("render has no first-pass pins")
     # ADR-093: render and paid run reuse the same session's first passes, or neither does.
     if cast(dict[str, Any], rendered).get("first_passes") != (
-        None if reuse is None else reuse.describe()
+        None if reuse is None or isinstance(reuse, SessionReuse) else reuse.describe()
     ):
         raise ContinuationRefused("render reuses other first passes than this run")
+    # ADR-096: the same saved session, and the paid run walks the render's requests.
+    session: Any = cast(dict[str, Any], rendered).get("reused_session")
+    if session != (reuse.describe() if isinstance(reuse, SessionReuse) else None):
+        raise ContinuationRefused("render reuses another saved session than this run")
+    if isinstance(reuse, SessionReuse):
+        try:
+            walk: Any = cast(dict[str, Any], rendered)["walk"]
+            after: Any = cast(dict[str, Any], rendered)["requests_after_walk"]
+            reuse.walked = frozenset(str(cast(dict[str, Any], r)["request_sha256"]) for r in walk)
+            reuse.stops = frozenset(str(h) for h in after)
+        except (KeyError, TypeError) as error:
+            raise ContinuationRefused("render has no walk record") from error
     return {str(k): str(v) for k, v in cast(dict[str, Any], pins).items()}
 
 
@@ -1089,7 +1349,7 @@ def paid(
     transport: httpx.AsyncBaseTransport | None = None,
     read_key: Callable[[Path], str] | None = None,
     now: datetime | None = None,
-    reuse: Reuse | None = None,
+    reuse: AnyReuse | None = None,
 ) -> dict[str, Any]:
     """Refused (nothing sent, no credential read) unless the render and every gate pass.
     ``transport`` None is the real network; tests inject a mock. With ``reuse``
@@ -1158,6 +1418,21 @@ def paid(
 
         def guard(request: httpx.Request) -> None:
             task = fsp.task_of(json.loads(request.content))
+            if isinstance(reuse, SessionReuse):
+                # ADR-096: the first passes are pinned as always; a saved request inside
+                # the rendered walk is answered in process (not a call); anything else is
+                # a call, allowed only where the render stopped or after the walk.
+                if task in FIRST_PASS_TASKS and task not in seen:
+                    seen.add(task)
+                    digest = hashlib.sha256(request.content).hexdigest()
+                    if pins.get(task) != digest:
+                        raise RequestNotRendered(
+                            f"{task} request {digest[:16]} differs from the render"
+                        )
+                if reuse.check(request):
+                    return
+                ledger(request)
+                return
             if task in FIRST_PASS_TASKS and task not in seen:
                 seen.add(task)
                 digest = hashlib.sha256(request.content).hexdigest()
@@ -1185,6 +1460,8 @@ def paid(
                         evidence / "work",
                         transport=transport
                         if reuse is None
+                        else ReuseSession(reuse, transport or network_transport())
+                        if isinstance(reuse, SessionReuse)
                         else ReuseFirstPasses(reuse, transport or network_transport()),
                         api_key=key,
                         call_limit=ledger.cap,
@@ -1221,7 +1498,7 @@ def paid(
             "method_set": fsp.METHOD_SET,
             "batch_recovery": BATCH_RECOVERY[0],
             **_outcome(result, reuse),
-            **({} if reuse is None else {"first_passes": reuse.describe()}),
+            **reuse_record(result, reuse),
             "report_step": report_step(owed=result.report_owed and result.stop is None),
             # ADR-094: the report step compiles only from this exact frozen store.
             "frozen_store_sha256": file_sha256(evidence / "work" / PAID_STORE)
@@ -1278,6 +1555,14 @@ def parse(argv: Sequence[str] | None) -> argparse.Namespace:
         help="ADR-093: an earlier paid continuation's evidence directory (probe-NN) of this "
         "job and packet; its accepted first answers are reused, its requests must match",
     )
+    parser.add_argument(
+        "--reuse-session",
+        type=Path,
+        help="ADR-096: an earlier paid continuation's evidence directory (probe-NN) of this "
+        "job and packet; every request it sent and has an answer for is answered in "
+        "process from that answer (accepted or refused), so the run walks forward to "
+        "where it stopped and pays only from there",
+    )
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--render", action="store_true")
     mode.add_argument("--i-approve-paid-continuation", action="store_true")
@@ -1303,11 +1588,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         set_batch_recovery(args.batch_recovery)
         job = Job.load(args.job, expect_packet_digest=args.expect_packet_digest, need_answers=True)
-        reuse = (
-            None if args.reuse_first_passes is None else Reuse.load(args.reuse_first_passes, job)
+        if args.reuse_first_passes is not None and args.reuse_session is not None:
+            print("REFUSED: --reuse-session already covers the first passes; name one")
+            return 2
+        reuse: AnyReuse | None = (
+            SessionReuse.load(args.reuse_session, job)
+            if args.reuse_session is not None
+            else None
+            if args.reuse_first_passes is None
+            else Reuse.load(args.reuse_first_passes, job)
         )
         if args.report_only:
-            if args.reuse_first_passes is not None:
+            if args.reuse_first_passes is not None or args.reuse_session is not None:
                 print("REFUSED: --report-only reads the reuse from the paid summary")
                 return 2
             if args.out is None or args.report_from is None:
