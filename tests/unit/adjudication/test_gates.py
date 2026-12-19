@@ -642,8 +642,13 @@ def test_gate_c_judge_cannot_invent_phase6_direct(packet: AdjudicationCasePacket
         proposed_gate_c="DIRECT_ESTABLISHED",
         reason="A judge claims a direct precedent",
     )
-    with pytest.raises(ValueError, match="Phase 6|direct"):
-        evaluate_gate_c(no_direct, TargetRef(kind="MCU", id="mcu_control"), judge)
+    # ADR-082: the unproved claim is recorded and unused, no longer a raise.
+    target = TargetRef(kind="MCU", id="mcu_control")
+    gate = evaluate_gate_c(no_direct, target, judge)
+    baseline = evaluate_gate_c(no_direct, target, None)
+    assert gate.state == baseline.state != "DIRECT_ESTABLISHED"
+    assert "judge_gate_c_claim_unproved" in gate.limiting_factors
+    assert gate.accepted_judge_finding_ids == ()
 
 
 def test_gate_c_forged_graph_relation_cannot_establish_direct(
