@@ -106,6 +106,10 @@ BATCH_RECOVERIES = ("named-rule-v1", "patch-v1")
 # ADR-087: the batch recovery selector of this process's runs (set once by main()). Under
 # patch-v1 a first pass rejected by the role passage rule gets a patch attempt 2.
 BATCH_RECOVERY = ["patch-v1"]
+# A render without a "batch_recovery" key was made before ADR-087 added it, when every
+# render used named-rule-v1. Reading it so is fail-safe: under patch-v1 such a render is
+# refused ("another batch recovery selector") and must be made again (Mac review, 19 Dec).
+LEGACY_RENDER_BATCH_RECOVERY = "named-rule-v1"
 
 
 def set_batch_recovery(value: str) -> None:
@@ -1053,7 +1057,10 @@ def _rendered_pins(
         or cast(dict[str, Any], rendered).get("complete") is not True
     ):
         raise ContinuationRefused("render is of another job or packet, or incomplete")
-    if cast(dict[str, Any], rendered).get("batch_recovery", "named-rule-v1") != BATCH_RECOVERY[0]:
+    if (
+        cast(dict[str, Any], rendered).get("batch_recovery", LEGACY_RENDER_BATCH_RECOVERY)
+        != BATCH_RECOVERY[0]
+    ):
         raise ContinuationRefused("render is of another batch recovery selector")
     pins: Any = cast(dict[str, Any], rendered).get("first_pass_pins")
     if not isinstance(pins, dict) or set(cast(dict[str, Any], pins)) != set(FIRST_PASS_TASKS):

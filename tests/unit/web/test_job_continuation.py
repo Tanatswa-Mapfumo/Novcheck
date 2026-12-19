@@ -596,3 +596,30 @@ def check_reuse(directory: Path, bodies: list[tuple[str, str]], tmp_path: Path) 
     evidence_md = Path(reported["output_paths"]["evidence.md"]).read_text()
     assert "**How this run was made.**" in summary_md and "probe-01" in summary_md
     assert "## G. Reused first passes" in evidence_md
+
+
+def test_a_render_without_the_selector_key_is_read_as_named_rule_v1(
+    job11: Path, tmp_path: Path
+) -> None:
+    """A render made before ADR-087 has no "batch_recovery" key: it was named-rule-v1,
+    so a patch-v1 paid step refuses it (fail-safe), and nothing is sent."""
+    assert cont.LEGACY_RENDER_BATCH_RECOVERY == "named-rule-v1"
+    kit = _kit(tmp_path)
+    job = cont.Job.load(job11, expect_packet_digest=RUN11_DIGEST, need_answers=True)
+    args = _args(kit, job11, RUN11_DIGEST, _record(RUN11_DIGEST))
+    before = cont.BATCH_RECOVERY[0]
+    never = httpx.MockTransport(lambda _r: pytest.fail("sent before the render check"))
+    path = _fake_render(
+        tmp_path / "render.json", job11, dict.fromkeys(cont.FIRST_PASS_TASKS, "0" * 64)
+    )
+    legacy = json.loads(path.read_text())
+    del legacy["batch_recovery"]
+    path.write_text(json.dumps(legacy))
+    args.rendered = path
+    try:
+        cont.set_batch_recovery("patch-v1")
+        with pytest.raises(cont.ContinuationRefused, match="batch recovery selector"):
+            cont.paid(args, job, transport=never, read_key=lambda _c: FAKE_KEY, now=OFF_PEAK)
+    finally:
+        cont.set_batch_recovery(before)
+    assert not list(kit["evidence"].rglob("*"))
