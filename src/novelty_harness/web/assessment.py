@@ -25,7 +25,7 @@ from novelty_harness.adjudication.compact_display import (
 from novelty_harness.adjudication.packet import AdjudicationCasePacket
 from novelty_harness.adjudication.prompts import RECOVERY_INSTRUCTION as PHASE7_RECOVERY_INSTRUCTION
 from novelty_harness.adjudication.repository import Phase7AdjudicationRepository
-from novelty_harness.adjudication.step_recovery import STEP_RECOVERY_KEY
+from novelty_harness.adjudication.step_recovery import REJECTED_RULE_MARKER, STEP_RECOVERY_KEY
 from novelty_harness.application.evidence_phase5 import GRAPH_REF, Phase5EvidenceComponents
 from novelty_harness.application.evidence_phase6 import Phase6EvidenceComponents
 from novelty_harness.application.execution_budget import (
@@ -525,7 +525,13 @@ class _ReferenceBatchRolesFactory:
 REASK_MARKER = "\nRecovery policy "
 # Phase 7 role and batch retries and the Phase 8 schema recovery use fixed texts of
 # their own (a batch retry adds an allowed rule constant after it).
-REASK_MARKERS = (REASK_MARKER, PHASE7_RECOVERY_INSTRUCTION, REPORT_RECOVERY_INSTRUCTION)
+# ADR-089: a patch retry carries no recovery instruction; its note starts at the rule.
+REASK_MARKERS = (
+    REASK_MARKER,
+    PHASE7_RECOVERY_INSTRUCTION,
+    REPORT_RECOVERY_INSTRUCTION,
+    REJECTED_RULE_MARKER,
+)
 REASK_NOTE_POLICY = "alpha-reask-note-journal-v1"
 REASK_NOTE_CAP = 8000
 
@@ -888,8 +894,9 @@ async def _run_with_clients(
             # ADR-065 / ADR-049 amendment, reference profile only: the compact display
             # and the ADR-065 rebuttal and judge versions it selects.
             metadata[ROLE_PACKET_PROJECTION_KEY] = COMPACT_DISPLAY_VERSION
-            # ADR-083/084: a rebuttal or judge attempt 2 names attempt 1's rule and entries.
-            metadata[STEP_RECOVERY_KEY] = "named-items-v1"
+            # ADR-083/084/089: a rebuttal or judge attempt 2 names attempt 1's rule and
+            # entries; for a list rule it asks only for the corrected lists.
+            metadata[STEP_RECOVERY_KEY] = "patch-items-v1"
         if batch:
             # Reference profile only: the compact display selects the ADR-065 batch
             # versions (p7-batch-*-v3); without it batches keep canonical-typed-v2.

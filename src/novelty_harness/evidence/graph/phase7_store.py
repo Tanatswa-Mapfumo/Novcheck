@@ -112,7 +112,11 @@ from novelty_harness.adjudication.roles import (
     validate_prosecution_case,
     validate_rebuttal_case,
 )
-from novelty_harness.adjudication.step_recovery import check_step_items
+from novelty_harness.adjudication.step_recovery import (
+    StepPatchMismatch,
+    check_step_items,
+    check_step_patch,
+)
 from novelty_harness.domain.enums import VerdictState
 from novelty_harness.domain.ids import AssessmentId
 from novelty_harness.evidence.graph.assessment_view import Phase6AssessmentView
@@ -727,7 +731,9 @@ def _check_step_items(artifact: Phase7Artifact, packet: AdjudicationCasePacket) 
         return
     try:
         check_step_items(artifact.kind, execution.recovery_items, packet, artifact.target_id)
-    except StepRecoveryItemsRejected as error:
+        if execution.recovery_patch is not None:  # ADR-089
+            check_step_patch(execution.recovery_items, execution.recovery_patch)
+    except (StepRecoveryItemsRejected, StepPatchMismatch) as error:
         raise Phase7AuthorityError(str(error)) from error
 
 

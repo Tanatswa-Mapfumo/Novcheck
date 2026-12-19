@@ -533,7 +533,7 @@ async def continue_job(
                 metadata: dict[str, Any] = {}
                 if compact_role:
                     metadata[ROLE_PACKET_PROJECTION_KEY] = COMPACT_DISPLAY_VERSION
-                    metadata[STEP_RECOVERY_KEY] = "named-items-v1"
+                    metadata[STEP_RECOVERY_KEY] = "patch-items-v1"
                 if batch:
                     metadata["batch_packet_projection"] = COMPACT_DISPLAY_VERSION
                     metadata["batch_recovery_note"] = BATCH_RECOVERY[0]
