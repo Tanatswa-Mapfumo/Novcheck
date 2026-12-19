@@ -910,6 +910,16 @@ class Phase7ModelAdapter:
         return proposal
 
 
+def basis_choices_block(packet: AdjudicationCasePacket, target_id: str) -> ContextBlock:
+    """Rubric v6: every ID a judge's phase6_basis_ids for ``target_id`` may hold, the
+    same set ``validate_judge_finding`` and the judge retry guard read."""
+    allowed: list[JsonValue] = list(sorted(judge_basis_ids(packet, target_id)))
+    return ContextBlock(
+        label="basis_choices",
+        text=canonical_json({"target_id": target_id, "phase6_basis_ids": allowed}),
+    )
+
+
 def counterfactual_choices_block(packet: AdjudicationCasePacket, target_id: str) -> ContextBlock:
     """Rubric v6: every difference the counterfactual of ``target_id`` may name, per
     comparison, exactly as ``validate_counterfactual`` compares them."""
@@ -1116,7 +1126,10 @@ class EvidenceJudgeModelAdapter(Phase7ModelAdapter):
                     text=canonical_json(cast(JsonValue, list(neutral_arguments))),
                 ),
                 *(
-                    (counterfactual_choices_block(packet, arguments[0].target_id),)
+                    (
+                        basis_choices_block(packet, arguments[0].target_id),
+                        counterfactual_choices_block(packet, arguments[0].target_id),
+                    )
                     if method.version == JUDGE_RUBRIC_VERSION_V6
                     else ()
                 ),

@@ -67,6 +67,9 @@ SYSTEM_INPUT_LITERALS = frozenset(
     }
 )
 from novelty_harness.adjudication.prompts import (  # noqa: E402
+    JUDGE_BASIS_SENTENCE_V5,
+    JUDGE_BASIS_SENTENCE_V6,
+    JUDGE_COUNTERFACTUAL_EMPTY_SENTENCE,
     JUDGE_COUNTERFACTUAL_SENTENCE_V5,
     JUDGE_COUNTERFACTUAL_SENTENCE_V6,
     JUDGE_GATES_SEPARATE_SENTENCE,
@@ -150,7 +153,10 @@ def test_judge_v6_gives_each_gate_field_its_own_values() -> None:
     assert v5.count(JUDGE_GATES_SHARED_SENTENCE) == 1
     assert JUDGE_INSTRUCTION_V6 == v5.replace(
         JUDGE_GATES_SHARED_SENTENCE, JUDGE_GATES_SEPARATE_SENTENCE
-    ).replace(JUDGE_COUNTERFACTUAL_SENTENCE_V5, JUDGE_COUNTERFACTUAL_SENTENCE_V6)
+    ).replace(
+        JUDGE_COUNTERFACTUAL_SENTENCE_V5,
+        JUDGE_COUNTERFACTUAL_SENTENCE_V6 + JUDGE_COUNTERFACTUAL_EMPTY_SENTENCE,
+    ).replace(JUDGE_BASIS_SENTENCE_V5, JUDGE_BASIS_SENTENCE_V6)
     assert "use DISPUTED, UNASSESSABLE or UNRESOLVED" not in JUDGE_INSTRUCTION_V6
     schema = JudgeFinding.model_json_schema()
     for field in ("proposed_gate_c", "proposed_gate_d"):

@@ -220,9 +220,35 @@ JUDGE_COUNTERFACTUAL_SENTENCE_V6 = (
     "target has no comparison, give counterfactual null; a counterfactual with a null "
     "nearest_comparison_id is always rejected."
 )
-for _sentence in (JUDGE_GATES_SHARED_SENTENCE, JUDGE_COUNTERFACTUAL_SENTENCE_V5):
+# v6 also names the finding's target and lists the allowed basis IDs in a judge-only
+# basis_choices block (the same set the validator and the retry guard read).
+JUDGE_BASIS_SENTENCE_V5 = (
+    "phase6_basis_ids contain only this target's comparison classification_id values, "
+    "their cited passage IDs or their listed relation edge IDs."
+)
+JUDGE_BASIS_SENTENCE_V6 = (
+    "Your finding is about one target only: the target_id of both blinded_arguments and "
+    "of the basis_choices block. Use that target_id in the finding and in every input "
+    "need, research gap, Gate D basis and counterfactual, and record nothing about any "
+    "other target. phase6_basis_ids contain only IDs listed in the basis_choices block "
+    "(this target's comparison classification_id values, their cited passage IDs and "
+    "their listed relation edge IDs), copied exactly."
+)
+JUDGE_COUNTERFACTUAL_EMPTY_SENTENCE = (
+    " A comparison whose choices list is empty cannot be nearest_comparison_id."
+)
+for _sentence in (
+    JUDGE_GATES_SHARED_SENTENCE,
+    JUDGE_COUNTERFACTUAL_SENTENCE_V5,
+    JUDGE_BASIS_SENTENCE_V5,
+):
     if JUDGE_INSTRUCTION_V5.count(_sentence) != 1:
         raise RuntimeError("judge v5 instruction lacks a sentence v6 replaces")
-JUDGE_INSTRUCTION_V6 = JUDGE_INSTRUCTION_V5.replace(
-    JUDGE_GATES_SHARED_SENTENCE, JUDGE_GATES_SEPARATE_SENTENCE
-).replace(JUDGE_COUNTERFACTUAL_SENTENCE_V5, JUDGE_COUNTERFACTUAL_SENTENCE_V6)
+JUDGE_INSTRUCTION_V6 = (
+    JUDGE_INSTRUCTION_V5.replace(JUDGE_GATES_SHARED_SENTENCE, JUDGE_GATES_SEPARATE_SENTENCE)
+    .replace(
+        JUDGE_COUNTERFACTUAL_SENTENCE_V5,
+        JUDGE_COUNTERFACTUAL_SENTENCE_V6 + JUDGE_COUNTERFACTUAL_EMPTY_SENTENCE,
+    )
+    .replace(JUDGE_BASIS_SENTENCE_V5, JUDGE_BASIS_SENTENCE_V6)
+)

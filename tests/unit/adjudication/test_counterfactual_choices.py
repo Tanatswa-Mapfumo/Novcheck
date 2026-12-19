@@ -15,7 +15,11 @@ from novelty_harness.adjudication.prompts import (
     JUDGE_INSTRUCTION_V5,
     JUDGE_INSTRUCTION_V6,
 )
-from novelty_harness.application.phase7_model_adapter import counterfactual_choices_block
+from novelty_harness.adjudication.reask_guard import judge_basis_ids
+from novelty_harness.application.phase7_model_adapter import (
+    basis_choices_block,
+    counterfactual_choices_block,
+)
 from tests.unit.adjudication.test_gates import _partial_gate_d_inputs
 
 
@@ -114,3 +118,12 @@ def test_v6_states_the_copy_rule_and_v5_is_unchanged() -> None:
     assert "counterfactual_choices" in JUDGE_INSTRUCTION_V6
     assert "counterfactual null" in JUDGE_COUNTERFACTUAL_SENTENCE_V6
     assert current_method("JUDGE_RUN", COMPACT_METHOD_SET).instruction == JUDGE_INSTRUCTION_V6
+
+
+def test_the_basis_block_lists_exactly_the_ids_the_validator_and_guard_allow(messy) -> None:
+    packet, target, localization = messy
+    shown = json.loads(basis_choices_block(packet, target.id).text)
+    assert shown["target_id"] == target.id
+    assert shown["phase6_basis_ids"] == sorted(judge_basis_ids(packet, target.id))
+    assert localization.nearest_comparison_id in shown["phase6_basis_ids"]
+    assert "basis_choices" in JUDGE_INSTRUCTION_V6
