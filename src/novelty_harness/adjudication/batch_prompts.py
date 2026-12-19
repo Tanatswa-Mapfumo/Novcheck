@@ -1,5 +1,6 @@
 """Pinned same-role batch method and complete provider-neutral request projection."""
 
+import copy
 import json
 from collections.abc import Iterator, Mapping
 from typing import Any, Literal, cast
@@ -7,6 +8,7 @@ from typing import Any, Literal, cast
 from pydantic import JsonValue, ValidationError
 
 from novelty_harness.adjudication.batch_models import (
+    BatchCitationPatchV1,
     BatchDefenseResponseV1,
     BatchDefenseResponseV3,
     BatchDefenseResponseV4,
@@ -143,7 +145,7 @@ def batch_method_set(configuration: dict[str, JsonValue]) -> Phase7MethodSet:
     return method_set_for_projection(packet_projection(configuration))
 
 
-BatchRecoveryNote = Literal["generic-v1", "named-rule-v1"]
+BatchRecoveryNote = Literal["generic-v1", "named-rule-v1", "patch-v1"]
 SCHEMA_RULE = "the response did not match the output schema"
 UNNAMED_RULE = "an unnamed validation check"
 # Every rule a named-rule-v1 attempt 2 may carry: exact constants or the two phrases.
@@ -158,7 +160,15 @@ def recovery_note(configuration: dict[str, JsonValue]) -> BatchRecoveryNote:
         return "generic-v1"
     if selected == "named-rule-v1":
         return "named-rule-v1"
+    if selected == "patch-v1":
+        # ADR-087: named-rule-v1, except attempt 2 under the passage rule is a patch.
+        return "patch-v1"
     raise ValueError("unsupported batch recovery note")
+
+
+def names_rule(configuration: dict[str, JsonValue]) -> bool:
+    """True when attempt 2 names the persisted rule (named-rule-v1 and patch-v1)."""
+    return recovery_note(configuration) != "generic-v1"
 
 
 def shared_value_error(error: ValidationError) -> str | None:
@@ -376,7 +386,19 @@ def _ids_phrase(ids: tuple[str, ...]) -> str:
 def citation_items_note(role: Role, items: tuple[RecoveryCitationItemV1, ...]) -> str:
     """ADR-080 fixed text: each rejected finding by position, its comparison IDs, the
     refused passage IDs and the allowed set (named even when empty)."""
-    lines = ["\nRejected findings (fix exactly these lists):"]
+    lines = ["\nRejected findings (fix exactly these lists):", *_citation_item_lines(items)]
+    kind = "effect" if role == "PROSECUTION" else "disposition"
+    lines.append(
+        "Change only each passage_ids list named above: remove every passage ID it "
+        "does not allow, or use only allowed passage IDs; an empty list is valid. "
+        f"Return every other field of every item exactly as before: every input_need, "
+        f"every research_gap, and each finding's {kind} and comparison_ids."
+    )
+    return "\n".join(lines)
+
+
+def _citation_item_lines(items: tuple[RecoveryCitationItemV1, ...]) -> list[str]:
+    lines: list[str] = []
     for item in items:
         path = f"items[{item.item_index}].{item.finding_field}[{item.finding_index}].passage_ids"
         parts: list[str] = []
@@ -392,14 +414,109 @@ def citation_items_note(role: Role, items: tuple[RecoveryCitationItemV1, ...]) -
             f"{_ids_phrase(item.comparison_ids)}, which {verb} only these passage IDs: "
             f"{_ids_phrase(item.allowed_passage_ids)}."
         )
-    kind = "effect" if role == "PROSECUTION" else "disposition"
-    lines.append(
-        "Change only each passage_ids list named above: remove every passage ID it "
-        "does not allow, or use only allowed passage IDs; an empty list is valid. "
-        f"Return every other field of every item exactly as before: every input_need, "
-        f"every research_gap, and each finding's {kind} and comparison_ids."
+    return lines
+
+
+# ADR-087 (option P): under the patch-v1 selector, attempt 2 under the passage rule asks
+# only for the corrected lists; the application applies them to the stored answer.
+PATCH_NOTE_HEAD = (
+    "\nYour previous answer was rejected only for the passage_ids lists named below. "
+    "The application keeps that answer and changes nothing else in it, so do not follow "
+    "the output format above and do not return the answer again. Return only the "
+    "corrected passage_ids list of each finding below; each finding as you wrote it is "
+    "in the rejected_findings context block."
+)
+PATCH_NOTE_TAIL = (
+    "Return one object whose patches list has one entry for each finding above, in the "
+    "same order, with its item_index, its finding_index and its corrected passage_ids "
+    "list. Use only the passage IDs allowed for that finding; an empty list is valid. "
+    "The application puts each list in place of that finding's passage_ids in your "
+    "previous answer and changes nothing else."
+)
+
+
+class CitationPatchMismatch(ValueError):
+    """ADR-087: a patch answer that cannot be applied (its entries are not exactly the
+    named findings, or the stored answer lacks one). A rejection of the patch, never
+    a Phase 7 rule message."""
+
+
+def is_patch_attempt(
+    configuration: RoleBatchConfigurationV1,
+    attempt_number: int,
+    rule: str | None,
+    items: tuple[RecoveryCitationItemV1, ...] | None,
+) -> bool:
+    """ADR-087: attempt 2 of a stated-rules batch method under the patch-v1 selector,
+    named under the passage rule with persisted items. Every other attempt is unchanged."""
+    return (
+        attempt_number == 2
+        and recovery_note(configuration.configuration) == "patch-v1"
+        and rule == PASSAGE_RULE
+        and bool(items)
+        and configuration.prompt_version in NAMED_RULE_KEEP_VERSIONS
     )
-    return "\n".join(lines)
+
+
+def _named_finding(
+    answer: JsonValue, item: RecoveryCitationItemV1
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    rows = cast(dict[str, Any], answer).get("items") if isinstance(answer, dict) else None
+    row: Any = (
+        cast(list[Any], rows)[item.item_index]
+        if isinstance(rows, list) and item.item_index < len(cast(list[Any], rows))
+        else None
+    )
+    findings: Any = (
+        cast(dict[str, Any], row).get(item.finding_field) if isinstance(row, dict) else None
+    )
+    finding: Any = (
+        cast(list[Any], findings)[item.finding_index]
+        if isinstance(findings, list) and item.finding_index < len(cast(list[Any], findings))
+        else None
+    )
+    if not isinstance(finding, dict) or not isinstance(
+        cast(dict[str, Any], finding).get("passage_ids"), list
+    ):
+        raise CitationPatchMismatch("the stored answer lacks a named finding")
+    return cast(dict[str, Any], row), cast(dict[str, Any], finding)
+
+
+def rejected_findings_block(
+    items: tuple[RecoveryCitationItemV1, ...], first_answer: JsonValue
+) -> ContextBlock:
+    """The named findings exactly as attempt 1 returned them (untrusted context)."""
+    shown: list[JsonValue] = []
+    for item in items:
+        row, finding = _named_finding(first_answer, item)
+        shown.append(
+            {
+                "item_index": item.item_index,
+                "finding_index": item.finding_index,
+                "target_id": row.get("target_id"),
+                item.finding_field: finding,
+            }
+        )
+    return ContextBlock(label="rejected_findings", text=canonical_json(shown))
+
+
+def apply_citation_patch(
+    items: tuple[RecoveryCitationItemV1, ...],
+    first_answer: JsonValue,
+    patch: BatchCitationPatchV1,
+) -> dict[str, JsonValue]:
+    """Attempt 1's stored answer with each named finding's passage_ids replaced by the
+    patch's list. Mechanical only: the merged answer is then judged by the unchanged
+    validators and the ADR-056 guard."""
+    if [(p.item_index, p.finding_index) for p in patch.patches] != [
+        (i.item_index, i.finding_index) for i in items
+    ]:
+        raise CitationPatchMismatch("the patch entries are not exactly the named findings")
+    merged: Any = copy.deepcopy(first_answer)
+    for item, entry in zip(items, patch.patches, strict=True):
+        _, finding = _named_finding(merged, item)
+        finding["passage_ids"] = list(entry.passage_ids)
+    return cast(dict[str, JsonValue], merged)
 
 
 def batch_instruction(
@@ -416,6 +533,19 @@ def batch_instruction(
         raise ValueError("batch method permits at most one observed-rejection recovery")
     if attempt_number == 1:
         return instruction
+    if is_patch_attempt(configuration, attempt_number, rule, items):
+        # ADR-087: none of the whole-answer recovery text; only the lists are asked for.
+        assert rule is not None and items is not None
+        check_citation_items(configuration, packet, rule, items)
+        return (
+            instruction
+            + "\nRejected rule: "
+            + rule
+            + "."
+            + PATCH_NOTE_HEAD
+            + "\n"
+            + "\n".join(["Rejected findings:", *_citation_item_lines(items), PATCH_NOTE_TAIL])
+        )
     instruction += RECOVERY_INSTRUCTION
     if recovery_note(configuration.configuration) == "generic-v1":
         return instruction
@@ -480,12 +610,16 @@ def role_batch_request(
     attempt_number: int,
     rule: str | None = None,
     items: tuple[RecoveryCitationItemV1, ...] | None = None,
+    first_answer: JsonValue = None,
 ) -> dict[str, JsonValue]:
+    """``first_answer`` (attempt 1's stored answer) is read only by an ADR-087 patch
+    attempt, whose request asks for the patch schema and shows the named findings."""
     # The configuration's own registered method reproduces its own request bytes.
     task, version, _, response_model = batch_method_for(
         configuration.role, configuration.prompt_version
     )
     instruction = batch_instruction(configuration, packet, attempt_number, rule, items)
+    patch = is_patch_attempt(configuration, attempt_number, rule, items)
     config = LLMCallConfig.model_validate(configuration.configuration["config"])
     actual_config = config.model_copy(
         update={"metadata": {**config.metadata, "task_name": task, "prompt_version": version}}
@@ -502,10 +636,11 @@ def role_batch_request(
             projection_version=packet_projection(configuration.configuration),
             role=configuration.role,
         ),
+        *((rejected_findings_block(items, first_answer),) if patch and items else ()),
     )
     return {
         "task": task,
-        "schema": response_model.model_json_schema(),
+        "schema": (BatchCitationPatchV1 if patch else response_model).model_json_schema(),
         "context": [block.model_dump(mode="json") for block in blocks],
         "config": actual_config.model_dump(mode="json"),
     }

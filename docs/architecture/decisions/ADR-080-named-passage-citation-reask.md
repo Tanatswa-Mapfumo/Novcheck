@@ -43,3 +43,7 @@ There is no change to any validator, the retry guard, limits, the prompt of atte
 - The item index is range-checked only; an item stores no target, so the load check cannot tie row i to its comparison's target. The note still names only packet-held comparisons and passages.
 - Only the passage rule is itemised. The source and source-version rules have the same shape and could follow.
 - Older batch methods (v1 to v3) keep their exact attempt-2 bytes.
+
+## Amendment (18 Dec 2026, Proposed, ADR-087)
+
+The patch-style option named under Limits is now built as ADR-087, behind the selector value `patch-v1`. Under `named-rule-v1` this ADR is unchanged: the item lines were moved into a helper and the note's bytes are identical.
