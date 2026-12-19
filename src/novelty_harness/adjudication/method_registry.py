@@ -30,9 +30,11 @@ from novelty_harness.adjudication.prompts import (
     JUDGE_INSTRUCTION,
     JUDGE_INSTRUCTION_V4,
     JUDGE_INSTRUCTION_V5,
+    JUDGE_INSTRUCTION_V6,
     JUDGE_RUBRIC_VERSION,
     JUDGE_RUBRIC_VERSION_V4,
     JUDGE_RUBRIC_VERSION_V5,
+    JUDGE_RUBRIC_VERSION_V6,
     PROSECUTOR_INSTRUCTION,
     PROSECUTOR_INSTRUCTION_V4,
     PROSECUTOR_INSTRUCTION_V5,
@@ -335,6 +337,16 @@ PHASE7_METHODS = Phase7MethodRegistry(
             output_schema_hash="ff78d47303090211234e54f956760e5b31d0fb8ff984a27ef97f2ede4c814d31",
             rule_set_id=VALIDATORS_V2,
         ),
+        # ADR-100: v5 with the judge-gates sentence split per field (gate C never
+        # UNRESOLVED, gate D never DISPUTED); same schema and validators.
+        Phase7Method(
+            role="JUDGE_RUN",
+            version=JUDGE_RUBRIC_VERSION_V6,
+            instruction=JUDGE_INSTRUCTION_V6,
+            instruction_hash="d7ad576bb6a2b9335aea839297279a3308629a1e9b0be628941d61360ef5b5a8",
+            output_schema_hash="ff78d47303090211234e54f956760e5b31d0fb8ff984a27ef97f2ede4c814d31",
+            rule_set_id=VALIDATORS_V2,
+        ),
         Phase7Method(
             role="BATCH_PROSECUTION",
             version="p7-batch-prosecution-v4",
@@ -380,7 +392,7 @@ PHASE7_METHODS = Phase7MethodRegistry(
             "PROSECUTION_CASE": PROSECUTOR_PROMPT_VERSION_V5,
             "DEFENSE_CASE": DEFENDER_PROMPT_VERSION_V5,
             "REBUTTAL": REBUTTAL_PROMPT_VERSION_V6,
-            "JUDGE_RUN": JUDGE_RUBRIC_VERSION_V5,
+            "JUDGE_RUN": JUDGE_RUBRIC_VERSION_V6,
             "BATCH_PROSECUTION": "p7-batch-prosecution-v4",
             "BATCH_DEFENSE": "p7-batch-defense-v4",
         }

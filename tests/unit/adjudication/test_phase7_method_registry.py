@@ -85,6 +85,7 @@ def test_shipped_registry_holds_exactly_todays_methods():
         ("DEFENSE_CASE", "p7-defender-v5"),
         ("REBUTTAL", "p7-rebuttal-v5"),
         ("JUDGE_RUN", "p7-judge-rubric-v5"),
+        ("JUDGE_RUN", "p7-judge-rubric-v6"),
         ("BATCH_PROSECUTION", "p7-batch-prosecution-v4"),
         ("BATCH_DEFENSE", "p7-batch-defense-v4"),
         # ADR-091: the rebuttal request shows selected_dispute_arguments (v5's text).

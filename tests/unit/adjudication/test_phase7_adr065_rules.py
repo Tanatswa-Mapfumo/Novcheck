@@ -139,7 +139,7 @@ def test_compact_set_holds_the_new_versions_and_default_is_today():
         "PROSECUTION_CASE": "p7-prosecutor-v5",
         "DEFENSE_CASE": "p7-defender-v5",
         "REBUTTAL": "p7-rebuttal-v6",
-        "JUDGE_RUN": "p7-judge-rubric-v5",
+        "JUDGE_RUN": "p7-judge-rubric-v6",
         "BATCH_PROSECUTION": "p7-batch-prosecution-v4",
         "BATCH_DEFENSE": "p7-batch-defense-v4",
     }

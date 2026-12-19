@@ -179,3 +179,26 @@ REBUTTAL_INSTRUCTION_V5 = _v5(REBUTTAL_INSTRUCTION.removesuffix(COMMON_EVIDENCE_
 REBUTTAL_PROMPT_VERSION_V6 = "p7-rebuttal-v6"
 REBUTTAL_INSTRUCTION_V6 = REBUTTAL_INSTRUCTION_V5
 JUDGE_INSTRUCTION_V5 = _v5(JUDGE_ROLE_V5, "JUDGE")
+
+# ADR-100 (19 Dec): the judge-gates rule's last sentence offered proposed_gate_c and
+# proposed_gate_d one shared value list ("leave them null or use DISPUTED, UNASSESSABLE
+# or UNRESOLVED"), but UNRESOLVED is allowed only for gate D and DISPUTED only for gate
+# C; on 19 Dec a judge answered proposed_gate_c "UNRESOLVED" and the run ended. v6 is
+# v5 with that sentence replaced by one that gives each field its own allowed values.
+# v5 stays registered, so answers recorded under it reverify.
+JUDGE_RUBRIC_VERSION_V6 = "p7-judge-rubric-v6"
+JUDGE_GATES_SHARED_SENTENCE = (
+    "Otherwise leave them null or use DISPUTED, UNASSESSABLE or UNRESOLVED."
+)
+JUDGE_GATES_SEPARATE_SENTENCE = (
+    "Otherwise leave proposed_gate_c null or use DISPUTED or UNASSESSABLE, and leave "
+    "proposed_gate_d null or use UNRESOLVED. proposed_gate_c takes only DIRECT_ESTABLISHED, "
+    "SUBSTANTIALLY_REPRODUCED_WITH_RESIDUAL_DELTA, NO_DIRECT_IN_REVIEWED_SCOPE, DISPUTED, "
+    "UNASSESSABLE or null (never UNRESOLVED); proposed_gate_d takes only SUBSTANTIVE, "
+    "NON_SUBSTANTIVE, UNRESOLVED, NOT_APPLICABLE_TO_DIRECT or null (never DISPUTED)."
+)
+if JUDGE_INSTRUCTION_V5.count(JUDGE_GATES_SHARED_SENTENCE) != 1:
+    raise RuntimeError("judge v5 instruction lacks the gates sentence v6 replaces")
+JUDGE_INSTRUCTION_V6 = JUDGE_INSTRUCTION_V5.replace(
+    JUDGE_GATES_SHARED_SENTENCE, JUDGE_GATES_SEPARATE_SENTENCE
+)
