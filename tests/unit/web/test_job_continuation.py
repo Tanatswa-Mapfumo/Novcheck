@@ -9,6 +9,7 @@ import argparse
 import asyncio
 import hashlib
 import json
+import re
 from collections import Counter
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -391,6 +392,17 @@ def test_continuation_reproduces_the_recorded_workflow_from_its_saved_store(
     check_reuse(directory, workflow.bodies, tmp_path)
 
 
+_FRESH_IDS = re.compile(
+    rb"p8report\\?_[0-9a-f]{64}|p8invoke\\?_[0-9a-f]{32}"
+    rb"|[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+(?:\+00:00|Z)?"
+)
+
+
+def _fresh_ids_masked(path: Path) -> bytes:
+    """A report export with the report ID, invocation IDs and times masked."""
+    return _FRESH_IDS.sub(b"*", path.read_bytes())
+
+
 def check_continuation(
     directory: Path, bodies: list[tuple[str, str]], report_id: str, tmp_path: Path
 ) -> None:
@@ -452,11 +464,12 @@ def check_continuation(
     assert {"md", "json", "yaml", "summary.md", "evidence.md"} <= set(reported["outputs"])
     # Repeatable from the same frozen store, which it never changes.
     again = cont.report_only(job, paid_dir, tmp_path / "report-2")
-    assert again["report_id"] == reported["report_id"]
+    assert again["stop"] is None and again["adjudication_id"] == reported["adjudication_id"]
+    # Each compile draws fresh report invocation IDs and times (phase8_execution and
+    # phase8_sections), so the report ID differs; everything else is the same.
     for name in ("summary.md", "evidence.md", "md"):
-        assert (
-            Path(again["output_paths"][name]).read_bytes()
-            == Path(reported["output_paths"][name]).read_bytes()
+        assert _fresh_ids_masked(Path(again["output_paths"][name])) == _fresh_ids_masked(
+            Path(reported["output_paths"][name])
         )
     assert (paid_dir / "work" / cont.PAID_STORE).read_bytes() == store_before
     with pytest.raises(cont.ContinuationRefused, match="not empty"):
