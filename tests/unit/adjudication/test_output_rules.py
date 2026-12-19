@@ -67,6 +67,8 @@ SYSTEM_INPUT_LITERALS = frozenset(
     }
 )
 from novelty_harness.adjudication.prompts import (  # noqa: E402
+    JUDGE_COUNTERFACTUAL_SENTENCE_V5,
+    JUDGE_COUNTERFACTUAL_SENTENCE_V6,
     JUDGE_GATES_SEPARATE_SENTENCE,
     JUDGE_GATES_SHARED_SENTENCE,
     JUDGE_INSTRUCTION_V6,
@@ -139,15 +141,16 @@ def test_v5_drops_the_gate_d_access_invitation() -> None:
 
 def test_judge_v6_gives_each_gate_field_its_own_values() -> None:
     """ADR-100: on 19 Dec a judge answered proposed_gate_c "UNRESOLVED", offered by the
-    v5 sentence shared by both gate fields. v6 differs from v5 only in that sentence,
-    and lists exactly each field's schema values."""
+    v5 sentence shared by both gate fields. v6 differs from v5 only in that sentence
+    (listing exactly each field's schema values) and in the counterfactual sentence,
+    which points to the counterfactual_choices block."""
     from novelty_harness.adjudication.judge import JudgeFinding
 
     v5 = V5_INSTRUCTIONS["JUDGE"]
     assert v5.count(JUDGE_GATES_SHARED_SENTENCE) == 1
     assert JUDGE_INSTRUCTION_V6 == v5.replace(
         JUDGE_GATES_SHARED_SENTENCE, JUDGE_GATES_SEPARATE_SENTENCE
-    )
+    ).replace(JUDGE_COUNTERFACTUAL_SENTENCE_V5, JUDGE_COUNTERFACTUAL_SENTENCE_V6)
     assert "use DISPUTED, UNASSESSABLE or UNRESOLVED" not in JUDGE_INSTRUCTION_V6
     schema = JudgeFinding.model_json_schema()
     for field in ("proposed_gate_c", "proposed_gate_d"):

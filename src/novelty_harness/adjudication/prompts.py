@@ -197,8 +197,32 @@ JUDGE_GATES_SEPARATE_SENTENCE = (
     "UNASSESSABLE or null (never UNRESOLVED); proposed_gate_d takes only SUBSTANTIVE, "
     "NON_SUBSTANTIVE, UNRESOLVED, NOT_APPLICABLE_TO_DIRECT or null (never DISPUTED)."
 )
-if JUDGE_INSTRUCTION_V5.count(JUDGE_GATES_SHARED_SENTENCE) != 1:
-    raise RuntimeError("judge v5 instruction lacks the gates sentence v6 replaces")
+# Rubric v6 also states the counterfactual rule against an exact list of choices: on
+# 19 Dec the judge wrote a readable difference ("X enables Y.") that matched none of the
+# nearest comparison's stored strings (missing elements, ref_feature-ID relationships and
+# one joined configuration gap), which the request showed only inside raw comparison
+# fields. v6 requests carry a counterfactual_choices block with exactly the validator's set.
+JUDGE_COUNTERFACTUAL_SENTENCE_V5 = (
+    "A counterfactual names nearest_comparison_id, a comparison of this target that "
+    "also appears in phase6_basis_ids; its removed_element is one of that comparison's "
+    "missing elements, missing relationships or configuration gap, and "
+    "remaining_differences lists exactly the others. A target with no comparison gets no "
+    "counterfactual (counterfactual null); a counterfactual with a null "
+    "nearest_comparison_id is always rejected."
+)
+JUDGE_COUNTERFACTUAL_SENTENCE_V6 = (
+    "A counterfactual names nearest_comparison_id, a comparison of this target that "
+    "also appears in phase6_basis_ids. The counterfactual_choices block lists, for each "
+    "comparison of this target, every difference the counterfactual may use. Copy "
+    "removed_element exactly, character for character, from that comparison's choices "
+    "(never reword, shorten, join or split them), and put every other choice of the same "
+    "comparison, copied exactly, in remaining_differences. If no choice fits, or the "
+    "target has no comparison, give counterfactual null; a counterfactual with a null "
+    "nearest_comparison_id is always rejected."
+)
+for _sentence in (JUDGE_GATES_SHARED_SENTENCE, JUDGE_COUNTERFACTUAL_SENTENCE_V5):
+    if JUDGE_INSTRUCTION_V5.count(_sentence) != 1:
+        raise RuntimeError("judge v5 instruction lacks a sentence v6 replaces")
 JUDGE_INSTRUCTION_V6 = JUDGE_INSTRUCTION_V5.replace(
     JUDGE_GATES_SHARED_SENTENCE, JUDGE_GATES_SEPARATE_SENTENCE
-)
+).replace(JUDGE_COUNTERFACTUAL_SENTENCE_V5, JUDGE_COUNTERFACTUAL_SENTENCE_V6)

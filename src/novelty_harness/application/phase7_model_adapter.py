@@ -11,6 +11,7 @@ from novelty_harness.adjudication.compact_display import (
     render_compact_display,
     role_packet_projection,
 )
+from novelty_harness.adjudication.counterfactual import counterfactual_choices
 from novelty_harness.adjudication.judge import JudgeFinding, validate_judge_finding
 from novelty_harness.adjudication.judge_no_decision import (
     JUDGE_TASK,
@@ -37,6 +38,7 @@ from novelty_harness.adjudication.models import (
 from novelty_harness.adjudication.needs import clarify_unproved_gate_d, gate_d_external_fact_bases
 from novelty_harness.adjudication.packet import AdjudicationCasePacket
 from novelty_harness.adjudication.prompts import (
+    JUDGE_RUBRIC_VERSION_V6,
     RECOVERY_INSTRUCTION,
     UNTRUSTED_CONTEXT_SUFFIX,
 )
@@ -908,6 +910,24 @@ class Phase7ModelAdapter:
         return proposal
 
 
+def counterfactual_choices_block(packet: AdjudicationCasePacket, target_id: str) -> ContextBlock:
+    """Rubric v6: every difference the counterfactual of ``target_id`` may name, per
+    comparison, exactly as ``validate_counterfactual`` compares them."""
+    choices = counterfactual_choices(packet, target_id)
+    return ContextBlock(
+        label="counterfactual_choices",
+        text=canonical_json(
+            {
+                "target_id": target_id,
+                "comparisons": [
+                    {"nearest_comparison_id": cls_id, "choices": list(items)}
+                    for cls_id, items in choices.items()
+                ],
+            }
+        ),
+    )
+
+
 def _packet_block(
     packet: AdjudicationCasePacket,
     metadata: Mapping[str, JsonValue] | None = None,
@@ -1094,6 +1114,11 @@ class EvidenceJudgeModelAdapter(Phase7ModelAdapter):
                 ContextBlock(
                     label="blinded_arguments",
                     text=canonical_json(cast(JsonValue, list(neutral_arguments))),
+                ),
+                *(
+                    (counterfactual_choices_block(packet, arguments[0].target_id),)
+                    if method.version == JUDGE_RUBRIC_VERSION_V6
+                    else ()
                 ),
             ),
             lambda finding: validate_judge_finding(

@@ -343,7 +343,7 @@ PHASE7_METHODS = Phase7MethodRegistry(
             role="JUDGE_RUN",
             version=JUDGE_RUBRIC_VERSION_V6,
             instruction=JUDGE_INSTRUCTION_V6,
-            instruction_hash="d7ad576bb6a2b9335aea839297279a3308629a1e9b0be628941d61360ef5b5a8",
+            instruction_hash="8f41d368059779f85fd1d3c69c46ba30e44949e0786675841b10e031d290b0b7",
             output_schema_hash="ff78d47303090211234e54f956760e5b31d0fb8ff984a27ef97f2ede4c814d31",
             rule_set_id=VALIDATORS_V2,
         ),
