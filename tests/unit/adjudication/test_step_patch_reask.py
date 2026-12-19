@@ -6,6 +6,7 @@ import json
 import pytest
 from pydantic import ValidationError
 
+from novelty_harness.adjudication.execution import validate_semantic_execution
 from novelty_harness.adjudication.models import (
     SemanticExecutionRecord,
     StepListPatchV1,
@@ -35,12 +36,15 @@ from novelty_harness.adjudication.step_recovery import (
     patch_instruction,
     step_recovery_note,
 )
+from novelty_harness.application.phase7_execution import invocation_configuration
 from novelty_harness.application.phase7_model_adapter import (
     STEP_PATCH_REJECTED,
     EvidenceJudgeModelAdapter,
     Phase7ModelOutputError,
 )
+from novelty_harness.application.phase7_roles import make_phase7_artifact
 from novelty_harness.runtime.semantic import reask
+from novelty_harness.runtime.tracing.hashing import canonical_json
 from tests.fixtures.step_reask import QueuedLLM
 from tests.unit.adjudication.test_step_named_items import (
     ITEMS,
@@ -344,3 +348,37 @@ async def test_the_store_binds_the_proposal_to_the_patch(packet):
 def test_the_patch_schema_carries_no_description():
     schema = json.dumps(StepListPatchV1.model_json_schema())
     assert "description" not in schema and "ADR" not in schema
+
+
+async def test_the_store_binds_a_judge_patch(packet):
+    (argument, _), finding, _ = judge_setup(packet)
+    aid = argument.argument_id
+    first = dumped(finding) | {"rejected_challenge_ids": [aid]}
+    patch = lists(
+        accepted_challenge_ids=[], rejected_challenge_ids=[], uncertain_challenge_ids=[aid]
+    )
+    adapter, result, _ = await judge_patch(packet, first, patch)
+    config = invocation_configuration(adapter, "JUDGE_RUN", result)
+    registration = make_phase7_artifact("review-run", "SEMANTIC_CONFIGURATION", config)
+    execution = adapter.execution_for(result).model_copy(
+        update={"configuration_id": registration.artifact_id}
+    )
+    document = {
+        "finding": result.model_dump(mode="json"),
+        "rubric_version": execution.prompt_version,
+        "model_config_id": execution.model_config_id,
+    }
+
+    def judge_check(stored_execution):
+        # A JUDGE_RUN artifact stores {finding, rubric_version, model_config_id}.
+        artifact = make_phase7_artifact(
+            "review-run", "JUDGE_RUN", result, execution=stored_execution
+        ).model_copy(update={"document_json": canonical_json(document)})
+        validate_semantic_execution(artifact, (registration,))
+
+    judge_check(execution)
+    other = StepListPatchV1.model_validate(
+        lists(accepted_challenge_ids=[], rejected_challenge_ids=[aid], uncertain_challenge_ids=[])
+    )
+    with pytest.raises(ValueError, match="differs from its list patch"):
+        judge_check(execution.model_copy(update={"recovery_patch": other}))
