@@ -9,6 +9,7 @@ from novelty_harness.domain.enums import AssessmentStage, TraceStatus
 from novelty_harness.domain.ids import AssessmentId
 from novelty_harness.reporting.ir import CompiledAssessmentReport
 from novelty_harness.reporting.reader import (
+    ReusedFirstPassNotice,
     ReviewFailureNotice,
     render_reader_report,
     validate_reader_renditions,
@@ -75,6 +76,7 @@ def export_reader_report(
     idea_text: str | None = None,
     sources_per_unit: int | None = None,
     review_failure: ReviewFailureNotice | None = None,
+    reused_first_passes: ReusedFirstPassNotice | None = None,
 ) -> tuple[Path, Path]:
     """ADR-051: write the reader report and evidence appendix beside the full exports.
 
@@ -87,6 +89,7 @@ def export_reader_report(
         idea_text=idea_text,
         sources_per_unit=sources_per_unit,
         review_failure=review_failure,
+        reused_first_passes=reused_first_passes,
     )
     validate_reader_renditions(
         report,
@@ -94,6 +97,7 @@ def export_reader_report(
         idea_text=idea_text,
         sources_per_unit=sources_per_unit,
         review_failure=review_failure,
+        reused_first_passes=reused_first_passes,
     )
     directory = f"reports/{report.report_id}"
     summary = artifact_writer.write_text(

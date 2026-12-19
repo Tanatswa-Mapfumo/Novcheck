@@ -388,6 +388,7 @@ def test_continuation_reproduces_the_recorded_workflow_from_its_saved_store(
 ) -> None:
     directory, workflow, result = _workflow(tmp_path / ("c" * 32))
     check_continuation(directory, workflow.bodies, result.report_id, tmp_path)
+    check_reuse(directory, workflow.bodies, tmp_path)
 
 
 def check_continuation(
@@ -521,3 +522,53 @@ def test_paid_refuses_a_render_of_another_batch_recovery_selector(
     finally:
         cont.set_batch_recovery(before)
     assert not list(kit["evidence"].rglob("*"))
+
+
+def check_reuse(directory: Path, bodies: list[tuple[str, str]], tmp_path: Path) -> None:
+    """ADR-093: a second continuation reuses the first one's accepted first passes. No
+    first-pass request reaches the transport, the ledger or the live usage journal; every
+    later request is the workflow's own; the reader report states the reuse."""
+    original = [tuple(b) for b in bodies if b[0] in PHASE7]
+    later = [b for b in original if b[0] not in cont.FIRST_PASS_TASKS]
+    first = next((tmp_path / "evidence").glob("*/probe-01"))
+    digest = json.loads((first / "summary.json").read_text())["packet_digest"]
+    job = cont.Job.load(directory, expect_packet_digest=digest, need_answers=True)
+    reuse = cont.Reuse.load(first, job)
+    rendered = cont.render(job, tmp_path / "render-reuse", reuse)
+    assert rendered["complete"], rendered["stop"]
+    assert rendered["first_passes"] == reuse.describe()
+    assert rendered["first_pass_pins"] == reuse.request_pins()
+
+    kit = {
+        "jobs": tmp_path / "jobs",
+        "evidence": tmp_path / "evidence",
+        "root": tmp_path / "kit-reuse",
+    }
+    kit["root"].mkdir()
+    before = live_smoke.ledger_total(kit["jobs"])[0]
+    record = _record(digest, probe_permission="continuation-test-02", prior_actual_calls=before)
+    args = _args(kit, directory, digest, record)
+    args.rendered = tmp_path / "render-reuse" / "render.json"
+    replay = _Capture()
+    summary = cont.paid(
+        args,
+        job,
+        transport=httpx.MockTransport(replay),
+        read_key=lambda _c: FAKE_KEY,
+        now=OFF_PEAK,
+        reuse=reuse,
+    )
+    assert summary["stop"] is None, summary["stop"]
+    assert summary["report_id"] and summary["first_passes"] == reuse.describe()
+    assert not [b for b in replay.bodies if b[0] in cont.FIRST_PASS_TASKS]
+    assert Counter(replay.bodies) == Counter(later)
+    sent = len(replay.bodies)
+    ledger = kit["jobs"] / "probe-continuation-test-02"
+    assert len((ledger / "model-attempts.jsonl").read_text().splitlines()) == sent
+    assert len((ledger / "model-usage-live.jsonl").read_text().splitlines()) == sent
+    assert live_smoke.ledger_total(kit["jobs"])[0] == before + sent
+    second = next(kit["evidence"].glob("*/probe-02"))
+    summary_md = next(second.rglob("summary.md")).read_text()
+    evidence_md = next(second.rglob("evidence.md")).read_text()
+    assert "**How this run was made.**" in summary_md and "probe-01" in summary_md
+    assert "## G. Reused first passes" in evidence_md
