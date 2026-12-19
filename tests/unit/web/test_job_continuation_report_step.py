@@ -188,8 +188,8 @@ def test_the_render_says_the_report_is_owed_only_when_it_reached_freeze(
     stop: str | None,
     expected: bool,
 ) -> None:
-    """Review fixes 19 Dec: the render's ``report_step.owed`` reflects the render, as the
-    paid summary's does (it was true even for a render that stopped)."""
+    """Review fixes 19 Dec: the render's ``report_step.owed`` reflects the render (it was
+    true even for an incomplete render). Here no render is complete (no first passes)."""
     monkeypatch.setattr(cont, "_allowed", _returns({}))
     monkeypatch.setattr(cont, "RenderFirstPasses", _returns(None))
     monkeypatch.setattr(
@@ -199,6 +199,23 @@ def test_the_render_says_the_report_is_owed_only_when_it_reached_freeze(
     assert summary["report_step"] == cont.report_step(owed=expected)
     stored = json.loads((tmp_path / "render" / "render.json").read_text())
     assert stored["report_step"]["owed"] is expected
+
+
+def test_a_complete_render_that_stops_at_the_rebuttals_owes_the_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The usual render stops at the first request after the first passes; it is complete,
+    and the paid step it approves runs on to freeze, so the report is owed."""
+    monkeypatch.setattr(cont, "_allowed", _returns({}))
+    monkeypatch.setattr(cont, "RenderFirstPasses", _returns(None))
+    monkeypatch.setattr(cont, "render_complete", _returns(True))
+    stop = "RenderStop: x | RenderStop: render stops at phase7_rebuttal: y"
+    monkeypatch.setattr(
+        cont, "continue_job", _fake_continue(adjudication=False, owed=False, stop=stop)
+    )
+    summary = cont.render(FakeJob(tmp_path / JOB), tmp_path / "render")  # type: ignore[arg-type]
+    assert summary["complete"] is True
+    assert summary["report_step"] == cont.report_step(owed=True)
 
 
 def _paid_summary(

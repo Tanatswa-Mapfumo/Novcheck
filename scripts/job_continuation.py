@@ -1268,6 +1268,9 @@ def render(job: Job, out: Path, reuse: AnyReuse | None = None) -> dict[str, Any]
             stop_after_freeze=True,
         )
     )
+    complete = render_complete(result) and (
+        reuse is None or first_pass_pins(result) == reuse.request_pins()
+    )
     rendered = out / "rendered"
     rendered.mkdir(mode=0o700)
     for index, item in enumerate(result.sent, start=1):
@@ -1281,12 +1284,12 @@ def render(job: Job, out: Path, reuse: AnyReuse | None = None) -> dict[str, Any]
         **_outcome(result, reuse),
         "first_pass_pins": first_pass_pins(result),
         **reuse_record(result, reuse),
-        # ADR-094: the paid step ends at freeze; the report is a separate zero-call step,
-        # owed only when this render reached freeze without a stop (review fixes 19 Dec:
-        # a render that stopped, complete or not, owes no report).
-        "report_step": report_step(owed=result.report_owed and result.stop is None),
-        "complete": render_complete(result)
-        and (reuse is None or first_pass_pins(result) == reuse.request_pins()),
+        # ADR-094: the paid step ends at freeze; the report is a separate zero-call step.
+        # Review fixes 19 Dec: owed only when the render reached freeze without a stop,
+        # or is complete (the paid step it approves runs on to freeze); an incomplete
+        # render approves nothing, so it owes nothing.
+        "report_step": report_step(owed=(result.report_owed and result.stop is None) or complete),
+        "complete": complete,
     }
     live_smoke.dump(out / "render.json", summary)
     return summary
