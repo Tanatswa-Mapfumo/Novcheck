@@ -95,7 +95,7 @@ def formatting_boundary(monkeypatch):
     original_render = rendering.render_compiled_report
     original_dump = rendering.dump_report_yaml
     original_json = json.loads
-    original_yaml = rendering.load_report_yaml
+    original_yaml = rendering.report_yaml_matches
 
     def entered_emitter(_code, _offset):
         world.emissions += 1
@@ -130,7 +130,7 @@ def formatting_boundary(monkeypatch):
     monkeypatch.setattr(report_validation, "validate_report_ir", validate_ir)
     monkeypatch.setattr(report_validation, "render_compiled_report", render)
     monkeypatch.setattr(json, "loads", parse_json)
-    monkeypatch.setattr(rendering, "load_report_yaml", parse_yaml)
+    monkeypatch.setattr(rendering, "report_yaml_matches", parse_yaml)
 
     def invoke():
         with pytest.MonkeyPatch.context() as patch:

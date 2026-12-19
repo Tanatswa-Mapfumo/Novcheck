@@ -31,7 +31,7 @@ from novelty_harness.reporting.review_failure_notice import (
     notice_record,
     statement_lines,
 )
-from novelty_harness.reporting.yaml_io import dump_report_yaml, load_report_yaml
+from novelty_harness.reporting.yaml_io import dump_report_yaml, report_yaml_matches
 from novelty_harness.runtime.tracing.hashing import canonical_hash, canonical_json
 
 
@@ -658,12 +658,14 @@ def validate_rendition_parity(
     del validated
     # Both original safe parses and complete visible mapping equality remain
     # mandatory even when an earlier byte/digest/metadata comparison differed.
+    # ADR-097: the YAML is compared with the parsed JSON as it is read, so the whole
+    # YAML tree is never held; any parse error still raises here as before.
     try:
         json_value = json.loads(renditions.json)
-        yaml_value = load_report_yaml(renditions.yaml)
+        yaml_same = report_yaml_matches(renditions.yaml, json_value)
     except (ValueError, yaml.YAMLError) as error:
         raise ReportProposalError(
             "report rendition is not safe structured serialization"
         ) from error
-    if json_value != report.model_dump(mode="json") or yaml_value != json_value or not same:
+    if json_value != report.model_dump(mode="json") or not yaml_same or not same:
         raise ReportProposalError("report rendition omits or changes canonical visible content")

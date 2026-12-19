@@ -1,8 +1,9 @@
 """Lossless safe YAML I/O with emitter-local analysis and optional C parsing."""
 
 import re
+from collections.abc import Iterator
 from types import FunctionType
-from typing import TextIO, cast
+from typing import Any, TextIO, cast
 
 import yaml
 from pydantic import JsonValue
@@ -163,3 +164,159 @@ def load_report_yaml(text: str) -> object:
             # Retry the identical text; retain its original errors and values.
             pass
     return yaml.safe_load(text)
+
+
+_ABSENT = object()
+_MAP_TAG = "tag:yaml.org,2002:map"
+_SEQ_TAG = "tag:yaml.org,2002:seq"
+_MERGE_TAG = "tag:yaml.org,2002:merge"
+
+
+class _MapFrame:
+    __slots__ = ("expected", "matched", "pending", "seen")
+
+    def __init__(self, expected: object) -> None:
+        self.expected: dict[object, object] | None = (
+            cast(dict[object, object], expected) if isinstance(expected, dict) else None
+        )
+        self.seen: set[object] = set()
+        self.matched = 0
+        self.pending: object = None  # None: the next node is a key
+
+
+class _SeqFrame:
+    __slots__ = ("expected", "index")
+
+    def __init__(self, expected: object) -> None:
+        self.expected: list[object] | None = (
+            cast(list[object], expected) if isinstance(expected, list) else None
+        )
+        self.index = 0
+
+
+class _Unsupported(Exception):
+    """The YAML uses a feature the streamed check does not replay; load it whole."""
+
+
+def _streamed_match(text: str, expected: object) -> bool:
+    """Walk the C parser's events against ``expected`` without building the YAML tree.
+    Scalars are resolved and constructed by PyYAML's own resolver and safe constructor,
+    as ``CSafeLoader`` does; every event is read even after a difference, so a parse
+    error still wins, and every scalar is constructed, so a refused tag still raises.
+    Anchors, aliases, merge keys, duplicate keys, non-scalar keys, collection tags
+    other than the standard map and seq, and a stream that is not exactly one
+    document raise ``_Unsupported``, and the caller loads the text whole."""
+    from yaml import events
+
+    constructor: Any = yaml.constructor.SafeConstructor()
+    scalar_resolver: Any = resolver.Resolver()
+    same = True
+    documents = 0
+    roots = 0
+    stack: list[_MapFrame | _SeqFrame] = []
+
+    def scalar(event: Any) -> object:
+        tag: Any = event.tag
+        if tag is None or tag == "!":
+            tag = scalar_resolver.resolve(nodes.ScalarNode, event.value, event.implicit)
+        if tag == _MERGE_TAG:
+            raise _Unsupported
+        node = nodes.ScalarNode(tag, event.value, style=event.style)
+        try:
+            constructed: object = constructor.construct_object(node, deep=True)
+            return constructed
+        finally:
+            constructor.constructed_objects.clear()
+            constructor.recursive_objects.clear()
+
+    parsed = cast(
+        Iterator[Any],
+        yaml.parse(text, Loader=_fast_safe_loader or yaml.SafeLoader),  # pyright: ignore[reportUnknownMemberType]
+    )
+    for event in parsed:
+        if isinstance(event, (events.StreamStartEvent, events.StreamEndEvent)):
+            continue
+        if isinstance(event, events.DocumentStartEvent):
+            documents += 1
+            if documents > 1:
+                raise _Unsupported
+            continue
+        if isinstance(event, events.DocumentEndEvent):
+            continue
+        if isinstance(event, events.AliasEvent) or getattr(event, "anchor", None) is not None:
+            raise _Unsupported
+        if isinstance(event, (events.MappingEndEvent, events.SequenceEndEvent)):
+            frame = stack.pop()
+            if isinstance(frame, _MapFrame):
+                if frame.expected is None or frame.matched != len(frame.expected):
+                    same = False
+            elif frame.expected is None or frame.index != len(frame.expected):
+                same = False
+            continue
+        top = stack[-1] if stack else None
+        if isinstance(top, _MapFrame) and top.pending is None:
+            # A mapping key: plain scalars only, each once.
+            if not isinstance(event, events.ScalarEvent):
+                raise _Unsupported
+            key = scalar(event)
+            if key in top.seen:
+                raise _Unsupported
+            top.seen.add(key)
+            if top.expected is not None and key in top.expected:
+                top.matched += 1
+                top.pending = (top.expected[key],)
+            else:
+                same = False
+                top.pending = (_ABSENT,)
+            continue
+        if isinstance(top, _MapFrame):
+            (want,) = cast(tuple[object], top.pending)
+            top.pending = None
+        elif isinstance(top, _SeqFrame):
+            if top.expected is not None and top.index < len(top.expected):
+                want = top.expected[top.index]
+            else:
+                want = _ABSENT
+            top.index += 1
+        else:
+            roots += 1
+            want = expected
+        if isinstance(event, events.ScalarEvent):
+            # Construct every scalar, compared or not, so a refused tag still raises.
+            value = scalar(event)
+            if want is _ABSENT or value != want:
+                same = False
+        elif isinstance(event, events.MappingStartEvent):
+            if event.tag not in (None, "!", _MAP_TAG):
+                raise _Unsupported
+            if not isinstance(want, dict):
+                same = False
+            stack.append(_MapFrame(cast(object, want)))
+        elif isinstance(event, events.SequenceStartEvent):
+            if event.tag not in (None, "!", _SEQ_TAG):
+                raise _Unsupported
+            if not isinstance(want, list):
+                same = False
+            stack.append(_SeqFrame(cast(object, want)))
+        else:
+            raise _Unsupported
+    if documents != 1 or roots != 1 or stack:
+        raise _Unsupported
+    return same
+
+
+def report_yaml_matches(text: str, expected: object) -> bool:
+    """ADR-097: ``load_report_yaml(text) == expected``, with the same answer and the same
+    errors, without holding the whole YAML tree. The C parser's events are compared with
+    ``expected`` as they arrive; any parse or construction error, or a feature the
+    streamed check does not replay, falls back to the whole load, which then raises or
+    answers exactly as before."""
+    if _fast_safe_loader is not None:
+        try:
+            return _streamed_match(text, expected)
+        except Exception:  # noqa: BLE001 - any streamed failure is decided by the whole load
+            # The streamed check builds scalars in another order than the whole load,
+            # so it can meet a different error first; the whole load below raises (or
+            # answers) exactly what the old check did.
+            pass
+    return load_report_yaml(text) == expected
