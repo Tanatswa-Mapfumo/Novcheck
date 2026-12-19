@@ -1,6 +1,6 @@
 # ADR-089: A rebuttal or judge retry for a list rule asks only for the corrected lists
 
-- Status: **Proposed**. Needs the owner's card. Independent review 19 Dec: CONFORMING WITH FINDINGS (schema docstrings, journal marker, proposal binding, strict read, error labels, test gaps; all fixed). Branch `claude/p7-step-patch-reask` on ADR-084 (`claude/p7-step-named-items` 860152fe). The switch that turns it on is a separate commit.
+- Status: **Proposed**. Needs the owner's card. Independent review 19 Dec: CONFORMING WITH FINDINGS (schema docstrings, journal marker, proposal binding, strict read, error labels, test gaps; all fixed). Re-review: CONFORMING WITH FINDINGS (judge store test added; patch-call failure paths untested, see Limits). Branch `claude/p7-step-patch-reask` on ADR-084 (`claude/p7-step-named-items` 860152fe). The switch that turns it on is a separate commit.
 - Date: 19 December 2026
 - Follows: ADR-083 (named rule), ADR-084 (named entries), ADR-087 (patch-style batch retry).
 
