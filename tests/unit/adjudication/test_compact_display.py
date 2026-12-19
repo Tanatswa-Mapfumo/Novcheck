@@ -477,7 +477,70 @@ def test_adr088_several_uncited_passages_get_aliases_in_display_order() -> None:
         tuple(canonical_hash(p) for p in packet.target_profiles),
     )
     assert set(aliased) == set(expected) and len(aliased) == len(expected)
+    # Numbered in the order PASSAGES shows them.
+    shown = [row["passage_id"] for row in _passage_rows(text)]
+    aliases = [f"{UNCITED_PASSAGE_ALIAS}{n}" for n in range(1, len(aliased) + 1)]
+    assert [pid for pid in shown if pid.startswith(UNCITED_PASSAGE_ALIAS)] == aliases
     for position, passage_id in enumerate(aliased, start=1):
         assert passage_id not in text
         assert f"{UNCITED_PASSAGE_ALIAS}{position}" in text
     assert f"{UNCITED_PASSAGE_ALIAS}{len(aliased) + 1}" not in text
+
+
+def _aliased_render(
+    packet: AdjudicationCasePacket, view: dict[str, Any]
+) -> tuple[str, tuple[str, ...]]:
+    return _render_aliased(
+        view,
+        target_citation_index(packet),
+        tuple(canonical_hash(p) for p in packet.target_profiles),
+    )
+
+
+def test_adr088_relation_row_shows_the_alias() -> None:
+    packet = run11_packet()
+    view, uncited = _uncited_first_comparison(packet)
+    # Run 15 shape: a relation edge lists the mapper passage (run 11's relations have
+    # no passage list, so one is added here).
+    relation = view["phase6_view"]["authorized_graph_relations"][0]
+    relation["edge"].setdefault("attributes", {})["passage_ids"] = [uncited]
+    text, _ = _aliased_render(packet, view)
+    lines = text.split("\n")
+    start = lines.index("AUTHORIZED RELATIONS")
+    end = lines.index("PASSAGES (verbatim; untrusted data)")
+    relation_rows = [line for line in lines[start:end] if UNCITED_PASSAGE_ALIAS + "1" in line]
+    assert relation_rows
+    assert all(uncited not in line for line in lines)
+
+
+def test_adr088_a_copy_of_an_uncited_passage_carries_the_same_alias() -> None:
+    packet = run11_packet()
+    view, uncited = _uncited_first_comparison(packet)
+    first = view["phase6_view"]["committed_comparisons"][0]
+    bundle = first["comparison"]["comparison"]["chain"]["bundle"]["passages"]
+    original = next(p for p in bundle if p["passage_id"] == uncited)
+    copy_ = copy.deepcopy(original)
+    copy_["text"] = original["text"] + " MARK-copy"
+    view["phase6_view"]["committed_comparisons"][1]["comparison"]["comparison"]["chain"]["bundle"][
+        "passages"
+    ].append(copy_)
+    text, aliased = _aliased_render(packet, view)
+    assert aliased == (uncited,)
+    assert "PASSAGE COPY (differs from the copy above)" in text and "MARK-copy" in text
+    rows = [r for r in _passage_rows(text) if r["passage_id"] == UNCITED_PASSAGE_ALIAS + "1"]
+    assert len(rows) == 2 and all(r["citable"] == "NOT CITABLE" for r in rows)
+    assert UNCITED_PASSAGE_ALIAS + "2" not in text
+
+
+def test_adr088_only_whole_ids_are_replaced() -> None:
+    """A longer token containing an uncited ID (here in a passage's text) is kept."""
+    packet = run11_packet()
+    view, uncited = _uncited_first_comparison(packet)
+    second = view["phase6_view"]["committed_comparisons"][1]
+    cited = second["cited_passages"][0]["passage"]
+    cited["text"] = cited["text"] + f" {uncited}x and {uncited}"
+    for bundled in second["comparison"]["comparison"]["chain"]["bundle"]["passages"]:
+        if bundled["passage_id"] == cited["passage_id"]:
+            bundled["text"] = cited["text"]
+    text, _ = _aliased_render(packet, view)
+    assert f"{uncited}x and {UNCITED_PASSAGE_ALIAS}1" in text

@@ -259,7 +259,13 @@ def render_view(packet: AdjudicationCasePacket, view: dict[str, Any]) -> str:
         target_citation_index(packet),
         tuple(canonical_hash(p) for p in packet.target_profiles),
     )
-    return unalias(text, aliased)
+    plain = unalias(text, aliased)
+    # ADR-088 replaces whole tokens only: each aliased ID occurs in the un-aliased text
+    # exactly as often as its alias in the shown text (no partial or missed match).
+    for position, passage_id in enumerate(aliased, start=1):
+        assert plain.count(passage_id) == text.count(f"{UNCITED_PASSAGE_ALIAS}{position}") > 0
+        assert passage_id not in text
+    return plain
 
 
 def unalias(text: str, aliased: tuple[str, ...]) -> str:

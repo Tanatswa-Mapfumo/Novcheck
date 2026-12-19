@@ -15,6 +15,7 @@ shown in an "other fields" line rather than dropped.
 """
 
 import json
+import re
 from collections.abc import Iterable, Mapping
 from typing import Literal, cast
 
@@ -353,15 +354,21 @@ class _Renderer:
         ID, so a role has no ID it could cite. A display where every passage is cited
         (run 11) is unchanged.
         """
+        # Passage copies (`_extra_passages`) share an ID already in `_passages_seen`,
+        # so the shown passages alone give every ID to alias.
         uncited: list[str] = []
-        shown = [passage for passage, _ in self._passages_seen.values()]
-        for passage in (*shown, *self._extra_passages):
+        for passage, _ in self._passages_seen.values():
             passage_id = _str(passage["passage_id"])
             if passage_id not in self._cited_passage_ids and passage_id not in uncited:
                 uncited.append(passage_id)
         self.aliased_passage_ids = tuple(uncited)
         for position, passage_id in enumerate(uncited, start=1):
-            text = text.replace(passage_id, f"{UNCITED_PASSAGE_ALIAS}{position}")
+            # Whole tokens only: a longer ID or word containing this one is kept.
+            text = re.sub(
+                rf"(?<![\w-]){re.escape(passage_id)}(?![\w-])",
+                f"{UNCITED_PASSAGE_ALIAS}{position}",
+                text,
+            )
         return text
 
     def _scope(self, p: JsonObj, view: JsonObj, manifest: JsonObj) -> None:

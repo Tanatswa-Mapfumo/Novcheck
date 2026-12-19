@@ -1,6 +1,6 @@
 # ADR-088: A passage no comparison cites is shown without its ID
 
-- Status: **Proposed**. Needs the owner's card. Branch `claude/p7-uncited-passage-alias` on 376b1e7 (ADR-080, ADR-081 and the continuation tool).
+- Status: **Proposed**. Needs the owner's card. Independent review 19 Dec: CONFORMING WITH FINDINGS (substring replace, test gaps, ADR wording; all fixed). Branch `claude/p7-uncited-passage-alias` on 376b1e7 (ADR-080, ADR-081 and the continuation tool).
 - Date: 19 December 2026
 - Follows: ADR-076, ADR-079 and ADR-081.
 
@@ -15,17 +15,18 @@ The display already said so twice. ADR-079 marks the passage NOT CITABLE in PASS
 `compact_display.py` replaces every occurrence of the ID of a passage that no comparison cites with a fixed alias, `NOT-CITABLE-PASSAGE-<n>`, numbered in the order the passages are shown. The passage's text, locator and NOT CITABLE mark stay; only its ID is gone. A role that never sees the ID cannot copy it.
 
 - Which passages: exactly those ADR-079 marks NOT CITABLE: shown passages (mapper bundle passages and passage copies) absent from every comparison's `cited_passages`.
-- The alias is not a packet ID. If a model cites it, `roles.py` refuses it as an unknown ID, and ADR-080's note names it by position ("entries … that are not packet passage IDs"). ADR-087's patch accepts an empty list for it.
-- No step may cite a mapper-only passage. Roles, rebuttals and judges (`judge.py:310`, `reask_guard.judge_basis_ids`) all allow only cited passages, so no permitted citation is lost. Reports and gates read the packet, not the display.
+- Only whole IDs are replaced (a longer token containing the ID is kept), in the order PASSAGES shows them; a passage copy carries its passage's alias.
+- The alias is not a packet ID. If a model cites it, `roles.py` refuses it as an unknown ID, and ADR-080's note names it by position ("entries … that are not packet passage IDs"). ADR-087 (patch-style re-ask, its own Proposed branch, not on this base) would accept an empty list there.
+- No step may cite a mapper-only passage. Roles, rebuttals and judges (`judge.py:308-316`, `reask_guard.judge_basis_ids`, `gates.py`) all allow only cited passages, so no permitted citation is lost. Reports and gates read the packet, not the display.
 
-There is no change to any prompt, rule text, validator, guard, limit or stored identity. Stored request bodies are not re-rendered.
+There is no change to any prompt, rule text, validator, guard, limit or stored identity. Existing stored request bodies are not rewritten; new renders must be made on the merged tip.
 
 ## Version and digests
 
 The display keeps `compact-role-display-v1`, on the ADR-079 and ADR-081 argument.
 - Run 11 packet: every passage is cited, so nothing is aliased. Display digest stays 2c85266c… (`test_adr079_run11_display_is_unchanged`), and the probe-03 digests stay unchanged.
 - Run 15 packet (cabdb2ba…685f): display digest goes from 966c0fe7… (221,063 characters) to ad03297a…e198 (220,727 characters). The only difference is pass_8c8843bc… → NOT-CITABLE-PASSAGE-1, 7 times (checked by replacing the ID in the old text, which gives the new text byte for byte).
-- The continuation render's first-pass pins change (see the delivery REPORT). A request body rendered before this change no longer matches, so the render must be re-run on the merged tip before a paid step.
+- The continuation render's first-pass pins change: on this branch, prosecution d3ce3ef3…35c3 and defence 6e51c7b5…221a (were eb0c3bbd…fc67 and 079e7fac…cd37). Both first passes are still ACCEPTED and the render still stops at the 2 rebuttal requests. A request body rendered before this change no longer matches, so the render must be re-run on the merged tip before a paid step.
 
 ## Other structural cues considered
 
@@ -39,5 +40,7 @@ The alias is the smallest change that takes the ID away, and run 11 is unchanged
 ## Limits
 
 - A model can still put an ID-like string in the list (the alias or an invented ID). The role rule rejects it and the re-ask names it.
-- A passage text that happens to contain the alias string would be indistinguishable. No stored passage does.
+- A passage text that happens to contain the alias string, or the whole uncited ID, is shown with it aliased too. No stored passage does.
+- A passage ID that appears only in an edge or relation row and never as a shown passage is neither marked (ADR-079) nor aliased. No such ID appears in run 15's display (all 5 passage IDs shown have a PASSAGES row).
+- If a model cites the real ID (only possible from a body rendered before this change), ADR-080's note prints it back, because the packet holds it. Treating uncited packet IDs as unknown there would change ADR-080's items and needs its own decision.
 - The fidelity tests check every value after mapping the aliases back (`render_view`), and the alias itself is checked in `test_compact_display.py`.
