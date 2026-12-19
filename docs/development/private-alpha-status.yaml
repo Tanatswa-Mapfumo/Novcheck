@@ -1207,3 +1207,9 @@ run15_continuation_2_decision_20261219:
   reviews: "independent Mac reviews, all CONFORMING WITH FINDINGS: ADR-082 d88feb7 (open point: the unproved claim still feeds the order-stability check), ADR-084 860152f, ADR-087 febee37, switch 52447b0, ADR-088 9c44c39"
   merged: "in order 082, 084, 087, switch, 088 onto a696c6f; one test-file conflict (tests/unit/web/test_job_continuation.py) resolved by keeping both added tests; code differs from the cloud's claude/v3-all only by ADR-085 and ADR-086"
   not_merged: "ADR-085 (transport resend) and ADR-086 (failed verification): not approved"
+run15_continuation_2_20261219:
+  record: "alpha-evidence/20261219/job-continuation-approval-run15-b.json sha256 b63efd3a3cb3d3c3c498ecbe0c8ae59aad88557800e1b3b9299f965258473a31; permission job-continuation-run15-20261219-b; main 81f6137; batch_recovery patch-v1"
+  ran: "2026-12-19T02:00:38Z to 02:08:06Z"
+  result: "STOPPED Phase7AuthorityError 'Rebuttal scope or links differ from selected disputes' (application/phase7_roles.py:313). Both first passes ACCEPTED at attempt 1 (no patch retry); both rebuttals passed validate_rebuttal_case but each cited an argument ID that exists in neither case (prosecutor prosecution-<target>-1, defender defense-<target>-arg-1; the real IDs are prosecution-<target>-arg-1 and defense-<target>-1). Each rebuttal request shows only the other side's argument IDs, not the role's own. A hard authority stop: no ADR-083/084 named retry could fire. No judge, gate, report or export."
+  spend: "4 calls, 358898 input / 23404 output tokens, 0.2832 USD; ledger 418 -> 422 of 485; about 7.314 of 10 USD committed"
+  evidence: "novcheck-run15-continuation-b-evidence-20261219.tgz, 1118469 bytes, sha256 005f63d4fb5869adb2953124ae05782be3e60c633de294e162192748de2c5cf7"
