@@ -638,9 +638,10 @@ def artifact_proposed_needs(
 # each shown the same ID pattern, so two judges can give different gaps or needs one ID
 # (fourth try, 26 Dec 2026: three targets, "judge-<target>-gap-1"). Such a clash between
 # JUDGE_RUN answers only is kept as separate entries: each distinct entry gets its ID
-# plus "-" and the first 12 characters of its content hash, which depends on the content
-# alone, never on artifact order. Equal entries still join as one; a clash that involves
-# a role case or a rebuttal still ends the join, as before. No request byte changes.
+# plus "-" and the first 12 characters of its content hash, and the entries are ordered
+# by that ID, so neither depends on artifact order. Equal entries still join as one; a
+# clash that involves a role case or a rebuttal still ends the join, as before. No
+# request byte changes.
 JUDGE_ID_SUFFIX_LENGTH = 12
 
 
@@ -656,16 +657,19 @@ def _joined[T: InputClarificationNeed | ResearchGapRequest](
             if entry not in distinct:
                 distinct.append(entry)
         if len(distinct) == 1:
-            if key in joined:
-                raise ValueError(conflict)
             joined[key] = distinct[0]
             continue
         if any(kind != "JUDGE_RUN" for kind, _ in found):
             raise ValueError(conflict)
-        for entry in distinct:
-            unique = (
-                key + "-" + canonical_hash(entry.model_dump(mode="json"))[:JUDGE_ID_SUFFIX_LENGTH]
-            )
+        # Sorted by the new ID, so the entries' order (which gap is dispatched first)
+        # does not depend on artifact order either (independent review, 26 Dec).
+        suffixed = {
+            key
+            + "-"
+            + canonical_hash(entry.model_dump(mode="json"))[:JUDGE_ID_SUFFIX_LENGTH]: entry
+            for entry in distinct
+        }
+        for unique, entry in sorted(suffixed.items(), key=lambda pair: pair[0]):
             if unique in joined or unique in entries:
                 raise ValueError(conflict)
             joined[unique] = entry.model_copy(update={field: unique})

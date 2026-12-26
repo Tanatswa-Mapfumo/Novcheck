@@ -66,9 +66,10 @@ def test_two_judges_clashing_on_a_gap_id_keep_both_gaps():
     for g in gaps:
         base, _, suffix = g.request_id.rpartition("-")
         assert base == "judge-mcu_t-gap-1" and len(suffix) == JUDGE_ID_SUFFIX_LENGTH
-    # The IDs depend on content only, never on the order of the two judges.
+    # The IDs and their order depend on content only, never on the judges' order.
     _, swapped = joined(b, a)
-    assert {g.request_id for g in swapped} == {g.request_id for g in gaps}
+    assert [g.request_id for g in swapped] == [g.request_id for g in gaps]
+    assert swapped == gaps
 
 
 def test_two_judges_clashing_on_a_need_id_keep_both_needs():
@@ -117,4 +118,20 @@ def test_a_suffixed_id_that_collides_with_a_proposed_id_ends_the_join():
             artifact("JUDGE_RUN", gaps=[first]),
             artifact("JUDGE_RUN", gaps=[second]),
             artifact("JUDGE_RUN", gaps=[third]),
+        )
+
+
+def test_equal_judge_and_role_entries_join_as_one():
+    _, gaps = joined(
+        artifact("PROSECUTION_CASE", gaps=[gap()]), artifact("JUDGE_RUN", gaps=[gap()])
+    )
+    assert [g.request_id for g in gaps] == ["judge-mcu_t-gap-1"]
+
+
+def test_a_judge_equal_to_a_role_entry_and_a_different_judge_still_end_the_join():
+    with pytest.raises(ValueError, match="Proposed research gap ID conflicts"):
+        joined(
+            artifact("PROSECUTION_CASE", gaps=[gap()]),
+            artifact("JUDGE_RUN", gaps=[gap()]),
+            artifact("JUDGE_RUN", gaps=[gap(reason="second judge")]),
         )
