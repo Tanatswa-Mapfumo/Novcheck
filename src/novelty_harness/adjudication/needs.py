@@ -602,8 +602,8 @@ def artifact_proposed_needs(
     """Extract and join typed proposal content, including retained judge findings."""
     import json
 
-    needs: dict[str, InputClarificationNeed] = {}
-    gaps: dict[str, ResearchGapRequest] = {}
+    needs: dict[str, list[tuple[str, InputClarificationNeed]]] = {}
+    gaps: dict[str, list[tuple[str, ResearchGapRequest]]] = {}
     for artifact in artifacts:
         if artifact.target_id != target_id or artifact.kind not in {
             "PROSECUTION_CASE",
@@ -625,15 +625,51 @@ def artifact_proposed_needs(
             document = document["finding"]
         for raw in document.get("input_needs", ()):
             need = InputClarificationNeed.model_validate(raw)
-            if need.need_id in needs and needs[need.need_id] != need:
-                raise ValueError("Proposed input need ID conflicts")
-            needs[need.need_id] = need
+            needs.setdefault(need.need_id, []).append((artifact.kind, need))
         for raw in document.get("research_gaps", ()):
             gap = ResearchGapRequest.model_validate(raw)
-            if gap.request_id in gaps and gaps[gap.request_id] != gap:
-                raise ValueError("Proposed research gap ID conflicts")
-            gaps[gap.request_id] = gap
-    return tuple(needs.values()), tuple(gaps.values())
+            gaps.setdefault(gap.request_id, []).append((artifact.kind, gap))
+    joined_needs = _joined(needs, "need_id", "Proposed input need ID conflicts")
+    joined_gaps = _joined(gaps, "request_id", "Proposed research gap ID conflicts")
+    return joined_needs, joined_gaps
+
+
+# ADR-102 (Proposed): the two order-judges of one dispute answer independently and are
+# each shown the same ID pattern, so two judges can give different gaps or needs one ID
+# (fourth try, 26 Dec 2026: three targets, "judge-<target>-gap-1"). Such a clash between
+# JUDGE_RUN answers only is kept as separate entries: each distinct entry gets its ID
+# plus "-" and the first 12 characters of its content hash, which depends on the content
+# alone, never on artifact order. Equal entries still join as one; a clash that involves
+# a role case or a rebuttal still ends the join, as before. No request byte changes.
+JUDGE_ID_SUFFIX_LENGTH = 12
+
+
+def _joined[T: InputClarificationNeed | ResearchGapRequest](
+    entries: dict[str, list[tuple[str, T]]], field: str, conflict: str
+) -> tuple[T, ...]:
+    from novelty_harness.runtime.tracing.hashing import canonical_hash
+
+    joined: dict[str, T] = {}
+    for key, found in entries.items():
+        distinct: list[T] = []
+        for _, entry in found:
+            if entry not in distinct:
+                distinct.append(entry)
+        if len(distinct) == 1:
+            if key in joined:
+                raise ValueError(conflict)
+            joined[key] = distinct[0]
+            continue
+        if any(kind != "JUDGE_RUN" for kind, _ in found):
+            raise ValueError(conflict)
+        for entry in distinct:
+            unique = (
+                key + "-" + canonical_hash(entry.model_dump(mode="json"))[:JUDGE_ID_SUFFIX_LENGTH]
+            )
+            if unique in joined or unique in entries:
+                raise ValueError(conflict)
+            joined[unique] = entry.model_copy(update={field: unique})
+    return tuple(joined.values())
 
 
 def validate_research_disposition(
