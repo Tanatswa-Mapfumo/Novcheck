@@ -1,6 +1,6 @@
 # ADR-095: Gate A's answer is kept for identical packet and target
 
-- Status: **Proposed**. Needs the owner's card only as part of a file; no validator, guard, store or limit change. Independent review 19 Dec: CONFORMING WITH FINDINGS (two low findings, both handled: an immutability lock test and a memory note). Branch `claude/gate-a-memo` on the v3 card set (38da431a).
+- Status: **Accepted**. Owner card cmsg_013vPvbKqECnSwXDG4Wp1Fhm3hhXkipNFeZCGySnheMq96 answered 2026-12-26T18:57:05Z ("Done, try a fourth time, all changes": judges only, up to 16 calls, at most 1.50 dollars; a retry fixes only the faulty field, differences are picked by number, and a judge answer still refused is recorded while the run goes on). Merged into main at 35bc9a6 (claude/v5-card 70da2b4e). Independent Mac review 26 Dec of 42d91dbe..cfaeb089: CONFORMING WITH FINDINGS (minor: no test shows two packets that differ in content kept apart; only targets are varied). 50 passed.
 - Date: 19 December 2026
 - Follows: ADR-094 (the separate, zero-call report step).
 

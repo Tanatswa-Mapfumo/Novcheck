@@ -1,6 +1,6 @@
 # ADR-098: A rebuttal or judge retry for a wrong enum value asks only for that field
 
-- Status: **Proposed**. Needs the owner's card. Not independently reviewed. Branch `claude/v5-fix-d`. The switch that turns it on is a separate commit.
+- Status: **Accepted**. Owner card cmsg_013vPvbKqECnSwXDG4Wp1Fhm3hhXkipNFeZCGySnheMq96 answered 2026-12-26T18:57:05Z ("Done, try a fourth time, all changes": judges only, up to 16 calls, at most 1.50 dollars; a retry fixes only the faulty field, differences are picked by number, and a judge answer still refused is recorded while the run goes on). Merged into main at 35bc9a6 (claude/v5-card 70da2b4e). Independent Mac review 26 Dec of 28e926f7..7b788117: CONFORMING WITH FINDINGS (minor: the task-guard step inside keep_field_correction can never refuse, so the protection is the canonical-JSON comparison alone; field_faults at phase7_store.py:797 runs outside the try; no test for a rebuttal role fault or a type fault on an enum field). 22 passed; ADR-089 list-patch regression 27 passed.
 - Date: 19 December 2026
 - Follows: ADR-083 (named rule), ADR-089 (patch-style list retry).
 

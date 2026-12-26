@@ -1,6 +1,6 @@
 # ADR-096: A continuation can carry on from a stopped paid session
 
-- Status: **Proposed**. Needs the owner's card. Independent review 19 Dec: CHANGES REQUIRED (a failed call made the session unloadable; answers not pinned; walk uses taken late; ADR-093 source check; walk slack), all fixed. Branch `claude/job-continuation-carry-on` on ADR-094 (`claude/job-continuation-split`, which holds ADR-093).
+- Status: **Accepted**. Owner card cmsg_013vPvbKqECnSwXDG4Wp1Fhm3hhXkipNFeZCGySnheMq96 answered 2026-12-26T18:57:05Z ("Done, try a fourth time, all changes": judges only, up to 16 calls, at most 1.50 dollars; a retry fixes only the faulty field, differences are picked by number, and a judge answer still refused is recorded while the run goes on). Merged into main at 35bc9a6 (claude/v5-card 70da2b4e). Independent Mac review 26 Dec of cfaeb089..b3b8166b: CONFORMING WITH FINDINGS (minor: no end-to-end test that a saved refused answer is replayed, refused again and leads to the same retry; no chaining test; requests_after_walk is read from render.json unchecked, so an edited render could let calls go early, still counted and charged; a stopped request may go any number of times before the walk ends, fail-safe). 19 passed; the end-to-end carry-on test (-k reproduces_the_recorded_workflow) 1 passed.
 - Date: 19 December 2026
 - Follows: ADR-093 (reuse of accepted first passes) and ADR-094 (the paid step ends at freeze).
 

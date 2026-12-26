@@ -1,6 +1,6 @@
 # ADR-097: The report's YAML parity check reads the YAML as a stream
 
-- Status: **Proposed**. Independent review 19 Dec: CHANGES REQUIRED (the streamed check could meet AttributeError or OverflowError from a scalar before the error the whole load raises, and let it escape), fixed: any streamed failure now goes to the whole load. Branch `claude/report-yaml-stream-check` on the v3 card set (38da431a). No validator, guard, store or limit changes: the check answers exactly as before.
+- Status: **Accepted**. Owner card cmsg_013vPvbKqECnSwXDG4Wp1Fhm3hhXkipNFeZCGySnheMq96 answered 2026-12-26T18:57:05Z ("Done, try a fourth time, all changes": judges only, up to 16 calls, at most 1.50 dollars; a retry fixes only the faulty field, differences are picked by number, and a judge answer still refused is recorded while the run goes on). Merged into main at 35bc9a6 (claude/v5-card 70da2b4e). Independent Mac review 26 Dec of b3b8166b..88a3ead7: CONFORMING WITH FINDINGS (minor: the catch-all also catches MemoryError and RecursionError and then runs the heavier whole load, still correct; no test drives validate_rendition_parity with a tampered YAML through the new function). 86 passed.
 - Date: 19 December 2026
 - Follows: REPORT-MEMORY-OPTIONS.md (option M2), ADR-094 (the separate report step).
 

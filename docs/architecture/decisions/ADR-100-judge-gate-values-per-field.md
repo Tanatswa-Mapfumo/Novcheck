@@ -1,6 +1,6 @@
 # ADR-100: Judge rubric v6 states each rule against the exact choices it checks
 
-- Status: **Proposed**. Needs the owner's card. Branch `claude/v5-card` (and `claude/v5-card-but-099`).
+- Status: **Accepted**. Owner card cmsg_013vPvbKqECnSwXDG4Wp1Fhm3hhXkipNFeZCGySnheMq96 answered 2026-12-26T18:57:05Z ("Done, try a fourth time, all changes": judges only, up to 16 calls, at most 1.50 dollars; a retry fixes only the faulty field, differences are picked by number, and a judge answer still refused is recorded while the run goes on). Merged into main at 35bc9a6 (claude/v5-card 70da2b4e). Independent Mac review 26 Dec of 05d2213c..9f302881 (without job_continuation.py and web/assessment.py): CONFORMING WITH FINDINGS (minor: the range also carries the ADR-098 x ADR-099 refused-field-patch recording, untested; no adapter test that a v6 request carries both blocks and v5 does not, nor a byte test that first-pass and rebuttal requests are unchanged; rule=str(rule) would turn None into "None"; stale registry comment and test docstring). 63 passed (run by the Mac).
 - Date: 19 December 2026
 - Follows: ADR-072 (stated output rules), the third try at finishing run 15.
 
