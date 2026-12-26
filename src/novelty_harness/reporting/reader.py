@@ -191,6 +191,13 @@ def no_decision_reason(code: str) -> str | None:
         return None
     first, retry = parsed
     text = "The judge's answer for this part could not be used: " + _refusal_words(first)
+    if retry == UNREADABLE_MESSAGE:
+        # An unreadable first answer is never retried: the adapter refuses it at attempt 1
+        # (kind UNREADABLE, one attempt), and UNREADABLE_MESSAGE is the final rule of no
+        # other kind. So the code's retry part here records no retry (review, 26 Dec).
+        return text + ", and its decision could not be read from it, so no retry was made"
+    if first == UNREADABLE_MESSAGE and retry is None:
+        return text + ", so no retry was made"
     if retry is not None:
         text += ", and its one retry was refused because " + _refusal_words(retry)
     return text
