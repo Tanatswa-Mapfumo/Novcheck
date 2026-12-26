@@ -22,6 +22,7 @@ from novelty_harness.adjudication.compact_display import (
     COMPACT_DISPLAY_VERSION,
     ROLE_PACKET_PROJECTION_KEY,
 )
+from novelty_harness.adjudication.judge_no_decision import JUDGE_NO_DECISION_KEY, RECORD_NOTE
 from novelty_harness.adjudication.packet import AdjudicationCasePacket
 from novelty_harness.adjudication.prompts import RECOVERY_INSTRUCTION as PHASE7_RECOVERY_INSTRUCTION
 from novelty_harness.adjudication.repository import Phase7AdjudicationRepository
@@ -894,9 +895,13 @@ async def _run_with_clients(
             # ADR-065 / ADR-049 amendment, reference profile only: the compact display
             # and the ADR-065 rebuttal and judge versions it selects.
             metadata[ROLE_PACKET_PROJECTION_KEY] = COMPACT_DISPLAY_VERSION
-            # ADR-083/084/089: a rebuttal or judge attempt 2 names attempt 1's rule and
-            # entries; for a list rule it asks only for the corrected lists.
-            metadata[STEP_RECOVERY_KEY] = "patch-items-v1"
+            # ADR-083/084/089/098: a rebuttal or judge attempt 2 names attempt 1's rule
+            # and entries; for a list rule it asks only for the corrected lists, and for
+            # a wrong enum value only for the corrected fields.
+            metadata[STEP_RECOVERY_KEY] = "patch-fields-v1"
+            # ADR-099: a judge answer still refused after its retry is recorded as no
+            # judge decision for that part and order, and the run goes on.
+            metadata[JUDGE_NO_DECISION_KEY] = RECORD_NOTE
         if batch:
             # Reference profile only: the compact display selects the ADR-065 batch
             # versions (p7-batch-*-v3); without it batches keep canonical-typed-v2.

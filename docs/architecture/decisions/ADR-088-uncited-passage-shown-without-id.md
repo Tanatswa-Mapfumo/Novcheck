@@ -44,3 +44,8 @@ The alias is the smallest change that takes the ID away, and run 11 is unchanged
 - A passage ID that appears only in an edge or relation row and never as a shown passage is neither marked (ADR-079) nor aliased. No such ID appears in run 15's display (all 5 passage IDs shown have a PASSAGES row).
 - If a model cites the real ID (only possible from a body rendered before this change), ADR-080's note prints it back, because the packet holds it. Treating uncited packet IDs as unknown there would change ADR-080's items and needs its own decision.
 - The fidelity tests check every value after mapping the aliases back (`render_view`), and the alias itself is checked in `test_compact_display.py`.
+
+## Review fixes (19 Dec, Mac)
+
+- The fail-closed check after rendering (`_check_uncited_ids_hidden`, follow-up d7150a0d) computed its uncited set from the typed packet's bundle passages, while the renderer aliases the IDs in its own `_passages_seen` minus its cited set. The check now reads both: the typed-packet set and the set the renderer actually aliased (`_render_aliased` returns it to `render_compact_display`). An ID either side counts as uncited is refused if it still appears as a whole token. `test_adr088_renderer_aliases_exactly_the_packet_uncited_set` pins that the two sets are equal on run 11 (empty) and on a typed packet with one uncited passage; two further tests check that the renderer's set reaches the check and is enforced. Since the renderer replaces every ID it aliased, adding its set refuses nothing a run accepted before; the display bytes and digests are unchanged.
+- The unused `_render` wrapper is removed (production now calls `_render_aliased`).

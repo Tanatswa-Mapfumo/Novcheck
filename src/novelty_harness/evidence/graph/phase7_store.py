@@ -6,7 +6,7 @@ from functools import partial
 from typing import cast
 from uuid import uuid4
 
-from pydantic import JsonValue
+from pydantic import BaseModel, JsonValue
 from sqlalchemy import Engine, inspect, select
 from sqlalchemy.orm import Session
 
@@ -30,6 +30,7 @@ from novelty_harness.adjudication.context import (
 )
 from novelty_harness.adjudication.counterfactual import (
     CounterfactualLocalization,
+    resolve_counterfactual_choice,
     validate_counterfactual,
 )
 from novelty_harness.adjudication.execution import (
@@ -69,6 +70,14 @@ from novelty_harness.adjudication.judge import (
     resolve_judge_comparisons,
     validate_judge_finding,
 )
+from novelty_harness.adjudication.judge_no_decision import (
+    JUDGE_NO_DECISION_KIND,
+    JudgeNoDecision,
+    JudgeNoDecisionRejected,
+    check_no_decision,
+    judge_no_decision_selected,
+    with_no_judge_decisions,
+)
 from novelty_harness.adjudication.method_registry import (
     DEFAULT_METHOD_SET,
     Phase7MethodSet,
@@ -82,6 +91,7 @@ from novelty_harness.adjudication.models import (
     Phase7RunState,
     Phase7RunTransition,
     SemanticConfiguration,
+    SemanticExecutionRecord,
     StepRecoveryItemsRejected,
     TargetRef,
     TargetScoped,
@@ -99,6 +109,7 @@ from novelty_harness.adjudication.needs import (
 )
 from novelty_harness.adjudication.packet import AdjudicationCasePacket, build_adjudication_case
 from novelty_harness.adjudication.policy import POLICY_VERSION, VerdictPermissionPolicy
+from novelty_harness.adjudication.prompts import JUDGE_RUBRIC_VERSION_V7
 from novelty_harness.adjudication.qualifications import DomainQualification, RobustnessQualification
 from novelty_harness.adjudication.repository import Phase7AuthorityError
 from novelty_harness.adjudication.roles import (
@@ -106,6 +117,7 @@ from novelty_harness.adjudication.roles import (
     Dispute,
     ProsecutionCase,
     RebuttalCase,
+    RoleArgument,
     material_disputes,
     neutral_review_issues,
     validate_defense_case,
@@ -114,8 +126,13 @@ from novelty_harness.adjudication.roles import (
 )
 from novelty_harness.adjudication.step_recovery import (
     StepPatchMismatch,
+    apply_field_patch,
+    apply_step_patch,
+    check_field_patch,
     check_step_items,
     check_step_patch,
+    field_faults,
+    field_patch_model,
 )
 from novelty_harness.domain.enums import VerdictState
 from novelty_harness.domain.ids import AssessmentId
@@ -727,14 +744,262 @@ def load_phase7_artifacts_in_session(
 def _check_step_items(artifact: Phase7Artifact, packet: AdjudicationCasePacket) -> None:
     """ADR-084: a stored execution's step recovery items must fit the packet."""
     execution = artifact.execution
+    if execution is not None and execution.recovery_field_patch is not None:
+        try:  # ADR-098
+            _check_field_patch_derivation(artifact.kind, execution, packet)
+        except (StepRecoveryItemsRejected, StepPatchMismatch) as error:
+            raise Phase7AuthorityError(str(error)) from error
     if execution is None or execution.recovery_items is None:
         return
     try:
         check_step_items(artifact.kind, execution.recovery_items, packet, artifact.target_id)
         if execution.recovery_patch is not None:  # ADR-089
             check_step_patch(execution.recovery_items, execution.recovery_patch)
+            _check_step_patch_derivation(artifact.kind, execution, packet)
     except (StepRecoveryItemsRejected, StepPatchMismatch) as error:
         raise Phase7AuthorityError(str(error)) from error
+
+
+def _check_step_patch_derivation(
+    kind: str, execution: SemanticExecutionRecord, packet: AdjudicationCasePacket
+) -> None:
+    """ADR-089 review (19 Dec, Mac): re-derive the proposal as the adapter did, from
+    attempt 1's stored answer (bound to its response_hash by the record) and the patch:
+    read strictly, apply the patch, read strictly again, project unproved gate D gaps."""
+    model = {"REBUTTAL": RebuttalCase, "JUDGE_RUN": JudgeFinding}.get(kind)
+    if model is None or execution.recovery_items is None or execution.recovery_patch is None:
+        raise StepRecoveryItemsRejected("Stored step list patch has no derivation")
+    try:
+        first = model.model_validate_json(
+            canonical_json(execution.recovery_first_response), strict=True
+        )
+        merged = apply_step_patch(
+            execution.recovery_items, first.model_dump(mode="json"), execution.recovery_patch
+        )
+        derived = clarify_unproved_gate_d(
+            _resolve_choices(
+                execution, model.model_validate_json(canonical_json(merged), strict=True), packet
+            ),
+            packet,
+        )
+    except ValueError as error:  # pydantic ValidationError is a ValueError
+        raise StepRecoveryItemsRejected("Stored step list patch does not re-derive") from error
+    if canonical_hash(derived) != execution.proposal_hash:
+        raise StepRecoveryItemsRejected("Stored step list patch does not re-derive the proposal")
+
+
+def _resolve_choices[M: BaseModel](
+    execution: SemanticExecutionRecord, proposal: M, packet: AdjudicationCasePacket
+) -> M:
+    """ADR-101: a rubric v7 judge answer is re-derived as the adapter read it, with a
+    counterfactual named "choice N" written out from the packet's choices."""
+    if isinstance(proposal, JudgeFinding) and execution.prompt_version == JUDGE_RUBRIC_VERSION_V7:
+        return cast(M, resolve_counterfactual_choice(proposal, packet))
+    return proposal
+
+
+def _check_field_patch_derivation(
+    kind: str, execution: SemanticExecutionRecord, packet: AdjudicationCasePacket
+) -> None:
+    """ADR-098: re-derive a field patch's proposal from attempt 1's stored answer (bound
+    to its response_hash by the record): attempt 1 must fail the schema in exactly the
+    named fields, and the patch written in, read strictly and with unproved gate D gaps
+    projected, must be the stored proposal."""
+    fields = execution.recovery_fields
+    patch = execution.recovery_field_patch
+    if fields is None or patch is None:
+        raise StepRecoveryItemsRejected("Stored step field patch has no derivation")
+    model = {"REBUTTAL": RebuttalCase, "JUDGE_RUN": JudgeFinding}.get(kind)
+    if model is None or model is not field_patch_model(kind):
+        raise StepRecoveryItemsRejected("Stored step field patch has no derivation")
+    first = execution.recovery_first_response
+    if field_faults(model, first) != fields:
+        raise StepRecoveryItemsRejected("Stored step field patch names other fields")
+    check_field_patch(fields, patch)
+    try:
+        merged = apply_field_patch(fields, first, patch)
+        derived = clarify_unproved_gate_d(
+            _resolve_choices(
+                execution, model.model_validate_json(canonical_json(merged), strict=True), packet
+            ),
+            packet,
+        )
+    except ValueError as error:  # pydantic ValidationError is a ValueError
+        raise StepRecoveryItemsRejected("Stored step field patch does not re-derive") from error
+    if canonical_hash(derived) != execution.proposal_hash:
+        raise StepRecoveryItemsRejected("Stored step field patch does not re-derive the proposal")
+
+
+def _expected_judge_run_id(
+    run_id: str,
+    dispute: Dispute,
+    packet: AdjudicationCasePacket,
+    arguments: tuple[RoleArgument, RoleArgument],
+    order: tuple[str, str],
+    model_config_id: str,
+    rubric_version: str,
+) -> str:
+    return "p7judge_" + canonical_hash(
+        {
+            "run_id": run_id,
+            "dispute_id": dispute.dispute_id,
+            "packet_id": packet.case_id,
+            "arguments": [arg.model_dump(mode="json") for arg in arguments],
+            "order": list(order),
+            "model_config_id": model_config_id,
+            "rubric": rubric_version,
+        }
+    )
+
+
+def _check_judge_no_decision(
+    record: JudgeNoDecision,
+    run_id: str,
+    packet: AdjudicationCasePacket,
+    dispute: Dispute,
+    arguments: tuple[RoleArgument, RoleArgument],
+    artifacts: tuple[AnyPhase7Artifact, ...],
+    *,
+    frozen: bool,
+) -> None:
+    """ADR-099: a no-decision record names exactly the judge call it replaces (the
+    p7judge_ ID that call would have had) and the committed judge configuration it ran
+    under, which must select ``phase7_judge_no_decision=record-v1``."""
+    configurations = [
+        a
+        for a in artifacts
+        if a.kind == "SEMANTIC_CONFIGURATION" and a.artifact_id == record.configuration_id
+    ]
+    try:
+        check_no_decision(record)
+        if len(configurations) != 1:
+            raise JudgeNoDecisionRejected("judge no-decision has no committed configuration")
+        config = SemanticConfiguration.model_validate_json(configurations[0].document_json)
+        actual = config.configuration.get("config")
+        metadata = actual.get("metadata") if isinstance(actual, dict) else None
+        selected = isinstance(metadata, dict) and judge_no_decision_selected(metadata)
+    except JudgeNoDecisionRejected as error:
+        raise Phase7AuthorityError(str(error)) from error
+    if (
+        not selected
+        or config.semantic_kind != "JUDGE_RUN"
+        or config.execution_mode != "SEMANTIC_RUNNER"
+        or config.target_id != record.target_id
+        or config.model_config_id != record.model_config_id
+        or config.prompt_version != record.rubric_version
+        or registered_method("JUDGE_RUN", record.rubric_version) is None
+        or (not frozen and not is_current_version("JUDGE_RUN", record.rubric_version))
+        or record.dispute_id != dispute.dispute_id
+        or record.target_id != dispute.target_id
+        or record.packet_id != packet.case_id
+        or record.evidence_digest != packet.digest
+        or record.argument_ids != tuple(arg.argument_id for arg in arguments)
+        or record.run_id
+        != _expected_judge_run_id(
+            run_id,
+            dispute,
+            packet,
+            arguments,
+            record.order,
+            record.model_config_id,
+            record.rubric_version,
+        )
+    ):
+        raise Phase7AuthorityError(
+            "Judge no-decision record differs from its dispute, call or configuration"
+        )
+
+
+def _check_undecided_dispute(
+    run_id: str,
+    packet: AdjudicationCasePacket,
+    dispute: Dispute,
+    arguments: tuple[RoleArgument, RoleArgument],
+    runs: tuple[CounterbalanceRun, ...],
+    records: tuple[JudgeNoDecision, ...],
+    probes: tuple[JudgeProbeRegistration, ...],
+    artifacts: tuple[AnyPhase7Artifact, ...],
+    *,
+    frozen: bool,
+) -> None:
+    """ADR-099 freeze check of a dispute holding a no-decision record."""
+    model_ids = {r.model_config_id for r in (*runs, *records)}
+    if not model_ids or len(model_ids) > 2 or {p.model_config_id for p in probes} != model_ids:
+        raise Phase7AuthorityError("Frozen primary/alternate designation differs")
+    if len(probes) != len(model_ids) or "PRIMARY" not in {p.probe_role for p in probes}:
+        raise Phase7AuthorityError("Frozen primary/alternate designation differs")
+    for model_id in model_ids:
+        model_runs = tuple(r for r in runs if r.model_config_id == model_id)
+        model_records = tuple(r for r in records if r.model_config_id == model_id)
+        orders = sorted((*(r.order for r in model_runs), *(r.order for r in model_records)))
+        if orders != [("A", "B"), ("B", "A")]:
+            raise Phase7AuthorityError(
+                "Frozen judge order lacks exactly one run or no-decision record"
+            )
+        for judge_run in model_runs:
+            validate_judge_finding(judge_run.finding, packet, arguments)
+            if (
+                judge_run.run_id
+                != _expected_judge_run_id(
+                    run_id,
+                    dispute,
+                    packet,
+                    arguments,
+                    judge_run.order,
+                    model_id,
+                    judge_run.rubric_version,
+                )
+                or judge_run.packet_id != packet.case_id
+                or judge_run.evidence_digest != packet.digest
+                or judge_run.argument_ids != tuple(arg.argument_id for arg in arguments)
+                or judge_run.rubric_version != committed_judge_rubric(judge_run.run_id, artifacts)
+            ):
+                raise Phase7AuthorityError(
+                    "Frozen judge packet, arguments, evidence or rubric differs"
+                )
+        for record in model_records:
+            _check_judge_no_decision(
+                record, run_id, packet, dispute, arguments, artifacts, frozen=frozen
+            )
+
+
+def _committed_dispute_arguments(
+    committed: tuple[AnyPhase7Artifact, ...], packet: AdjudicationCasePacket, dispute_id: str
+) -> tuple[Dispute, tuple[RoleArgument, RoleArgument]]:
+    """The committed current dispute and its neutral arguments (as a judge run's)."""
+    dispute = next(
+        (
+            d
+            for item in committed
+            if item.kind == "DISPUTE"
+            for d in (Dispute.model_validate_json(item.document_json),)
+            if d.dispute_id == dispute_id
+        ),
+        None,
+    )
+    if dispute is None:
+        raise Phase7AuthorityError("Judge record lacks a committed dispute")
+    prosecution = _one_for_target(
+        _artifact_documents(committed, "PROSECUTION_CASE", ProsecutionCase, packet=packet),
+        dispute.target_id,
+    )
+    defense = _one_for_target(
+        _artifact_documents(committed, "DEFENSE_CASE", DefenseCase, packet=packet),
+        dispute.target_id,
+    )
+    rebuttals = tuple(
+        sorted(
+            (
+                r
+                for r in _artifact_documents(committed, "REBUTTAL", RebuttalCase)
+                if r.target_id == dispute.target_id
+            ),
+            key=lambda item: item.rebuttal_id,
+        )
+    )
+    if dispute not in neutral_review_issues(prosecution, defense, packet, rebuttals=rebuttals):
+        raise Phase7AuthorityError("Judge record uses obsolete dispute candidates")
+    return dispute, dispute_arguments(dispute, prosecution, defense, rebuttals=rebuttals)
 
 
 def record_phase7_artifact(
@@ -751,6 +1016,7 @@ def record_phase7_artifact(
         raise Phase7AuthorityError("First-pass artifact requires CASE_BUILT run")
     judging_artifact = artifact.kind in {
         "JUDGE_RUN",
+        JUDGE_NO_DECISION_KIND,
         "COUNTERBALANCE_COMPARISON",
         "JUDGE_RESOLUTION",
         "GATE_A",
@@ -960,6 +1226,25 @@ def record_phase7_artifact(
             raise Phase7AuthorityError(
                 "Judge run packet, arguments, rubric or configuration differs"
             )
+        if any(
+            JudgeNoDecision.model_validate_json(a.document_json).run_id == proposal.run_id
+            for a in committed
+            if a.kind == JUDGE_NO_DECISION_KIND
+        ):  # ADR-099: one judge call has a run or a no-decision record, never both
+            raise Phase7AuthorityError("Judge call already has a run or no-decision record")
+    elif artifact.kind == JUDGE_NO_DECISION_KIND:
+        proposal = JudgeNoDecision.model_validate_json(artifact.document_json)
+        dispute, arguments = _committed_dispute_arguments(committed, packet, proposal.dispute_id)
+        _check_judge_no_decision(
+            proposal, run_id, packet, dispute, arguments, committed, frozen=False
+        )
+        if any(
+            json.loads(a.document_json).get("run_id") == proposal.run_id
+            for a in committed
+            if a.kind in {"JUDGE_RUN", JUDGE_NO_DECISION_KIND}
+            and a.artifact_id != artifact.artifact_id
+        ):
+            raise Phase7AuthorityError("Judge call already has a run or no-decision record")
     elif artifact.kind == "REBUTTAL":
         proposal = validate_rebuttal_case(
             RebuttalCase.model_validate_json(artifact.document_json), packet
@@ -1698,7 +1983,7 @@ def _validate_phase7_freeze_in_session(
     rubrics = {
         json.loads(a.document_json).get("rubric_version")
         for a in artifacts
-        if a.kind == "JUDGE_RUN"
+        if a.kind in {"JUDGE_RUN", JUDGE_NO_DECISION_KIND}
     }
     run_set: Phase7MethodSet = next(iter(method_sets)) if method_sets else DEFAULT_METHOD_SET
     current_rubric = current_method("JUDGE_RUN", run_set).version
@@ -1742,6 +2027,7 @@ def _validate_phase7_freeze_in_session(
         "RESEARCH_GAP_DISPOSITION": ResearchGapDisposition,
         "INPUT_NEED": InputClarificationNeed,
         "JUDGE_RUN": CounterbalanceRun,
+        JUDGE_NO_DECISION_KIND: JudgeNoDecision,
         "JUDGE_PROBE": JudgeProbeRegistration,
         "COUNTERBALANCE_COMPARISON": CounterbalanceComparison,
         "JUDGE_RESOLUTION": JudgeResolution,
@@ -1816,6 +2102,7 @@ def _validate_phase7_freeze_in_session(
     stored_disputes = _artifact_documents(artifacts, "DISPUTE", Dispute)
     probes = _artifact_documents(artifacts, "JUDGE_PROBE", JudgeProbeRegistration)
     judge_runs = _artifact_documents(artifacts, "JUDGE_RUN", CounterbalanceRun)
+    no_decisions = _artifact_documents(artifacts, JUDGE_NO_DECISION_KIND, JudgeNoDecision)
     comparisons = _artifact_documents(
         artifacts, "COUNTERBALANCE_COMPARISON", CounterbalanceComparison
     )
@@ -1890,6 +2177,7 @@ def _validate_phase7_freeze_in_session(
     used_judge_runs: set[str] = set()
     used_comparisons: set[str] = set()
     used_resolutions: set[str] = set()
+    used_no_decisions: set[str] = set()
     for target in expected_targets:
         # On load, each case under its own registered method version, which its
         # execution (single role) or batch closure (batch item) already binds.
@@ -1960,6 +2248,7 @@ def _validate_phase7_freeze_in_session(
             raise Phase7AuthorityError("Frozen qualification is not repository validated")
         witnesses: list[JudgeFinding] = []
         stability = JudgeStability.STABLE
+        target_no_decisions: list[JudgeNoDecision] = []
         for dispute in current:
             facts = GateFacts(
                 gate_a=gate_a,
@@ -1980,6 +2269,28 @@ def _validate_phase7_freeze_in_session(
             )
             arguments = dispute_arguments(dispute, prosecution, defense, rebuttals=target_rebuttals)
             dispute_runs = tuple(r for r in judge_runs if r.dispute_id == dispute.dispute_id)
+            dispute_none = tuple(r for r in no_decisions if r.dispute_id == dispute.dispute_id)
+            if dispute_none:
+                # ADR-099: a refused judge answer was recorded for this dispute. Every
+                # configured judge still covers both orders, each with exactly one run
+                # or one record; no comparison or resolution exists; the target is
+                # order-unstable and states the refusal.
+                _check_undecided_dispute(
+                    run_id,
+                    packet,
+                    dispute,
+                    arguments,
+                    dispute_runs,
+                    dispute_none,
+                    tuple(p for p in probes if p.dispute_id == dispute.dispute_id),
+                    artifacts,
+                    frozen=frozen,
+                )
+                used_judge_runs.update(r.run_id for r in dispute_runs)
+                used_no_decisions.update(r.record_id for r in dispute_none)
+                target_no_decisions.extend(dispute_none)
+                stability = JudgeStability.MATERIAL_ORDER_INSTABILITY
+                continue
             model_ids = {r.model_config_id for r in dispute_runs}
             if not model_ids or len(model_ids) > 2:
                 raise Phase7AuthorityError(
@@ -2133,19 +2444,24 @@ def _validate_phase7_freeze_in_session(
                 raise Phase7AuthorityError(
                     "Frozen gate differs from repository facts and resolved semantics"
                 )
-        finding = VerdictPermissionPolicy().evaluate(
-            packet=packet,
-            gate_a=gate_a,
-            gate_b=gate_b,
-            gate_c=gate_c,
-            gate_d=gate_d,
-            stability=stability,
-            robustness=robustness,
-            domain=domain,
+        finding = with_no_judge_decisions(
+            VerdictPermissionPolicy().evaluate(
+                packet=packet,
+                gate_a=gate_a,
+                gate_b=gate_b,
+                gate_c=gate_c,
+                gate_d=gate_d,
+                stability=stability,
+                robustness=robustness,
+                domain=domain,
+            ),
+            target_no_decisions,
         )
         actual_findings.append(finding)
     if (
-        set(used_judge_runs) != {r.run_id for r in judge_runs}
+        set(used_no_decisions) != {r.record_id for r in no_decisions}
+        or len(used_no_decisions) != len(no_decisions)
+        or set(used_judge_runs) != {r.run_id for r in judge_runs}
         or set(used_comparisons) != {c.comparison_id for c in comparisons}
         or set(used_resolutions) != {r.resolution_id for r in resolutions}
     ):

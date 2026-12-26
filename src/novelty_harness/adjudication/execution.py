@@ -21,8 +21,9 @@ from novelty_harness.adjudication.models import (
     SemanticExecutionRecord,
 )
 from novelty_harness.adjudication.step_recovery import (
-    PATCH_NOTE,
+    PATCH_NOTES,
     approved_invocation_texts,
+    check_field_patch,
     check_step_patch,
     step_recovery_note,
 )
@@ -157,22 +158,28 @@ def validate_semantic_execution(
                 config.semantic_kind,
                 metadata if isinstance(metadata, dict) else {},
                 execution.recovery_items,
+                prompt_version=config.prompt_version,
+                fields=execution.recovery_fields,  # ADR-098: only under patch-fields-v1
             )
         }
         if execution.invocation_prompt_hash not in allowed_hashes:
             raise ValueError(
                 "Semantic invocation prompt hash is not the approved instruction/recovery"
             )
-        # ADR-089: a patch is stored exactly when a patch-items-v1 retry named items,
-        # and it holds exactly the lists that retry asked for.
+        # ADR-089: a patch is stored exactly when a patch-items-v1 (or ADR-098
+        # patch-fields-v1) retry named items, and it holds exactly the lists that retry
+        # asked for.
         patched = (
             execution.recovery_items is not None
-            and step_recovery_note(metadata if isinstance(metadata, dict) else {}) == PATCH_NOTE
+            and step_recovery_note(metadata if isinstance(metadata, dict) else {}) in PATCH_NOTES
         )
         if patched != (execution.recovery_patch is not None):
             raise ValueError("Semantic execution list patch differs from its configuration")
         if execution.recovery_patch is not None and execution.recovery_items is not None:
             check_step_patch(execution.recovery_items, execution.recovery_patch)
+        if execution.recovery_field_patch is not None and execution.recovery_fields is not None:
+            # ADR-098: the approved text above already required patch-fields-v1.
+            check_field_patch(execution.recovery_fields, execution.recovery_field_patch)
         actual_config = config.configuration.get("config")
         if not isinstance(actual_config, dict) or execution.model_name != actual_config.get(
             "model"
@@ -188,6 +195,11 @@ def validate_semantic_execution(
         proposal.get(entry.field) != list(entry.ids) for entry in execution.recovery_patch.lists
     ):  # ADR-089: the stored proposal holds exactly the patched lists
         raise ValueError("Semantic execution proposal differs from its list patch")
+    if execution.recovery_field_patch is not None and any(
+        entry.field not in proposal or proposal[entry.field] != entry.value
+        for entry in execution.recovery_field_patch.fields
+    ):  # ADR-098: the stored proposal holds exactly the patched values
+        raise ValueError("Semantic execution proposal differs from its field patch")
     if "prompt_version" in proposal and proposal["prompt_version"] != execution.prompt_version:
         raise ValueError("Proposal prompt version differs from actual execution")
     if artifact.kind == "JUDGE_RUN" and (

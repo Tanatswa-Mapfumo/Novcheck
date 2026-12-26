@@ -7,13 +7,15 @@ own, byte for byte. Mock transports only: no network, no credential, no paid cal
 
 import argparse
 import asyncio
+import contextlib
 import hashlib
 import json
 import re
+import sqlite3
 from collections import Counter
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import pytest
@@ -390,6 +392,7 @@ def test_continuation_reproduces_the_recorded_workflow_from_its_saved_store(
     directory, workflow, result = _workflow(tmp_path / ("c" * 32))
     check_continuation(directory, workflow.bodies, result.report_id, tmp_path)
     check_reuse(directory, workflow.bodies, tmp_path)
+    check_session(directory, workflow.bodies, tmp_path)
 
 
 _FRESH_IDS = re.compile(
@@ -642,3 +645,149 @@ def test_a_render_without_the_selector_key_is_read_as_named_rule_v1(
     finally:
         cont.set_batch_recovery(before)
     assert not list(kit["evidence"].rglob("*"))
+
+
+class _StopAtFirstJudge(_Capture):
+    """The recorded transport, failing the first judge request (a stop part-way)."""
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        if probe.task_of(json.loads(request.content)) == "phase7_judge":
+            raise httpx.ConnectError("test stop at the first judge", request=request)
+        return super().__call__(request)
+
+
+def _paid_run(
+    kit: dict[str, Path],
+    directory: Path,
+    digest: str,
+    job: Any,
+    *,
+    permission: str,
+    rendered: Path,
+    transport: _Capture,
+    reuse: Any = None,
+) -> dict[str, Any]:
+    before = live_smoke.ledger_total(kit["jobs"])[0]
+    record = _record(digest, probe_permission=permission, prior_actual_calls=before)
+    args = _args(kit, directory, digest, record)
+    args.rendered = rendered
+    with pytest.MonkeyPatch.context() as env:
+        for name in cont.PROXY_VARIABLES:
+            env.delenv(name, raising=False)
+            env.delenv(name.lower(), raising=False)
+        return cont.paid(
+            args,
+            job,
+            transport=httpx.MockTransport(transport),
+            read_key=lambda _c: FAKE_KEY,
+            now=OFF_PEAK,
+            reuse=reuse,
+        )
+
+
+_RUN_IDENTITY = re.compile(
+    r"^(p7batchinvoke|p7batchoutcome|p7batchitem|wirereservation|wirecheckpoint)_[0-9a-f]+$"
+)
+
+
+def _frozen_findings(paid: Path, adjudication_id: str) -> Any:
+    """The frozen document with the run's own identities masked by kind and position."""
+    with contextlib.closing(
+        sqlite3.connect(f"file:{paid / 'work' / 'phase6.sqlite3'}?mode=ro", uri=True)
+    ) as store:
+        (document,) = store.execute(
+            "select document_json from phase7_frozen_manifests where adjudication_id = ?",
+            (adjudication_id,),
+        ).fetchone()
+    frozen = json.loads(document)
+    del frozen["adjudication_id"], frozen["frozen_at"]
+    seen: dict[str, str] = {}
+
+    def mask(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {k: mask(v) for k, v in cast(dict[str, Any], value).items()}
+        if isinstance(value, list):
+            return [mask(v) for v in cast(list[Any], value)]
+        if isinstance(value, str) and (match := _RUN_IDENTITY.match(value)):
+            return seen.setdefault(value, f"{match.group(1)}#{len(seen)}")
+        return value
+
+    return mask(frozen)
+
+
+def check_session(directory: Path, bodies: list[tuple[str, str]], tmp_path: Path) -> None:
+    """ADR-096: a paid continuation that stopped at its first judge is carried on from
+    every answer it received. The carried-on run sends only the requests from the stop
+    on, writes ledger rows only for those, freezes the same findings as the full run,
+    and its reader report states the reused answers."""
+    original = [(t, h) for t, h in bodies if t in PHASE7]
+    first = next((tmp_path / "evidence").glob("*/probe-01"))
+    full = json.loads((first / "summary.json").read_text())
+    digest = full["packet_digest"]
+    job = cont.Job.load(directory, expect_packet_digest=digest, need_answers=True)
+    kit = {"jobs": tmp_path / "jobs", "evidence": tmp_path / "evidence", "root": tmp_path}
+
+    # 1. A paid run that stops at its first judge request.
+    (tmp_path / "kit-stop").mkdir()
+    kit["root"] = tmp_path / "kit-stop"
+    stopping = _StopAtFirstJudge()
+    stopped = _paid_run(
+        kit,
+        directory,
+        digest,
+        job,
+        permission="continuation-test-03",
+        rendered=tmp_path / "render" / "render.json",
+        transport=stopping,
+    )
+    assert stopped["stop"] is not None and stopped["adjudication_id"] is None
+    assert not [b for b in stopping.bodies if b[0] == "phase7_judge"]
+    source = next(kit["evidence"].glob("*/probe-03"))
+
+    # 2. The render walks the stopped run's answers and stops at the judge.
+    reuse = cont.SessionReuse.load(source, job)
+    rendered = cont.render(job, tmp_path / "render-session", reuse)
+    assert rendered["complete"], rendered["stop"]
+    assert rendered["reused_session"] == reuse.describe()
+    walked = [r["request_sha256"] for r in rendered["walk"]]
+    assert walked == [h for _t, h in stopping.bodies]  # everything answered before
+    assert not Counter(stopping.bodies) - Counter(original)  # the workflow's own requests
+    assert len(rendered["requests_after_walk"]) == 1
+
+    # 3. The carried-on paid run sends only the rest, and freezes the same findings.
+    (tmp_path / "kit-session").mkdir()
+    kit["root"] = tmp_path / "kit-session"
+    before = live_smoke.ledger_total(kit["jobs"])[0]
+    carry = _Capture()
+    reuse = cont.SessionReuse.load(source, job)
+    summary = _paid_run(
+        kit,
+        directory,
+        digest,
+        job,
+        permission="continuation-test-04",
+        rendered=tmp_path / "render-session" / "render.json",
+        transport=carry,
+        reuse=reuse,
+    )
+    assert summary["stop"] is None, summary["stop"]
+    # Each run draws its own batch invocation, outcome, item and wire identities, so the
+    # frozen ID differs (it does for an ADR-093 reuse run too); the frozen findings match.
+    second = next(kit["evidence"].glob("*/probe-04"))
+    assert summary["adjudication_id"] and summary["adjudication_id"] != full["adjudication_id"]
+    assert _frozen_findings(second, summary["adjudication_id"]) == _frozen_findings(
+        first, full["adjudication_id"]
+    )
+    assert Counter(carry.bodies) == Counter(original) - Counter(stopping.bodies)
+    sent = len(carry.bodies)
+    assert live_smoke.ledger_total(kit["jobs"])[0] == before + sent
+    ledger = kit["jobs"] / "probe-continuation-test-04"
+    assert len((ledger / "model-usage-live.jsonl").read_text().splitlines()) == sent
+    assert len(list((second / "sent").glob("*.reused-not-sent.json"))) == len(walked)
+    assert summary["walk"] == rendered["walk"] and summary["walk_calls"] == 0
+    reported = cont.report_only(job, second, tmp_path / "report-session")
+    assert reported["stop"] is None, reported["stop"]
+    evidence_md = Path(reported["output_paths"]["evidence.md"]).read_text()
+    summary_md = Path(reported["output_paths"]["summary.md"]).read_text()
+    assert "carried on from an earlier session" in summary_md and "probe-03" in summary_md
+    assert "## G. Reused earlier answers" in evidence_md

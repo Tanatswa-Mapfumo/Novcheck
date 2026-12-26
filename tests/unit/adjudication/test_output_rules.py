@@ -66,6 +66,18 @@ SYSTEM_INPUT_LITERALS = frozenset(
         "Judge needs two distinct argument records",
     }
 )
+from novelty_harness.adjudication.prompts import (  # noqa: E402
+    JUDGE_BASIS_SENTENCE_V5,
+    JUDGE_BASIS_SENTENCE_V6,
+    JUDGE_COUNTERFACTUAL_EMPTY_SENTENCE,
+    JUDGE_COUNTERFACTUAL_SENTENCE_V5,
+    JUDGE_COUNTERFACTUAL_SENTENCE_V6,
+    JUDGE_GATES_SEPARATE_SENTENCE,
+    JUDGE_GATES_SHARED_SENTENCE,
+    JUDGE_INSTRUCTION_V6,
+    JUDGE_INSTRUCTION_V7,
+)
+
 V5_INSTRUCTIONS: dict[RuleRole, str] = {
     "PROSECUTION": prompts.PROSECUTOR_INSTRUCTION_V5,
     "DEFENSE": prompts.DEFENDER_INSTRUCTION_V5,
@@ -131,12 +143,40 @@ def test_v5_drops_the_gate_d_access_invitation() -> None:
         assert "When that line says none, no Gate D gap is possible." in instruction
 
 
+def test_judge_v6_gives_each_gate_field_its_own_values() -> None:
+    """ADR-100: on 19 Dec a judge answered proposed_gate_c "UNRESOLVED", offered by the
+    v5 sentence shared by both gate fields. v6 differs from v5 only in that sentence
+    (listing exactly each field's schema values) and in the counterfactual sentence,
+    which points to the counterfactual_choices block."""
+    from novelty_harness.adjudication.judge import JudgeFinding
+
+    v5 = V5_INSTRUCTIONS["JUDGE"]
+    assert v5.count(JUDGE_GATES_SHARED_SENTENCE) == 1
+    assert JUDGE_INSTRUCTION_V6 == v5.replace(
+        JUDGE_GATES_SHARED_SENTENCE, JUDGE_GATES_SEPARATE_SENTENCE
+    ).replace(
+        JUDGE_COUNTERFACTUAL_SENTENCE_V5,
+        JUDGE_COUNTERFACTUAL_SENTENCE_V6 + JUDGE_COUNTERFACTUAL_EMPTY_SENTENCE,
+    ).replace(JUDGE_BASIS_SENTENCE_V5, JUDGE_BASIS_SENTENCE_V6)
+    assert "use DISPUTED, UNASSESSABLE or UNRESOLVED" not in JUDGE_INSTRUCTION_V6
+    schema = JudgeFinding.model_json_schema()
+    for field in ("proposed_gate_c", "proposed_gate_d"):
+        (choice,) = [c for c in schema["properties"][field]["anyOf"] if "enum" in c]
+        listed = JUDGE_GATES_SEPARATE_SENTENCE.split(f"{field} takes only ")[1].split(" or null")[0]
+        assert set(listed.replace(" or ", ", ").split(", ")) == set(choice["enum"]), field
+    v5_method = PHASE7_METHODS.lookup("JUDGE_RUN", "p7-judge-rubric-v5")
+    assert v5_method is not None and v5_method.instruction == v5  # stays registered
+
+
 def test_compact_set_uses_the_v5_methods_on_the_same_rule_set() -> None:
     expected = {
         "PROSECUTION_CASE": ("p7-prosecutor-v5", V5_INSTRUCTIONS["PROSECUTION"]),
         "DEFENSE_CASE": ("p7-defender-v5", V5_INSTRUCTIONS["DEFENSE"]),
-        "REBUTTAL": ("p7-rebuttal-v5", V5_INSTRUCTIONS["REBUTTAL"]),
-        "JUDGE_RUN": ("p7-judge-rubric-v5", V5_INSTRUCTIONS["JUDGE"]),
+        # ADR-091: v6 keeps v5's instruction; the request shows the dispute arguments.
+        "REBUTTAL": ("p7-rebuttal-v6", V5_INSTRUCTIONS["REBUTTAL"]),
+        # ADR-100: v6 is v5 with the judge-gates sentence split per field.
+        # ADR-101 switch: v7 names the counterfactual by number.
+        "JUDGE_RUN": ("p7-judge-rubric-v7", JUDGE_INSTRUCTION_V7),
         "BATCH_PROSECUTION": ("p7-batch-prosecution-v4", V5_INSTRUCTIONS["PROSECUTION"]),
         "BATCH_DEFENSE": ("p7-batch-defense-v4", V5_INSTRUCTIONS["DEFENSE"]),
     }
@@ -148,6 +188,9 @@ def test_compact_set_uses_the_v5_methods_on_the_same_rule_set() -> None:
     # v4 stays registered so frozen records re-verify.
     assert PHASE7_METHODS.lookup("PROSECUTION_CASE", "p7-prosecutor-v4") is not None
     assert PHASE7_METHODS.lookup("BATCH_DEFENSE", "p7-batch-defense-v3") is not None
+    v5 = PHASE7_METHODS.lookup("REBUTTAL", "p7-rebuttal-v5")
+    v6 = current_method("REBUTTAL", COMPACT_METHOD_SET)
+    assert v5 is not None and v5.instruction_hash == v6.instruction_hash
     assert NAMED_RULE_KEEP_VERSIONS == {
         current_method("BATCH_PROSECUTION", COMPACT_METHOD_SET).version,
         current_method("BATCH_DEFENSE", COMPACT_METHOD_SET).version,

@@ -32,6 +32,12 @@ No Phase 7 prompt, validator, guard, store, limit or stored identity changes. Fi
 
 ## Limits
 
-- No test yet binds an accepted challenge with a repeated argument ID across targets (the obligation fix); the fixture has no such resolution.
+- (Closed by the review fixes, 3.) A test now binds an accepted challenge with an argument ID repeated across targets.
 - The model's `case_id` stays meaningless and repeated. The report does not show it as an identity; the reader sees role and target.
 - A future step that keys anything else by `case_id` alone would meet the same collision; the replay to the report is the check.
+
+## Review fixes (19 Dec, Mac)
+
+1. **`is_role_ref` is exact.** It used to accept any path whose first element was not a role tag. It now accepts only what the report builds: the case's reference (path `()`, or `role_path(case)` for a repeated case_id, the two paths `role_ref` accepts) and the accepted-challenge field reference of a prosecution case (that path, then `"challenges"` and the index of an existing challenge). Every other path is refused (tests: other first elements, a string index, an index past the last challenge, deeper paths, `points`, the other role's tag, another target, a defence case with a field path). The report builds only these forms (`report_input` and `obligations`), and its one caller (`fallback`, the ACCEPTED_CHALLENGE obligation) receives only these, so no report the code builds for real inputs changes.
+2. **Cross-version test.** With distinct case_ids, the bundle digest, the bundle and all nine fallback sections are identical between the current code and the pre-ADR-092 code restored in place (empty role path, lookup by case_id alone, obligation match by native_id). The fixture holds an accepted challenge, so the obligation path is covered.
+3. **Cross-target test.** Every role case on two targets shares one case_id, and both targets carry the same prosecution argument ID and the same defence point ID. The report keeps four references (role × target) with distinct digests, each matching only its own case; the judge's accepted challenge binds only to its own target's prosecution case (`("PROSECUTION", target, "challenges", 0)`); fallback renders it. This closes the first Limit below.

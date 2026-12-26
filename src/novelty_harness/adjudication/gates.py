@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 from typing import TYPE_CHECKING, Literal, cast
 
 from pydantic import JsonValue
@@ -42,6 +43,11 @@ GateBPermission = Literal[
     "MEANINGFUL_BOUNDED_POSITIVE_COMPARISON",
     "STRONG_POSITIVE_COVERAGE",
 ]
+
+
+# ADR-095: distinct (packet, target) inputs kept; a packet has at most a few dozen targets.
+# Each entry holds its packet JSON as key (run 15: about 0.4 MB), so at most about 25 MB.
+GATE_A_MEMO_SIZE = 64
 
 
 class GateFinding(TargetScoped):
@@ -86,10 +92,21 @@ class GateDFinding(GateFinding):
 def evaluate_gate_a(
     packet: AdjudicationCasePacket, target: TargetRef
 ) -> tuple[GateAFinding, tuple[InputClarificationNeed, ...]]:
-    """Determine claim-input comparison permission without dispatching research."""
+    """Determine claim-input comparison permission without dispatching research.
 
-    packet = AdjudicationCasePacket.model_validate_json(packet.model_dump_json())
-    target = TargetRef.model_validate_json(target.model_dump_json())
+    ADR-095: the answer depends only on the packet's and target's exact JSON, so it is
+    kept for repeated identical inputs within a process. Every distinct input is still
+    validated in full (the packet is re-parsed from its JSON as before); a refusal is
+    never kept, so it is raised again each time. The returned models are frozen."""
+    return _evaluate_gate_a_json(packet.model_dump_json(), target.model_dump_json())
+
+
+@functools.lru_cache(maxsize=GATE_A_MEMO_SIZE)
+def _evaluate_gate_a_json(
+    packet_json: str, target_json: str
+) -> tuple[GateAFinding, tuple[InputClarificationNeed, ...]]:
+    packet = AdjudicationCasePacket.model_validate_json(packet_json)
+    target = TargetRef.model_validate_json(target_json)
     profile = next(
         (
             item

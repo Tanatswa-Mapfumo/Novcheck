@@ -425,18 +425,37 @@ def role_ref(bundle: ReportBundle, case: ProsecutionCase | DefenseCase) -> Autho
 
 
 def is_role_ref(ref: AuthorityRef, case: ProsecutionCase | DefenseCase) -> bool:
-    """Whether ``ref`` is this case's reference or one of its field references."""
-    return (
+    """Whether ``ref`` is this case's reference or one of its field references.
+
+    The exact inverse of how the report builds them: the case's reference
+    (``report_input``) has the empty path, or ``role_path(case)`` for a repeated
+    case_id (the two paths ``role_ref`` accepts); its only field reference
+    (``obligations``, an accepted challenge) is that path followed by
+    ``("challenges", index)`` of a prosecution case's existing challenge. Any other
+    path is refused (review fixes, 19 Dec)."""
+    if not (
         ref.kind == AuthorityKind.ROLE
         and ref.native_id == case.case_id
         and ref.target is not None
         and ref.target.id == case.target_id
-        and (
-            not ref.path
-            or ref.path[0] not in ROLE_PATH_TAGS
-            or tuple(ref.path[:2]) == role_path(case)
-        )
-    )
+    ):
+        return False
+    path = tuple(ref.path)
+    for base in ((), role_path(case)):
+        if path[: len(base)] != base:
+            continue
+        rest = path[len(base) :]
+        if rest == ():
+            return True
+        if (
+            isinstance(case, ProsecutionCase)
+            and len(rest) == 2
+            and rest[0] == "challenges"
+            and type(rest[1]) is int
+            and rest[1] < len(case.challenges)
+        ):
+            return True
+    return False
 
 
 def field_ref(parent: AuthorityRef, value: object, *path: str | int) -> AuthorityRef:

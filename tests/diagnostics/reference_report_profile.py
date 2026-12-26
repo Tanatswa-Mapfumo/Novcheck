@@ -69,6 +69,7 @@ def test_retained_native_report_reload_stage_profile(tmp_path):
         rendering._yaml_text,
         yaml_io.dump_report_yaml,
         yaml_io.load_report_yaml,
+        yaml_io.report_yaml_matches,
         obligations.check_report_coverage,
         verification.section_extraction,
         hashing.canonical_json,

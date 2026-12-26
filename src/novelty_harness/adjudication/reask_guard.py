@@ -35,6 +35,7 @@ from novelty_harness.runtime.semantic.reask import (
     StepVerdictChanged,
     json_text,
 )
+from novelty_harness.runtime.tracing.hashing import canonical_json
 
 PHASE7_SCHEMA_CATEGORY = "PHASE7_SCHEMA_REJECTED"
 PHASE7_NATIVE_CATEGORY = "PHASE7_NATIVE_REJECTED"
@@ -387,6 +388,43 @@ def judge_guard(arguments: frozenset[str], basis: frozenset[str]) -> StepGuard[F
             raise StepVerdictChanged()
 
     return StepGuard(facts, keep)
+
+
+def keep_field_correction(
+    guard: StepGuard[Any] | None,
+    first: Any,
+    merged: Any,
+    choices: Mapping[str, tuple[JsonValue, ...]],
+) -> None:
+    """ADR-098: a field patch retry may change attempt 1 only in the named fields, and
+    only from a value the schema refuses to one it allows (a correction, not a verdict
+    change). Everything else must be byte-identical in canonical JSON. The task's guard
+    then still compares attempt 1, read with the corrected values, to the merged answer,
+    so it refuses every other difference exactly as before."""
+    before = _object(first)
+    after = _object(merged)
+    if before is None or after is None or not choices:
+        raise StepVerdictChanged()
+    named = set(choices)
+    if canonical_json(cast(Any, {k: v for k, v in before.items() if k not in named})) != (
+        canonical_json(cast(Any, {k: v for k, v in after.items() if k not in named}))
+    ):
+        raise StepVerdictChanged()
+    for field, allowed in choices.items():
+        if field not in before or field not in after:
+            raise StepVerdictChanged()
+        if _choice(before[field], allowed) or not _choice(after[field], allowed):
+            raise StepVerdictChanged()  # not an invalid-to-valid correction
+    if guard is not None:
+        read = guard.facts({**before, **{field: after[field] for field in named}})
+        kept = guard.facts(after)
+        if read is None or kept is None:
+            raise StepVerdictChanged()
+        guard.keep(read, kept)
+
+
+def _choice(value: object, allowed: Iterable[JsonValue]) -> bool:
+    return any(type(value) is type(c) and value == c for c in allowed)
 
 
 def batch_guard(

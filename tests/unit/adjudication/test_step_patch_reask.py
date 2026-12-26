@@ -18,12 +18,14 @@ from novelty_harness.adjudication.prompts import (
     RECOVERY_INSTRUCTION,
     UNTRUSTED_CONTEXT_SUFFIX,
 )
+from novelty_harness.adjudication.repository import Phase7AuthorityError
 from novelty_harness.adjudication.step_recovery import (
     _CITATION_ORDER as CITATION_ORDER,  # pyright: ignore[reportPrivateUsage]
 )
 from novelty_harness.adjudication.step_recovery import (
     ARGUMENT_RULE,
     BASIS_RULE,
+    ITEM_RULES,
     STEP_PATCH_HEAD,
     STEP_RECOVERY_KEY,
     StepPatchMismatch,
@@ -43,8 +45,11 @@ from novelty_harness.application.phase7_model_adapter import (
     Phase7ModelOutputError,
 )
 from novelty_harness.application.phase7_roles import make_phase7_artifact
+from novelty_harness.evidence.graph.phase7_store import (
+    _check_step_items as check_step_items_on_load,  # pyright: ignore[reportPrivateUsage]
+)
 from novelty_harness.runtime.semantic import reask
-from novelty_harness.runtime.tracing.hashing import canonical_json
+from novelty_harness.runtime.tracing.hashing import canonical_hash, canonical_json
 from tests.fixtures.step_reask import QueuedLLM
 from tests.unit.adjudication.test_step_named_items import (
     ITEMS,
@@ -63,6 +68,7 @@ from tests.unit.adjudication.test_step_named_items import (
 from tests.unit.adjudication.test_step_reask_phase7 import dumped, judge_setup, rebuttal_case
 
 PATCH = {STEP_RECOVERY_KEY: "patch-items-v1"}
+LINK_RULE = "Rebuttal links differ from validated dispute arguments"  # ADR-091
 
 
 def rebuttal_patch(ids=()):
@@ -174,8 +180,13 @@ async def test_the_store_binds_the_patch(packet):
     adapter, proposal, _, _ = await patched_rebuttal(packet, rebuttal_patch())
     registration, execution = stored(adapter, proposal, "REBUTTAL")
     check(registration, execution, proposal)
+    unpatched = {
+        "recovery_patch": None,
+        "recovery_first_response": None,
+        "recovery_first_response_hash": None,
+    }
     with pytest.raises(ValueError, match="list patch differs"):
-        check(registration, execution.model_copy(update={"recovery_patch": None}), proposal)
+        check(registration, execution.model_copy(update=unpatched), proposal)
     wrong = StepListPatchV1.model_validate({"lists": [{"field": "source_ids", "ids": []}]})
     with pytest.raises(StepPatchMismatch):
         check(registration, execution.model_copy(update={"recovery_patch": wrong}), proposal)
@@ -186,7 +197,11 @@ async def test_the_store_binds_the_patch(packet):
         check(
             named_registration,
             named_execution.model_copy(
-                update={"recovery_patch": StepListPatchV1.model_validate(rebuttal_patch())}
+                update={
+                    "recovery_patch": StepListPatchV1.model_validate(rebuttal_patch()),
+                    "recovery_first_response": execution.recovery_first_response,
+                    "recovery_first_response_hash": execution.recovery_first_response_hash,
+                }
             ),
             named_proposal,
         )
@@ -382,3 +397,144 @@ async def test_the_store_binds_a_judge_patch(packet):
     )
     with pytest.raises(ValueError, match="differs from its list patch"):
         judge_check(execution.model_copy(update={"recovery_patch": other}))
+
+
+# --- Review fixes (19 Dec, Mac) ---
+
+
+async def test_the_record_keeps_attempt_1_as_audited(packet):
+    """The patch record holds attempt 1's raw answer and the response_hash its call
+    audit recorded, so the merged answer can be re-derived later."""
+    adapter, proposal, _, _ = await patched_rebuttal(packet, rebuttal_patch())
+    execution = adapter.execution_for(proposal)
+    first_audit = adapter.audits[0]
+    assert execution.recovery_first_response == bad_passages(packet)
+    assert execution.recovery_first_response_hash == first_audit.response_hash
+    assert execution.recovery_first_response_hash == canonical_hash(bad_passages(packet))
+    assert execution.response_hash != first_audit.response_hash  # the patch call's own
+
+
+def _stored_rebuttal(execution, proposal, update=None):
+    record = SemanticExecutionRecord.model_validate(
+        execution.model_dump(mode="json") | (update or {})
+    )
+    return make_phase7_artifact("review-run", "REBUTTAL", proposal, execution=record)
+
+
+async def test_the_store_re_derives_the_merged_answer(packet):
+    adapter, proposal, _, _ = await patched_rebuttal(packet, rebuttal_patch())
+    _, execution = stored(adapter, proposal, "REBUTTAL")
+    check_step_items_on_load(_stored_rebuttal(execution, proposal), packet)
+    # A merged answer the patch does not produce: the patched list is as stored, but
+    # another field differs (and its hash is recomputed, so only the derivation sees it).
+    forged = proposal.model_copy(update={"points": ("a point attempt 1 never made",)})
+    with pytest.raises(Phase7AuthorityError, match="does not re-derive"):
+        check_step_items_on_load(
+            _stored_rebuttal(execution, forged, {"proposal_hash": canonical_hash(forged)}),
+            packet,
+        )
+    # Another attempt 1 (its hash recomputed) does not give the stored proposal.
+    other_first = bad_passages(packet) | {"points": ["another first answer"]}
+    with pytest.raises(Phase7AuthorityError, match="does not re-derive"):
+        check_step_items_on_load(
+            _stored_rebuttal(
+                execution,
+                proposal,
+                {
+                    "recovery_first_response": other_first,
+                    "recovery_first_response_hash": canonical_hash(other_first),
+                },
+            ),
+            packet,
+        )
+    # A stored attempt 1 that is not the answer its hash names is refused on reading.
+    with pytest.raises(ValidationError, match="differs from its hash"):
+        _stored_rebuttal(execution, proposal, {"recovery_first_response": other_first})
+    # A patch record without attempt 1, or attempt 1 without a patch, is refused.
+    with pytest.raises(ValidationError, match="needs attempt 1's answer"):
+        _stored_rebuttal(
+            execution,
+            proposal,
+            {"recovery_first_response": None, "recovery_first_response_hash": None},
+        )
+
+
+async def test_the_store_re_derives_a_judge_patch(packet):
+    (argument, _), finding, _ = judge_setup(packet)
+    aid = argument.argument_id
+    first = dumped(finding) | {"rejected_challenge_ids": [aid]}
+    patch = lists(
+        accepted_challenge_ids=[], rejected_challenge_ids=[], uncertain_challenge_ids=[aid]
+    )
+    adapter, result, _ = await judge_patch(packet, first, patch)
+    execution = adapter.execution_for(result)
+    assert execution.recovery_first_response == first
+    artifact = make_phase7_artifact("review-run", "JUDGE_RUN", result, execution=execution)
+    check_step_items_on_load(artifact, packet)
+    forged_first = first | {"reason": "a reason attempt 1 never gave"}
+    record = SemanticExecutionRecord.model_validate(
+        execution.model_dump(mode="json")
+        | {
+            "recovery_first_response": forged_first,
+            "recovery_first_response_hash": canonical_hash(forged_first),
+        }
+    )
+    with pytest.raises(Phase7AuthorityError, match="does not re-derive"):
+        check_step_items_on_load(
+            make_phase7_artifact("review-run", "JUDGE_RUN", result, execution=record), packet
+        )
+
+
+def test_the_patch_instruction_states_the_list_order():
+    item = StepRecoveryItemV1(field="phase6_basis_ids", reason="NOT_HELD", positions=(1,))
+    two = StepRecoveryItemV1(field="accepted_challenge_ids", reason="IN_TWO_GROUPS", positions=(0,))
+    text = patch_instruction("instr", BASIS_RULE, (item,))
+    assert "Give the lists elements in exactly that order." in text
+    assert "Positions count from 0 in each list as shown in the rejected_lists block." in text
+    assert "keep the entries you do not change in their original order" in text
+    order = patch_instruction("instr", ARGUMENT_RULE, (two,))
+    assert "accepted_challenge_ids, uncertain_challenge_ids. Give the lists" in order
+
+
+async def test_an_unreadable_first_list_is_recorded(packet, monkeypatch):
+    """The rejected_lists failure path journals the fixed line like every patch failure."""
+    from novelty_harness.application import phase7_model_adapter
+
+    def unreadable(items, first_answer):
+        raise StepPatchMismatch("the first answer lacks a named list")
+
+    monkeypatch.setattr(phase7_model_adapter, "rejected_lists_block", unreadable)
+    good = dumped(rebuttal_case(packet))
+    provider = QueuedLLM(
+        {"phase7_rebuttal": good}, {"phase7_rebuttal": [bad_passages(packet), rebuttal_patch()]}
+    )
+    from novelty_harness.application.phase7_model_adapter import RebuttalModelAdapter
+    from tests.unit.adjudication.test_roles import valid_case
+
+    log = reask.StepReask()
+    adapter = RebuttalModelAdapter(runner(provider, PATCH), reask=log)
+    with pytest.raises(Phase7ModelOutputError):
+        await adapter.propose(packet, ("p7dispute_step",), valid_case(packet))
+    assert [(r.attempt, r.message, r.will_retry) for r in log.records] == [
+        (1, PASSAGE_RULE, True),
+        (2, STEP_PATCH_REJECTED, False),
+    ]
+    assert len(provider.requests) == 1  # no patch call was made
+
+
+async def test_the_adr_091_link_rule_keeps_the_named_whole_answer_retry(packet):
+    """ADR-091's rule is not an item rule: under patch-items-v1 a wrong argument link
+    gets the ADR-083 named whole-answer retry (no items, no patch), which is accepted."""
+    from tests.unit.adjudication.test_rebuttal_dispute_arguments import run as dispute_run
+
+    wrong = dumped(rebuttal_case(packet)) | {"argument_ids": ["prosecution-guessed-1"]}
+    result, provider, log = await dispute_run(packet, [wrong], metadata=PATCH)
+    assert result == rebuttal_case(packet) and len(provider.requests) == 2
+    assert [(r.message, r.will_retry) for r in log.records] == [
+        ("Rebuttal links differ from validated dispute arguments", True)
+    ]
+    retry = provider.requests[1]
+    assert RECOVERY_INSTRUCTION in retry[2][0].text and STEP_PATCH_HEAD not in retry[2][0].text
+    assert retry[1] != StepListPatchV1.model_json_schema()
+    assert "rejected_lists" not in [b.label for b in retry[2]]
+    assert LINK_RULE not in ITEM_RULES["REBUTTAL"]

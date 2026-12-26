@@ -30,9 +30,13 @@ from novelty_harness.adjudication.prompts import (
     JUDGE_INSTRUCTION,
     JUDGE_INSTRUCTION_V4,
     JUDGE_INSTRUCTION_V5,
+    JUDGE_INSTRUCTION_V6,
+    JUDGE_INSTRUCTION_V7,
     JUDGE_RUBRIC_VERSION,
     JUDGE_RUBRIC_VERSION_V4,
     JUDGE_RUBRIC_VERSION_V5,
+    JUDGE_RUBRIC_VERSION_V6,
+    JUDGE_RUBRIC_VERSION_V7,
     PROSECUTOR_INSTRUCTION,
     PROSECUTOR_INSTRUCTION_V4,
     PROSECUTOR_INSTRUCTION_V5,
@@ -42,9 +46,11 @@ from novelty_harness.adjudication.prompts import (
     REBUTTAL_INSTRUCTION,
     REBUTTAL_INSTRUCTION_V4,
     REBUTTAL_INSTRUCTION_V5,
+    REBUTTAL_INSTRUCTION_V6,
     REBUTTAL_PROMPT_VERSION,
     REBUTTAL_PROMPT_VERSION_V4,
     REBUTTAL_PROMPT_VERSION_V5,
+    REBUTTAL_PROMPT_VERSION_V6,
     SELECTED_TARGET_SUFFIX,
 )
 from novelty_harness.runtime.tracing.hashing import canonical_hash
@@ -333,6 +339,26 @@ PHASE7_METHODS = Phase7MethodRegistry(
             output_schema_hash="ff78d47303090211234e54f956760e5b31d0fb8ff984a27ef97f2ede4c814d31",
             rule_set_id=VALIDATORS_V2,
         ),
+        # ADR-100: v5 with the judge-gates sentence split per field (gate C never
+        # UNRESOLVED, gate D never DISPUTED); same schema and validators.
+        Phase7Method(
+            role="JUDGE_RUN",
+            version=JUDGE_RUBRIC_VERSION_V6,
+            instruction=JUDGE_INSTRUCTION_V6,
+            instruction_hash="81eee7523d174822308031a87cf9ed1d3848da38fc1137c3d7beaffe12fdcc0e",
+            output_schema_hash="ff78d47303090211234e54f956760e5b31d0fb8ff984a27ef97f2ede4c814d31",
+            rule_set_id=VALIDATORS_V2,
+        ),
+        # ADR-101: v6 with the counterfactual named by number ("choice N"); the
+        # application writes the text before the same schema and validators.
+        Phase7Method(
+            role="JUDGE_RUN",
+            version=JUDGE_RUBRIC_VERSION_V7,
+            instruction=JUDGE_INSTRUCTION_V7,
+            instruction_hash="239d9584a0fe1fce491852b80a649d1573775da7b14d00f18d13b04714ba51a0",
+            output_schema_hash="ff78d47303090211234e54f956760e5b31d0fb8ff984a27ef97f2ede4c814d31",
+            rule_set_id=VALIDATORS_V2,
+        ),
         Phase7Method(
             role="BATCH_PROSECUTION",
             version="p7-batch-prosecution-v4",
@@ -353,6 +379,17 @@ PHASE7_METHODS = Phase7MethodRegistry(
             task_name="phase7_batch_defense",
             item_prompt_version=DEFENDER_PROMPT_VERSION_V5,
         ),
+        # ADR-091: the rebuttal request shows selected_dispute_arguments. The
+        # instruction is v5's (same hash); v5 stays registered so frozen records
+        # reverify.
+        Phase7Method(
+            role="REBUTTAL",
+            version=REBUTTAL_PROMPT_VERSION_V6,
+            instruction=REBUTTAL_INSTRUCTION_V6,
+            instruction_hash="a85ba195f5d651083dd7256070d3ccc6eb7da36e0f92c83775e7f5b52108a669",
+            output_schema_hash="82316e26f18a34e81a9dbb76e0171611c1899e153f3560067e50b8cc7cdc8efd",
+            rule_set_id=VALIDATORS_V2,
+        ),
     ),
     {
         "PROSECUTION_CASE": PROSECUTOR_PROMPT_VERSION,
@@ -366,8 +403,8 @@ PHASE7_METHODS = Phase7MethodRegistry(
         COMPACT_METHOD_SET: {
             "PROSECUTION_CASE": PROSECUTOR_PROMPT_VERSION_V5,
             "DEFENSE_CASE": DEFENDER_PROMPT_VERSION_V5,
-            "REBUTTAL": REBUTTAL_PROMPT_VERSION_V5,
-            "JUDGE_RUN": JUDGE_RUBRIC_VERSION_V5,
+            "REBUTTAL": REBUTTAL_PROMPT_VERSION_V6,
+            "JUDGE_RUN": JUDGE_RUBRIC_VERSION_V7,
             "BATCH_PROSECUTION": "p7-batch-prosecution-v4",
             "BATCH_DEFENSE": "p7-batch-defense-v4",
         }

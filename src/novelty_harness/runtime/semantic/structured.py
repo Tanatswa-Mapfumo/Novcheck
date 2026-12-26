@@ -56,6 +56,7 @@ async def run_structured_semantic_task[T: BaseModel](
     context: Sequence[ContextBlock],
     config: LLMCallConfig,
     on_audit: Callable[[SemanticCallAudit], None] | None = None,
+    on_answer: Callable[[JsonValue], None] | None = None,
 ) -> T:
     if not spec.task_name.strip() or not spec.prompt_version.strip():
         raise ValueError("semantic task and prompt versions must be explicit")
@@ -130,6 +131,8 @@ async def run_structured_semantic_task[T: BaseModel](
             data=cast(JsonValue, json.loads(canonical_json(result.data))),
         ) from error
     audit("VALIDATED")
+    if on_answer is not None:  # ADR-089: the exact answer the audit's response_hash hashes
+        on_answer(cast(JsonValue, json.loads(canonical_json(result.data))))
     return validated
 
 
@@ -157,3 +160,24 @@ class SemanticRunner:
             config=self.config,
             on_audit=self._audits.append,
         )
+
+    async def run_with_answer[T: BaseModel](
+        self,
+        spec: SemanticTaskSpec[T],
+        instruction: str,
+        context: Sequence[ContextBlock],
+    ) -> tuple[T, JsonValue]:
+        """As ``run``, also returning the raw validated answer as plain JSON, whose
+        canonical hash is the call audit's ``response_hash`` (ADR-089: a patch record
+        stores attempt 1's answer so the store can re-derive the merged answer)."""
+        answers: list[JsonValue] = []
+        value = await run_structured_semantic_task(
+            provider=self.provider,
+            spec=spec,
+            system_instruction=instruction,
+            context=context,
+            config=self.config,
+            on_audit=self._audits.append,
+            on_answer=answers.append,
+        )
+        return value, answers[0]

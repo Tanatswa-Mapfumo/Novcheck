@@ -11,7 +11,21 @@ from novelty_harness.adjudication.compact_display import (
     render_compact_display,
     role_packet_projection,
 )
+from novelty_harness.adjudication.counterfactual import (
+    counterfactual_choices,
+    resolve_counterfactual_choice,
+)
 from novelty_harness.adjudication.judge import JudgeFinding, validate_judge_finding
+from novelty_harness.adjudication.judge_no_decision import (
+    JUDGE_TASK,
+    JudgeRefusal,
+    RefusalKind,
+    RefusedAttempt,
+    judge_no_decision_selected,
+)
+from novelty_harness.adjudication.judge_no_decision import (
+    STEP_PATCH_REJECTED as PATCH_RULE,
+)
 from novelty_harness.adjudication.method_registry import (
     Phase7Method,
     Phase7MethodSet,
@@ -20,12 +34,15 @@ from novelty_harness.adjudication.method_registry import (
 )
 from novelty_harness.adjudication.models import (
     SemanticExecutionRecord,
+    StepFieldPatchV1,
     StepListPatchV1,
     StepRecoveryItemV1,
 )
 from novelty_harness.adjudication.needs import clarify_unproved_gate_d, gate_d_external_fact_bases
 from novelty_harness.adjudication.packet import AdjudicationCasePacket
 from novelty_harness.adjudication.prompts import (
+    JUDGE_RUBRIC_VERSION_V6,
+    JUDGE_RUBRIC_VERSION_V7,
     RECOVERY_INSTRUCTION,
     UNTRUSTED_CONTEXT_SUFFIX,
 )
@@ -35,6 +52,7 @@ from novelty_harness.adjudication.reask_guard import (
     UNREADABLE_MESSAGE,
     judge_basis_ids,
     judge_guard,
+    keep_field_correction,
     logged_message,
     rebuttal_guard,
     role_case_guard,
@@ -53,16 +71,22 @@ from novelty_harness.adjudication.roles import (
     validate_rebuttal_case,
 )
 from novelty_harness.adjudication.step_recovery import (
+    FIELDS_NOTE,
     ITEMS_NOTE,
     NAMED_TASKS,
-    PATCH_NOTE,
+    PATCH_NOTES,
     StepPatchMismatch,
+    apply_field_patch,
     apply_step_patch,
+    field_choices,
+    field_faults,
+    field_patch_instruction,
     items_note,
     judge_items,
     named_step_note,
     patch_instruction,
     rebuttal_items,
+    rejected_fields_block,
     rejected_lists_block,
     step_recovery_note,
     step_rejected_rule,
@@ -86,16 +110,41 @@ from novelty_harness.runtime.semantic.structured import (
 )
 from novelty_harness.runtime.tracing.hashing import canonical_hash, canonical_json
 
-# ADR-089: the fixed log line of a patch that could not be applied or read.
-STEP_PATCH_REJECTED = "Phase 7 list patch could not be applied"
+# ADR-089: the fixed log line of a patch that could not be applied or read (defined
+# with the ADR-099 refusal rules; same text).
+STEP_PATCH_REJECTED = PATCH_RULE
+# Raised inside the attempt but about the system, never the answer (ADR-099: a step
+# ending on one of these is never recorded as a refused judge answer).
+_INTEGRITY_MESSAGES = frozenset(
+    {
+        "Semantic model configuration changed during execution",
+        "Semantic invocation audit is missing",
+    }
+)
+# ADR-098: the fixed log line of a field patch that could not be applied or read.
+STEP_FIELD_PATCH_REJECTED = "Phase 7 field patch could not be applied"
+# ADR-098: the semantic kind of each named task (its output model's field choices).
+_TASK_KINDS = {"phase7_rebuttal": "REBUTTAL", "phase7_judge": "JUDGE_RUN"}
 
 
 class Phase7ModelOutputError(ValueError):
-    """Operational model failure; it is never a semantic UNASSESSABLE finding."""
+    """Operational model failure; it is never a semantic UNASSESSABLE finding.
 
-    def __init__(self, message: str, audits: tuple[SemanticCallAudit, ...]) -> None:
+    ``refusal`` (ADR-099) is set only for a judge step of a configuration that selects
+    ``phase7_judge_no_decision=record-v1`` and only when a model-output check refused
+    the answer after its one retry (or its facts were unreadable). Every other failure
+    leaves it None and still ends the run."""
+
+    def __init__(
+        self,
+        message: str,
+        audits: tuple[SemanticCallAudit, ...],
+        *,
+        refusal: JudgeRefusal | None = None,
+    ) -> None:
         super().__init__(message)
         self.audits = audits
+        self.refusal = refusal
 
 
 class Phase7ModelCallRecord(ContractModel):
@@ -140,6 +189,41 @@ class Phase7ModelAdapter:
             return guard.facts(data)
         except FactsUnreadable:
             return False
+
+    def _refused(
+        self,
+        message: str,
+        recording: bool,
+        start: int,
+        task: str,
+        kind: RefusalKind,
+        first_rule: str | None,
+        final_rule: str,
+    ) -> Phase7ModelOutputError:
+        """ADR-099: the step's terminal error, carrying the refusal only when the
+        configuration records it. A refusal that cannot be built (an unexpected audit
+        count, a rule that is not a fixed constant) is left off: the run then ends as
+        before, never records something unchecked."""
+        refusal: JudgeRefusal | None = None
+        if recording:
+            try:
+                refusal = JudgeRefusal(
+                    kind=kind,
+                    first_rule=first_rule if first_rule is not None else final_rule,
+                    final_rule=final_rule,
+                    attempts=tuple(
+                        RefusedAttempt(
+                            request_hash=a.request_hash,
+                            response_hash=a.response_hash,
+                            validation_state=a.validation_state,
+                        )
+                        for a in self.audits[start:]
+                        if a.task_name == task and a.validation_state != "PROVIDER_FAILURE"
+                    ),
+                ).checked()
+            except ValueError:  # JudgeNoDecisionRejected or a pydantic ValidationError
+                refusal = None
+        return Phase7ModelOutputError(message, self.audits, refusal=refusal)
 
     def _record(self, task: str, attempt: int, category: str, message: str, retry: bool) -> None:
         if self.reask is not None:
@@ -231,19 +315,51 @@ class Phase7ModelAdapter:
     ) -> T:
         # ADR-056: the first answer's verdict facts, read from plain JSON, so an
         # answer rejected by a nested validator (a schema error) is guarded too.
+        # Local aliases: the merged loop is past the type checker's inference depth.
+        runner: SemanticRunner = self._runner
+        step_version: str | None = spec.prompt_version
         guarded = guard if self.reask is not None else None
         first_data: Any = None
         first_facts: Any = None
         # ADR-083: under named-rule-v1 a rebuttal or judge attempt 2 names attempt
         # 1's rule (an exact constant or a fixed phrase) and what the guard keeps.
-        note = step_recovery_note(self._runner.config.metadata)
-        keep = NAMED_TASKS.get(spec.task_name) if note != "generic-v1" else None
+        note = step_recovery_note(runner.config.metadata)
+        keep: str | None = NAMED_TASKS.get(spec.task_name) if note != "generic-v1" else None
         rule: str | None = None
         # ADR-084: under named-items-v1 a list rule also names the refused entries.
         items: tuple[StepRecoveryItemV1, ...] | None = None
+        # ADR-089 review (19 Dec, Mac): attempt 1's raw answer and its audited hash,
+        # kept under patch-items-v1 so the patch record can be re-derived by the store.
+        first_response: JsonValue = None
+        first_response_hash: str | None = None
+        # ADR-098: under patch-fields-v1, the top-level enum fields whose values alone
+        # made attempt 1 fail the schema.
+        fields: tuple[str, ...] | None = None
+        # ADR-099: only a judge step of a configuration selecting record-v1 records a
+        # refused answer; absent the selector every error is exactly as before.
+        recording: bool = spec.task_name == JUDGE_TASK and judge_no_decision_selected(
+            runner.config.metadata
+        )
+        start: int = len(self.audits)
         for attempt in range(2):
             current_instruction = instruction
-            if attempt and note == PATCH_NOTE and keep is not None and items is not None:
+            if attempt and fields is not None:
+                # ADR-098: a field-level schema fault's retry asks only for those fields.
+                return await self._run_field_patch(
+                    spec,
+                    instruction,
+                    blocks,
+                    validate,
+                    guarded,
+                    first_data,
+                    fields,
+                    first_response,
+                    first_response_hash,
+                    rule=str(rule),
+                    recording=recording,
+                    start=start,
+                )
+            if attempt and note in PATCH_NOTES and keep is not None and items is not None:
                 # ADR-089: a list rule's retry asks only for the corrected lists.
                 assert rule is not None
                 return await self._run_patch(
@@ -256,6 +372,10 @@ class Phase7ModelAdapter:
                     first_data,
                     rule,
                     items,
+                    first_response,
+                    first_response_hash,
+                    recording=recording,
+                    start=start,
                 )
             if attempt:
                 current_instruction += RECOVERY_INSTRUCTION
@@ -264,16 +384,21 @@ class Phase7ModelAdapter:
                         raise Phase7ModelOutputError(
                             "Phase 7 named recovery lacks the observed rejection", self.audits
                         )
-                    current_instruction += named_step_note(keep, rule)
+                    current_instruction += named_step_note(
+                        keep,  # pyright: ignore[reportUnknownArgumentType]
+                        rule,
+                        prompt_version=step_version,
+                    )
                     if items is not None:
                         current_instruction += items_note(items)
+            validating = False  # ADR-099: True only while the validator reads the answer
             try:
                 config_id = self.model_config_id
                 call_config = LLMCallConfig.model_validate(
                     {
-                        **self._runner.config.model_dump(),
+                        **runner.config.model_dump(),
                         "metadata": {
-                            **self._runner.config.metadata,
+                            **runner.config.metadata,
                             "task_name": spec.task_name,
                             "prompt_version": spec.prompt_version,
                         },
@@ -295,7 +420,20 @@ class Phase7ModelAdapter:
                         "config": call_config.model_dump(mode="json"),
                     }
                 )
-                result = await self._runner.run(spec, current_instruction, blocks)
+                if not attempt and note in PATCH_NOTES and keep is not None:
+                    result, first_response = await runner.run_with_answer(
+                        spec, current_instruction, blocks
+                    )
+                    first_response_hash = next(
+                        (
+                            a.response_hash
+                            for a in reversed(self.audits)
+                            if a.request_hash == request_hash and a.validation_state == "VALIDATED"
+                        ),
+                        None,
+                    )
+                else:
+                    result = await runner.run(spec, current_instruction, blocks)
                 if not attempt:
                     first_data = result.model_dump(mode="json")
                 elif guarded is not None and first_facts is not None:
@@ -313,10 +451,18 @@ class Phase7ModelAdapter:
                             STEP_VERDICT_CHANGED,
                             False,
                         )
-                        raise Phase7ModelOutputError(
-                            "Phase 7 re-ask changed a verdict or finding", self.audits
+                        raise self._refused(
+                            "Phase 7 re-ask changed a verdict or finding",
+                            recording,
+                            start,
+                            spec.task_name,
+                            "GUARD",
+                            rule,
+                            STEP_VERDICT_CHANGED,
                         ) from changed
+                validating = True
                 proposal = validate(result)
+                validating = False
                 if self.model_config_id != config_id:
                     raise ValueError("Semantic model configuration changed during execution")
                 matching = [
@@ -339,7 +485,7 @@ class Phase7ModelAdapter:
                     request_hash=audit.request_hash,
                     response_hash=audit.response_hash,
                     proposal_hash=canonical_hash(proposal),
-                    model_name=self._runner.config.model,
+                    model_name=runner.config.model,
                     provider_version=audit.call.provider_version,
                     latency_ms=max(
                         0.0, (audit.call.finished_at - audit.call.started_at).total_seconds() * 1000
@@ -360,9 +506,37 @@ class Phase7ModelAdapter:
                     if not attempt and readable is not False:
                         first_facts = readable
                         rule = step_rejected_rule(error, schema=True)
+                        if keep is not None and note == FIELDS_NOTE:
+                            # ADR-098: optional and fail-safe, as ADR-084's items are.
+                            try:
+                                fields = field_faults(spec.output_model, error.data)
+                            except Exception:
+                                fields = None
+                            if fields is not None:
+                                first_data = error.data
+                                first_response = error.data
+                                first_response_hash = error.audit.response_hash
                         continue
                     if readable is False:
-                        raise Phase7ModelOutputError(UNREADABLE_MESSAGE, self.audits) from error
+                        raise self._refused(
+                            UNREADABLE_MESSAGE,
+                            recording,
+                            start,
+                            spec.task_name,
+                            "UNREADABLE",
+                            step_rejected_rule(error, schema=True),
+                            UNREADABLE_MESSAGE,
+                        ) from error
+                    # ADR-099: attempt 2's answer broke the schema.
+                    raise self._refused(
+                        str(error),
+                        recording,
+                        start,
+                        spec.task_name,
+                        "SCHEMA",
+                        rule,
+                        step_rejected_rule(error, schema=True),
+                    ) from error
                 raise Phase7ModelOutputError(str(error), self.audits) from error
             except ValueError as error:
                 if isinstance(error, Phase7ModelOutputError):
@@ -375,21 +549,47 @@ class Phase7ModelAdapter:
                     logged_message(error),
                     not attempt and readable is not False,
                 )
+                # ADR-099: only the validator's refusal of an answer may be recorded,
+                # never a provider, configuration or audit error raised as a ValueError.
+                integrity = not validating or str(error) in _INTEGRITY_MESSAGES
                 if readable is False:
-                    raise Phase7ModelOutputError(UNREADABLE_MESSAGE, self.audits) from error
+                    raise self._refused(
+                        UNREADABLE_MESSAGE,
+                        recording and not integrity,
+                        start,
+                        spec.task_name,
+                        "UNREADABLE",
+                        step_rejected_rule(error, schema=False),
+                        UNREADABLE_MESSAGE,
+                    ) from error
                 if not attempt:
                     first_facts = readable
                     rule = step_rejected_rule(error, schema=False)
-                    if keep is not None and note in (ITEMS_NOTE, PATCH_NOTE) and derive is not None:
-                        # Naming entries is optional: any fault while reading attempt 1's
-                        # plain JSON falls back to the ADR-083 note (Mac review, 19 Dec).
+                    if (
+                        keep is not None
+                        and note in (ITEMS_NOTE, *PATCH_NOTES)
+                        and derive is not None
+                    ):
+                        # Naming entries is optional and fail-safe: any fault while reading
+                        # attempt 1's plain JSON, of any Exception type, falls back to the
+                        # ADR-083 note (Mac review, 19 Dec). BaseException (cancellation,
+                        # KeyboardInterrupt, SystemExit) still ends the step.
                         try:
-                            items = derive(rule, first_data)
-                        except (ValueError, TypeError, KeyError, AttributeError, IndexError):
+                            derived: tuple[StepRecoveryItemV1, ...] | None = derive(
+                                rule, first_data
+                            )
+                            items = derived
+                        except Exception:
                             items = None
                 if attempt:
-                    raise Phase7ModelOutputError(
-                        "Phase 7 proposal failed packet membership validation", self.audits
+                    raise self._refused(
+                        "Phase 7 proposal failed packet membership validation",
+                        recording and not integrity,
+                        start,
+                        spec.task_name,
+                        "VALIDATOR",
+                        rule,
+                        step_rejected_rule(error, schema=False),
                     ) from error
         raise Phase7ModelOutputError("Phase 7 model recovery exhausted", self.audits)
 
@@ -404,6 +604,11 @@ class Phase7ModelAdapter:
         first_data: Any,
         rule: str,
         items: tuple[StepRecoveryItemV1, ...],
+        first_response: JsonValue,
+        first_response_hash: str | None,
+        *,
+        recording: bool = False,
+        start: int = 0,
     ) -> T:
         """ADR-089 attempt 2: the model returns only the corrected lists; the application
         writes them into attempt 1's answer, which then meets the unchanged schema,
@@ -411,8 +616,16 @@ class Phase7ModelAdapter:
         config_id = self.model_config_id
         text = patch_instruction(instruction, rule, items)
         try:
+            if (
+                not isinstance(first_response, dict)
+                or first_response_hash is None
+                or canonical_hash(first_response) != first_response_hash
+            ):  # the stored attempt 1 must be exactly the audited answer
+                raise StepPatchMismatch("the first answer differs from its audit")
             shown = rejected_lists_block(items, first_data)
         except StepPatchMismatch as error:
+            # Recorded like every other patch failure (Mac review, 19 Dec).
+            self._record(spec.task_name, 1, PHASE7_SCHEMA_CATEGORY, STEP_PATCH_REJECTED, False)
             raise Phase7ModelOutputError(UNREADABLE_MESSAGE, self.audits) from error
         patch_blocks = (*blocks, shown)
         patch_spec = SemanticTaskSpec(spec.task_name, spec.prompt_version, StepListPatchV1)
@@ -451,10 +664,26 @@ class Phase7ModelAdapter:
             if error.audit.validation_state != "INVALID":
                 raise Phase7ModelOutputError(str(error), self.audits) from error
             self._record(spec.task_name, 1, PHASE7_SCHEMA_CATEGORY, STEP_PATCH_REJECTED, False)
-            raise Phase7ModelOutputError(STEP_PATCH_REJECTED, self.audits) from error
+            raise self._refused(
+                STEP_PATCH_REJECTED,
+                recording,
+                start,
+                spec.task_name,
+                "PATCH",
+                rule,
+                STEP_PATCH_REJECTED,
+            ) from error
         except (StepPatchMismatch, ValidationError) as error:
             self._record(spec.task_name, 1, PHASE7_SCHEMA_CATEGORY, STEP_PATCH_REJECTED, False)
-            raise Phase7ModelOutputError(STEP_PATCH_REJECTED, self.audits) from error
+            raise self._refused(
+                STEP_PATCH_REJECTED,
+                recording,
+                start,
+                spec.task_name,
+                "PATCH",
+                rule,
+                STEP_PATCH_REJECTED,
+            ) from error
         if guarded is not None and first_facts is not None:
             try:
                 after = guarded.facts(result.model_dump(mode="json"))
@@ -463,15 +692,27 @@ class Phase7ModelAdapter:
                 guarded.keep(first_facts, after)
             except (StepVerdictChanged, FactsUnreadable) as changed:
                 self._record(spec.task_name, 1, STEP_VERDICT_CATEGORY, STEP_VERDICT_CHANGED, False)
-                raise Phase7ModelOutputError(
-                    "Phase 7 re-ask changed a verdict or finding", self.audits
+                raise self._refused(
+                    "Phase 7 re-ask changed a verdict or finding",
+                    recording,
+                    start,
+                    spec.task_name,
+                    "GUARD",
+                    rule,
+                    STEP_VERDICT_CHANGED,
                 ) from changed
         try:
             proposal = validate(result)
         except ValueError as error:
             self._record(spec.task_name, 1, PHASE7_NATIVE_CATEGORY, logged_message(error), False)
-            raise Phase7ModelOutputError(
-                "Phase 7 proposal failed packet membership validation", self.audits
+            raise self._refused(
+                "Phase 7 proposal failed packet membership validation",
+                recording,
+                start,
+                spec.task_name,
+                "VALIDATOR",
+                rule,
+                step_rejected_rule(error, schema=False),
             ) from error
         if self.model_config_id != config_id:
             raise Phase7ModelOutputError(
@@ -504,8 +745,223 @@ class Phase7ModelAdapter:
             ),
             recovery_items=items,
             recovery_patch=patch,
+            recovery_first_response=first_response,
+            recovery_first_response_hash=first_response_hash,
         )
         return proposal
+
+    async def _run_field_patch[T: BaseModel](
+        self,
+        spec: SemanticTaskSpec[T],
+        instruction: str,
+        blocks: Sequence[ContextBlock],
+        validate: Callable[[T], T],
+        guarded: StepGuard[Any] | None,
+        first_data: Any,
+        fields: tuple[str, ...],
+        first_response: JsonValue,
+        first_response_hash: str | None,
+        *,
+        rule: str,
+        recording: bool = False,
+        start: int = 0,
+    ) -> T:
+        """ADR-098 attempt 2: attempt 1 failed the schema only in ``fields``; the model
+        returns only those fields' values; the application writes them into attempt 1's
+        answer, which then meets the unchanged schema, validator and retry guard (with
+        the invalid-to-valid correction rule). Every failure here is terminal."""
+        config_id = self.model_config_id
+        kind = _TASK_KINDS[spec.task_name]
+        try:
+            if (
+                not isinstance(first_response, dict)
+                or first_response_hash is None
+                or canonical_hash(first_response) != first_response_hash
+            ):  # the stored attempt 1 must be exactly the audited answer
+                raise StepPatchMismatch("the first answer differs from its audit")
+            text = field_patch_instruction(instruction, kind, fields)
+            shown = rejected_fields_block(fields, first_data)
+        except StepPatchMismatch as error:
+            self._record(
+                spec.task_name, 1, PHASE7_SCHEMA_CATEGORY, STEP_FIELD_PATCH_REJECTED, False
+            )
+            raise Phase7ModelOutputError(UNREADABLE_MESSAGE, self.audits) from error
+        patch_blocks = (*blocks, shown)
+        patch_spec = SemanticTaskSpec(spec.task_name, spec.prompt_version, StepFieldPatchV1)
+        call_config = LLMCallConfig.model_validate(
+            {
+                **self._runner.config.model_dump(),
+                "metadata": {
+                    **self._runner.config.metadata,
+                    "task_name": spec.task_name,
+                    "prompt_version": spec.prompt_version,
+                },
+            }
+        )
+        actual_blocks = [
+            ContextBlock(
+                label="system_instruction",
+                trusted_instruction=True,
+                text=text + UNTRUSTED_CONTEXT_SUFFIX,
+            ),
+            *(ContextBlock(label=b.label, text=b.text) for b in patch_blocks),
+        ]
+        request_hash = canonical_hash(
+            {
+                "task": spec.task_name,
+                "schema": StepFieldPatchV1.model_json_schema(),
+                "context": [b.model_dump(mode="json") for b in actual_blocks],
+                "config": call_config.model_dump(mode="json"),
+            }
+        )
+        try:
+            patch = await self._runner.run(patch_spec, text, patch_blocks)
+            merged = apply_field_patch(fields, first_data, patch)
+            # As the runner reads an answer: strict, from JSON (structured.py).
+            result = spec.output_model.model_validate_json(canonical_json(merged), strict=True)
+        except SemanticOutputValidationError as error:
+            if error.audit.validation_state != "INVALID":
+                raise Phase7ModelOutputError(str(error), self.audits) from error
+            self._record(
+                spec.task_name, 1, PHASE7_SCHEMA_CATEGORY, STEP_FIELD_PATCH_REJECTED, False
+            )
+            raise self._refused(
+                STEP_FIELD_PATCH_REJECTED,
+                recording,
+                start,
+                spec.task_name,
+                "PATCH",
+                rule,
+                STEP_FIELD_PATCH_REJECTED,
+            ) from error
+        except (StepPatchMismatch, ValidationError) as error:
+            self._record(
+                spec.task_name, 1, PHASE7_SCHEMA_CATEGORY, STEP_FIELD_PATCH_REJECTED, False
+            )
+            raise self._refused(
+                STEP_FIELD_PATCH_REJECTED,
+                recording,
+                start,
+                spec.task_name,
+                "PATCH",
+                rule,
+                STEP_FIELD_PATCH_REJECTED,
+            ) from error
+        choices = field_choices(spec.output_model)
+        try:
+            # Attempt 1 and the merged answer as plain JSON, before any model defaults.
+            keep_field_correction(
+                guarded, first_data, merged, {field: choices[field] for field in fields}
+            )
+        except (StepVerdictChanged, FactsUnreadable) as changed:
+            self._record(spec.task_name, 1, STEP_VERDICT_CATEGORY, STEP_VERDICT_CHANGED, False)
+            raise self._refused(
+                "Phase 7 re-ask changed a verdict or finding",
+                recording,
+                start,
+                spec.task_name,
+                "GUARD",
+                rule,
+                STEP_VERDICT_CHANGED,
+            ) from changed
+        try:
+            proposal = validate(result)
+        except ValueError as error:
+            self._record(spec.task_name, 1, PHASE7_NATIVE_CATEGORY, logged_message(error), False)
+            raise self._refused(
+                "Phase 7 proposal failed packet membership validation",
+                recording,
+                start,
+                spec.task_name,
+                "VALIDATOR",
+                rule,
+                step_rejected_rule(error, schema=False),
+            ) from error
+        if self.model_config_id != config_id:
+            raise Phase7ModelOutputError(
+                "Semantic model configuration changed during execution", self.audits
+            )
+        matching = [
+            a
+            for a in self.audits
+            if a.task_name == spec.task_name
+            and a.request_hash == request_hash
+            and a.validation_state == "VALIDATED"
+        ]
+        if not matching:
+            raise Phase7ModelOutputError("Semantic invocation audit is missing", self.audits)
+        audit = matching[-1]
+        self._executions[canonical_hash(proposal)] = SemanticExecutionRecord(
+            invocation_prompt_hash=canonical_hash(actual_blocks[0].text),
+            prompt_version=audit.prompt_version,
+            prompt_hash=canonical_hash(instruction),
+            model_config_id=config_id,
+            provider_name=audit.call.provider_name,
+            execution_mode="SEMANTIC_RUNNER",
+            request_hash=audit.request_hash,
+            response_hash=audit.response_hash,
+            proposal_hash=canonical_hash(proposal),
+            model_name=self._runner.config.model,
+            provider_version=audit.call.provider_version,
+            latency_ms=max(
+                0.0, (audit.call.finished_at - audit.call.started_at).total_seconds() * 1000
+            ),
+            recovery_fields=cast(Any, fields),
+            recovery_field_patch=patch,
+            recovery_first_response=first_response,
+            recovery_first_response_hash=first_response_hash,
+        )
+        return proposal
+
+
+def basis_choices_block(packet: AdjudicationCasePacket, target_id: str) -> ContextBlock:
+    """Rubric v6: every ID a judge's phase6_basis_ids for ``target_id`` may hold, the
+    same set ``validate_judge_finding`` and the judge retry guard read."""
+    allowed: list[JsonValue] = list(sorted(judge_basis_ids(packet, target_id)))
+    return ContextBlock(
+        label="basis_choices",
+        text=canonical_json({"target_id": target_id, "phase6_basis_ids": allowed}),
+    )
+
+
+def resolve_judge_choices(
+    version: str, finding: JudgeFinding, packet: AdjudicationCasePacket
+) -> JudgeFinding:
+    """ADR-101: under rubric v7 a counterfactual named "choice N" gets its text written
+    in by the application; every other version reads the answer unchanged."""
+    if version != JUDGE_RUBRIC_VERSION_V7:
+        return finding
+    return resolve_counterfactual_choice(finding, packet)
+
+
+def counterfactual_choices_block(
+    packet: AdjudicationCasePacket, target_id: str, *, numbered: bool = False
+) -> ContextBlock:
+    """Rubric v6: every difference the counterfactual of ``target_id`` may name, per
+    comparison, exactly as ``validate_counterfactual`` compares them."""
+    choices = counterfactual_choices(packet, target_id)
+    return ContextBlock(
+        label="counterfactual_choices",
+        text=canonical_json(
+            {
+                "target_id": target_id,
+                "comparisons": [
+                    {
+                        "nearest_comparison_id": cls_id,
+                        "choices": (
+                            [
+                                {"number": f"choice {n}", "text": text}
+                                for n, text in enumerate(items, start=1)
+                            ]
+                            if numbered
+                            else list(items)
+                        ),
+                    }
+                    for cls_id, items in choices.items()
+                ],
+            }
+        ),
+    )
 
 
 def _packet_block(
@@ -695,9 +1151,25 @@ class EvidenceJudgeModelAdapter(Phase7ModelAdapter):
                     label="blinded_arguments",
                     text=canonical_json(cast(JsonValue, list(neutral_arguments))),
                 ),
+                *(
+                    (
+                        basis_choices_block(packet, arguments[0].target_id),
+                        counterfactual_choices_block(
+                            packet,
+                            arguments[0].target_id,
+                            numbered=method.version == JUDGE_RUBRIC_VERSION_V7,
+                        ),
+                    )
+                    if method.version in (JUDGE_RUBRIC_VERSION_V6, JUDGE_RUBRIC_VERSION_V7)
+                    else ()
+                ),
             ),
             lambda finding: validate_judge_finding(
-                clarify_unproved_gate_d(finding, packet), packet, arguments
+                clarify_unproved_gate_d(
+                    resolve_judge_choices(method.version, finding, packet), packet
+                ),
+                packet,
+                arguments,
             ),
             judge_guard(
                 frozenset(item.argument_id for item in arguments),

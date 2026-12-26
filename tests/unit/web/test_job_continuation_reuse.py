@@ -237,3 +237,74 @@ def test_reused_requests_are_marked_not_sent(tmp_path: Path) -> None:
     requests = cont._outcome(result, reuse)["requests"]  # pyright: ignore[reportPrivateUsage]
     assert [r.get("reused_not_sent", False) for r in requests] == [True, True, False, False]
     assert not any("reused_not_sent" in r for r in cont._outcome(result)["requests"])  # pyright: ignore[reportPrivateUsage]
+
+
+def test_the_paid_guard_refuses_a_first_pass_retry_after_a_reused_first_pass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review fixes 19 Dec: under ADR-093 reuse, each role's first request is answered in
+    process (no ledger row); a second request of a first-pass task (the reused answer was
+    refused and the code asks again) is refused by the paid guard before it is sent or
+    takes a ledger row, and the paid summary records that stop."""
+    from tests.unit.web.test_job_continuation import (
+        OFF_PEAK,
+        RUN11_DIGEST,
+        _args,  # pyright: ignore[reportPrivateUsage]
+        _kit,  # pyright: ignore[reportPrivateUsage]
+        _record,  # pyright: ignore[reportPrivateUsage]
+        _request,  # pyright: ignore[reportPrivateUsage]
+        run11_job,  # pyright: ignore[reportPrivateUsage]
+    )
+
+    for name in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.delenv("all_proxy", raising=False)
+    folder = run11_job(tmp_path / "jobfolder")
+    _request(folder)
+    job = cont.Job.load(folder, expect_packet_digest=RUN11_DIGEST, need_answers=True)
+    reuse = cont.Reuse.load(
+        session(tmp_path / "earlier", job=folder.name, packet_digest=RUN11_DIGEST), job
+    )
+    kit = _kit(tmp_path)
+    args = _args(kit, folder, RUN11_DIGEST, _record(RUN11_DIGEST))
+    args.rendered = tmp_path / "render.json"
+    args.rendered.write_text(
+        json.dumps(
+            {
+                "kind": cont.KIND,
+                "job": folder.name,
+                "packet_digest": RUN11_DIGEST,
+                "complete": True,
+                "batch_recovery": cont.BATCH_RECOVERY[0],
+                "first_pass_pins": reuse.request_pins(),
+                "first_passes": reuse.describe(),
+            }
+        )
+    )
+    answered: list[str] = []
+
+    async def fake_continue(_job: Any, _workdir: Path, **kwargs: Any) -> cont.Continued:
+        guard = kwargs["guard"]
+        result: cont.Continued = kwargs["result"]
+        for task in TASKS:  # the pinned first passes: answered in process, not a call
+            assert guard(request(reuse.bodies[task])) is None
+            answered.append(task)
+        guard(request(body(TASKS[0], " retry")))  # the first-pass retry
+        result.adjudication_id = "p7frozen_never"
+        return result
+
+    monkeypatch.setattr(cont, "continue_job", fake_continue)
+    never = httpx.MockTransport(lambda _r: pytest.fail("a request reached the transport"))
+    summary = cont.paid(
+        args, job, transport=never, read_key=lambda _c: "sk-fake", now=OFF_PEAK, reuse=reuse
+    )
+    assert answered == list(TASKS)
+    assert summary["stop"] is not None
+    assert summary["stop"].endswith(
+        f"RequestNotRendered: {TASKS[0]}: a reused first pass was not accepted"
+    )
+    assert summary["adjudication_id"] is None
+    assert summary["report_step"] == cont.report_step(owed=False)
+    assert summary["first_passes"] == reuse.describe()
+    ledger = kit["jobs"] / "probe-continuation-test-01" / "model-attempts.jsonl"
+    assert not ledger.exists() or not ledger.read_text().strip()
