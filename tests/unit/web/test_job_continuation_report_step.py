@@ -328,3 +328,64 @@ def test_the_report_step_accepts_the_values_the_paid_step_printed(
     assert report["model_calls"] == 0
     assert (out / "work" / cont.PAID_STORE).is_file()
     assert store.read_bytes() == before
+
+
+class _NoticeRepository:
+    """Direct-match note inputs: a frozen adjudication and its Phase 7 artifacts."""
+
+    def __init__(self, *, fail: bool) -> None:
+        self.fail = fail
+
+    def load_frozen_adjudication(self, assessment_id: Any, *, adjudication_id: str) -> Any:
+        from types import SimpleNamespace
+
+        from novelty_harness.domain.enums import VerdictState
+
+        finding = SimpleNamespace(
+            verdict=VerdictState.UNASSESSABLE,
+            target_id="mcu_a",
+            gate_a_id="p7gate_a",
+            gate_c_id="p7gate_c",
+        )
+        return SimpleNamespace(run_id="p7run_x", target_findings=(finding,))
+
+    def load_phase7_artifacts(self, run_id: str) -> Any:
+        from types import SimpleNamespace
+
+        if self.fail:
+            raise ValueError("an artifact does not validate")
+        documents = (
+            {"gate_id": "p7gate_a", "state": "INSUFFICIENT", "target_id": "mcu_a"},
+            {
+                "gate_id": "p7gate_c",
+                "state": "DIRECT_ESTABLISHED",
+                "target_id": "mcu_a",
+                "comparison_ids": ["cls_1"],
+            },
+        )
+        return tuple(SimpleNamespace(document_json=json.dumps(d)) for d in documents)
+
+
+def test_the_report_step_builds_the_direct_match_note() -> None:
+    notice = cont.direct_matches_or_none(_NoticeRepository(fail=False), "asm_x", "p7frozen_x")
+    assert notice is not None
+    (part,) = notice.parts
+    assert part.target_id == "mcu_a" and part.comparison_ids == ("cls_1",)
+    assert part.description_too_vague is True
+
+
+def test_a_note_that_fails_to_build_leaves_the_report_step_intact(capsys) -> None:
+    """Mac review, 27 Dec: the note is optional reader text, as on the web path."""
+    notice = cont.direct_matches_or_none(_NoticeRepository(fail=True), "asm_x", "p7frozen_x")
+    assert notice is None
+    err = capsys.readouterr().err
+    assert "Direct-match note unavailable (ValueError)" in err
+    assert "does not validate" not in err  # the type only
+
+
+def test_compile_and_export_takes_the_note_through_the_guard() -> None:
+    import inspect
+
+    source = inspect.getsource(cont.compile_and_export)
+    assert "direct_matches=direct_matches_or_none(" in source
+    assert "direct_match_notice(" not in source

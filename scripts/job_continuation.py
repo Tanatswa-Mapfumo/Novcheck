@@ -861,7 +861,6 @@ async def compile_and_export(
         export_reader_report,
     )
     from novelty_harness.ports.reporting import ReportPorts
-    from novelty_harness.reporting.direct_match_notice import direct_match_notice
     from novelty_harness.reporting.models import ReportGenerationLimits, ReportOptions
     from novelty_harness.research.review_failure import REVIEW_FAILURE_PATH
     from novelty_harness.runtime.artifacts.writer import RunArtifactWriter
@@ -923,12 +922,30 @@ async def compile_and_export(
         sources_per_unit=sources if isinstance(sources, int) else None,
         review_failure=notice,
         reused_first_passes=reused_notice,
-        # Unguarded on purpose: the report-only step is all or nothing, and it reads the
-        # same frozen store the report was just compiled from.
-        direct_matches=direct_match_notice(repository, assessment_id, report.scope.adjudication_id),
+        direct_matches=direct_matches_or_none(
+            repository, assessment_id, report.scope.adjudication_id
+        ),
     )
     outputs |= {"summary.md": summary_path, "evidence.md": evidence_path}
     result.outputs = {k: str(v) for k, v in outputs.items()}
+
+
+def direct_matches_or_none(repository: Any, assessment_id: Any, adjudication_id: str) -> Any:
+    """The direct-match note is optional reader text, as on the web path
+    (web/assessment.py): if it cannot be built (it reads the run's Phase 7 artifacts,
+    which the report itself does not), the reader report is written without it, as
+    before, and only the error's type is printed (Mac review, 27 Dec)."""
+    from novelty_harness.reporting.direct_match_notice import direct_match_notice
+
+    try:
+        return direct_match_notice(repository, assessment_id, adjudication_id)
+    except Exception as error:
+        print(
+            f"Direct-match note unavailable ({type(error).__name__}); "
+            "reader report written without it",
+            file=sys.stderr,
+        )
+        return None
 
 
 @contextlib.contextmanager
