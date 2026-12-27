@@ -519,3 +519,11 @@ compatibility_decisions:
     independent_review: CONFORMING WITH FINDINGS (27 Dec; folder binding, SQLite side files, links, streaming hash, atomic frozen.json, web page wording, summary digest check: all fixed); Mac 27 Dec CONFORMING WITH FINDINGS (request hash now an expected value, frozen completion only for a stop_after_freeze job, both fixed in f21f7bff, re-review pending)
     user_approval: WITH_THE_RUN_CARD
     paid_calls: NONE
+  ADR-106:
+    status: PROPOSED_NOT_ACCEPTED
+    artifact: docs/architecture/decisions/ADR-106-live-smoke-call-cap-75.md
+    branch: claude/v8-call-cap-75 ec0f7b36 (on claude/v7-card 4fffcf82, unmerged)
+    scope: live_smoke HARD_CALL_CAP and LIVE_SMOKE_MAX_MODEL_CALLS 60 to 75, above 60 only on a marked reference-profile live smoke run; ordinary runs keep 60
+    independent_review: CONFORMING WITH FINDINGS (minor, all fixed); Mac 27 Dec reviewed, no finding
+    user_approval: REQUIRED_OWNER_DECISION_CARD
+    paid_calls: NONE
