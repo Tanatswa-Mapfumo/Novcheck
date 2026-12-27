@@ -4,7 +4,6 @@ import asyncio
 import json
 import os
 from collections.abc import Sequence
-from dataclasses import replace
 from pathlib import Path
 from typing import NoReturn, cast
 
@@ -42,10 +41,12 @@ from novelty_harness.mcu.part_scope import (
     FRAMING_MESSAGE,
     RETENTION_MESSAGE,
     SUMMARY_MESSAGE,
+    ScopeCombination,
     ScopeFlag,
+    answer_snapshot,
+    combination_snapshot,
     framing_faults,
     retention_faults,
-    scope_flags,
     scope_outcomes,
     summary_faults,
     validate_part_scope,
@@ -222,10 +223,11 @@ _SCOPE_NOTES = {
     ),
     RETENTION_MESSAGE: (
         "PART_SCOPE_RETENTION",
-        "Never delete a component, mechanism or step. A candidate named in an earlier "
-        "re-ask was left out, but a feature of it is held by no kept candidate and is not "
-        "in the background it matched, so it is part of what the idea is or does: list it "
-        "again as a candidate and set its mechanism from the input's own words.",
+        "Never delete a component, mechanism or step. A feature of a candidate in an "
+        "earlier proposal named below is held by no candidate of this answer (and is not "
+        "in the background a named candidate matched), so this answer lost part of what "
+        "the idea is or does: keep that candidate, with its features, and for one named "
+        "as background set its mechanism from the input's own words.",
     ),
 }
 
@@ -558,16 +560,27 @@ class AlphaSemanticRunner(SemanticRunner):
         # ADR-114: every candidate a part-scope re-ask named, and what became of it
         # (positions, ids, rules, CIR paths and counts only), per decomposition task.
         self.part_scope_records: dict[str, list[dict[str, object]]] = {}
+        self.part_scope_stopped: set[str] = set()
 
-    def _record_part_scope(self, task: str, rows: list[dict[str, object]]) -> None:
+    def _record_part_scope(
+        self, task: str, rows: list[dict[str, object]], *, stopped: bool = False
+    ) -> None:
         self.part_scope_records[task] = rows
+        if stopped:
+            self.part_scope_stopped.add(task)
         self.recovery_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         path = self.recovery_dir / "part-scope-v1.json"
         temporary = path.with_name(path.name + ".tmp")
         fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, "w") as stream:
             json.dump(
-                {"contract_kind": "part-scope-v1", "decompositions": self.part_scope_records},
+                {
+                    "contract_kind": "part-scope-v1",
+                    "decompositions": self.part_scope_records,
+                    # Tasks that ended in the typed stop: their rows describe the last
+                    # rejected answer, not an accepted one.
+                    "stopped": sorted(self.part_scope_stopped),
+                },
                 stream,
                 indent=2,
                 sort_keys=True,
@@ -581,6 +594,8 @@ class AlphaSemanticRunner(SemanticRunner):
         summary: dict[str, dict[str, int]] = {}
         for task, rows in sorted(self.part_scope_records.items()):
             counts: dict[str, int] = {"named": len(rows)}
+            if task in self.part_scope_stopped:
+                counts["stopped"] = 1
             for row in rows:
                 outcome = str(row["outcome"])
                 counts[outcome] = counts.get(outcome, 0) + 1
@@ -676,8 +691,10 @@ class AlphaSemanticRunner(SemanticRunner):
             in {("decompose_a", PART_SCOPE_A_VERSION), ("decompose_b", PART_SCOPE_B_VERSION)}
         )
         flagged: list[ScopeFlag] = []
+        flagged_combinations: list[ScopeCombination] = []
         named_proposals: list[str] = []  # the answers the flags' positions refer to
         named_blocks: tuple[ContextBlock, ...] = ()
+        last_named: MCUDecomposition | None = None
         if spec.output_model is NormalizationDraft and spec.task_name == "normalize_idea":
             contract = (
                 "\nNative validation contract: "
@@ -787,7 +804,7 @@ class AlphaSemanticRunner(SemanticRunner):
                 if scoped_run and isinstance(result, MCUDecomposition):
                     if flagged:
                         try:
-                            validate_retention(flagged, result)
+                            validate_retention(flagged, result, flagged_combinations)
                         except ValueError as error:
                             raise _ScopeRejection(str(error)) from error
                     self._record_part_scope(spec.task_name, scope_outcomes(flagged, result))
@@ -831,7 +848,7 @@ class AlphaSemanticRunner(SemanticRunner):
                         text = canonical_json(self.capture.result.data)
                         named = MCUDecomposition.model_validate_json(text, strict=True)
                         if str(error) == RETENTION_MESSAGE:
-                            faults = retention_faults(flagged, named)
+                            faults = retention_faults(flagged, named, flagged_combinations)
                             scope_detail = describe_faults(faults, DECOMPOSITION_RULE, limit=None)
                             # Show the earlier answers those positions refer to.
                             used = sorted({f.answer for f in flagged})
@@ -843,17 +860,25 @@ class AlphaSemanticRunner(SemanticRunner):
                                 for k in used
                             )
                         else:
-                            known = {flag.mcu_id for flag in flagged}
-                            fresh = [
-                                replace(flag, answer=len(named_proposals) + 1)
-                                for flag in scope_flags(named, _context_idea(context))
-                                if flag.mcu_id not in known
-                            ]
-                            if fresh:
-                                named_proposals.append(text)
-                                flagged.extend(fresh)
-                    except ValueError:  # the rejection stands; detail stays generic
-                        scope_detail = None
+                            # Every candidate of this answer, named or not, is now held
+                            # to feature retention (Mac review of v3, MAT-2).
+                            named_proposals.append(text)
+                            idea = _context_idea(context)
+                            number = len(named_proposals)
+                            flagged.extend(answer_snapshot(named, idea, answer=number))
+                            flagged_combinations.extend(
+                                combination_snapshot(named, idea, answer=number)
+                            )
+                        last_named = named
+                    except ValueError:
+                        # Fail closed (minor 8): without its flags the retention check
+                        # could not hold this answer's parts, so the step stops here.
+                        self._record_part_scope(
+                            spec.task_name,
+                            scope_outcomes(flagged, last_named) if last_named else [],
+                            stopped=True,
+                        )
+                        raise error from None
                 unreadable = conflict = False
                 if guard_review and isinstance(error, SemanticOutputValidationError):
                     try:
@@ -891,6 +916,11 @@ class AlphaSemanticRunner(SemanticRunner):
                 if conflict:  # a rejected answer changed an earlier verdict: stop here
                     self._verdict_changed(spec.task_name, attempt, last_attempt)
                 if attempt >= last_attempt or unreadable:
+                    if scoped_run and flagged and last_named is not None:
+                        # The typed stop is recorded too (minor 7).
+                        self._record_part_scope(
+                            spec.task_name, scope_outcomes(flagged, last_named), stopped=True
+                        )
                     raise
                 if isinstance(error, _AlignmentRejection):
                     align_first = cast(AlignmentProposal, error.proposal)

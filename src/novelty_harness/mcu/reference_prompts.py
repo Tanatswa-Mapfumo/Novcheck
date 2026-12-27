@@ -69,9 +69,9 @@ sequence of steps) is a combination of those candidates, with its statement and 
 steps as relationships, never a candidate beside them.
 Native checks: a candidate with no mechanism whose statement only restates grounded CIR
 framing sentence by sentence is rejected, and so is a candidate with no mechanism whose
-sentences are spread over two or more other candidates, none holding them all. A
-candidate named in a re-ask may be left out only if each of its features stays with a
-kept candidate or in the background it matched.
+sentences are spread over two or more smaller candidates, none holding them all. After
+a re-ask, no feature of any candidate of the earlier answer may be lost: each stays with
+a candidate, or in the background sentences a named candidate matched.
 """
 PART_SCOPE_A_INSTRUCTION = REFERENCE_A_INSTRUCTION + _PART_SCOPE
 PART_SCOPE_B_INSTRUCTION = REFERENCE_B_INSTRUCTION + _PART_SCOPE

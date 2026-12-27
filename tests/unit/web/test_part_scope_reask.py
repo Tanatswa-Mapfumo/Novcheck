@@ -235,15 +235,14 @@ async def test_a_set_aside_candidate_may_not_take_a_feature_with_it(tmp_path):
     cast(list[dict[str, Any]], first["candidates"])[4]["source_support"] = support
     lost = _edit(answer(version, trimmed=False), {0, 2})  # "lamp" now held by nobody
     statement = "The relay controller uses less energy than a fixed timer."
-    kept = _edit(answer(version, trimmed=False), {0, 2, 4}, c4={**lamp, "mechanism": statement})
-    cast(list[dict[str, Any]], kept["candidates"])[2]["source_support"] = support
+    kept = _edit(answer(version, trimmed=False), {0, 1, 2, 4}, c4={**lamp, "mechanism": statement})
+    cast(list[dict[str, Any]], kept["candidates"])[3]["source_support"] = support
     result, texts = await run(tmp_path, version, [first, lost, kept])
     assert [c.mcu.mcu_id for c in result.candidates][-1] == "mcu_energy_advantage"
     assert "Native rejection category PART_SCOPE_FRAMING" in texts[1]
     assert "Native rejection category PART_SCOPE_RETENTION" in texts[2]
     assert (
-        "the candidate left out from candidates[4] of named proposal 1: its "
-        "features[2] is held by no kept candidate"
+        "candidates[4] of named proposal 1: its features[2] is held by no candidate of this answer"
     ) in texts[2]
     assert "lamp" not in texts[2].split("Native rejection category")[1]
     record = json.loads((tmp_path / "part-scope-v1.json").read_text())
@@ -299,7 +298,7 @@ async def test_the_retention_reask_shows_the_answer_its_positions_refer_to(
 
     named = variant({0, 1, 2, 3, 4}, c4=lamp)
     lost = variant({0, 2})
-    kept = variant({0, 2, 4}, c4={**lamp, "mechanism": energy["mcu"]["statement"]})
+    kept = variant({0, 1, 2, 4}, c4={**lamp, "mechanism": energy["mcu"]["statement"]})
     provider = SequentialProvider([named, lost, kept])
     runner = AlphaSemanticRunner(provider, recovery_dir=tmp_path, step_guards=True)
     result = await runner.run(
@@ -319,3 +318,92 @@ async def test_the_retention_reask_shows_the_answer_its_positions_refer_to(
     )
     rows = json.loads((tmp_path / "part-scope-v1.json").read_text())["decompositions"][task]
     assert {r["outcome"] for r in rows} == {"set_aside_as_background", "kept_with_mechanism"}
+
+
+def _dropped(version: str, *, thief: bool = False) -> dict[str, object]:
+    """The framing candidates go (fine) and so does unnamed candidates[1], a real part
+    whose "lamp" no other candidate holds; with ``thief``, candidates[0] takes its id."""
+    data = _edit(answer(version, trimmed=False), {0, 2})
+    if thief:
+        candidates = cast(list[dict[str, Any]], data["candidates"])
+        lost = cast(list[dict[str, Any]], answer(version, trimmed=False)["candidates"])[1]
+        candidates[0]["mcu"]["mcu_id"] = lost["mcu"]["mcu_id"]
+    return data
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("thief", [False, True])
+async def test_a_reask_that_loses_an_unnamed_part_or_steals_its_id_is_reasked(tmp_path, thief):
+    """Mac review of v3, MAT-2, through the runner: (b) the framing re-ask also drops an
+    unnamed real part; (a) another candidate takes its id. Both are re-asked, and the
+    answer that keeps the part is accepted."""
+    version = "decomposition-a-v3"
+    result, texts = await run(
+        tmp_path,
+        version,
+        [
+            answer(version, trimmed=False),
+            _dropped(version, thief=thief),
+            answer(version, trimmed=True),
+        ],
+    )
+    assert len(result.candidates) == 3
+    assert "Native rejection category PART_SCOPE_RETENTION" in texts[2]
+    assert "candidates[1] of named proposal 1: its features[" in texts[2]
+
+
+@pytest.mark.asyncio
+async def test_retention_that_is_never_fixed_ends_in_the_typed_stop_and_is_recorded(tmp_path):
+    """Mac minors 5 and 7: exhausted retention re-asks stop the step, and the record is
+    written with the stop."""
+    version = "decomposition-a-v3"
+    provider = SequentialProvider(
+        [answer(version, trimmed=False), _dropped(version), _dropped(version)]
+    )
+    runner = AlphaSemanticRunner(provider, recovery_dir=tmp_path, step_guards=True)
+    with pytest.raises(ValueError, match="^set-aside candidate feature not retained$"):
+        await runner.run(
+            SemanticTaskSpec("decompose_a", version, MCUDecomposition),
+            "Decompose.",
+            [ContextBlock(label="canonical_idea", text=idea().model_dump_json())],
+        )
+    assert len(provider.requests) == 3
+    record = json.loads((tmp_path / "part-scope-v1.json").read_text())
+    assert record["stopped"] == ["decompose_a"]
+    assert [r["outcome"] for r in record["decompositions"]["decompose_a"]] == [
+        "set_aside_as_background",
+        "set_aside_as_background",
+    ]
+    assert runner.part_scope_summary() == {
+        "decompose_a": {"named": 2, "stopped": 1, "set_aside_as_background": 2}
+    }
+
+
+def test_part_scope_summary_counts_per_task_and_outcome(tmp_path):
+    """Mac minor 6."""
+    runner = AlphaSemanticRunner(SequentialProvider([]), recovery_dir=tmp_path)
+    assert runner.part_scope_summary() == {}
+    runner._record_part_scope(  # noqa: SLF001 - the record writer itself is under test
+        "decompose_b",
+        [{"outcome": "kept_with_mechanism"}, {"outcome": "set_aside_as_background"}],
+    )
+    runner._record_part_scope("decompose_a", [])  # noqa: SLF001
+    assert runner.part_scope_summary() == {
+        "decompose_a": {"named": 0},
+        "decompose_b": {"named": 2, "kept_with_mechanism": 1, "set_aside_as_background": 1},
+    }
+    record = json.loads((tmp_path / "part-scope-v1.json").read_text())
+    assert record["contract_kind"] == "part-scope-v1" and record["stopped"] == []
+
+
+@pytest.mark.asyncio
+async def test_a_reask_that_drops_a_part_whose_concepts_live_elsewhere_is_reasked(tmp_path):
+    """Fourth-round review (material), through the runner: dropping "Sensor enables
+    Timer." (concepts carried elsewhere), its relationship and the combination."""
+    version = "decomposition-a-v3"
+    dropped = _edit(answer(version, trimmed=False), {0, 1})
+    result, texts = await run(
+        tmp_path, version, [answer(version, trimmed=False), dropped, answer(version, trimmed=True)]
+    )
+    assert len(result.candidates) == 3 and len(result.combinations) == 1
+    assert "candidates[2] of named proposal 1: no candidate of this answer states" in texts[2]

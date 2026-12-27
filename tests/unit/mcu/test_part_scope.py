@@ -12,6 +12,8 @@ from novelty_harness.mcu.part_scope import (
     RETENTION_MESSAGE,
     SUMMARY_MESSAGE,
     ScopeFlag,
+    answer_snapshot,
+    combination_snapshot,
     framing_faults,
     framing_fields,
     framing_path,
@@ -184,10 +186,33 @@ def test_a_candidate_with_a_mechanism_is_never_named_a_summary() -> None:
     first, second = result.candidates[0].mcu.statement, result.candidates[1].mcu.statement
     summary = _with(result, 2, statement=first + " " + second)
     assert summary_faults(_with(summary, 2, mechanism=first), idea) == ()
-    # A two-sentence window between two neighbours becomes a combination of them (never
-    # deleted): its relationship is carried by that combination.
+    # Overlapping windows and cycles of equal size are never named (Mac minor 1): only a
+    # candidate larger than each one it repeats summarizes them.
     chain = {0: "Step one. Step two.", 1: "Step two. Step three.", 2: "Step three. Step four."}
-    assert summarized(chain) == {1: (0, 2)}
+    assert summarized(chain) == {}
+    cycle = {0: "Step one. Step two.", 1: "Step two. Step three.", 2: "Step three. Step one."}
+    assert summarized(cycle) == {}
+
+
+def test_a_container_with_a_heading_still_covers_its_contents() -> None:
+    """Mac review of v3, MAT-1: headings are set aside on both sides."""
+    original = "Intro.\nOperation: Step one. Step two. Step three."
+    contained = {
+        0: "Step one. Step two.",
+        1: "Operation: Step one. Step two. Step three.",
+        2: "Step one.",
+    }
+    assert summarized(contained, original=original) == {}
+    assert summarized({k: v.removeprefix("Operation: ") for k, v in contained.items()}) == {}
+    # The headed candidate itself is still a summary of its smaller contents.
+    parts = {0: "Step one.", 1: "Step two. Step three.", 2: contained[1]}
+    assert summarized(parts, original=original) == {2: (0, 1)}
+
+
+def test_an_identical_copy_covers_and_no_copy_is_named() -> None:
+    """Mac minor 2: two identical candidates are never both named."""
+    copies = {0: "Step one. Step two.", 1: "Step one. Step two.", 2: "Step one.", 3: "Step two."}
+    assert summarized(copies) == {}
 
 
 def test_the_summary_fault_names_positions_and_asks_for_a_combination() -> None:
@@ -248,15 +273,15 @@ def test_a_feature_held_nowhere_else_keeps_its_candidate() -> None:
     )
     result = candidates("A")
     assert retention_faults([flag], result) == (
-        "the candidate left out from candidates[9] of named proposal 1: its "
-        "features[1] is held by no kept candidate and is not in the framing it matched; "
-        "keep it as a candidate and set its mechanism from the input's own words",
+        "candidates[9] of named proposal 1: its features[1] is held by no candidate of this "
+        "answer and is not in the framing it matched; keep that candidate and set its "
+        "mechanism from the input's own words",
     )
     with pytest.raises(ValueError, match=RETENTION_MESSAGE):
         validate_retention([flag], result)
-    # A phrase must be whole words: "door" is not in "only indoors."
+    # The framing is read as grounding reads support: anywhere, case aside.
     partial = ScopeFlag("m9", "framing", 9, ("constraints[0]",), ("only indoors.",), ("door",))
-    assert retention_faults([partial], result) != ()
+    assert retention_faults([partial], result) == ()
 
 
 def test_a_summary_stated_as_a_combination_is_recorded_so() -> None:
@@ -288,6 +313,314 @@ def test_a_renamed_candidate_counts_as_kept_and_a_featureless_one_has_nothing_to
 def test_the_retention_fault_names_the_proposal_the_position_refers_to() -> None:
     flag = ScopeFlag("m9", "summary", 2, ("m1", "m2"), (), ("float switch",), answer=2)
     assert retention_faults([flag], candidates("A"))[0].startswith(
-        "the candidate left out from candidates[2] of named proposal 2: its features[0] is "
-        "held by no kept candidate and is not in the candidates it repeats"
+        "candidates[2] of named proposal 2: its features[0] is held by no candidate of this "
+        "answer; keep that candidate"
+    )
+
+
+def test_a_short_feature_is_held_only_by_the_same_concept() -> None:
+    """Mac minor 4: "a" or "is that" is a phrase of almost anything."""
+    result = candidates("A")
+    for short in ("a", "is that", "the"):
+        flag = ScopeFlag("m9", "framing", 9, ("constraints[0]",), ("a is that the.",), (short,))
+        assert retention_faults([flag], result) != ()
+    flag = ScopeFlag("m9", "unnamed", 9, (), (), ("timer",))
+    assert retention_faults([flag], result) == ()  # same concept in a kept candidate
+
+
+def test_an_id_alone_never_keeps_a_candidate_and_every_candidate_is_held() -> None:
+    """Mac review of v3, MAT-2: id theft (a) and an unnamed part dropped (b)."""
+    idea, _, _ = valid()
+    result = candidates("A")
+    snapshot = answer_snapshot(result, idea)
+    assert [f.rule for f in snapshot] == ["unnamed"] * 3 + ["framing"] * 2
+    # (b) the framing candidates go, and so does unnamed candidates[1] (its "lamp").
+    dropped = result.model_copy(
+        update={"candidates": (result.candidates[0], result.candidates[2]), "combinations": ()}
+    )
+    faults = retention_faults(snapshot, dropped)
+    assert faults and faults[0].startswith("candidates[1] of named proposal 1: its features[")
+    # (a) candidates[0] takes candidates[1]'s id: the id alone keeps nothing.
+    thief = result.candidates[0].model_copy(
+        update={
+            "mcu": result.candidates[0].mcu.model_copy(
+                update={"mcu_id": result.candidates[1].mcu.mcu_id}
+            )
+        }
+    )
+    stolen = dropped.model_copy(update={"candidates": (thief, result.candidates[2])})
+    assert retention_faults(snapshot, stolen) == faults
+    named = [f for f in snapshot if f.rule != "unnamed"]
+    lamp = ScopeFlag(
+        result.candidates[1].mcu.mcu_id, "framing", 1, ("constraints[0]",), (), ("lamp",)
+    )
+    assert [r["outcome"] for r in scope_outcomes([lamp], stolen)] == ["set_aside_as_background"]
+    assert len(scope_outcomes([*named, *named], dropped)) == 2  # first naming only
+
+
+def _keep(result: MCUDecomposition, keep: set[int], *, combinations: bool) -> MCUDecomposition:
+    return result.model_copy(
+        update={
+            "candidates": tuple(c for i, c in enumerate(result.candidates) if i in keep),
+            "combinations": result.combinations if combinations else (),
+        }
+    )
+
+
+def test_a_real_part_whose_concepts_live_elsewhere_is_still_held() -> None:
+    """Fourth-round review (material): candidates[2] ("Sensor enables Timer.") has only
+    concepts other candidates also carry; dropping it, its relationship and the
+    combination is refused by sentences, relationships and combinations."""
+    idea, _, _ = valid()
+    result = candidates("A")
+    flags = answer_snapshot(result, idea)
+    combos = combination_snapshot(result, idea)
+    dropped = _keep(result, {0, 1}, combinations=False)
+    faults = retention_faults(flags, dropped, combos)
+    assert faults == (
+        "candidates[2] of named proposal 1: no candidate of this answer states exactly its "
+        "statement; keep that candidate as it was",
+    )
+    # Every real part kept, but the combination deleted.
+    assert retention_faults(flags, _keep(result, {0, 1, 2}, combinations=False), combos) == (
+        "combinations[0] of named proposal 1: its kept members and the relationships between "
+        "them are stated by no one combination of this answer; keep that combination (without "
+        "any member set aside as background)",
+    )
+    # A relationship changed ("enables" to "controls").
+    rel = result.candidates[2].mcu.relationships[0].model_copy(update={"relation": "controls"})
+    changed = _with(_keep(result, {0, 1, 2}, combinations=True), 2, relationships=(rel,))
+    assert retention_faults(flags, changed, combos) == (
+        "candidates[2] of named proposal 1: the candidate stating exactly its statement lacks "
+        "its relationships[0]; keep that candidate as it was",
+    )
+    # Setting the two framing candidates aside, everything else kept, passes.
+    assert retention_faults(flags, _keep(result, {0, 1, 2}, combinations=True), combos) == ()
+
+
+def test_an_unnamed_featureless_part_is_held_by_its_sentence() -> None:
+    idea, _, _ = valid()
+    result = candidates("A")
+    bare = _with(result, 1, features=(), relationships=())
+    flags = answer_snapshot(bare, idea)
+    assert flags[1].rule == "unnamed" and flags[1].features == ()
+    assert retention_faults(flags, _keep(bare, {0, 2}, combinations=False)) == (
+        "candidates[1] of named proposal 1: no candidate of this answer states exactly its "
+        "statement; keep that candidate as it was",
+    )
+
+
+def _combined(
+    result: MCUDecomposition,
+    members: tuple[str, ...],
+    relations: tuple[object, ...] = (),
+    **changes: object,
+) -> MCUDecomposition:
+    item = result.combinations[0]
+    combination = item.combination.model_copy(
+        update={"member_ids": members, "relationships": relations, **changes}
+    )
+    return result.model_copy(
+        update={"combinations": (item.model_copy(update={"combination": combination}),)}
+    )
+
+
+def test_fifth_round_counterexamples_are_refused_and_correct_answers_pass() -> None:
+    from novelty_harness.domain.mcu import MCURelationship
+
+    idea, _, _ = valid()
+    base = candidates("A")
+    ids = [c.mcu.mcu_id for c in base.candidates]
+    enables = MCURelationship(subject=ids[2], relation="enables", object=ids[1])
+    first = _combined(base, (ids[1], ids[2]), (enables,))
+    flags, combos = answer_snapshot(first, idea), combination_snapshot(first, idea)
+    message = (
+        "combinations[0] of named proposal 1: its kept members and the relationships between "
+        "them are stated by no one combination of this answer; keep that combination (without "
+        "any member set aside as background)"
+    )
+    kept = _keep(first, {0, 1, 2}, combinations=True)
+    assert retention_faults(flags, kept, combos) == ()  # framing set aside: correct
+    # 1(i) the combination's relationship dropped; 1(ii) its members swapped.
+    assert retention_faults(flags, _combined(kept, (ids[1], ids[2])), combos) == (message,)
+    assert retention_faults(flags, _combined(kept, (ids[0], ids[1]), ()), combos) == (message,)
+    # 2: a combination with a framing member; its real members must stay combined.
+    framed = _combined(base, (ids[1], ids[2], ids[4]), (enables,))
+    flags, combos = answer_snapshot(framed, idea), combination_snapshot(framed, idea)
+    real = _combined(kept, (ids[1], ids[2]), (enables,))
+    assert retention_faults(flags, _keep(framed, {0, 1, 2}, combinations=False), combos) == (
+        message,
+    )
+    assert retention_faults(flags, real, combos) == ()
+    # 3: real parts folded into a larger candidate with a mechanism.
+    folded = _with(
+        _keep(base, {0, 1, 2}, combinations=False),
+        0,
+        statement="Sensor controls relay. Timer controls lamp.",
+        mechanism="Sensor controls relay. Timer controls lamp.",
+    )
+    flags = answer_snapshot(_keep(base, {0, 1, 2}, combinations=False), idea)
+    assert any("states exactly its statement" in f for f in retention_faults(flags, folded))
+
+
+def test_a_summary_stated_as_a_combination_is_not_refused_for_its_own_words() -> None:
+    """Fifth round (material 3): a summary's feature found only in its support (a
+    heading word) goes with it once a combination states it."""
+    from novelty_harness.domain.mcu import MCUFeature
+
+    idea, _, _ = valid()
+    base = _keep(candidates("A"), {0, 1, 2}, combinations=False)
+    ids = [c.mcu.mcu_id for c in base.candidates]
+    summary = base.candidates[0].model_copy(
+        update={
+            "mcu": base.candidates[0].mcu.model_copy(
+                update={
+                    "mcu_id": "mcu_sum",
+                    "statement": "Sensor controls relay. Timer controls lamp.",
+                    "features": (MCUFeature(feature_id="f_loop", concept="control loop"),),
+                    "relationships": (),
+                }
+            )
+        }
+    )
+    first = base.model_copy(update={"candidates": (*base.candidates, summary)})
+    flags = answer_snapshot(first, idea)
+    assert flags[3].rule == "summary"
+    item = candidates("A").combinations[0]
+    stated = base.model_copy(
+        update={
+            "combinations": (
+                item.model_copy(
+                    update={
+                        "combination": item.combination.model_copy(
+                            update={
+                                "member_ids": (ids[0], ids[1]),
+                                "statement": "Sensor controls relay. Timer controls lamp.",
+                            }
+                        )
+                    }
+                ),
+            )
+        }
+    )
+    assert retention_faults(flags, stated, combination_snapshot(first, idea)) == ()
+    assert retention_faults(flags, base) != ()  # dropped without a combination
+
+
+def test_sixth_round_an_unnamed_part_keeps_its_fields_and_its_own_structure() -> None:
+    idea, _, _ = valid()
+    base = _keep(candidates("A"), {0, 1, 2}, combinations=True)
+    rich = _with(base, 0, mechanism="Sensor controls relay.", purpose="controls relay")
+    flags = answer_snapshot(rich, idea)
+    combos = combination_snapshot(rich, idea)
+    assert retention_faults(flags, rich, combos) == ()
+    # 1: the mechanism and purpose dropped.
+    assert retention_faults(flags, base, combos) == (
+        "candidates[0] of named proposal 1: the candidate stating exactly its statement lacks "
+        "its mechanism, purpose; keep that candidate as it was",
+    )
+    # 2: stripped to a shell, its features and relationship moved to another candidate.
+    shell = _with(rich, 2, features=(), relationships=())
+    moved = rich.candidates[2].mcu
+    donor = _with(
+        shell,
+        1,
+        features=(*shell.candidates[1].mcu.features, *moved.features),
+        relationships=(*shell.candidates[1].mcu.relationships, *moved.relationships),
+    )
+    assert retention_faults(flags, donor, combos) == (
+        "candidates[2] of named proposal 1: the candidate stating exactly its statement lacks "
+        "its features[0], features[1], relationships[0]; keep that candidate as it was",
+    )
+
+
+def test_sixth_round_a_later_summary_can_be_stated_as_a_combination() -> None:
+    """Counterexample 4: a candidate snapshotted as unnamed and named a summary only in a
+    later answer is held as a summary, so its re-ask can be followed."""
+    idea, _, _ = valid()
+    base = candidates("A")
+    sec = base.candidates[1].model_copy(
+        update={
+            "mcu": base.candidates[1].mcu.model_copy(
+                update={
+                    "mcu_id": "mcu_sec",
+                    "statement": "Sensor controls relay. Timer controls lamp.",
+                }
+            )
+        }
+    )
+    first = base.model_copy(
+        update={
+            "candidates": (base.candidates[0], sec, *base.candidates[2:]),
+            "combinations": (),
+        }
+    )
+    second = base.model_copy(
+        update={"candidates": (base.candidates[0], sec, *base.candidates[1:3]), "combinations": ()}
+    )
+    one, two = answer_snapshot(first, idea), answer_snapshot(second, idea, answer=2)
+    assert one[1].rule == "unnamed" and two[1].rule == "summary"
+    stated = _combined(
+        _keep(base, {0, 1, 2}, combinations=True),
+        (base.candidates[0].mcu.mcu_id, base.candidates[1].mcu.mcu_id),
+        statement="Sensor controls relay. Timer controls lamp.",
+    )
+    assert retention_faults((*one, *two), stated) == ()
+
+
+def test_sixth_round_a_summary_relationship_moves_to_its_combination() -> None:
+    from novelty_harness.domain.mcu import MCUFeature, MCURelationship
+
+    idea, _, _ = valid()
+    base = _keep(candidates("A"), {0, 1, 2}, combinations=False)
+    ids = [c.mcu.mcu_id for c in base.candidates]
+    features = (
+        MCUFeature(feature_id="f_relay", concept="relay"),
+        MCUFeature(feature_id="f_lamp", concept="lamp"),
+    )
+    powers = MCURelationship(subject="f_relay", relation="powers", object="f_lamp")
+    summary = base.candidates[0].model_copy(
+        update={
+            "mcu": base.candidates[0].mcu.model_copy(
+                update={
+                    "mcu_id": "mcu_sum",
+                    "statement": "Sensor controls relay. Timer controls lamp.",
+                    "features": features,
+                    "relationships": (powers,),
+                }
+            )
+        }
+    )
+    flags = answer_snapshot(
+        base.model_copy(update={"candidates": (*base.candidates, summary)}), idea
+    )
+    statement = "Sensor controls relay. Timer controls lamp."
+    plain = _combined(candidates("A"), (ids[0], ids[1]), statement=statement)
+    plain = plain.model_copy(update={"candidates": base.candidates})
+    assert retention_faults(flags, plain) == (
+        "candidates[3] of named proposal 1: its relationships[0] is held by no candidate or "
+        "combination relationship of this answer; move it to the combination that states it",
+    )
+    link = MCURelationship(subject=ids[0], relation="powers", object=ids[1])
+    linked = _combined(plain, (ids[0], ids[1]), (link,), statement=statement)
+    assert retention_faults(flags, linked) == ()
+
+
+def test_seventh_round_feature_list_and_stem_forms() -> None:
+    from novelty_harness.domain.mcu import MCUFeature
+
+    idea, _, _ = valid()
+    base = _keep(candidates("A"), {0, 1, 2, 3}, combinations=True)
+    # A framing candidate whose feature is a stem of its sentence can be set aside.
+    indoor = _with(base, 3, features=(MCUFeature(feature_id="f_in", concept="indoor"),))
+    flags = answer_snapshot(indoor, idea)
+    assert flags[3].rule == "framing"
+    assert retention_faults(flags, _keep(indoor, {0, 1, 2}, combinations=True)) == ()
+    # An unnamed candidate's feature stays in its own list, not only in its statement.
+    extra = MCUFeature(feature_id="f_cr", concept="controls relay")
+    listed = _with(base, 0, features=(*base.candidates[0].mcu.features, extra))
+    flags = answer_snapshot(listed, idea)
+    assert retention_faults(flags, base) == (
+        "candidates[0] of named proposal 1: the candidate stating exactly its statement lacks "
+        "its features[2]; keep that candidate as it was",
     )
