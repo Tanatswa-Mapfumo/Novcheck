@@ -1,6 +1,6 @@
 # ADR-067: Best-ranked Phase 6 source choice (unit-rrf-v1, reference profile only)
 
-- Status: DRAFT. Approved in principle by the owner (decision card, 15 Dec 2026 21:56 UTC, "Yes, the whole package"); needs an independent review before a live run relies on it.
+- Status: Approved in principle by the owner (decision card, 15 Dec 2026 21:56 UTC, "Yes, the whole package"). Code **Proposed**, not on main: it travels in the search part (`claude/v9-search`). The Mac's independent review of 27 Dec found no material issue; it is merged only with the owner's card for the search part.
 - Date: 15 December 2026
 - Scope: `evidence/phase6_pipeline.py` (selection), `evidence/graph/assessment_ledger.py` (snapshot v2), `application/evidence_phase6.py` and the Phase 6 composition in `web/assessment.py`. `research/fusion/rrf.py` only names its constant. No prompt, golden file or legacy-path change.
 - Amends: the F04 selection note (`docs/phase-6-completion.md`, "bounded source/version coverage") and ADR-059 (with one source per unit, *which* source matters most).

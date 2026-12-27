@@ -1,4 +1,4 @@
-"""ADR-071 (Proposed): unknowns that say the kind of a named part is not stated.
+"""ADR-071: unknowns that say the kind of a named part is not stated.
 
 The unknown is ordinary CIR text in one fixed sentence form, so no schema changes.
 It is recognised only in a CIR produced under the normalization prompt that asks for

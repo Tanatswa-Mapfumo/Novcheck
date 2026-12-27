@@ -153,11 +153,16 @@ def _evaluate_gate_a_json(
     sufficiency = packet.manifest.sufficiency
     graph = packet.manifest.mcu_graph
     disagreements = graph.unresolved_disagreements if isinstance(graph, MCUGraph) else ()
+    unresolved = " ".join((*packet.manifest.cir.unknowns, *disagreements)).casefold()
     # ADR-071: a recognised part-kind sentence ("The kind of drive mechanism is not
-    # stated.") is not a statement about mechanism, topology or direction.
+    # stated.") is not a statement that the mechanism is unknown, so it is left out of
+    # the mechanism check only. The topology and relationship-direction checks still
+    # read it, so such a sentence can never make Gate A less cautious there (Mac
+    # review, 27 Dec).
     kinds = set(part_kind_unknowns(packet.manifest.cir))
-    unknowns = tuple(u for u in packet.manifest.cir.unknowns if u not in kinds)
-    unresolved = " ".join((*unknowns, *disagreements)).casefold()
+    unresolved_mechanism = " ".join(
+        (*(u for u in packet.manifest.cir.unknowns if u not in kinds), *disagreements)
+    ).casefold()
     missing: list[str] = []
     clarification: list[str] = []
     limits: list[str] = []
@@ -175,7 +180,7 @@ def _evaluate_gate_a_json(
             limits.append("unresolved_graph_decomposition")
     else:
         if profile.mechanism is None:
-            if not profile.relationships or "mechanism" in unresolved:
+            if not profile.relationships or "mechanism" in unresolved_mechanism:
                 missing.append("mechanism")
                 limits.append("unknown_material_mechanism")
             else:
@@ -188,7 +193,7 @@ def _evaluate_gate_a_json(
             limits.append("unresolved_relationship_direction")
         if disagreements and not missing:
             limits.append("unresolved_graph_decomposition")
-    # ADR-071 (Proposed): a part whose kind the input leaves open limits only the
+    # ADR-071: a part whose kind the input leaves open limits only the
     # targets that name it. A limit and an open question, never a missing field, so
     # the run is not paused, nothing is asked, and no research is added.
     open_kinds = _unstated_part_kinds(packet.manifest.cir, profile)

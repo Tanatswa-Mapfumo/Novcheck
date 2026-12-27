@@ -1,6 +1,6 @@
 # ADR-066: Search context rule — queries keep the idea's context
 
-- Status: Accepted (owner card answer 2026-12-15T21:56:14Z, "Yes, the whole package", whose card text begins "Queries keep the idea's context"; recorded in `docs/development/private-alpha-status.yaml` `search_changes_decision_20261215`). Unmerged build; needs an independent review before a paid run uses it (the decision itself does not cover use in a paid run before run 12 completes).
+- Status: Accepted (owner card answer 2026-12-15T21:56:14Z, "Yes, the whole package", whose card text begins "Queries keep the idea's context"; recorded in `docs/development/private-alpha-status.yaml` `search_changes_decision_20261215`). Code **Proposed**, not on main: it travels in the search part (`claude/v9-search`). The Mac's independent review of 27 Dec found no material issue; it is merged only with the owner's card for the search part, and used in a paid run only with that run's own card.
 - Date: 15 December 2026
 - Number: ADR-065 is used on another branch (`claude/p7-compact-display-proposal`).
 - Scope: execution profile `private-alpha-reference-batch-v1` only (the reference composition live smoke runs use). Product defaults, the legacy path and every earlier prompt, note, guard and request byte are unchanged. No limit changes. No Phase 7, adjudication or `web/config.py` change.
