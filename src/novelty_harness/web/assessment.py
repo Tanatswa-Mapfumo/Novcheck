@@ -35,11 +35,14 @@ from novelty_harness.adjudication.step_recovery import (
 from novelty_harness.application.evidence_phase5 import GRAPH_REF, Phase5EvidenceComponents
 from novelty_harness.application.evidence_phase6 import Phase6EvidenceComponents
 from novelty_harness.application.execution_budget import (
+    AssessmentStoppedAfterDecomposition,
+    finish_check,
     graph_target_ids,
     initial_pending_work,
     partition_targets,
     plan_execution_budget,
     require_budget_feasible,
+    require_finishable,
 )
 from novelty_harness.application.models import ReportCompilationRequest, VerticalSliceComponents
 from novelty_harness.application.phase7_batch_model_adapter import (
@@ -916,6 +919,13 @@ async def _run_with_clients(
     search_documents = settings.search_max_documents if reference_profile else None
     search_page_floor = settings.search_page_floor if search_documents is not None else None
     run_settings: dict[str, object] = {}
+    if reference_profile and settings.max_targets is not None:  # ADR-113
+        run_settings |= {
+            "max_targets": settings.max_targets,
+            "assumed_input_tokens_per_call": settings.assumed_input_tokens_per_call,
+            "stop_after_decomposition": settings.stop_after_decomposition,
+            "finish_check_source": "live-smoke per-run owner approval (ADR-113)",
+        }
     if per_run_sources is not None:
         run_settings |= {
             "phase6_max_sources_per_mcu": per_run_sources,
@@ -1059,6 +1069,21 @@ async def _run_with_clients(
         if plan_recorder is not None:
             plan_recorder.record(budget_plan)
         require_budget_feasible(budget_plan)
+        if reference_profile and settings.max_targets is not None:
+            # ADR-113: refuse a run that cannot be expected to reach the freeze before
+            # any research, counting what every finished run also needs.
+            check = finish_check(
+                budget_plan,
+                parts=len(prepared.graph.mcus),
+                sources_per_part=per_run_sources or PHASE6_DEFAULT_MAX_SOURCES_PER_MCU,
+                documents=search_documents or settings.max_documents,
+                max_targets=settings.max_targets,
+                assumed_input_tokens_per_call=settings.assumed_input_tokens_per_call,
+            )
+            atomic_json(data_dir / "finish-check-v1.json", check.as_json())
+            require_finishable(budget_plan, check)
+            if settings.stop_after_decomposition:
+                raise AssessmentStoppedAfterDecomposition(check)
         registry = ProviderRegistry()
         openalex = OpenAlexRetrievalProvider(runtime)
         crossref = CrossrefRetrievalProvider(runtime)

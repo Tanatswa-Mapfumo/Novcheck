@@ -22,6 +22,8 @@ PHASE6_DEFAULT_MAX_SOURCES_PER_MCU = 3
 # marked reference-profile live smoke run, with its page floor. max_documents (12) and
 # max_provider_calls (24) stay the defaults and ceilings for every other run.
 LIVE_SMOKE_MAX_SEARCH_DOCUMENTS = 36
+# ADR-113: the most targets an owner may allow on one paid run (the default is 8).
+LIVE_SMOKE_MAX_TARGETS = 32
 LIVE_SMOKE_MAX_SEARCH_PAGE_FLOOR = 3
 
 
@@ -74,6 +76,27 @@ class AlphaSettings(BaseSettings):
     # at no cost (scripts/job_continuation.py --report-only --report-from-live-smoke).
     # Only a marked reference-profile live smoke run may set it.
     stop_after_freeze: bool = False
+    # ADR-113: the finish check after decomposition (paid live smoke runs only). The most
+    # targets (parts and combinations) the owner allows; the spend stop's assumed input
+    # per call, so that a Phase 7 request expected to be larger is refused; and a probe
+    # that ends the run after decomposition. Absent (the default) adds no check.
+    max_targets: int | None = Field(default=None, ge=1, le=LIVE_SMOKE_MAX_TARGETS)
+    assumed_input_tokens_per_call: int | None = Field(default=None, ge=1, le=1_000_000)
+    stop_after_decomposition: bool = False
+
+    @model_validator(mode="after")
+    def bound_finish_check(self) -> "AlphaSettings":
+        if (
+            self.max_targets is not None
+            or self.assumed_input_tokens_per_call is not None
+            or self.stop_after_decomposition
+        ) and not (
+            self.live_smoke_run and self.execution_profile == "private-alpha-reference-batch-v1"
+        ):
+            raise ValueError("the finish check requires a marked reference-profile live smoke run")
+        if self.stop_after_decomposition and self.max_targets is None:
+            raise ValueError("stopping after decomposition needs the finish check's maximum")
+        return self
 
     @model_validator(mode="after")
     def bound_peak_hours_permission(self) -> "AlphaSettings":
@@ -207,6 +230,9 @@ _OVERLAY_FIELDS = frozenset(
         "peak_price_input_per_mtok",
         "peak_price_output_per_mtok",
         "stop_after_freeze",
+        "max_targets",
+        "assumed_input_tokens_per_call",
+        "stop_after_decomposition",
     }
 )
 

@@ -1,6 +1,11 @@
 """Pure lower-bound planning from exact targets and actual outstanding work."""
 
+import math
 from collections.abc import Callable
+from dataclasses import asdict, dataclass
+from typing import cast
+
+from pydantic import JsonValue
 
 from novelty_harness.domain.mcu import MCUGraph
 from novelty_harness.evidence.mapping.dimensions import build_combination_comparison_profile
@@ -285,6 +290,123 @@ def plan_execution_budget(
             + canonical_hash(result.model_dump(mode="json", exclude={"plan_id"}))
         }
     )
+
+
+# ADR-113: the finish check. The size of a Phase 7 request at EXPECTED item sizes,
+# measured on run 15's first Phase 7 request (220,727 characters, 89,563 input tokens:
+# 6 targets, 6 comparisons, 12 documents; FRESH-RUN-COST.md). Every Phase 7 request
+# carries the whole case packet, so it grows with every target, not with its group.
+PHASE7_EXPECTED_FIXED_CHARS = 35_400
+PHASE7_EXPECTED_TARGET_CHARS = 9_400
+PHASE7_EXPECTED_COMPARISON_CHARS = 14_700
+PHASE7_EXPECTED_DOCUMENT_CHARS = 4_850
+PHASE7_EXPECTED_TOKENS_PER_CHAR = 0.376
+DEFAULT_MAX_TARGETS = 8
+# Planning re-asks seen live: 7 for 24 parts in run 16 (one in about four parts).
+PLANNING_REVISION_EVERY = 4
+
+
+def expected_phase7_input_tokens(targets: int, sources_per_part: int, documents: int) -> int:
+    chars = (
+        PHASE7_EXPECTED_FIXED_CHARS
+        + targets * PHASE7_EXPECTED_TARGET_CHARS
+        + targets * sources_per_part * PHASE7_EXPECTED_COMPARISON_CHARS
+        + documents * PHASE7_EXPECTED_DOCUMENT_CHARS
+    )
+    return math.ceil(chars * PHASE7_EXPECTED_TOKENS_PER_CHAR)
+
+
+@dataclass(frozen=True, slots=True)
+class FinishCheck:
+    """ADR-113: whether a run can be expected to reach the freeze, counted right after
+    decomposition. The floor adds to the known calls what every run that finishes also
+    needs: planning re-asks, Phase 6 for every part at its source limit, the two
+    rebuttals and the judges at two in three targets judged (run 15: 4 of 6)."""
+
+    parts: int
+    targets: int
+    max_targets: int
+    known_calls: int
+    planning_revisions: int
+    phase6_calls: int
+    rebuttal_calls: int
+    judge_calls: int
+    finish_floor: int
+    remaining_calls: int
+    expected_phase7_input_tokens: int
+    assumed_input_tokens_per_call: int | None
+    refusals: tuple[str, ...]
+
+    def as_json(self) -> dict[str, JsonValue]:
+        values = cast(dict[str, JsonValue], asdict(self))
+        values["refusals"] = list(self.refusals)
+        return {"contract_kind": "finish-check-v1", **values}
+
+
+def finish_check(
+    plan: ExecutionBudgetPlanV1,
+    *,
+    parts: int,
+    sources_per_part: int,
+    documents: int,
+    max_targets: int,
+    assumed_input_tokens_per_call: int | None,
+) -> FinishCheck:
+    if parts < 1 or sources_per_part < 1 or documents < 1 or max_targets < 1:
+        raise ValueError("finish check needs positive parts, sources, documents and maximum")
+    targets = len(plan.partition.target_ids)
+    revisions = math.ceil(parts / PLANNING_REVISION_EVERY)
+    phase6 = 2 * parts * sources_per_part
+    rebuttals = 2
+    judges = 2 * (-(-2 * targets // 3))
+    floor = plan.known_mandatory_calls + revisions + phase6 + rebuttals + judges
+    remaining = plan.snapshot.remaining
+    expected = expected_phase7_input_tokens(targets, sources_per_part, documents)
+    refusals: list[str] = []
+    if targets > max_targets:
+        refusals.append("TARGETS_ABOVE_MAXIMUM")
+    if floor > remaining:
+        refusals.append("FINISH_FLOOR_ABOVE_CALLS_LEFT")
+    if assumed_input_tokens_per_call is not None and expected > assumed_input_tokens_per_call:
+        refusals.append("PHASE7_REQUEST_ABOVE_ASSUMED_INPUT")
+    return FinishCheck(
+        parts=parts,
+        targets=targets,
+        max_targets=max_targets,
+        known_calls=plan.known_mandatory_calls,
+        planning_revisions=revisions,
+        phase6_calls=phase6,
+        rebuttal_calls=rebuttals,
+        judge_calls=judges,
+        finish_floor=floor,
+        remaining_calls=remaining,
+        expected_phase7_input_tokens=expected,
+        assumed_input_tokens_per_call=assumed_input_tokens_per_call,
+        refusals=tuple(refusals),
+    )
+
+
+class AssessmentCannotFinish(AssessmentBudgetInfeasible):
+    """ADR-113: refused right after decomposition; reported as budget infeasible."""
+
+    def __init__(self, plan: ExecutionBudgetPlanV1, check: FinishCheck) -> None:
+        super().__init__(plan)
+        self.check = check
+
+
+class AssessmentStoppedAfterDecomposition(RuntimeError):
+    """ADR-113: the owner's probe ends the run after decomposition and its checks."""
+
+    code = "ASSESSMENT_STOPPED_AFTER_DECOMPOSITION"
+
+    def __init__(self, check: FinishCheck) -> None:
+        super().__init__(self.code)
+        self.check = check
+
+
+def require_finishable(plan: ExecutionBudgetPlanV1, check: FinishCheck) -> None:
+    if check.refusals:
+        raise AssessmentCannotFinish(plan, check)
 
 
 def require_budget_feasible(plan: ExecutionBudgetPlanV1) -> None:

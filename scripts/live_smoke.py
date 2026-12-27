@@ -110,6 +110,16 @@ PHASE7_PACKET_COMPARISON_CHARS = 20_500
 PHASE7_PACKET_DOCUMENT_CHARS = 7_700
 PHASE7_TOKENS_PER_CHAR = 0.40
 PHASE7_MAX_TARGETS = 8
+# ADR-113: the finish check after decomposition. Every run from this kit names the most
+# targets it allows (default 8, one Phase 7 group; the approval record names any other
+# value), passes the spend stop's assumed input so a Phase 7 request expected to be
+# larger is refused, and may end after decomposition as a probe.
+DEFAULT_MAX_TARGETS = 8
+MAX_TARGETS_RANGE = (1, 32)
+ASSUMED_INPUT_MAX = 1_000_000  # the worker setting's own bound
+MAX_TARGETS_KEY = "NOVCHECK_ALPHA_MAX_TARGETS"
+ASSUMED_INPUT_KEY = "NOVCHECK_ALPHA_ASSUMED_INPUT_TOKENS_PER_CALL"
+STOP_AFTER_DECOMPOSITION_KEY = "NOVCHECK_ALPHA_STOP_AFTER_DECOMPOSITION"
 # ADR-062: the owner's per-run permission to record a failed search-plan review and
 # continue. Absent (the default): a BLOCKED review stops the run as before.
 SEARCH_REVIEW_PERMISSION_KEY = "NOVCHECK_ALPHA_SEARCH_REVIEW_FAILURE_PERMISSION"
@@ -192,6 +202,9 @@ def overrides(
     search_max_documents: int | None = None,
     search_page_floor: int | None = None,
     stop_after_freeze: bool = False,
+    max_targets: int | None = None,
+    assumed_input_tokens_per_call: int | None = None,
+    stop_after_decomposition: bool = False,
 ) -> dict[str, str]:
     validate_run_bounds(cap, deadline)
     values = {
@@ -222,7 +235,22 @@ def overrides(
         values[PEAK_PRICE_OUTPUT_KEY] = str(peak_prices[1])
     if stop_after_freeze:
         values[STOP_AFTER_FREEZE_KEY] = "true"
+    if max_targets is not None:  # ADR-113
+        validate_max_targets(max_targets)
+        values[MAX_TARGETS_KEY] = str(max_targets)
+        if assumed_input_tokens_per_call is not None:
+            values[ASSUMED_INPUT_KEY] = str(assumed_input_tokens_per_call)
+        if stop_after_decomposition:
+            values[STOP_AFTER_DECOMPOSITION_KEY] = "true"
+    elif assumed_input_tokens_per_call is not None or stop_after_decomposition:
+        raise ValueError("the finish check's settings need its maximum of targets")
     return values
+
+
+def validate_max_targets(value: int) -> None:
+    low, high = MAX_TARGETS_RANGE
+    if isinstance(value, bool) or not low <= value <= high:
+        raise ValueError(f"maximum targets must be within {low}..{high}")
 
 
 def config_presence(path: Path) -> Check:
@@ -315,6 +343,8 @@ def validate_approval(
     input_sha256: str = REFERENCE_IDEA_SHA256,
     as_of: str | None = None,
     stop_after_freeze: bool = False,
+    max_targets: int | None = None,
+    stop_after_decomposition: bool = False,
 ) -> list[str]:
     """Return every mismatch between the owner approval record and this run."""
     expected: dict[str, Any] = {
@@ -381,6 +411,20 @@ def validate_approval(
     found_stop = record.get("stop_after_freeze", False)
     if found_stop is not stop_after_freeze:
         problems.append(f"stop_after_freeze: expected {stop_after_freeze!r}, found {found_stop!r}")
+    # ADR-113: the record names the maximum of targets when it is not the default 8 (or
+    # always may), and whether the run ends after decomposition; absent means no.
+    if max_targets is not None:
+        found_targets = record.get("maximum_targets", DEFAULT_MAX_TARGETS)
+        if found_targets != max_targets or type(found_targets) is not int:
+            problems.append(f"maximum_targets: expected {max_targets!r}, found {found_targets!r}")
+    elif "maximum_targets" in record:
+        problems.append("maximum_targets: named in the record but not set for this run")
+    found_probe = record.get("stop_after_decomposition", False)
+    if found_probe is not stop_after_decomposition:
+        problems.append(
+            f"stop_after_decomposition: expected {stop_after_decomposition!r}, "
+            f"found {found_probe!r}"
+        )
     approved_calls = record.get("maximum_new_calls")
     if not isinstance(approved_calls, int) or approved_calls < cap:
         problems.append(f"maximum_new_calls {approved_calls!r} does not cover cap {cap}")
@@ -632,6 +676,23 @@ def preflight(
                 "the paid part ends at the Phase 7 freeze; the report step follows at 0 calls",
             )
         )
+    try:  # ADR-113
+        validate_max_targets(args.max_targets)
+        if not 1 <= args.assumed_input_tokens_per_call <= ASSUMED_INPUT_MAX:
+            raise ValueError(f"assumed input per call must be within 1..{ASSUMED_INPUT_MAX}")
+        checks.append(
+            Check(
+                "finish_check",
+                True,
+                f"at most {args.max_targets} targets; refused after decomposition if the run "
+                "cannot be expected to reach the freeze"
+                + ("; ends after decomposition (probe)" if args.stop_after_decomposition else ""),
+            )
+        )
+        max_targets: int | None = args.max_targets
+    except ValueError as error:
+        checks.append(Check("finish_check", False, str(error)))
+        max_targets = None
     prices: tuple[float, float] | None = None
     if args.price_input_per_mtok is not None and args.price_output_per_mtok is not None:
         prices = (args.price_input_per_mtok, args.price_output_per_mtok)
@@ -647,6 +708,11 @@ def preflight(
             search_max_documents=search_documents,
             search_page_floor=search_floor,
             stop_after_freeze=args.stop_after_freeze,
+            max_targets=max_targets,
+            assumed_input_tokens_per_call=args.assumed_input_tokens_per_call
+            if max_targets is not None
+            else None,
+            stop_after_decomposition=args.stop_after_decomposition and max_targets is not None,
         ).items()
     }
     checks.append(
@@ -792,6 +858,8 @@ def preflight(
                 input_sha256=idea_sha256,
                 as_of=idea_as_of,
                 stop_after_freeze=args.stop_after_freeze,
+                max_targets=args.max_targets,
+                stop_after_decomposition=args.stop_after_decomposition,
             )
             consumed = consumed_approvals(args.evidence_root)
             digest = hashlib.sha256(args.approval_record.read_bytes()).hexdigest()
@@ -983,6 +1051,9 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
         search_max_documents=args.search_max_documents,
         search_page_floor=args.search_page_floor,
         stop_after_freeze=args.stop_after_freeze,
+        max_targets=args.max_targets,
+        assumed_input_tokens_per_call=args.assumed_input_tokens_per_call,
+        stop_after_decomposition=args.stop_after_decomposition,
     )
     write_smoke_overlay(args.config, derived, values)
     settings = read_private_settings(derived)
@@ -1007,6 +1078,11 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
         effective |= {key: getattr(settings, key) for key in PEAK_FIELDS}
     if args.stop_after_freeze:
         effective["stop_after_freeze"] = settings.stop_after_freeze
+    effective |= {  # ADR-113
+        "max_targets": settings.max_targets,
+        "assumed_input_tokens_per_call": settings.assumed_input_tokens_per_call,
+        "stop_after_decomposition": settings.stop_after_decomposition,
+    }
     print("effective settings: " + json.dumps(effective))
     wanted = (PROFILE, MODEL, args.cap, MAX_OUTPUT_TOKENS, MAX_REPORT_CALLS, args.deadline_seconds)
     if (
@@ -1024,6 +1100,9 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
         or settings.search_review_failure_permission != args.search_review_failure_permission
         or settings.peak_hours_permission != args.peak_hours_permission
         or settings.stop_after_freeze is not args.stop_after_freeze
+        or settings.max_targets != args.max_targets
+        or settings.assumed_input_tokens_per_call != args.assumed_input_tokens_per_call
+        or settings.stop_after_decomposition is not args.stop_after_decomposition
     ):
         dump(evidence / "refused.json", {"reason": "effective settings mismatch", **effective})
         print("REFUSED: effective settings do not match the approved run")
@@ -1157,6 +1236,12 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     # is then written at no cost: scripts/job_continuation.py --report-only
     # --report-from-live-smoke <evidence folder>.
     parser.add_argument("--stop-after-freeze", action="store_true")
+    # ADR-113: the most targets (parts and combinations) this run allows, checked right
+    # after decomposition with the finish floor; a value other than 8 must be named in
+    # the approval record as maximum_targets. --stop-after-decomposition ends the run
+    # there (a probe of Phases 1 to 2); the record must say stop_after_decomposition.
+    parser.add_argument("--max-targets", type=int, default=DEFAULT_MAX_TARGETS)
+    parser.add_argument("--stop-after-decomposition", action="store_true")
     # ADR-062: optional owner permission identity to record a failed search-plan review
     # and continue; the approval record must name the same value under
     # search_review_failure_permission. Absent: a BLOCKED review stops the run.
