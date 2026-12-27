@@ -323,7 +323,11 @@ async def test_explicit_profile_composes_native_inputs_without_claiming_a_report
                     adapter._runner.config.metadata["phase7_step_recovery_note"]
                     == "patch-fields-v1"
                 )
+                # ADR-110 (proposed): every compact runner carries drop-v1; only the
+                # judge step acts on it.
+                assert adapter._runner.config.metadata["phase7_judge_set_aside"] == "drop-v1"
             assert "phase7_step_recovery_note" not in batch_metadata
+            assert "phase7_judge_set_aside" not in batch_metadata
             # ADR-056 review M3: first-pass roles run only through the guarded batch
             # adapters; the single-role ports fail closed if anything calls them.
             for port in (ports.prosecutor, ports.defender):
@@ -340,6 +344,7 @@ async def test_explicit_profile_composes_native_inputs_without_claiming_a_report
                 assert (
                     "phase7_step_recovery_note" not in getattr(ports, port)._runner.config.metadata
                 )
+                assert "phase7_judge_set_aside" not in getattr(ports, port)._runner.config.metadata
             assert ports.target_roles and ports.batch_roles_factory is None
             assert ports.execution_budget is None
     elif boundary == "report":

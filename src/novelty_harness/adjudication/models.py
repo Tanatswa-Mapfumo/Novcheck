@@ -5,6 +5,7 @@ from typing import Annotated, Literal
 
 from pydantic import ConfigDict, Field, JsonValue, model_validator
 
+from novelty_harness.adjudication.judge_set_aside import StepSetAsideV1
 from novelty_harness.domain.base import ContractModel
 from novelty_harness.domain.ids import AssessmentId
 from novelty_harness.runtime.tracing.hashing import canonical_hash
@@ -233,6 +234,9 @@ class SemanticExecutionRecord(ContractModel):
     recovery_field_patch: StepFieldPatchV1 | None = Field(
         default=None, exclude_if=lambda v: v is None
     )
+    # ADR-110: what the application set aside from attempt 1's answer (no retry was
+    # made); attempt 1's answer and hash are then stored too. Omitted when absent.
+    recovery_set_aside: StepSetAsideV1 | None = Field(default=None, exclude_if=lambda v: v is None)
 
     @model_validator(mode="after")
     def _patch_has_items(self) -> "SemanticExecutionRecord":
@@ -245,7 +249,17 @@ class SemanticExecutionRecord(ContractModel):
                 raise StepRecoveryItemsRejected("A step field patch carries no list items")
             if tuple(e.field for e in self.recovery_field_patch.fields) != self.recovery_fields:
                 raise StepRecoveryItemsRejected("Step field patch differs from its named fields")
-        patched = self.recovery_patch is not None or self.recovery_field_patch is not None
+        if self.recovery_set_aside is not None and (
+            self.recovery_items is not None
+            or self.recovery_patch is not None
+            or self.recovery_fields is not None
+        ):
+            raise StepRecoveryItemsRejected("A judge set-aside carries no retry recovery")
+        patched = (
+            self.recovery_patch is not None
+            or self.recovery_field_patch is not None
+            or self.recovery_set_aside is not None
+        )
         if patched != (self.recovery_first_response is not None) or patched != (
             self.recovery_first_response_hash is not None
         ):

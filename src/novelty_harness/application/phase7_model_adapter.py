@@ -26,6 +26,10 @@ from novelty_harness.adjudication.judge_no_decision import (
 from novelty_harness.adjudication.judge_no_decision import (
     STEP_PATCH_REJECTED as PATCH_RULE,
 )
+from novelty_harness.adjudication.judge_set_aside import (
+    judge_set_aside_selected,
+    set_aside,
+)
 from novelty_harness.adjudication.method_registry import (
     Phase7Method,
     Phase7MethodSet,
@@ -344,6 +348,11 @@ class Phase7ModelAdapter:
         recording: bool = spec.task_name == JUDGE_TASK and judge_no_decision_selected(
             runner.config.metadata
         )
+        # ADR-110: only a judge step of a configuration selecting drop-v1 sets aside a
+        # broken piece; absent the selector every step is exactly as before.
+        setting_aside: bool = spec.task_name == JUDGE_TASK and judge_set_aside_selected(
+            runner.config.metadata
+        )
         start: int = len(self.audits)
         for attempt in range(2):
             current_instruction = instruction
@@ -401,6 +410,8 @@ class Phase7ModelAdapter:
                     if items is not None:
                         current_instruction += items_note(items)
             validating = False  # ADR-099: True only while the validator reads the answer
+            request_hash: str | None = None  # ADR-110: set before the call is made
+            actual_blocks: list[ContextBlock] = []
             try:
                 config_id = self.model_config_id
                 call_config = LLMCallConfig.model_validate(
@@ -429,7 +440,7 @@ class Phase7ModelAdapter:
                         "config": call_config.model_dump(mode="json"),
                     }
                 )
-                if not attempt and note in PATCH_NOTES and keep is not None:
+                if not attempt and ((note in PATCH_NOTES and keep is not None) or setting_aside):
                     result, first_response = await runner.run_with_answer(
                         spec, current_instruction, blocks
                     )
@@ -551,6 +562,32 @@ class Phase7ModelAdapter:
                 if isinstance(error, Phase7ModelOutputError):
                     raise  # the ADR-056 guard rejection is terminal
                 readable = attempt or self._read_first(guarded, first_data)
+                # ADR-099: only the validator's refusal of an answer may be recorded,
+                # never a provider, configuration or audit error raised as a ValueError.
+                integrity = not validating or str(error) in _INTEGRITY_MESSAGES
+                if not attempt and setting_aside and not integrity and type(error) is ValueError:
+                    # ADR-110: a rule no retry can fix; remove only the broken piece of
+                    # attempt 1's answer and validate the rest, with no model call.
+                    kept = self._set_aside_proposal(
+                        spec,
+                        validate,
+                        str(error),
+                        first_response,
+                        first_response_hash,
+                        request_hash,
+                        actual_blocks,
+                        instruction,
+                        runner.config.model,
+                    )
+                    if kept is not None:
+                        self._record(
+                            spec.task_name,
+                            attempt,
+                            PHASE7_NATIVE_CATEGORY,
+                            logged_message(error),
+                            False,
+                        )
+                        return kept
                 self._record(
                     spec.task_name,
                     attempt,
@@ -558,9 +595,6 @@ class Phase7ModelAdapter:
                     logged_message(error),
                     not attempt and readable is not False,
                 )
-                # ADR-099: only the validator's refusal of an answer may be recorded,
-                # never a provider, configuration or audit error raised as a ValueError.
-                integrity = not validating or str(error) in _INTEGRITY_MESSAGES
                 if readable is False:
                     raise self._refused(
                         UNREADABLE_MESSAGE,
@@ -601,6 +635,67 @@ class Phase7ModelAdapter:
                         step_rejected_rule(error, schema=False),
                     ) from error
         raise Phase7ModelOutputError("Phase 7 model recovery exhausted", self.audits)
+
+    def _set_aside_proposal[T: BaseModel](
+        self,
+        spec: SemanticTaskSpec[T],
+        validate: Callable[[T], T],
+        rule: str,
+        first_response: JsonValue,
+        first_response_hash: str | None,
+        request_hash: str | None,
+        actual_blocks: Sequence[ContextBlock],
+        instruction: str,
+        model_name: str | None,
+    ) -> T | None:
+        """ADR-110: attempt 1's answer, read strictly as the store reads it, with only
+        the broken piece removed, if the unchanged validator then accepts it; else None
+        and the step goes on exactly as before (its one retry)."""
+        if (
+            not isinstance(first_response, dict)
+            or first_response_hash is None
+            or request_hash is None
+            or not actual_blocks
+        ):
+            return None
+        try:
+            first = JudgeFinding.model_validate_json(canonical_json(first_response), strict=True)
+            removed = set_aside(first, rule)
+            if removed is None or spec.output_model is not JudgeFinding:
+                return None
+            proposal = validate(cast(T, removed[0]))
+        except ValueError:  # pydantic ValidationError, or the validator refusing the rest
+            return None
+        matching = [
+            a
+            for a in self.audits
+            if a.task_name == spec.task_name
+            and a.request_hash == request_hash
+            and a.validation_state == "VALIDATED"
+        ]
+        if not matching or matching[-1].response_hash != first_response_hash:
+            return None
+        audit = matching[-1]
+        self._executions[canonical_hash(proposal)] = SemanticExecutionRecord(
+            invocation_prompt_hash=canonical_hash(actual_blocks[0].text),
+            prompt_version=audit.prompt_version,
+            prompt_hash=canonical_hash(instruction),
+            model_config_id=self.model_config_id,
+            provider_name=audit.call.provider_name,
+            execution_mode="SEMANTIC_RUNNER",
+            request_hash=audit.request_hash,
+            response_hash=audit.response_hash,
+            proposal_hash=canonical_hash(proposal),
+            model_name=model_name,
+            provider_version=audit.call.provider_version,
+            latency_ms=max(
+                0.0, (audit.call.finished_at - audit.call.started_at).total_seconds() * 1000
+            ),
+            recovery_set_aside=removed[1],
+            recovery_first_response=cast(dict[str, JsonValue], first_response),
+            recovery_first_response_hash=first_response_hash,
+        )
+        return proposal
 
     async def _run_patch[T: BaseModel](
         self,
