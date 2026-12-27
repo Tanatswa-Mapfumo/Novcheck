@@ -166,6 +166,8 @@ def namespace(tmp_path, **changes):
         "peak_hours_permission": None,
         "search_max_documents": None,
         "search_page_floor": None,
+        "idea_file": None,
+        "as_of": None,
         "dry_run": False,
         "i_approve_paid_run": True,
     }
@@ -669,3 +671,84 @@ def test_peak_prices_must_be_finite(bad):
         AlphaSettings(
             **SMOKE, **{**PEAK_SETTINGS, "peak_price_output_per_mtok": bad}, _env_file=None
         )
+
+
+# ADR-104: --idea-file runs another idea; only its hash, size and date are recorded.
+IDEA = "A detailed idea.\nPart A (a passive-infrared sensor) reports motion to part B.\n"
+
+
+def idea_args(tmp_path, text=IDEA, as_of="2026-12-20", **changes):
+    path = tmp_path / "idea.txt"
+    path.write_bytes(text.encode())
+    return namespace(tmp_path, idea_file=path, as_of=as_of, **changes)
+
+
+def test_no_idea_file_keeps_the_reference_idea():
+    assert live_smoke.load_idea(None, None) == (
+        live_smoke.REFERENCE_IDEA,
+        live_smoke.REFERENCE_IDEA_SHA256,
+        live_smoke.REFERENCE_AS_OF,
+    )
+    with pytest.raises(ValueError, match="only for --idea-file"):
+        live_smoke.load_idea(None, "2026-12-20")
+
+
+def test_idea_file_is_read_exactly_with_its_hash(tmp_path):
+    import hashlib
+
+    path = tmp_path / "idea.txt"
+    path.write_bytes(IDEA.encode())
+    text, digest, as_of = live_smoke.load_idea(path, "2026-12-20")
+    assert text == IDEA and as_of == "2026-12-20"
+    assert digest == hashlib.sha256(IDEA.encode()).hexdigest()
+
+
+@pytest.mark.parametrize(
+    ("text", "as_of", "message"),
+    [
+        (IDEA, None, "needs --as-of"),
+        ("  \n", "2026-12-20", "empty"),
+        ("x" * 32001, "2026-12-20", "over 32000 bytes"),
+        (IDEA, "2999-01-01", "future"),
+    ],
+)
+def test_bad_idea_file_or_date_is_refused(tmp_path, text, as_of, message):
+    path = tmp_path / "idea.txt"
+    path.write_bytes(text.encode())
+    with pytest.raises(ValueError, match=message):
+        live_smoke.load_idea(path, as_of)
+
+
+def test_approval_must_name_the_idea_file_hash_and_date(tmp_path):
+    import hashlib
+
+    digest = hashlib.sha256(IDEA.encode()).hexdigest()
+    check = live_smoke.validate_approval
+    ok = approval(input_sha256=digest, as_of="2026-12-20")
+    run = {"cap": 33, "deadline": 5400, "prior_calls": 136}
+    assert check(ok, **run, input_sha256=digest, as_of="2026-12-20") == []
+    assert check(approval(as_of="2026-12-20"), **run, input_sha256=digest, as_of="2026-12-20")
+    assert check(ok, **run, input_sha256=digest, as_of="2026-12-21")
+    assert check(approval(input_sha256=digest), **run, input_sha256=digest, as_of="2026-12-20")
+    # The reference record still passes only without an idea file.
+    assert check(approval(), **run) == []
+    assert check(approval(), **run, input_sha256=digest, as_of="2026-12-20")
+
+
+def test_preflight_records_only_the_idea_hash_size_and_date(tmp_path):
+    args = idea_args(tmp_path)
+    checks, facts = live_smoke.preflight(args)
+    names = by_name(checks)
+    assert names["idea_file"].ok and "reference_idea" not in names
+    assert facts["idea_bytes"] == len(IDEA.encode()) and facts["as_of"] == "2026-12-20"
+    dumped = json.dumps(facts, default=str) + json.dumps([c.detail for c in checks])
+    assert "passive-infrared" not in dumped
+
+
+def test_preflight_refuses_an_unreadable_or_undated_idea_file(tmp_path):
+    checks, _ = live_smoke.preflight(idea_args(tmp_path, as_of=None))
+    assert not by_name(checks)["idea_file"].ok
+    missing = namespace(tmp_path, idea_file=tmp_path / "absent.txt", as_of="2026-12-20")
+    checks, _ = live_smoke.preflight(missing)
+    assert not by_name(checks)["idea_file"].ok
+    assert live_smoke.refusal(missing, checks).startswith("pre-flight failed")
