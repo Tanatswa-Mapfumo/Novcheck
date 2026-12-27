@@ -1252,3 +1252,26 @@ run15_finish_20261227:
   result: "FROZEN, 0 calls: adjudication_id p7frozen_b1a9d585a466bf263079477365081f6b951d59660a628c1a466e5c501eb9e4be, frozen_store_sha256 598b1cbdeb3fed64cee42dd5258a656e81b5e718ecae92fa3329d82fb0d7750a; ledger 434 of 485; 6 judge gap IDs renamed by ADR-102"
   evidence: "novcheck-run15-continuation-e-evidence-20261227.tgz, 915554 bytes, sha256 35a1b441846e3ea71612e3e6a5959cfe877fc3b6616d96b2b2919e310061561b"
   report: "p8report_9ed010af48b15b985d596d9b2caae4fa35617924803bc80b704688a24a8bf1db, written on the cloud 2026-12-27T02:34Z from the frozen store (report-only step, 0 calls; both expected values matched)"
+v8_review_20261227:
+  card: "cmsg_013vPvbKqECnSwXDG4Wp1FhmJGYSp8DJVMvaM1oyAr9x6S, answered 2026-12-27T07:10:27Z: Done, adopt everything in it (subject to the Mac's review)"
+  file: "novcheck-next-card-v8.bundle, 228116 bytes, sha256 a81dc63ee3dfc544e3b6f2ea654f118c29091e12bff0469a45ac5662daf28cde (copy in handoff/)"
+  outcome: "NOT MERGED. Three parts did not pass review, so main stays at cb0727a; the cloud will send a corrected file (v9). Parts whose tip is unchanged in v9 keep today's verdict."
+  combined_ref: "claude/v8-adopt-plus 2a73efb8: src, scripts and tests equal v7-card-plus + v8-idea-file + v8-stop-at-freeze rebuilt with both sides kept; it drops 3 status.yaml lines (paid_calls NONE before ADR-104; user_approval WITH_THE_RUN_CARD and paid_calls NONE in ADR-104); no ADR-106; live_smoke HARD_CALL_CAP 60"
+  not_passed:
+    - "v7-adr099-words 90b265cf: NOT CONFORMING. reader.py:200-203 still never says a retry was made and refused when it failed on the same rule; test_reader_no_decision_unreadable.py:69-74 locks the old wording in. Unreadable case is correct."
+    - "v7-adr078 b689e7d1: NOT CONFORMING. Safe (Gate D stays UNRESOLVED, nothing taken from the judge), but the unproved direct-applicability claim is reported only as 'could not settle what the contribution is' (gates.py:771, reader.py:137); no Gate D equivalent of ADR-082's plain record, no reporting test. Minor: ADR names old branch; empty frozenset({ })."
+    - "v7-direct-match-words a945314c: material finding, ruled not passed. job_continuation.py:926-928 calls direct_match_notice unguarded; its new load_phase7_artifacts read can fail the report-only step where it used to succeed (web path is guarded). Minor: no continuation test; plural assert conditional; reads only frozen.run_id."
+  passed:
+    - "v7-adr102-test-fix 0a362378: CONFORMING WITH FINDINGS. Behaviour identical; both tests pass (64 passed). Minor: _conflict has no explicit request_id branch."
+    - "v7-rebuttal-v7 b734cca6: CONFORMING WITH FINDINGS. Only rebuttal bytes change, v4-v6 still registered (183 passed). Minor: first-pass/judge bytes proven only by method pins; no adapter-level v7/v6 block test."
+    - "v7-previous-answer 4d73cd91: CONFORMING WITH FINDINGS (108 passed). Minor: recovery store accepts retry text with or without the note under show-v1; unknown selector ignored under generic-v1; show-v1 has no decision record yet."
+    - "v7-asked-afresh-words b495d416: CONFORMING WITH FINDINGS (66 passed). Minor: no end-to-end zero-sent test; repeated phrase; commit says Proposed with no ADR text."
+    - "v7-search 4d592c4e: CONFORMING WITH FINDINGS (137 passed). No budget gate loosened; 36 docs and floor 3 bounded. Minor: OpenAlex fix already in base; range also carries ADR-067, ADR-071 and the cache split; stale 'ADR-071 (Proposed)' comments; ADR-068 DRAFT and ADR-066 ask for review before a paid run."
+    - "v7-role-label-clash 60cd8ae9 (ADR-103): CONFORMING WITH FINDINGS (22 passed). Minor: output_rules.py:67-69 'is rejected' now stale; no store round-trip test; status says on 6939cb52."
+    - "v7-adr085-transport a26344e6 (ADR-085): CONFORMING WITH FINDINGS (174 passed). Minor: a resend at the cap reports DEEPSEEK_CALL_BUDGET; batch exclusion test patches the intent; ADR names old branch."
+    - "v7-adr086-failed-verification 4f0cce04 (ADR-086): CONFORMING WITH FINDINGS (14 passed). Minor: no end-to-end Phase 7 test; one test accepts two exception types; known-loss path untested."
+    - "v8-idea-file ec5cde14 (ADR-104): CONFORMING WITH FINDINGS (65 passed). Minor: no test of refusal when the file changes after preflight; evidence copy holds the idea text (ADR says so); 32000-byte limit wording."
+    - "v8-stop-at-freeze 2fc5a528 (ADR-105): CONFORMING WITH FINDINGS (148 passed; 8 test_macos_supervision failures also on main). Minor: request.json binding reaches only status.json; JobStore.complete accepts any p7frozen_ id."
+    - "v8-call-cap-75 ec0f7b36 (ADR-106): CONFORMING, review only, not for merging without its own card. Minor: config.py:150 message hard-codes 60."
+  pre_existing: "tests/unit/web/test_macos_supervision.py: 8 failed, 13 passed on main cb0727a too (native guarded child exit_code 1, test line 71)"
+  paid_calls: NONE
