@@ -527,3 +527,11 @@ compatibility_decisions:
     independent_review: CONFORMING WITH FINDINGS (minor, all fixed); Mac 27 Dec reviewed, no finding
     user_approval: REQUIRED_OWNER_DECISION_CARD
     paid_calls: NONE
+  ADR-109:
+    status: PROPOSED_NOT_ACCEPTED
+    artifact: docs/architecture/decisions/ADR-109-live-smoke-call-cap-100.md
+    branch: claude/v9-call-cap-100 (on claude/v9-run-cap-plus a01fd261, unmerged; also offered as next-card/later/CAP-100.patch)
+    scope: live_smoke HARD_CALL_CAP and LIVE_SMOKE_MAX_MODEL_CALLS 75 to 100, above 60 only on a marked reference-profile live smoke run; --cap default stays 60; ordinary runs keep 60
+    independent_review: CONFORMING WITH FINDINGS (minor, all fixed)
+    user_approval: REQUIRED_OWNER_DECISION_CARD (only if the run card picks 3 sources per part)
+    paid_calls: NONE

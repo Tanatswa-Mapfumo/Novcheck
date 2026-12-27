@@ -17,7 +17,7 @@ def test_kit_uses_the_recorded_reference_idea():
     assert live_smoke.REFERENCE_IDEA == small_reference_recording()[0]
 
 
-@pytest.mark.parametrize(("cap", "deadline"), [(0, 5400), (76, 5400), (60, 1799), (60, 5401)])
+@pytest.mark.parametrize(("cap", "deadline"), [(0, 5400), (101, 5400), (60, 1799), (60, 5401)])
 def test_run_bounds_refuse_raised_cap_or_unbounded_deadline(cap, deadline):
     with pytest.raises(ValueError):
         live_smoke.validate_run_bounds(cap, deadline)
@@ -27,12 +27,16 @@ def test_run_bounds_accept_approved_values():
     live_smoke.validate_run_bounds(33, 5400)
     live_smoke.validate_run_bounds(60, 5400)  # ADR-054
     live_smoke.validate_run_bounds(75, 5400)  # ADR-106 (proposed)
+    live_smoke.validate_run_bounds(100, 5400)  # ADR-109 (proposed)
     live_smoke.validate_run_bounds(1, 1800)
-    assert live_smoke.HARD_CALL_CAP == 75
+    from novelty_harness.web.config import LIVE_SMOKE_MAX_MODEL_CALLS as SETTINGS_CAP
+
+    assert live_smoke.HARD_CALL_CAP == SETTINGS_CAP == 100  # kit and settings agree
     assert live_smoke.parse(["--dry-run"]).cap == 60  # the default is unchanged
 
 
-def test_an_overlay_at_75_calls_reaches_the_settings(tmp_path):
+@pytest.mark.parametrize("cap", [75, 100])
+def test_an_overlay_at_75_or_100_calls_reaches_the_settings(tmp_path, cap):
     from novelty_harness.web.config import read_private_settings
 
     tmp_path.chmod(0o700)
@@ -40,9 +44,9 @@ def test_an_overlay_at_75_calls_reaches_the_settings(tmp_path):
     base.write_text("DEEPSEEK_API_KEY=" + "k" * 24 + "\nNOVCHECK_ALPHA_PASSWORD=" + "p" * 24 + "\n")
     base.chmod(0o600)
     derived = tmp_path / "derived.env"
-    live_smoke.write_smoke_overlay(base, derived, live_smoke.overrides(75, 5400))
+    live_smoke.write_smoke_overlay(base, derived, live_smoke.overrides(cap, 5400))
     settings = read_private_settings(derived)
-    assert settings.max_model_calls == 75 and settings.deadline_seconds == 5400
+    assert settings.max_model_calls == cap and settings.deadline_seconds == 5400
 
 
 def test_web_default_deadline_is_unchanged_and_ordinary_configs_stay_capped():
@@ -51,25 +55,25 @@ def test_web_default_deadline_is_unchanged_and_ordinary_configs_stay_capped():
         AlphaSettings(**SECRETS, deadline_seconds=1801, _env_file=None)
     with pytest.raises(ValueError):  # marker alone is not enough: legacy profile
         AlphaSettings(**SECRETS, deadline_seconds=5400, live_smoke_run=True, _env_file=None)
-    AlphaSettings(  # owner-approved per-run cap of 60 (ADR-054)
+    AlphaSettings(  # top of the proposed live smoke cap (ADR-109)
         **SECRETS,
         deadline_seconds=5400,
         live_smoke_run=True,
         execution_profile=live_smoke.PROFILE,
-        max_model_calls=75,  # ADR-106 (proposed)
+        max_model_calls=100,  # ADR-109 (proposed)
         _env_file=None,
     )
-    with pytest.raises(ValueError):  # reference profile but cap above 75
+    with pytest.raises(ValueError):  # reference profile but cap above 100
         AlphaSettings(
             **SECRETS,
             deadline_seconds=5400,
             live_smoke_run=True,
             execution_profile=live_smoke.PROFILE,
-            max_model_calls=76,
+            max_model_calls=101,
             _env_file=None,
         )
     for marked, profile in ((False, live_smoke.PROFILE), (True, "legacy-v1")):
-        with pytest.raises(ValueError):  # 61 to 75 only on a marked reference live smoke run
+        with pytest.raises(ValueError):  # 61 to 100 only on a marked reference live smoke run
             AlphaSettings(
                 **SECRETS,
                 live_smoke_run=marked,
