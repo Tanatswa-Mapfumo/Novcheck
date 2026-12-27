@@ -139,6 +139,7 @@ def test_the_live_smoke_job_ends_at_the_freeze_with_no_report(frozen_workflow):
     assert world.summary["stop_after_freeze"] is True
     assert world.summary["adjudication_id"] == result.report_id
     assert world.summary["frozen_store_sha256"] == record["frozen_store_sha256"]
+    assert world.summary["request_sha256"] == record["request_sha256"]
     assert world.summary["report_step"] == {"owed": True, "model_calls": 0}
     status = world.store.get(world.job_id)
     assert status["state"] == "succeeded" and status["stage"] == "Frozen; report step owed"
@@ -163,6 +164,8 @@ def test_the_report_step_finishes_the_report_from_the_evidence_folder(frozen_wor
             world.summary["adjudication_id"],
             "--expect-frozen-store-sha256",
             world.summary["frozen_store_sha256"],
+            "--expect-request-sha256",
+            world.summary["request_sha256"],
         ]
     )
     assert code == 0
@@ -191,6 +194,7 @@ def test_the_report_step_finishes_the_report_from_the_evidence_folder(frozen_wor
     [
         ("--expect-adjudication-id", "p7frozen_other", "frozen adjudication ID differs"),
         ("--expect-frozen-store-sha256", "0" * 64, "frozen store hash differs"),
+        ("--expect-request-sha256", "0" * 64, "job request hash differs"),
     ],
 )
 def test_the_report_step_refuses_other_printed_values(
@@ -200,6 +204,7 @@ def test_the_report_step_refuses_other_printed_values(
     values = {
         "--expect-adjudication-id": world.summary["adjudication_id"],
         "--expect-frozen-store-sha256": world.summary["frozen_store_sha256"],
+        "--expect-request-sha256": world.summary["request_sha256"],
         field: value,
     }
     argv = ["--report-only", "--report-from-live-smoke", str(world.evidence)]
@@ -224,6 +229,7 @@ def test_the_report_step_refuses_a_run_that_did_not_stop_at_the_freeze(
     argv += ["--out", str(tmp_path / "out")]
     argv += ["--expect-adjudication-id", world.summary["adjudication_id"]]
     argv += ["--expect-frozen-store-sha256", world.summary["frozen_store_sha256"]]
+    argv += ["--expect-request-sha256", world.summary["request_sha256"]]
     assert cont.main(argv) == 2
     assert "did not end at a frozen adjudication" in capsys.readouterr().out
 
@@ -237,7 +243,8 @@ def _copy(world, tmp_path):
 def _argv(world, evidence, out):
     argv = ["--report-only", "--report-from-live-smoke", str(evidence), "--out", str(out)]
     argv += ["--expect-adjudication-id", world.summary["adjudication_id"]]
-    return [*argv, "--expect-frozen-store-sha256", world.summary["frozen_store_sha256"]]
+    argv += ["--expect-frozen-store-sha256", world.summary["frozen_store_sha256"]]
+    return [*argv, "--expect-request-sha256", world.summary["request_sha256"]]
 
 
 def test_a_consistently_edited_frozen_record_is_refused(frozen_workflow, tmp_path, capsys):
@@ -318,3 +325,24 @@ def test_store_bytes_changed_behind_consistent_records_are_refused(
         stream.write(b"\0")
     assert cont.main(_argv(world, evidence, tmp_path / "out")) == 2
     assert "differs from the live smoke run's" in capsys.readouterr().out
+
+
+def test_a_request_edited_together_with_its_records_is_refused(frozen_workflow, tmp_path, capsys):
+    """Mac review, 27 Dec: request.json, frozen.json and status.json edited so that they
+    agree with each other still differ from the printed request hash."""
+    world = frozen_workflow
+    evidence = _copy(world, tmp_path)
+    job = evidence / "job"
+    request = job / "request.json"
+    request.write_text(request.read_text().replace("rowing", "Rowing").replace("idea", "Idea"))
+    new_request = hashlib.sha256(request.read_bytes()).hexdigest()
+    frozen = job / "frozen.json"
+    record = json.loads(frozen.read_text())
+    record["request_sha256"] = new_request
+    frozen.write_text(json.dumps(record))
+    status = json.loads((job / "status.json").read_text())
+    status["artifacts"]["frozen"]["sha256"] = hashlib.sha256(frozen.read_bytes()).hexdigest()
+    (job / "status.json").write_text(json.dumps(status))
+    assert cont.main(_argv(world, evidence, tmp_path / "out")) == 2
+    assert "job request hash differs" in capsys.readouterr().out
+    assert not (tmp_path / "out").exists()
