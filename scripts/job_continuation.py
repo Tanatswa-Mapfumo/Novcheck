@@ -929,6 +929,8 @@ async def compile_and_export(
         sources_per_unit=sources if isinstance(sources, int) else None,
         review_failure=notice,
         reused_first_passes=reused_notice,
+        # Unguarded on purpose: the report-only step is all or nothing, and it reads the
+        # same frozen store the report was just compiled from.
         direct_matches=direct_match_notice(repository, assessment_id, report.scope.adjudication_id),
     )
     outputs |= {"summary.md": summary_path, "evidence.md": evidence_path}

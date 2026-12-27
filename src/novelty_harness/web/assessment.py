@@ -1196,6 +1196,21 @@ async def _run_with_clients(
                 # ADR-051: the reader report and appendix are added beside, never
                 # instead of, the complete exports. They are derived views, so a
                 # failure here is reported and leaves the accepted job intact.
+                # The direct-match note is optional reader text: if it cannot be built
+                # the reader report is written without it, as before (type logged only).
+                try:
+                    direct_matches = direct_match_notice(
+                        repository,
+                        result.record.assessment_id,
+                        result.report.scope.adjudication_id,
+                    )
+                except Exception as error:
+                    direct_matches = None
+                    logging.getLogger(__name__).warning(
+                        "Direct-match note unavailable (%s); reader report written without it",
+                        type(error).__name__,
+                        extra={"report_id": result.report.report_id},
+                    )
                 try:
                     summary_path, evidence_path = export_reader_report(
                         result.record.assessment_id,
@@ -1205,11 +1220,7 @@ async def _run_with_clients(
                         idea_text=request.input_text,
                         sources_per_unit=per_run_sources,
                         review_failure=notice,
-                        direct_matches=direct_match_notice(
-                            repository,
-                            result.record.assessment_id,
-                            result.report.scope.adjudication_id,
-                        ),
+                        direct_matches=direct_matches,
                     )
                 except Exception as error:
                     if notice is not None:
