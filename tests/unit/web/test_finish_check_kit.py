@@ -22,6 +22,7 @@ def test_the_overlay_carries_the_finish_check(tmp_path) -> None:
         max_targets=8,
         assumed_input_tokens_per_call=270_000,
         stop_after_decomposition=True,
+        probe_full_run_cap=75,
     )
     live_smoke.write_smoke_overlay(base, overlay, values)
     settings = read_private_settings(overlay)
@@ -29,7 +30,8 @@ def test_the_overlay_carries_the_finish_check(tmp_path) -> None:
         settings.max_targets,
         settings.assumed_input_tokens_per_call,
         settings.stop_after_decomposition,
-    ) == (8, 270_000, True)
+        settings.probe_full_run_calls,
+    ) == (8, 270_000, True, 75)
     plain = tmp_path / "plain.env"
     live_smoke.write_smoke_overlay(base, plain, live_smoke.overrides(33, 5400))
     assert "MAX_TARGETS" not in plain.read_text()
@@ -37,6 +39,14 @@ def test_the_overlay_carries_the_finish_check(tmp_path) -> None:
         live_smoke.overrides(33, 5400, stop_after_decomposition=True)
     with pytest.raises(ValueError, match="maximum targets"):
         live_smoke.overrides(33, 5400, max_targets=0)
+    with pytest.raises(ValueError, match="go together"):  # a probe needs its full-run cap
+        live_smoke.overrides(15, 5400, max_targets=8, stop_after_decomposition=True)
+    with pytest.raises(ValueError, match="go together"):
+        live_smoke.overrides(15, 5400, max_targets=8, probe_full_run_cap=75)
+    with pytest.raises(ValueError, match="call cap"):
+        live_smoke.overrides(
+            15, 5400, max_targets=8, stop_after_decomposition=True, probe_full_run_cap=500
+        )
 
 
 def test_the_record_names_a_maximum_other_than_eight_and_the_probe() -> None:
@@ -49,8 +59,12 @@ def test_the_record_names_a_maximum_other_than_eight_and_the_probe() -> None:
     assert check(approval(maximum_targets=12), **run, max_targets=8)
     assert check(approval(maximum_targets=12.0), **run, max_targets=12)
     assert check(approval(maximum_targets=8), **run)  # named but not set
-    probe = approval(stop_after_decomposition=True)
-    assert check(probe, **run, max_targets=8, stop_after_decomposition=True) == []
+    probe = approval(stop_after_decomposition=True, probe_full_run_cap=75)
+    assert (
+        check(probe, **run, max_targets=8, stop_after_decomposition=True, probe_full_run_cap=75)
+        == []
+    )
+    assert check(probe, **run, max_targets=8, stop_after_decomposition=True, probe_full_run_cap=60)
     assert check(probe, **run, max_targets=8)
     assert check(approval(), **run, max_targets=8, stop_after_decomposition=True)
 

@@ -37,6 +37,11 @@ from novelty_harness.mcu.decomposition import validate_decomposition
 from novelty_harness.mcu.decomposition_faults import RULE as DECOMPOSITION_RULE
 from novelty_harness.mcu.decomposition_faults import decomposition_faults
 from novelty_harness.mcu.models import MCUDecomposition
+from novelty_harness.mcu.part_scope import (
+    FRAMING_MESSAGE,
+    part_scope_faults,
+    validate_part_scope,
+)
 from novelty_harness.mcu.prompts import (
     CRITIC_VERSION,
     DECOMPOSITION_A_VERSION,
@@ -47,7 +52,12 @@ from novelty_harness.mcu.reference_critic import (
     structural_verdict_facts,
     structural_verdicts_kept,
 )
-from novelty_harness.mcu.reference_prompts import REFERENCE_A_VERSION, REFERENCE_B_VERSION
+from novelty_harness.mcu.reference_prompts import (
+    PART_SCOPE_A_VERSION,
+    PART_SCOPE_B_VERSION,
+    REFERENCE_A_VERSION,
+    REFERENCE_B_VERSION,
+)
 from novelty_harness.ports.llm import LLMProvider
 from novelty_harness.ports.models import ContextBlock, LLMCallConfig, StructuredResult
 from novelty_harness.runtime.semantic.fault_text import describe as describe_faults
@@ -181,6 +191,24 @@ class _GraphRejection(ValueError):
     """One named native graph rejection; unrelated ValueErrors remain terminal."""
 
 
+# ADR-114 (part-scope-v1 decompositions only): a candidate that only restates framing.
+_SCOPE_NOTES = {
+    FRAMING_MESSAGE: (
+        "PART_SCOPE_FRAMING",
+        "A candidate is only something the idea is or does. Remove every candidate whose "
+        "statement only restates the idea's framing (problem, users or setting, "
+        "significance, claimed advantages, constraints, unknowns, the user's own evidence "
+        "or expected figures); those facts stay in the CIR. Also remove every combination "
+        "member and relationship that names a removed candidate, and any combination left "
+        "with fewer than two members. Keep every other candidate unchanged.",
+    ),
+}
+
+
+class _ScopeRejection(ValueError):
+    """ADR-114: the one named part-scope rejection, never a grounding waiver."""
+
+
 class _SufficiencyRejection(ValueError):
     """Only the native duplicate-attribution rejection, never a ceiling decision."""
 
@@ -276,6 +304,8 @@ def _native_detail(
                 return ""
             idea = CanonicalIdeaRepresentation.model_validate_json(ideas[0])
             result = MCUDecomposition.model_validate_json(canonical_json(data), strict=True)
+            if message == FRAMING_MESSAGE:  # ADR-114
+                return describe_faults(part_scope_faults(result, idea), DECOMPOSITION_RULE)
             return describe_faults(
                 decomposition_faults(message, result, idea.original_input), DECOMPOSITION_RULE
             )
@@ -386,8 +416,9 @@ def _check_native_grounding(
     elif task in {"decompose_a", "decompose_b"} and type(model) is MCUDecomposition:
         version = DECOMPOSITION_A_VERSION if task == "decompose_a" else DECOMPOSITION_B_VERSION
         reference = REFERENCE_A_VERSION if task == "decompose_a" else REFERENCE_B_VERSION
-        if prompt_version == reference:
-            version = reference
+        scoped = PART_SCOPE_A_VERSION if task == "decompose_a" else PART_SCOPE_B_VERSION
+        if prompt_version in {reference, scoped}:
+            version = prompt_version
         strategy = "INDEPENDENCE_FOCUSED" if task == "decompose_a" else "RELATIONSHIP_FOCUSED"
         if model.prompt_version != version or model.strategy != strategy:
             return  # Native strategy/version mismatches must not trigger recovery.
@@ -401,6 +432,13 @@ def _check_native_grounding(
             if type(error) is ValueError and str(error) in _GRAPH_NOTES:
                 raise _GraphRejection(str(error)) from error
             raise
+        if version == scoped:  # ADR-114: checked only once grounding has passed
+            try:
+                validate_part_scope(model, idea)
+            except ValueError as error:
+                if type(error) is ValueError and str(error) in _SCOPE_NOTES:
+                    raise _ScopeRejection(str(error)) from error
+                raise
     elif task == "assess_sufficiency" and type(model) is SufficiencyReasoning:
         expected = (
             SUFFICIENCY_V2_VERSION
@@ -589,8 +627,11 @@ class AlphaSemanticRunner(SemanticRunner):
             reference = (
                 REFERENCE_A_VERSION if spec.task_name == "decompose_a" else REFERENCE_B_VERSION
             )
-            if spec.prompt_version == reference:
-                version = reference
+            scoped = (
+                PART_SCOPE_A_VERSION if spec.task_name == "decompose_a" else PART_SCOPE_B_VERSION
+            )
+            if spec.prompt_version in {reference, scoped}:
+                version = spec.prompt_version
             strategy = (
                 "INDEPENDENCE_FOCUSED"
                 if spec.task_name == "decompose_a"
@@ -611,6 +652,8 @@ class AlphaSemanticRunner(SemanticRunner):
                 )
             ]
             native_notes.extend(note for _, note in _GRAPH_NOTES.values())
+            if version == scoped:  # ADR-114; earlier versions keep identical bytes
+                native_notes.extend(note for _, note in _SCOPE_NOTES.values())
             contract = "\nNative validation contract: " + " ".join(native_notes)
         elif spec.output_model is ReconciliationProposal and spec.task_name == "criticize_mcus":
             native_notes = [
@@ -673,6 +716,7 @@ class AlphaSemanticRunner(SemanticRunner):
                 SemanticOutputValidationError,
                 GroundingError,
                 _GraphRejection,
+                _ScopeRejection,
                 _SufficiencyRejection,
                 _CriticRejection,
                 _AlignmentRejection,
@@ -691,6 +735,8 @@ class AlphaSemanticRunner(SemanticRunner):
                 notes = (
                     _GRAPH_NOTES
                     if isinstance(error, _GraphRejection)
+                    else _SCOPE_NOTES
+                    if isinstance(error, _ScopeRejection)
                     else _SUFFICIENCY_NOTES
                     if isinstance(error, _SufficiencyRejection)
                     else _CRITIC_NOTES
@@ -774,6 +820,7 @@ class AlphaSemanticRunner(SemanticRunner):
                             (
                                 GroundingError,
                                 _GraphRejection,
+                                _ScopeRejection,
                                 _AlignmentRejection,
                                 _SufficiencyRejection,
                             ),

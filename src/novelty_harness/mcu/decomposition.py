@@ -4,6 +4,7 @@ from novelty_harness.domain.idea import ArtifactProvenance, CanonicalIdeaReprese
 from novelty_harness.domain.mcu import MCU, MCUCombination
 from novelty_harness.intake.normalization import GroundingError
 from novelty_harness.mcu.models import MCUCandidate, MCUDecomposition
+from novelty_harness.mcu.part_scope import validate_part_scope
 from novelty_harness.mcu.prompts import (
     DECOMPOSITION_A_INSTRUCTION,
     DECOMPOSITION_A_VERSION,
@@ -11,6 +12,10 @@ from novelty_harness.mcu.prompts import (
     DECOMPOSITION_B_VERSION,
 )
 from novelty_harness.mcu.reference_prompts import (
+    PART_SCOPE_A_INSTRUCTION,
+    PART_SCOPE_A_VERSION,
+    PART_SCOPE_B_INSTRUCTION,
+    PART_SCOPE_B_VERSION,
     REFERENCE_A_INSTRUCTION,
     REFERENCE_A_VERSION,
     REFERENCE_B_INSTRUCTION,
@@ -155,13 +160,21 @@ class RelationshipFocusedDecomposer:
 
 
 class ReferenceIndependenceFocusedDecomposer(IndependenceFocusedDecomposer):
+    def __init__(self, runner: SemanticRunner, *, part_scope: bool = False) -> None:
+        super().__init__(runner)
+        self.part_scope = part_scope  # ADR-114
+
     async def decompose_result(self, idea: CanonicalIdeaRepresentation) -> MCUDecomposition:
-        return await _decompose(self.runner, idea, "a", reference=True)
+        return await _decompose(self.runner, idea, "a", reference=True, part_scope=self.part_scope)
 
 
 class ReferenceRelationshipFocusedDecomposer(RelationshipFocusedDecomposer):
+    def __init__(self, runner: SemanticRunner, *, part_scope: bool = False) -> None:
+        super().__init__(runner)
+        self.part_scope = part_scope  # ADR-114
+
     async def decompose_result(self, idea: CanonicalIdeaRepresentation) -> MCUDecomposition:
-        return await _decompose(self.runner, idea, "b", reference=True)
+        return await _decompose(self.runner, idea, "b", reference=True, part_scope=self.part_scope)
 
 
 async def _decompose(
@@ -170,12 +183,18 @@ async def _decompose(
     strategy: str,
     *,
     reference: bool = False,
+    part_scope: bool = False,
 ) -> MCUDecomposition:
+    if part_scope and not reference:
+        raise ValueError("part scope applies to the reference decompositions only")
     version = DECOMPOSITION_A_VERSION if strategy == "a" else DECOMPOSITION_B_VERSION
     instruction = DECOMPOSITION_A_INSTRUCTION if strategy == "a" else DECOMPOSITION_B_INSTRUCTION
     if reference:
         version = REFERENCE_A_VERSION if strategy == "a" else REFERENCE_B_VERSION
         instruction = REFERENCE_A_INSTRUCTION if strategy == "a" else REFERENCE_B_INSTRUCTION
+    if part_scope:  # ADR-114
+        version = PART_SCOPE_A_VERSION if strategy == "a" else PART_SCOPE_B_VERSION
+        instruction = PART_SCOPE_A_INSTRUCTION if strategy == "a" else PART_SCOPE_B_INSTRUCTION
     result = await runner.run(
         SemanticTaskSpec("decompose_" + strategy, version, MCUDecomposition),
         instruction + f"\nprompt_version: {version}",
@@ -185,6 +204,8 @@ async def _decompose(
     if result.strategy != expected or result.prompt_version != version:
         raise ValueError("decomposition strategy or prompt mismatch")
     validate_decomposition(result, idea.original_input)
+    if part_scope:
+        validate_part_scope(result, idea)
     # Provenance is application-authored, never trusted from model output.
     candidates = tuple(
         MCUCandidate.model_validate(

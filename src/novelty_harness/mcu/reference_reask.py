@@ -198,6 +198,18 @@ PLAN_NOTES: Mapping[str, tuple[str, str]] = {
         "PLAN_FEATURE_LOSS",
         "Each REPRESENTED source's features must reach at least one of its groups.",
     ),
+    # ADR-114 (part-scope-v1 plans only; unreachable otherwise).
+    "represented group statement contains another group's statement": (
+        "PLAN_CONTAINED_GROUP",
+        "A summary never stands beside its own contents: when one group's statement "
+        "contains another group's statement, resolve the contained group's sources into "
+        "the containing group (bind the containing statement and keep every feature and "
+        "edge), and remove the contained group. Retarget any context binding or feature "
+        "attachment that named the removed group to the containing group, and drop any "
+        "binding, target ID or attachment that this makes a duplicate. For each material "
+        "field, bind the one value that contains every other (it may be the contained "
+        "source's own). Only the pairs named below are to be folded.",
+    ),
     "meaningful combination relationship lost during reconciliation": (
         "PLAN_COMBINATION_LOSS",
         "Preserve each meaningful combination's members and directed relationships across "

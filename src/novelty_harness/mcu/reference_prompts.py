@@ -51,6 +51,36 @@ map to at least two distinct groups.
 Native checks will reject loss, unused/foreign references, collapsed combinations or
 unclear scope.
 """
+# ADR-114 (selector part-scope-v1, off unless selected): parts are only what the idea
+# is and does. The v2 decomposition and v3 plan texts above stay byte-identical.
+PART_SCOPE_A_VERSION = "decomposition-a-v3"
+PART_SCOPE_B_VERSION = "decomposition-b-v3"
+PART_SCOPE_PLAN_VERSION = "mcu-reference-plan-v4"
+_PART_SCOPE = """
+Part scope (ADR-114): a candidate is only something the idea is or does: a component,
+a mechanism, a step of its operation, or a combination of these. The idea's framing is
+not a candidate: the problem it addresses, who uses it and where, today's approach it
+is compared with, its claimed advantages or outcomes, how it would be measured and the
+expected figures, its constraints and limits, and what is not yet known. Those facts
+already sit in the CIR (problem, target_users_or_context, application_setting,
+significance_claims, claimed_advantages, constraints, unknowns, user_supplied_evidence)
+and stay there; nothing is lost by leaving them out. A section heading is layout: do not
+make a candidate of a whole section, and never list a summary beside its own contents.
+Native check: a candidate whose statement only restates CIR framing text sentence by
+sentence is rejected, and so is any combination member or relationship that names it.
+"""
+PART_SCOPE_A_INSTRUCTION = REFERENCE_A_INSTRUCTION + _PART_SCOPE
+PART_SCOPE_B_INSTRUCTION = REFERENCE_B_INSTRUCTION + _PART_SCOPE
+PART_SCOPE_PLAN_INSTRUCTION = (
+    REFERENCE_PLAN_INSTRUCTION
+    + """Part scope (ADR-114): a summary never stands beside its contents. When one
+represented group's bound statement contains another represented group's bound
+statement, resolve the contained group's sources into the containing group instead (bind
+the containing statement, keep every feature and edge), unless a combination
+relationship joins the two. Steps of an operation are carried by the group of the whole
+sequence that states them.
+"""
+)
 REFERENCE_REVIEW_INSTRUCTION = """Independently criticize the actual constructed graph.
 Run REMOVAL, INDEPENDENCE, RELATIONSHIP_PRESERVATION, MERGE, PARAPHRASE_STABILITY,
 SPECIFICITY exactly once each, with actual output IDs and literal original-input

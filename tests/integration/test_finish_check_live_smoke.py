@@ -92,12 +92,31 @@ def test_the_probe_ends_after_decomposition(tmp_path: Path) -> None:
         max_targets=8,
         assumed_input_tokens_per_call=270_000,
         stop_after_decomposition=True,
+        probe_full_run_calls=75,
     )
     assert isinstance(raised, AssessmentStoppedAfterDecomposition), raised
     assert raised.check.refusals == ()
     assert raised.code == "ASSESSMENT_STOPPED_AFTER_DECOMPOSITION"
     assert not AFTER_DECOMPOSITION & set(tasks) and "search" not in tasks
     assert tasks and tasks[0] == "normalize_idea"
+
+
+def test_a_probe_with_a_small_cap_is_judged_against_its_full_run_cap(tmp_path: Path) -> None:
+    probe = {
+        "max_targets": 8,
+        "assumed_input_tokens_per_call": 270_000,
+        "stop_after_decomposition": True,
+        "max_model_calls": 15,
+    }
+    raised, tasks = _run(tmp_path / "probe", **probe, probe_full_run_calls=75)
+    assert isinstance(raised, AssessmentStoppedAfterDecomposition), raised
+    used = len([t for t in tasks if t != "search"])
+    assert raised.check.remaining_calls == 75 - used
+    assert not AFTER_DECOMPOSITION & set(tasks)
+    # The same probe judged against a full run too small to finish is refused.
+    raised, _ = _run(tmp_path / "small", **probe, probe_full_run_calls=used + 1)
+    assert isinstance(raised, AssessmentCannotFinish), raised
+    assert raised.check.refusals == ("FINISH_FLOOR_ABOVE_CALLS_LEFT",)
 
 
 def test_settings_bind_the_finish_check_to_a_marked_live_smoke_run() -> None:
@@ -111,4 +130,8 @@ def test_settings_bind_the_finish_check_to_a_marked_live_smoke_run() -> None:
     with pytest.raises(ValueError, match="needs the finish check's maximum"):
         AlphaSettings.model_validate(
             {**base, "live_smoke_run": True, "stop_after_decomposition": True}
+        )
+    with pytest.raises(ValueError, match="go together"):
+        AlphaSettings.model_validate(
+            {**base, "live_smoke_run": True, "max_targets": 8, "stop_after_decomposition": True}
         )

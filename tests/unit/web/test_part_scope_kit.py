@@ -1,0 +1,97 @@
+"""ADR-114: the kit selects part scope by default, carries it through the overlay and
+checks it against the owner's approval record. No job, no network, no call."""
+
+import pytest
+
+from novelty_harness.intake.pipeline import UnderstandingComponents
+from novelty_harness.web.config import AlphaSettings, read_private_settings
+from scripts import live_smoke
+from tests.unit.web.test_live_smoke_kit import BASE_TEXT, approval, private
+
+
+def test_the_kit_selects_part_scope_by_default() -> None:
+    assert live_smoke.parse(["--dry-run"]).decomposition_scope == "part-scope-v1"
+    args = live_smoke.parse(["--dry-run", "--decomposition-scope", "original"])
+    assert args.decomposition_scope == "original"
+    with pytest.raises(SystemExit):
+        live_smoke.parse(["--dry-run", "--decomposition-scope", "other"])
+
+
+def test_the_overlay_carries_the_scope(tmp_path) -> None:
+    base = private(tmp_path / "alpha.env", BASE_TEXT)
+    overlay = tmp_path / "overlay.env"
+    values = live_smoke.overrides(33, 5400, decomposition_scope="part-scope-v1")
+    live_smoke.write_smoke_overlay(base, overlay, values)
+    assert read_private_settings(overlay).decomposition_scope == "part-scope-v1"
+    plain = tmp_path / "plain.env"
+    live_smoke.write_smoke_overlay(base, plain, live_smoke.overrides(33, 5400))
+    assert "DECOMPOSITION_SCOPE" not in plain.read_text()
+    assert read_private_settings(plain).decomposition_scope == "original"
+    with pytest.raises(ValueError, match="decomposition scope"):
+        live_smoke.overrides(33, 5400, decomposition_scope="part-scope-v2")
+
+
+def test_only_a_marked_reference_live_smoke_run_may_select_it(tmp_path) -> None:
+    text = BASE_TEXT + "\nNOVCHECK_ALPHA_DECOMPOSITION_SCOPE=part-scope-v1\n"
+    with pytest.raises(ValueError, match="server configuration is invalid"):
+        read_private_settings(private(tmp_path / "alpha.env", text))
+    assert "decomposition_scope" in AlphaSettings.model_fields
+
+
+def test_the_record_names_the_original_scope() -> None:
+    check = live_smoke.validate_approval
+    run = {"cap": 33, "deadline": 5400, "prior_calls": 136}
+    assert check(approval(), **run, decomposition_scope="part-scope-v1") == []
+    assert check(approval(), **run, decomposition_scope="original")  # must be named
+    assert (
+        check(approval(decomposition_scope="original"), **run, decomposition_scope="original") == []
+    )
+    assert check(
+        approval(decomposition_scope="original"), **run, decomposition_scope="part-scope-v1"
+    )
+    assert check(approval(), **run) == []  # a caller that does not check it
+
+
+def test_the_understanding_session_needs_the_reference_profile() -> None:
+    from types import SimpleNamespace
+
+    runner = SimpleNamespace(audits=[])
+    with pytest.raises(ValueError, match="part scope requires"):
+        UnderstandingComponents(runner, part_scope=True)  # type: ignore[arg-type]
+    session = UnderstandingComponents(
+        runner,  # type: ignore[arg-type]
+        reconciliation_profile="mcu-reference-plan-v1",
+        part_scope=True,
+    )
+    assert session.part_scope is True
+
+
+def test_the_job_summary_shows_the_scope_and_the_finish_check(tmp_path) -> None:
+    import json
+
+    job = tmp_path / "job"
+    job.mkdir()
+    (job / "status.json").write_text(json.dumps({"state": "failed"}))
+    summary = live_smoke.summarize_job(job)
+    assert "decomposition_scope" not in summary and "finish_check" not in summary
+    (job / "run-settings.json").write_text(
+        json.dumps({"max_targets": 8, "decomposition_scope": "part-scope-v1"})
+    )
+    (job / "finish-check-v1.json").write_text(
+        json.dumps(
+            {
+                "contract_kind": "finish-check-v1",
+                "parts": 24,
+                "targets": 27,
+                "finish_floor": 126,
+                "remaining_calls": 66,
+                "refusals": ["TARGETS_ABOVE_MAXIMUM"],
+            }
+        )
+    )
+    summary = live_smoke.summarize_job(job)
+    assert summary["decomposition_scope"] == "part-scope-v1" and summary["max_targets"] == 8
+    assert summary["finish_check"]["refusals"] == ["TARGETS_ABOVE_MAXIMUM"]
+    assert summary["finish_check"]["finish_floor"] == 126
+    (job / "finish-check-v1.json").write_text("not json")
+    assert live_smoke.summarize_job(job)["finish_check"] == "unreadable"

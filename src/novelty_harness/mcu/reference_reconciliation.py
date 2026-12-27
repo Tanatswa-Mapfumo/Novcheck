@@ -22,6 +22,7 @@ from novelty_harness.mcu.critic import (
     validate_criticism,
 )
 from novelty_harness.mcu.models import CombinationCandidate, MCUCandidate
+from novelty_harness.mcu.part_scope import contained_pairs
 from novelty_harness.mcu.prompts import CRITIC_VERSION
 from novelty_harness.mcu.reference_models import (
     MATERIAL_FIELDS,
@@ -82,7 +83,11 @@ def _routes(
 
 
 def construct_reconciliation(
-    idea: CanonicalIdeaRepresentation, inventory: MCUSourceInventoryV1, plan: ReconciliationPlanV1
+    idea: CanonicalIdeaRepresentation,
+    inventory: MCUSourceInventoryV1,
+    plan: ReconciliationPlanV1,
+    *,
+    part_scope: bool = False,
 ) -> ReconciliationConstructionV1:
     inventory = MCUSourceInventoryV1.model_validate_json(inventory.model_dump_json(), strict=True)
     fresh = build_source_inventory(idea, inventory.left, inventory.right)
@@ -304,6 +309,9 @@ def construct_reconciliation(
             raise ValueError(
                 "split material or shared qualifier is not retained by its routed outputs"
             )
+    if part_scope and scope_contained_pairs(inventory, plan, outputs):  # ADR-114
+        # Literal text: the re-ask inventory test reads raised messages (== CONTAINED_MESSAGE).
+        raise ValueError("represented group statement contains another group's statement")
     combinations, combination_lineage = _combinations(inventory, resolutions, targets, provenance)
     native_resolutions = tuple(
         CandidateResolution(
@@ -398,6 +406,60 @@ def construct_reconciliation(
             "construction_id": "mcuconstruction_"
             + canonical_hash(result.model_dump(mode="json", exclude={"construction_id"}))
         }
+    )
+
+
+def scope_contained_pairs(
+    inventory: MCUSourceInventoryV1,
+    plan: ReconciliationPlanV1,
+    outputs: dict[str, MCUCandidate],
+) -> tuple[tuple[str, str], ...]:
+    """ADR-114: (containing, contained) represented group pairs; empty when none."""
+    resolutions = {r.source_ref_id: r for r in plan.resolutions}
+    source_ids = {
+        (r.strategy, r.owner_id): r.ref_id for r in inventory.references if r.kind == "CANDIDATE"
+    }
+
+    def groups(strategy: str, member: str) -> frozenset[str]:
+        resolution = resolutions.get(source_ids.get((strategy, member), ""))
+        return frozenset(resolution.output_group_ids) if resolution is not None else frozenset()
+
+    combinations = tuple(
+        (
+            tuple(groups(ref.strategy, m) for m in ref.value.combination.member_ids),
+            tuple(
+                (groups(ref.strategy, r.subject), groups(ref.strategy, r.object))
+                for r in ref.value.combination.relationships
+            ),
+        )
+        for ref in inventory.references
+        if ref.kind == "COMBINATION" and isinstance(ref.value, CombinationCandidate)
+    )
+    return contained_pairs(
+        {group: candidate.mcu.statement for group, candidate in outputs.items()},
+        {
+            group: {name: getattr(candidate.mcu, name) for name in MATERIAL_FIELDS}
+            for group, candidate in outputs.items()
+        },
+        combinations,
+    )
+
+
+def scope_containment_faults(
+    idea: CanonicalIdeaRepresentation, inventory: MCUSourceInventoryV1, plan: ReconciliationPlanV1
+) -> tuple[str, ...]:
+    """ADR-114 re-ask detail: group positions only (never model text), or ()."""
+    try:
+        construction = construct_reconciliation(idea, inventory, plan)
+    except ValueError:
+        return ()
+    position = {group.group_id: k for k, group in enumerate(plan.groups)}
+    outputs = dict(zip((g.group_id for g in plan.groups), construction.candidates, strict=True))
+    return tuple(
+        f"groups[{position[outer]}]: its statement contains the statement of "
+        f"groups[{position[inner]}]; resolve the sources of groups[{position[inner]}] into "
+        f"groups[{position[outer]}] and remove groups[{position[inner]}]"
+        for outer, inner in scope_contained_pairs(inventory, plan, outputs)
     )
 
 

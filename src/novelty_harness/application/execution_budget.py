@@ -351,7 +351,10 @@ def finish_check(
     documents: int,
     max_targets: int,
     assumed_input_tokens_per_call: int | None,
+    full_run_calls: int | None = None,
 ) -> FinishCheck:
+    """``full_run_calls`` (a probe only): count the calls left against the cap of the
+    full run the probe stands in for, not the probe's own small cap."""
     if parts < 1 or sources_per_part < 1 or documents < 1 or max_targets < 1:
         raise ValueError("finish check needs positive parts, sources, documents and maximum")
     targets = len(plan.partition.target_ids)
@@ -360,7 +363,11 @@ def finish_check(
     rebuttals = 2
     judges = 2 * (-(-2 * targets // 3))
     floor = plan.known_mandatory_calls + revisions + phase6 + rebuttals + judges
-    remaining = plan.snapshot.remaining
+    remaining = (
+        plan.snapshot.remaining
+        if full_run_calls is None
+        else max(0, full_run_calls - plan.snapshot.reserved_count)
+    )
     expected = expected_phase7_input_tokens(targets, sources_per_part, documents)
     refusals: list[str] = []
     if targets > max_targets:
