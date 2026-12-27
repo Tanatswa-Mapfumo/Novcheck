@@ -1285,3 +1285,8 @@ v8_search_adr_review_20261227:
   test_environment_note: "test_macos_supervision's 8 failures under the review wrapper came from running without PYTEST_DISABLE_PLUGIN_AUTOLOAD=1; with the documented command (PYTEST_DISABLE_PLUGIN_AUTOLOAD=1, -p pytest_socket -p pytest_asyncio.plugin) main gives 21 passed. Not a code fault."
   dry_run_main_68207bf: "live_smoke --dry-run with no options: all checks PASS (incl. supervisor_imports_this_checkout, platform_darwin) except overall_ledger 434/169 (default --overall-cap) and running_spend_ceiling (needs --max-spend and prices): options left off, not faults."
   paid_calls: NONE
+v8_search_part_ruling_20261227:
+  part: "v7-search 4d592c4e"
+  verdict: "NOT PASSED at this tip because of ADR-071 finding 1 (Gate A part-kind sentence can hide combination_topology, INSUFFICIENT to LIMITED). The corrected file is to carry a new tip for this part, which gets a fresh review. ADR-068's spend-estimate finding also stands for any paid run."
+  not_passed_total: "four parts: v7-adr099-words 90b265cf, v7-adr078 b689e7d1, v7-direct-match-words a945314c, v7-search 4d592c4e"
+  paid_calls: NONE
