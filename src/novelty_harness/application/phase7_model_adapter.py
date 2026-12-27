@@ -43,6 +43,7 @@ from novelty_harness.adjudication.packet import AdjudicationCasePacket
 from novelty_harness.adjudication.prompts import (
     JUDGE_RUBRIC_VERSION_V6,
     JUDGE_RUBRIC_VERSION_V7,
+    REBUTTAL_PROMPT_VERSION_V7,
     RECOVERY_INSTRUCTION,
     UNTRUSTED_CONTEXT_SUFFIX,
 )
@@ -914,6 +915,15 @@ class Phase7ModelAdapter:
         return proposal
 
 
+def rebuttal_scope_block(other_case: ProsecutionCase | DefenseCase) -> ContextBlock:
+    """Rebuttal v7: this rebuttal's role (the side answering ``other_case``) and target."""
+    role = "DEFENDER" if isinstance(other_case, ProsecutionCase) else "PROSECUTOR"
+    return ContextBlock(
+        label="rebuttal_scope",
+        text=canonical_json({"role": role, "target_id": other_case.target_id}),
+    )
+
+
 def basis_choices_block(packet: AdjudicationCasePacket, target_id: str) -> ContextBlock:
     """Rubric v6: every ID a judge's phase6_basis_ids for ``target_id`` may hold, the
     same set ``validate_judge_finding`` and the judge retry guard read."""
@@ -1108,6 +1118,11 @@ class RebuttalModelAdapter(Phase7ModelAdapter):
                     else ()
                 ),
                 ContextBlock(label="other_case", text=canonical_json(other_case)),
+                *(
+                    (rebuttal_scope_block(other_case),)
+                    if method.version == REBUTTAL_PROMPT_VERSION_V7
+                    else ()
+                ),
             ),
             validate,
             rebuttal_guard(),

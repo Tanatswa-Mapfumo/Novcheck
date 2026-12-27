@@ -107,9 +107,9 @@ def step_rejected_rule(error: BaseException, *, schema: bool) -> str:
 # ADR-091 (review fixes 19 Dec): a rebuttal's argument IDs also appear in its research
 # gaps' links, and the gap-links rule refuses a retry that corrects only argument_ids.
 # The rebuttal note for the link rule therefore names both places. Fixed text only.
-# Only a rebuttal configuration of method p7-rebuttal-v6 carries it: answers recorded
+# Only a rebuttal configuration of method p7-rebuttal-v6 or later carries it: answers recorded
 # under earlier methods keep the note they were sent, so their stored hashes verify.
-REBUTTAL_LINKS_NOTE_VERSION = "p7-rebuttal-v6"
+REBUTTAL_LINKS_NOTE_VERSIONS = frozenset({"p7-rebuttal-v6", "p7-rebuttal-v7"})
 REBUTTAL_LINKS_RULE = "Rebuttal links differ from validated dispute arguments"
 REBUTTAL_LINKS_NOTE = (
     " Correct each wrong argument ID in both places it appears: argument_ids and every "
@@ -126,7 +126,7 @@ def named_step_note(keep: str, rule: str, *, prompt_version: str | None = None) 
         REBUTTAL_LINKS_NOTE
         if keep == REBUTTAL_KEEP
         and rule == REBUTTAL_LINKS_RULE
-        and prompt_version == REBUTTAL_LINKS_NOTE_VERSION
+        and prompt_version in REBUTTAL_LINKS_NOTE_VERSIONS
         else ""
     )
     return (
