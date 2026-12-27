@@ -1,0 +1,137 @@
+"""ADR-102 (Proposed): two order-judges may give different gaps or needs one ID.
+
+artifact_proposed_needs keeps such a clash between JUDGE_RUN answers as separate
+entries with content-derived IDs, independent of artifact order. Equal entries join as
+one, and a clash involving a role case or a rebuttal still ends the join.
+"""
+
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from novelty_harness.adjudication.needs import (
+    JUDGE_ID_SUFFIX_LENGTH,
+    artifact_proposed_needs,
+)
+
+SCOPE = {
+    "assessment_id": "asm_00000000000000000000000000000000",
+    "assessment_context_id": "p7ctx_x",
+    "phase6_snapshot_id": "p6snap_x",
+    "target_id": "mcu_t",
+}
+
+
+def gap(request_id="judge-mcu_t-gap-1", reason="Look for earlier timers"):
+    return {
+        **SCOPE,
+        "request_id": request_id,
+        "requesting_stage": "ADJUDICATION",
+        "gap_type": "COVERAGE",
+        "reason": reason,
+        "research_hypothesis": "An earlier record may exist",
+        "material_gate": "C",
+        "stop_condition": "Stop after one search",
+    }
+
+
+def need(need_id="judge-mcu_t-need-1", reason="The sensor kind is not stated"):
+    return {
+        **SCOPE,
+        "need_id": need_id,
+        "reason": reason,
+        "missing_input_fields": ["sensor_kind"],
+        "resolution_requirement": "Name the sensor kind",
+    }
+
+
+def artifact(kind, gaps=(), needs=()):
+    body = {"research_gaps": list(gaps), "input_needs": list(needs)}
+    if kind == "JUDGE_RUN":
+        body = {"finding": body}
+    return SimpleNamespace(target_id="mcu_t", kind=kind, document_json=json.dumps(body))
+
+
+def joined(*artifacts):
+    return artifact_proposed_needs(tuple(artifacts), "mcu_t")  # type: ignore[arg-type]
+
+
+def test_two_judges_clashing_on_a_gap_id_keep_both_gaps():
+    a = artifact("JUDGE_RUN", gaps=[gap(reason="first judge")])
+    b = artifact("JUDGE_RUN", gaps=[gap(reason="second judge")])
+    _, gaps = joined(a, b)
+    assert len(gaps) == 2
+    assert {g.reason for g in gaps} == {"first judge", "second judge"}
+    for g in gaps:
+        base, _, suffix = g.request_id.rpartition("-")
+        assert base == "judge-mcu_t-gap-1" and len(suffix) == JUDGE_ID_SUFFIX_LENGTH
+    # The IDs and their order depend on content only, never on the judges' order.
+    _, swapped = joined(b, a)
+    assert [g.request_id for g in swapped] == [g.request_id for g in gaps]
+    assert swapped == gaps
+
+
+def test_two_judges_clashing_on_a_need_id_keep_both_needs():
+    a = artifact("JUDGE_RUN", needs=[need(reason="first")])
+    b = artifact("JUDGE_RUN", needs=[need(reason="second")])
+    needs, _ = joined(a, b)
+    assert len(needs) == 2 and len({n.need_id for n in needs}) == 2
+
+
+def test_equal_entries_still_join_as_one_and_keep_their_id():
+    a = artifact("JUDGE_RUN", gaps=[gap()], needs=[need()])
+    b = artifact("JUDGE_RUN", gaps=[gap()], needs=[need()])
+    needs, gaps = joined(a, b)
+    assert [g.request_id for g in gaps] == ["judge-mcu_t-gap-1"]
+    assert [n.need_id for n in needs] == ["judge-mcu_t-need-1"]
+
+
+def test_no_clash_is_unchanged():
+    a = artifact("JUDGE_RUN", gaps=[gap("judge-mcu_t-gap-1")])
+    b = artifact("JUDGE_RUN", gaps=[gap("judge-mcu_t-gap-2", reason="other")])
+    _, gaps = joined(a, b)
+    assert [g.request_id for g in gaps] == ["judge-mcu_t-gap-1", "judge-mcu_t-gap-2"]
+
+
+@pytest.mark.parametrize("other", ["PROSECUTION_CASE", "DEFENSE_CASE", "REBUTTAL"])
+def test_a_clash_involving_a_role_or_rebuttal_still_ends_the_join(other):
+    with pytest.raises(ValueError, match="Proposed research gap ID conflicts"):
+        joined(artifact(other, gaps=[gap(reason="x")]), artifact("JUDGE_RUN", gaps=[gap()]))
+    with pytest.raises(ValueError, match="Proposed input need ID conflicts"):
+        joined(artifact(other, needs=[need(reason="x")]), artifact("JUDGE_RUN", needs=[need()]))
+
+
+def test_one_judge_repeating_an_id_with_two_contents_is_also_kept_apart():
+    a = artifact("JUDGE_RUN", gaps=[gap(reason="one"), gap(reason="two")])
+    _, gaps = joined(a)
+    assert len({g.request_id for g in gaps}) == 2
+
+
+def test_a_suffixed_id_that_collides_with_a_proposed_id_ends_the_join():
+    first, second = gap(reason="first judge"), gap(reason="second judge")
+    _, gaps = joined(artifact("JUDGE_RUN", gaps=[first]), artifact("JUDGE_RUN", gaps=[second]))
+    taken = gaps[0].request_id
+    third = gap(taken, reason="third")
+    with pytest.raises(ValueError, match="Proposed research gap ID conflicts"):
+        joined(
+            artifact("JUDGE_RUN", gaps=[first]),
+            artifact("JUDGE_RUN", gaps=[second]),
+            artifact("JUDGE_RUN", gaps=[third]),
+        )
+
+
+def test_equal_judge_and_role_entries_join_as_one():
+    _, gaps = joined(
+        artifact("PROSECUTION_CASE", gaps=[gap()]), artifact("JUDGE_RUN", gaps=[gap()])
+    )
+    assert [g.request_id for g in gaps] == ["judge-mcu_t-gap-1"]
+
+
+def test_a_judge_equal_to_a_role_entry_and_a_different_judge_still_end_the_join():
+    with pytest.raises(ValueError, match="Proposed research gap ID conflicts"):
+        joined(
+            artifact("PROSECUTION_CASE", gaps=[gap()]),
+            artifact("JUDGE_RUN", gaps=[gap()]),
+            artifact("JUDGE_RUN", gaps=[gap(reason="second judge")]),
+        )
