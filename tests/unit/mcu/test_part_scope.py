@@ -670,3 +670,23 @@ def test_a_summary_relationship_is_not_held_by_a_lookalike() -> None:
         "candidates[3] of named proposal 1: its relationships[0] is held by no candidate or "
         "combination relationship of this answer; move it to the combination that states it"
     ]
+
+
+def test_a_framing_part_kept_with_a_mechanism_is_never_recorded_as_set_aside() -> None:
+    """Review of ADR-115 v2: a framing candidate kept as a part with a mechanism, having
+    dropped a framing feature that is no phrase of it, passes retention and is searched;
+    it must be recorded as kept, never listed as background."""
+    from novelty_harness.domain.mcu import MCUFeature
+
+    idea, _, _ = valid()
+    base = candidates("A")
+    energy = base.candidates[4].mcu
+    extra = MCUFeature(feature_id="f_control", concept="control")
+    first = _with(base, 4, features=(*energy.features, extra))
+    flags = answer_snapshot(first, idea)
+    final = _with(_keep(first, {0, 1, 2, 4}, combinations=False), 3, mechanism=energy.statement)
+    final = _with(final, 3, features=energy.features)
+    validate_part_scope(final, idea)
+    assert retention_faults(flags, final) == ()
+    rows = {r["first_position"]: r["outcome"] for r in scope_outcomes(flags, final)}
+    assert rows == {3: "set_aside_as_background", 4: "kept_with_mechanism"}

@@ -26,6 +26,7 @@ from novelty_harness.adjudication.judge_no_decision import (
 from novelty_harness.adjudication.reask_guard import UNREADABLE_MESSAGE
 from novelty_harness.domain.enums import EvidenceFamily, ValueMaturity, VerdictState
 from novelty_harness.domain.part_kinds import PART_KIND_LIMITATION, part_kind_name
+from novelty_harness.reporting.background_notice import BackgroundNotice
 from novelty_harness.reporting.citations import ReportCitation
 from novelty_harness.reporting.direct_match_notice import DirectMatchNotice
 from novelty_harness.reporting.ir import CompiledAssessmentReport
@@ -617,7 +618,49 @@ def _direct_match_evidence(view: _View, target_id: str) -> list[str]:
     ]
 
 
-def _summary(view: _View, idea_text: str | None, sources_per_unit: int | None = None) -> str:
+def _background_lines(notice: BackgroundNotice | None) -> list[str]:
+    """ADR-115: candidates the part-scope check kept as context and did not search."""
+    if notice is None:
+        return []
+    lines = [
+        "",
+        "## Treated as background, not searched",
+        "",
+        "These candidate parts only restated the idea's background (its problem, a claim, "
+        "a figure, a limit, the setting, who it is for or an open question), so they were "
+        "kept as context and not searched. If one of them is something your idea does, "
+        "describe what it does and how, as a working step, and check the idea again.",
+        "",
+    ]
+    if notice.unreadable:
+        return [*lines, "- The record of these candidates could not be read."]
+    if not notice.items:
+        return [*lines, "- none"]
+    # The two readings often set aside the same sentence: one line names both.
+    # A line without text stands alone (its index keeps it apart).
+    groups: dict[tuple[tuple[str, ...], tuple[str, ...], int], list[str]] = {}
+    for index, item in enumerate(notice.items):
+        key = (item.kinds, item.texts, -1 if item.texts else index)
+        groups.setdefault(key, []).append(
+            f"reading {item.reading}, answer {item.answer}, candidate {item.position}"
+        )
+    for (kinds, texts, _), where in groups.items():
+        quoted = "; ".join(_quote(text) for text in texts)
+        named = " and ".join(where)
+        lines.append(
+            f"- {named[0].upper()}{named[1:]}: restates {', '.join(kinds)}"
+            + (f": {quoted}" if quoted else "")
+            + "."
+        )
+    return lines
+
+
+def _summary(
+    view: _View,
+    idea_text: str | None,
+    sources_per_unit: int | None = None,
+    background: BackgroundNotice | None = None,
+) -> str:
     ir = view.ir
     overall = ir.overall_finding.verdict
     lines: list[str] = ["# Novelty report", ""]
@@ -679,6 +722,7 @@ def _summary(view: _View, idea_text: str | None, sources_per_unit: int | None = 
             f"{_main_reason(view, part)} [{part.anchor}] |"
         )
     lines += _direct_match_lines(view)
+    lines += _background_lines(background)
     lines += ["", *_questions(view, sources_per_unit)]
     lines += [
         "",
@@ -1128,14 +1172,17 @@ def render_reader_report(
     review_failure: ReviewFailureNotice | None = None,
     reused_first_passes: ReusedFirstPassNotice | None = None,
     direct_matches: DirectMatchNotice | None = None,
+    background: BackgroundNotice | None = None,
 ) -> ReaderRenditions:
     """Render the reader report and its evidence appendix from one accepted report.
 
     ``sources_per_unit`` (ADR-059) is set only for a run whose Phase 6 compared fewer
     sources per unit than the default; when absent the output bytes are unchanged.
+    ``background`` (ADR-115) is set only for a run made with the part-scope check; when
+    absent the output bytes are unchanged.
     """
     view = _View(report, review_failure, reused_first_passes, direct_matches)
-    summary = _summary(view, idea_text, sources_per_unit)
+    summary = _summary(view, idea_text, sources_per_unit, background)
     evidence = _evidence(view)
     return ReaderRenditions(
         report_id=report.report_id,
@@ -1158,6 +1205,7 @@ def validate_reader_renditions(
     review_failure: ReviewFailureNotice | None = None,
     reused_first_passes: ReusedFirstPassNotice | None = None,
     direct_matches: DirectMatchNotice | None = None,
+    background: BackgroundNotice | None = None,
 ) -> None:
     """Re-render and require identical bytes, and that every summary reference resolves."""
     expected = render_reader_report(
@@ -1167,6 +1215,7 @@ def validate_reader_renditions(
         review_failure=review_failure,
         reused_first_passes=reused_first_passes,
         direct_matches=direct_matches,
+        background=background,
     )
     if expected != renditions:
         raise ReportProposalError("reader rendition differs from its deterministic re-render")

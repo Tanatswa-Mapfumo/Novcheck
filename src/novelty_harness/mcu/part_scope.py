@@ -581,6 +581,24 @@ def _kept(flag: ScopeFlag, result: MCUDecomposition) -> MCU | None:
     return None
 
 
+def _stated(flag: ScopeFlag, result: MCUDecomposition) -> MCU | None:
+    """A candidate that still states a framing flag's exact sentences, whatever became
+    of its framing features: it is searched as a part, so it is never recorded as set
+    aside (ADR-115 review: a framing feature may go, the part stays)."""
+    shape = frozenset(flag.sentences)
+    if not shape:
+        return None
+    return next(
+        (
+            c.mcu
+            for c in result.candidates
+            if (c.mcu.mcu_id == flag.mcu_id or _fold(c.mcu.statement) == flag.statement)
+            and shape in _shapes(c.mcu.statement)
+        ),
+        None,
+    )
+
+
 def retention_faults(
     flags: Iterable[ScopeFlag],
     result: MCUDecomposition,
@@ -741,16 +759,19 @@ def validate_retention(
 
 
 def scope_outcomes(flags: Iterable[ScopeFlag], result: MCUDecomposition) -> list[dict[str, object]]:
-    """Per named candidate (first naming only): rule, ids, CIR paths, outcome and
-    feature counts only."""
+    """Per named candidate (first naming of each rule and statement): rule, ids, CIR
+    paths, outcome and feature counts only.
+
+    Keyed by content, never by id (Mac review of ADR-115, M1): a later answer that
+    reuses an id for another named statement gets its own row."""
     combined = [set(c.combination.member_ids) for c in result.combinations]
     rows: list[dict[str, object]] = []
-    recorded: set[str] = set()
+    recorded: set[tuple[str, str]] = set()
     for flag in flags:
-        if flag.rule == "unnamed" or flag.mcu_id in recorded:
+        if flag.rule == "unnamed" or (flag.rule, flag.statement) in recorded:
             continue
-        recorded.add(flag.mcu_id)
-        mcu = _kept(flag, result)
+        recorded.add((flag.rule, flag.statement))
+        mcu = _kept(flag, result) or (_stated(flag, result) if flag.rule == "framing" else None)
         if mcu is not None:
             outcome = "kept_with_mechanism" if mcu.mechanism else "kept"
         elif flag.rule == "summary":

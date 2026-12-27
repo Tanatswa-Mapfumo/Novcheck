@@ -114,6 +114,10 @@ from novelty_harness.providers.deepseek import (
 from novelty_harness.providers.http import HTTPRuntime
 from novelty_harness.providers.openalex_semantic import OpenAlexRetrievalProvider
 from novelty_harness.providers.registry import ProviderRegistry
+from novelty_harness.reporting.background_notice import (
+    BackgroundNotice,
+    load_background_notice,
+)
 from novelty_harness.reporting.direct_match_notice import direct_match_notice
 from novelty_harness.reporting.models import ReportGenerationLimits, ReportOptions
 from novelty_harness.reporting.prompts import RECOVERY_INSTRUCTION as REPORT_RECOVERY_INSTRUCTION
@@ -1312,6 +1316,14 @@ async def _run_with_clients(
                         type(error).__name__,
                         extra={"report_id": result.report.report_id},
                     )
+                # ADR-115: the candidates the part-scope check kept as context. An
+                # unreadable record is shown as such in the report, never omitted.
+                try:
+                    background = load_background_notice(
+                        data_dir, writer.assessment_dir(result.record.assessment_id)
+                    )
+                except Exception:  # shown to the reader; the accepted job stays intact
+                    background = BackgroundNotice(items=(), unreadable=True)
                 try:
                     summary_path, evidence_path = export_reader_report(
                         result.record.assessment_id,
@@ -1322,6 +1334,7 @@ async def _run_with_clients(
                         sources_per_unit=per_run_sources,
                         review_failure=notice,
                         direct_matches=direct_matches,
+                        background=background,
                     )
                 except Exception as error:
                     if notice is not None:

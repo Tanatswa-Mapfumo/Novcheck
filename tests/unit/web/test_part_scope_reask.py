@@ -532,3 +532,44 @@ async def test_a_lookalike_relationship_does_not_hold_a_summary_relationship(tmp
     ) in texts[2]
     record = json.loads((tmp_path / "part-scope-v1.json").read_text())
     assert record["stopped"] == ["decompose_a"]
+
+
+def _reused_id_answers(version: str, *, keep_first: bool) -> list[dict[str, object]]:
+    """Mac review of ADR-115, M1: answer 1 names "Only indoors."; answer 2 drops it and
+    gives its id to another background sentence (the energy claim), named in turn."""
+    first = _edit(answer(version, trimmed=False), {0, 1, 2, 3})
+    reused = _edit(
+        answer(version, trimmed=False), {0, 1, 2, 4}, c4={"mcu_id": "mcu_indoor_constraint"}
+    )
+    final = (
+        _edit(answer(version, trimmed=False), {0, 1, 2, 3}, c3={"mechanism": "Only indoors."})
+        if keep_first
+        else answer(version, trimmed=True)
+    )
+    return [first, reused, final]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("keep_first", [False, True])
+async def test_a_reused_id_gives_each_named_statement_its_own_row(tmp_path, keep_first):
+    """Mac review of ADR-115, M1: rows are keyed by rule and statement, never by id, so
+    both set-asides are recorded, and a kept first statement does not hide the second."""
+    version = "decomposition-a-v3"
+    result, texts = await run(tmp_path, version, _reused_id_answers(version, keep_first=keep_first))
+    assert len(texts) == 3
+    record = json.loads((tmp_path / "part-scope-v1.json").read_text())
+    rows = record["decompositions"]["decompose_a"]
+    bound = record["ideas"]["decompose_a"]  # ADR-115 m2: the record names its idea
+    assert bound["idea_id"] == idea().idea_id and len(bound["original_input_sha256"]) == 64
+    assert [
+        (r["mcu_id"], r["named_proposal"], r["first_position"], r["outcome"]) for r in rows
+    ] == [
+        (
+            "mcu_indoor_constraint",
+            1,
+            3,
+            "kept_with_mechanism" if keep_first else "set_aside_as_background",
+        ),
+        ("mcu_indoor_constraint", 2, 3, "set_aside_as_background"),
+    ]
+    assert [r["matched"] for r in rows] == [["constraints[0]"], ["claimed_advantages[0].statement"]]

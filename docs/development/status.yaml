@@ -544,3 +544,11 @@ compatibility_decisions:
     user_approval: OWNER_CARD_20261227T170920Z build and merge after review; OWNER_CARD_20261227T214830Z background kept as context, report must list set-asides
     mac_review_v6: CONFORMING WITH FINDINGS (minor wording; six Mac reviews in all)
     paid_calls: NONE
+  ADR-115:
+    status: PROPOSED_NOT_ACCEPTED
+    artifact: docs/architecture/decisions/ADR-115-report-lists-what-was-treated-as-background.md
+    branch: claude/v10-background-list-main-v2 (one commit on main 99c618b; replaces 65ffe8ee after the Mac's review, M1)
+    independent_review: 'cloud CONFORMING WITH FINDINGS (5 minors, fixed); 65ffe8ee: Mac M1 material (record keyed by id) and m1 to m8; v2 cloud adversarial CONFORMING WITH FINDINGS (fixed), then CONFORMING'
+    scope: 'reader report only: a "Treated as background, not searched" list from the job''s part-scope-v1.json and the run''s canonical_idea.json; none / unreadable stated; absent for runs without the part-scope check (no byte change); live path and zero-call report step'
+    user_approval: OWNER_CARD_20261227T214830Z build, review, merge after the Mac's review
+    paid_calls: NONE

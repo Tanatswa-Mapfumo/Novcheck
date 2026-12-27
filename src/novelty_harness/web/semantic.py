@@ -1,6 +1,7 @@
 """Explicit, bounded re-proposals under the unchanged native validators."""
 
 import asyncio
+import hashlib
 import json
 import os
 from collections.abc import Sequence
@@ -565,6 +566,9 @@ class AlphaSemanticRunner(SemanticRunner):
         # (positions, ids, rules, CIR paths and counts only), per decomposition task.
         self.part_scope_records: dict[str, list[dict[str, object]]] = {}
         self.part_scope_stopped: set[str] = set()
+        # ADR-115: which idea each decomposition's rows belong to (its id and the
+        # sha256 of its original input), so a record is bound to its own job.
+        self.part_scope_ideas: dict[str, dict[str, str]] = {}
 
     def _record_part_scope(
         self, task: str, rows: list[dict[str, object]], *, stopped: bool = False
@@ -581,6 +585,7 @@ class AlphaSemanticRunner(SemanticRunner):
                 {
                     "contract_kind": "part-scope-v1",
                     "decompositions": self.part_scope_records,
+                    "ideas": self.part_scope_ideas,
                     # Tasks that ended in the typed stop: their rows describe the last
                     # rejected answer, not an accepted one.
                     "stopped": sorted(self.part_scope_stopped),
@@ -694,6 +699,18 @@ class AlphaSemanticRunner(SemanticRunner):
             (spec.task_name, spec.prompt_version)
             in {("decompose_a", PART_SCOPE_A_VERSION), ("decompose_b", PART_SCOPE_B_VERSION)}
         )
+        if scoped_run:
+            try:
+                bound = _context_idea(context)
+            except ValueError:
+                pass  # no binding: the report reads such a record as unreadable
+            else:
+                self.part_scope_ideas[spec.task_name] = {
+                    "idea_id": bound.idea_id,
+                    "original_input_sha256": hashlib.sha256(
+                        bound.original_input.encode()
+                    ).hexdigest(),
+                }
         flagged: list[ScopeFlag] = []
         flagged_combinations: list[ScopeCombination] = []
         named_proposals: list[str] = []  # the answers the flags' positions refer to

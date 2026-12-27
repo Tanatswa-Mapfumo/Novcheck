@@ -346,3 +346,64 @@ def test_a_request_edited_together_with_its_records_is_refused(frozen_workflow, 
     assert cont.main(_argv(world, evidence, tmp_path / "out")) == 2
     assert "job request hash differs" in capsys.readouterr().out
     assert not (tmp_path / "out").exists()
+
+
+def test_the_report_step_lists_what_the_part_scope_check_set_aside(frozen_workflow, tmp_path):
+    """ADR-115: a frozen run's part-scope record is read by the free report step, so the
+    reader report is redone at 0 calls with its "Treated as background" list."""
+    world = frozen_workflow
+    evidence = _copy(world, tmp_path)
+    asm = evidence / "job" / "runs" / world.result.assessment_id
+    idea = json.loads((asm / "canonical_idea.json").read_text())
+    assert idea["constraints"]  # the reference idea states a limit
+    record = {
+        "contract_kind": "part-scope-v1",
+        "decompositions": {
+            "decompose_a": [
+                {
+                    "mcu_id": "mcu_limit",
+                    "rule": "framing",
+                    "first_position": 3,
+                    "named_proposal": 1,
+                    "matched": ["constraints[0]"],
+                    "outcome": "set_aside_as_background",
+                    "features": 0,
+                    "features_carried_by_kept_candidates": 0,
+                    "features_in_matched_framing": 0,
+                }
+            ]
+        },
+        "ideas": {
+            "decompose_a": {
+                "idea_id": idea["idea_id"],
+                "original_input_sha256": hashlib.sha256(
+                    idea["original_input"].encode()
+                ).hexdigest(),
+            }
+        },
+        "stopped": [],
+    }
+    job = evidence / "job"
+    (job / "part-scope-v1.json").write_text(json.dumps(record))
+    # As a part-scope run writes them: the scope in the run settings and the counts in
+    # the finish check, which must agree with the record.
+    for name, key, value in (
+        (
+            "finish-check-v1.json",
+            "part_scope",
+            {"decompose_a": {"named": 1, "set_aside_as_background": 1}},
+        ),
+        ("run-settings.json", "decomposition_scope", "part-scope-v1"),
+    ):
+        path = job / name
+        data = json.loads(path.read_text()) if path.exists() else {}
+        path.write_text(json.dumps(data | {key: value}))
+    calls_before = len(world.recording.tasks)
+    out = tmp_path / "out"
+    assert cont.main(_argv(world, evidence, out)) == 0
+    assert len(world.recording.tasks) == calls_before  # no request of any kind
+    summary = json.loads((out / "report-summary.json").read_text())
+    reader = Path(summary["output_paths"]["summary.md"]).read_text()
+    limit = idea["constraints"][0].strip().rstrip(".")
+    assert "## Treated as background, not searched" in reader
+    assert f'- Reading A, answer 1, candidate 4: restates a limit: "{limit}".' in reader
