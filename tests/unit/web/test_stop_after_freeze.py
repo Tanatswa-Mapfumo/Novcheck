@@ -3,6 +3,7 @@ setting, the job store's frozen completion, the kit's flag and the report step's
 refusals. The recorded end-to-end proof is
 tests/integration/test_stop_after_freeze_live_smoke.py."""
 
+import hashlib
 import json
 from datetime import UTC, datetime
 
@@ -146,14 +147,15 @@ def test_the_supervisor_accepts_a_report_or_a_frozen_stop_only():
     assert not jobs.valid_output_kinds(set())
 
 
-def _summarized(tmp_path, *, settings, state="succeeded"):
+def _summarized(tmp_path, *, settings, state="succeeded", digest=None):
     job = tmp_path / "job"
     job.mkdir()
-    (job / "status.json").write_text(json.dumps({"state": state, "stage": "x"}))
+    frozen = json.dumps({"adjudication_id": "p7frozen_a", "frozen_store_sha256": "a" * 64})
+    (job / "frozen.json").write_text(frozen)
+    digest = digest or hashlib.sha256(frozen.encode()).hexdigest()
+    status = {"state": state, "stage": "x", "artifacts": {"frozen": {"sha256": digest}}}
+    (job / "status.json").write_text(json.dumps(status))
     (job / "run-settings.json").write_text(json.dumps(settings))
-    (job / "frozen.json").write_text(
-        json.dumps({"adjudication_id": "p7frozen_a", "frozen_store_sha256": "a" * 64})
-    )
     return live_smoke.summarize_job(job)
 
 
@@ -170,6 +172,11 @@ def test_the_summary_prints_the_values_the_report_step_needs(tmp_path):
 )
 def test_no_report_step_is_owed_without_a_frozen_stop(tmp_path, settings, state):
     summary = _summarized(tmp_path, settings=settings, state=state)
+    assert "report_step" not in summary and "adjudication_id" not in summary
+
+
+def test_no_report_step_is_owed_for_a_frozen_record_the_job_store_did_not_accept(tmp_path):
+    summary = _summarized(tmp_path, settings={"stop_after_freeze": True}, digest="0" * 64)
     assert "report_step" not in summary and "adjudication_id" not in summary
 
 
@@ -209,7 +216,9 @@ def test_other_modes_still_need_the_job_and_packet(capsys, tmp_path):
 def test_an_evidence_folder_without_a_frozen_stop_is_refused(tmp_path):
     (tmp_path / "summary.json").write_text(json.dumps({"state": "succeeded"}))
     (tmp_path / "live-submission-approval.json").write_text("{}")
+    (tmp_path / "submission-reservation.json").write_text("{}")
     (tmp_path / "job").mkdir()
+    (tmp_path / "job" / "status.json").write_text("{}")
     (tmp_path / "job" / "frozen.json").write_text("{}")
     with pytest.raises(cont.ContinuationRefused, match="did not end at a frozen"):
         cont.report_from_live_smoke(

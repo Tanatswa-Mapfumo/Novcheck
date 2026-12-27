@@ -65,6 +65,7 @@ import fcntl
 import hashlib
 import json
 import os
+import shutil
 import sqlite3
 import sys
 import tempfile
@@ -1136,6 +1137,25 @@ def report_only(
     return summary
 
 
+SQLITE_SIDE_FILES = ("-wal", "-shm", "-journal")
+
+
+def _inside(root: Path, path: Path, what: str) -> Path:
+    """``path`` as it lies under ``root``, with no link in any part of it below root."""
+    try:
+        relative = path.relative_to(root)
+    except ValueError as error:
+        raise ContinuationRefused(f"{what} lies outside the evidence folder") from error
+    current = root
+    for part in relative.parts:
+        current = current / part
+        if current.is_symlink():
+            raise ContinuationRefused(f"{what} goes through a link")
+    if not current.resolve().is_relative_to(root.resolve()):
+        raise ContinuationRefused(f"{what} lies outside the evidence folder")
+    return current
+
+
 def report_from_live_smoke(
     evidence: Path,
     out: Path,
@@ -1144,19 +1164,22 @@ def report_from_live_smoke(
     expect_frozen_store_sha256: str,
 ) -> dict[str, Any]:
     """ADR-105: the same zero-call report step on a live smoke run that stopped at the
-    Phase 7 freeze (``live_smoke.py --stop-after-freeze``). The evidence folder's copy
-    of the job is only read; its store is copied (SQLite online backup) into ``out``, so
-    the step can be repeated. No credential is read, no network is reachable, no ledger
+    Phase 7 freeze (``live_smoke.py --stop-after-freeze``). The evidence folder is only
+    read. Its store is copied byte for byte into ``out`` and the copy is hashed and opened,
+    so the step can be repeated. No credential is read, no network is reachable, no ledger
     row is written."""
     from novelty_harness.evidence.graph.sqlalchemy_repository import (
         SqlAlchemyEvidenceGraphRepository,
     )
 
+    if evidence.is_symlink():
+        raise ContinuationRefused("the evidence folder is a link")
+    root = evidence.absolute()
+
     def read(path: Path, what: str) -> tuple[bytes, dict[str, Any]]:
+        checked = _inside(root, path, what)
         try:
-            if path.is_symlink():
-                raise ContinuationRefused(f"{what} is a link")
-            data = path.read_bytes()
+            data = checked.read_bytes()
             value: Any = json.loads(data)
         except (OSError, ValueError) as error:
             raise ContinuationRefused(f"{what} unreadable: {type(error).__name__}") from error
@@ -1164,55 +1187,87 @@ def report_from_live_smoke(
             raise ContinuationRefused(f"{what} unreadable")
         return data, cast(dict[str, Any], value)
 
-    summary_bytes, paid = read(evidence / "summary.json", "live smoke summary")
-    _approval_bytes, approval = read(
-        evidence / "live-submission-approval.json", "live smoke approval record"
+    summary_bytes, paid = read(root / "summary.json", "live smoke summary")
+    approval_bytes, approval = read(
+        root / "live-submission-approval.json", "live smoke approval record"
     )
-    job_dir = evidence / "job"
-    _frozen_bytes, frozen_record = read(job_dir / "frozen.json", "frozen record")
+    _reservation_bytes, reservation = read(
+        root / "submission-reservation.json", "submission reservation"
+    )
+    job_dir = _inside(root, root / "job", "job folder")
+    _status_bytes, status = read(job_dir / "status.json", "job status")
+    frozen_bytes, frozen_record = read(job_dir / "frozen.json", "frozen record")
     step: Any = paid.get("report_step")
+    artifacts: Any = status.get("artifacts")
+    frozen_artifact: Any = (
+        cast(dict[str, Any], artifacts).get("frozen") if isinstance(artifacts, dict) else None
+    )
     if (
         paid.get("state") != "succeeded"
         or paid.get("stop_after_freeze") is not True
+        or paid.get("spend_stop") is not None
+        or paid.get("kit_observation_timed_out") is not False
         or approval.get("stop_after_freeze") is not True
         or not isinstance(step, dict)
         or cast(dict[str, Any], step).get("owed") is not True
+        or status.get("state") != "succeeded"
+        or not isinstance(artifacts, dict)
+        or set(cast(dict[str, Any], artifacts)) != {"frozen"}
         or frozen_record.get("contract_kind") != "private-alpha-frozen-stop-v1"
         or frozen_record.get("report_step_owed") is not True
     ):
         raise ContinuationRefused("the live smoke run did not end at a frozen adjudication")
+    # The folder's parts belong together: the record the job store accepted at completion,
+    # the job the kit submitted, and the approval record the kit consumed for it.
+    if (
+        not isinstance(frozen_artifact, dict)
+        or cast(dict[str, Any], frozen_artifact).get("sha256")
+        != hashlib.sha256(frozen_bytes).hexdigest()
+        or status.get("job_id") != paid.get("job_id")
+        or reservation.get("job_id") != paid.get("job_id")
+        or reservation.get("approval_sha256") != hashlib.sha256(approval_bytes).hexdigest()
+    ):
+        raise ContinuationRefused("the evidence folder's records do not belong together")
     adjudication_id = expect_adjudication_id
-    if paid.get("adjudication_id") != adjudication_id or (
-        frozen_record.get("adjudication_id") != adjudication_id
+    if (
+        paid.get("adjudication_id") != adjudication_id
+        or frozen_record.get("adjudication_id") != adjudication_id
+        or status.get("report_id") != adjudication_id
     ):
         raise ContinuationRefused("frozen adjudication ID differs from the expected one")
     if paid.get("frozen_store_sha256") != expect_frozen_store_sha256 or (
         frozen_record.get("frozen_store_sha256") != expect_frozen_store_sha256
     ):
         raise ContinuationRefused("frozen store hash differs from the expected one")
+    # Before anything opens the store: a side file holds writes the hash does not cover.
+    if any(
+        True
+        for side in SQLITE_SIDE_FILES
+        for _ in (job_dir / "runs").glob(f"*/phase5/evidence_graph.sqlite3{side}")
+    ):
+        raise ContinuationRefused("the frozen store has a journal side file")
     job = Job.load(job_dir, expect_packet_digest="", need_answers=False)
-    store = job.asm_dir / "phase5" / "evidence_graph.sqlite3"
+    store = _inside(root, job.asm_dir / "phase5" / "evidence_graph.sqlite3", "frozen store")
     if (
         frozen_record.get("assessment_id") != job.assessment_id
+        or status.get("assessment_id") != job.assessment_id
         or frozen_record.get("store") != str(store.relative_to(job_dir))
-        or store.is_symlink()
     ):
         raise ContinuationRefused("the frozen record names another assessment or store")
-    if file_sha256(store) != expect_frozen_store_sha256:
-        raise ContinuationRefused("the frozen store differs from the live smoke run's")
+    if any(store.with_name(store.name + side).exists() for side in SQLITE_SIDE_FILES):
+        raise ContinuationRefused("the frozen store has a journal side file")
     if out.exists() and any(out.iterdir()):
         raise ContinuationRefused(f"report directory is not empty: {out}")
     workdir = out / "work"
     workdir.mkdir(parents=True, mode=0o700)
     copy = workdir / "evidence_graph.sqlite3"
     try:
-        with (
-            contextlib.closing(sqlite3.connect(f"file:{store}?mode=ro", uri=True)) as original,
-            contextlib.closing(sqlite3.connect(copy)) as target,
-        ):
-            original.backup(target)
-    except sqlite3.Error as error:
+        shutil.copyfile(store, copy, follow_symlinks=False)
+    except OSError as error:
         raise ContinuationRefused(f"frozen store unreadable: {type(error).__name__}") from error
+    # The bytes compiled from are the bytes hashed.
+    if file_sha256(copy) != expect_frozen_store_sha256:
+        raise ContinuationRefused("the frozen store differs from the live smoke run's")
     result = Continued(
         adjudication_id=adjudication_id, run_id=str(frozen_record.get("phase7_run_id"))
     )

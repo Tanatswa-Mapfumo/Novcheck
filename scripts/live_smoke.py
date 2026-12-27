@@ -808,7 +808,20 @@ def summarize_job(job: Path) -> dict[str, Any]:
         if recorded.get("stop_after_freeze") is True:  # ADR-105
             summary["stop_after_freeze"] = True
     frozen = job / "frozen.json"
-    if summary.get("stop_after_freeze") and frozen.is_file() and summary["state"] == "succeeded":
+    artifacts: Any = status.get("artifacts")
+    artifact: Any = (
+        cast(dict[str, Any], artifacts).get("frozen") if isinstance(artifacts, dict) else None
+    )
+    if (
+        summary.get("stop_after_freeze")
+        and summary["state"] == "succeeded"
+        and frozen.is_file()
+        and not frozen.is_symlink()
+        and isinstance(artifact, dict)
+        # The record the job store accepted at completion, not a later copy.
+        and cast(dict[str, Any], artifact).get("sha256")
+        == hashlib.sha256(frozen.read_bytes()).hexdigest()
+    ):
         record = json.loads(frozen.read_text())
         summary["adjudication_id"] = record.get("adjudication_id")
         summary["frozen_store_sha256"] = record.get("frozen_store_sha256")

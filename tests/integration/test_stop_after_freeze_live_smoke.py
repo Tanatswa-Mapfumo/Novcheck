@@ -22,6 +22,7 @@ from novelty_harness.evidence.graph.sqlalchemy_repository import SqlAlchemyEvide
 from novelty_harness.reporting.reader import render_reader_report, validate_reader_renditions
 from novelty_harness.web.assessment import run_live_assessment
 from novelty_harness.web.config import AlphaSettings
+from novelty_harness.web.jobs import AlphaSubmission, JobStore
 from scripts import job_continuation as cont
 from scripts import live_smoke
 from tests.fixtures.reference_alpha_transport import ReferenceHTTPRecording
@@ -32,9 +33,15 @@ AS_OF = date(2026, 11, 29)
 @pytest.fixture(scope="module")
 def frozen_workflow(tmp_path_factory):
     root = tmp_path_factory.mktemp("stop-after-freeze")
-    job = root / "data" / "jobs" / ("f" * 32)
-    job.mkdir(parents=True)
     recording = ReferenceHTTPRecording()
+    # The real job store: submission writes request.json, completion writes status.json.
+    store = JobStore(root / "data" / "jobs", launcher=lambda directory, fd: 1)
+    job_id = str(
+        store.submit(AlphaSubmission(idea=recording.input_text, as_of=AS_OF, consent=True))[
+            "job_id"
+        ]
+    )
+    job = store.directory(job_id)
     original = httpx.AsyncClient
 
     def clients(**kwargs):
@@ -62,22 +69,29 @@ def frozen_workflow(tmp_path_factory):
         result = asyncio.run(
             run_live_assessment(request, settings=settings, data_dir=job, progress=progress.append)
         )
-    # What the job store and worker add around the assessment (see web/jobs.py).
-    (job / "request.json").write_text(
-        json.dumps({"idea": recording.input_text, "as_of": AS_OF.isoformat()})
+    # As the worker: the job store accepts the frozen output alone (web/worker.py).
+    store.complete(
+        job_id, result.outputs, assessment_id=result.assessment_id, report_id=result.report_id
     )
-    (job / "status.json").write_text(
-        json.dumps({"state": "succeeded", "stage": "Frozen; report step owed"})
-    )
+    # As live_smoke.paid_run: the approval record, the reservation naming its sha256 and
+    # the job, the copied job folder, and the summary.
     evidence = root / "evidence" / "20261227" / "live-smoke-01"
     evidence.mkdir(parents=True)
-    (evidence / "live-submission-approval.json").write_text(
-        json.dumps({"status": "EXPLICITLY_APPROVED", "stop_after_freeze": True})
-    )
+    approval = json.dumps({"status": "EXPLICITLY_APPROVED", "stop_after_freeze": True})
+    (evidence / "live-submission-approval.json").write_text(approval)
+    reservation = {
+        "state": "SUBMITTED",
+        "job_id": job_id,
+        "approval_sha256": hashlib.sha256(approval.encode()).hexdigest(),
+    }
+    live_smoke.dump(evidence / "submission-reservation.json", reservation)
     shutil.copytree(job, evidence / "job", symlinks=True)
-    summary = live_smoke.summarize_job(evidence / "job")
+    summary = live_smoke.summarize_job(job)  # as paid_run: the job folder itself
+    summary.update(kit_observation_timed_out=False, spend_stop=None)
     live_smoke.dump(evidence / "summary.json", summary)
     yield SimpleNamespace(
+        store=store,
+        job_id=job_id,
         root=root,
         job=job,
         evidence=evidence,
@@ -125,6 +139,10 @@ def test_the_live_smoke_job_ends_at_the_freeze_with_no_report(frozen_workflow):
     assert world.summary["adjudication_id"] == result.report_id
     assert world.summary["frozen_store_sha256"] == record["frozen_store_sha256"]
     assert world.summary["report_step"] == {"owed": True, "model_calls": 0}
+    status = world.store.get(world.job_id)
+    assert status["state"] == "succeeded" and status["stage"] == "Frozen; report step owed"
+    assert status["formats"] == ["frozen"] and status["report_id"] == result.report_id
+    assert not list(store.parent.glob(store.name + "-*"))  # no journal side file
 
 
 def test_the_report_step_finishes_the_report_from_the_evidence_folder(frozen_workflow):
@@ -206,4 +224,64 @@ def test_the_report_step_refuses_a_run_that_did_not_stop_at_the_freeze(
     argv += ["--expect-adjudication-id", world.summary["adjudication_id"]]
     argv += ["--expect-frozen-store-sha256", world.summary["frozen_store_sha256"]]
     assert cont.main(argv) == 2
+    assert "did not end at a frozen adjudication" in capsys.readouterr().out
+
+
+def _copy(world, tmp_path):
+    evidence = tmp_path / "live-smoke-03"
+    shutil.copytree(world.evidence, evidence, symlinks=True)
+    return evidence
+
+
+def _argv(world, evidence, out):
+    argv = ["--report-only", "--report-from-live-smoke", str(evidence), "--out", str(out)]
+    argv += ["--expect-adjudication-id", world.summary["adjudication_id"]]
+    return [*argv, "--expect-frozen-store-sha256", world.summary["frozen_store_sha256"]]
+
+
+def test_a_consistently_edited_frozen_record_is_refused(frozen_workflow, tmp_path, capsys):
+    world = frozen_workflow
+    evidence = _copy(world, tmp_path)
+    frozen = evidence / "job" / "frozen.json"
+    frozen.write_text(
+        frozen.read_text().replace('"report_step_owed": true', '"report_step_owed":true')
+    )
+    assert cont.main(_argv(world, evidence, tmp_path / "out")) == 2
+    assert "do not belong together" in capsys.readouterr().out
+
+
+def test_another_approval_record_is_refused(frozen_workflow, tmp_path, capsys):
+    world = frozen_workflow
+    evidence = _copy(world, tmp_path)
+    (evidence / "live-submission-approval.json").write_text(json.dumps({"stop_after_freeze": True}))
+    assert cont.main(_argv(world, evidence, tmp_path / "out")) == 2
+    assert "do not belong together" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("side", ["-wal", "-journal"])
+def test_a_store_with_a_journal_side_file_is_refused(frozen_workflow, tmp_path, capsys, side):
+    world = frozen_workflow
+    evidence = _copy(world, tmp_path)
+    store = evidence / "job" / "runs" / world.result.assessment_id / GRAPH_REF
+    store.with_name(store.name + side).write_bytes(b"x")
+    assert cont.main(_argv(world, evidence, tmp_path / "out")) == 2
+    assert "side file" in capsys.readouterr().out
+
+
+def test_a_job_folder_through_a_link_is_refused(frozen_workflow, tmp_path, capsys):
+    world = frozen_workflow
+    evidence = tmp_path / "live-smoke-04"
+    evidence.mkdir()
+    for name in ("summary.json", "live-submission-approval.json", "submission-reservation.json"):
+        shutil.copyfile(world.evidence / name, evidence / name)
+    (evidence / "job").symlink_to(world.evidence / "job")
+    assert cont.main(_argv(world, evidence, tmp_path / "out")) == 2
+    assert "goes through a link" in capsys.readouterr().out
+
+
+def test_a_summary_with_a_spend_stop_is_refused(frozen_workflow, tmp_path, capsys):
+    world = frozen_workflow
+    evidence = _copy(world, tmp_path)
+    live_smoke.dump(evidence / "summary.json", {**world.summary, "spend_stop": {"at": "x"}})
+    assert cont.main(_argv(world, evidence, tmp_path / "out")) == 2
     assert "did not end at a frozen adjudication" in capsys.readouterr().out

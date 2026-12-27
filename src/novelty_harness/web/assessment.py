@@ -710,6 +710,7 @@ class AlphaAssessmentResult:
 
 # ADR-105: the job output of a run that stopped at the Phase 7 freeze.
 FROZEN_FORMAT = "frozen"
+SQLITE_SIDE_FILES = ("-wal", "-shm", "-journal")
 
 
 def _frozen_result(
@@ -719,17 +720,26 @@ def _frozen_result(
     adjudication's identity and the sha256 of the store it lives in. Nothing else is
     written, and the store is not opened again by this job."""
     store = result.run_dir / GRAPH_REF
+    # The store must be whole and closed: a side file would hold writes its hash misses.
+    if any(store.with_name(store.name + side).exists() for side in SQLITE_SIDE_FILES):
+        raise RuntimeError("frozen store has a journal side file")
+    with store.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256")
     record = {
         "contract_kind": "private-alpha-frozen-stop-v1",
         "assessment_id": str(result.record.assessment_id),
         "adjudication_id": result.adjudication.adjudication_id,
         "phase7_run_id": result.adjudication.run_id,
         "store": str(store.relative_to(data_dir)),
-        "frozen_store_sha256": hashlib.sha256(store.read_bytes()).hexdigest(),
+        "frozen_store_sha256": digest.hexdigest(),
         "report_step_owed": True,
     }
     path = data_dir / "frozen.json"
-    path.write_text(json.dumps(record, indent=1) + "\n")
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+        stream.write(json.dumps(record, indent=1) + "\n")
+        stream.flush()
+        os.fsync(stream.fileno())
     progress("Frozen; the report is written afterwards at no cost")
     return AlphaAssessmentResult(
         str(result.record.assessment_id),

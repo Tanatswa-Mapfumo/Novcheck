@@ -66,3 +66,30 @@ ADR-094 already solved this for job continuation: --stop-after-freeze, then a se
   - the report's reader summary equals what was rendered;
   - the evidence store is unchanged;
   - other printed values, and a record that does not name the stop, are refused.
+
+## Independent review (27 Dec, cloud)
+
+CONFORMING WITH FINDINGS. Fixed:
+1. The evidence folder's parts are now bound together. The report step requires:
+   - the job store's status.json: succeeded, with the frozen output alone, report_id equal to the adjudication, and the frozen artifact's sha256 equal to frozen.json's;
+   - job_id equal in the summary, status.json and submission-reservation.json;
+   - the reservation's approval_sha256 equal to the approval record's sha256;
+   - no spend stop and no timed-out watch in the summary.
+2. SQLite side files are refused:
+   - a -wal, -shm or -journal file next to the store is refused before anything opens it;
+   - the store is copied byte for byte, and the copy is hashed and then opened, so the bytes compiled from are the bytes hashed;
+   - the job also refuses to write frozen.json if a side file exists.
+3. No part of a path below the evidence folder may be a link, and every path must resolve inside the folder.
+4. The job hashes the store in streaming mode, not by loading it whole.
+5. frozen.json is written with O_EXCL and O_NOFOLLOW and fsynced.
+6. The web page of a frozen job says "Findings frozen; report not written yet" and shows no downloads.
+7. summarize_job prints the report-step values only when frozen.json matches the digest the job store recorded.
+8. The live smoke report step is a --report-only mode and refuses --job, --expect-packet-digest, --report-from and reuse. --batch-recovery has no effect there.
+9. The integration proof now completes the job through JobStore.complete and adds refusal tests for:
+   - an edited frozen record;
+   - another approval record;
+   - -wal and -journal side files;
+   - a job folder reached through a link;
+   - a spend stop.
+
+The same side-file pattern in ADR-094's report_only (paid continuation) is not changed here. It is listed for a later fix.
