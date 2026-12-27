@@ -527,3 +527,11 @@ compatibility_decisions:
     independent_review: CONFORMING WITH FINDINGS (minor, all fixed); Mac 27 Dec: ec0f7b36 CONFORMING, 68837b1f CONFORMING WITH FINDINGS (stale comments, fixed)
     user_approval: "card cmsg_013vPvbKqECnSwXDG4Wp1FhmVUMkkbkNWXu4qQLLgS5Hy1, 2026-12-27T15:53:24Z, Yes, run the relay draft now"
     paid_calls: NONE
+  ADR-113:
+    status: PROPOSED_NOT_ACCEPTED
+    artifact: docs/architecture/decisions/ADR-113-finish-check-after-decomposition.md
+    branch: claude/v10-early-stop (on Mac main 9a856a0)
+    scope: live smoke finish check right after decomposition (finish floor, expected Phase 7 request size against the assumed input, owner maximum of targets default 8) and a stop-after-decomposition probe; refuses more only
+    independent_review: CONFORMING WITH FINDINGS (cloud subagent 27 Dec; all minor, fixed)
+    user_approval: OWNER_CARD_20261227T170920Z build and merge after review
+    paid_calls: NONE

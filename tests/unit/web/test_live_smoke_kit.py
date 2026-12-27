@@ -191,6 +191,8 @@ def namespace(tmp_path, **changes):
         "idea_file": None,
         "as_of": None,
         "stop_after_freeze": False,
+        "max_targets": 8,  # ADR-113: the kit's default
+        "stop_after_decomposition": False,
         "dry_run": False,
         "i_approve_paid_run": True,
     }

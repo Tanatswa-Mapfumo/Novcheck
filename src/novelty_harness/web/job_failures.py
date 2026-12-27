@@ -34,7 +34,7 @@ class TypedWorkerFailureV1(BaseModel):
     contract_kind: Literal["private-alpha-typed-worker-failure-v1"]
     schema_version: Literal[1]
     job_id: Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")]
-    error_code: Literal["ASSESSMENT_BUDGET_INFEASIBLE"]
+    error_code: Literal["ASSESSMENT_BUDGET_INFEASIBLE", "ASSESSMENT_STOPPED_AFTER_DECOMPOSITION"]
 
     @field_validator("schema_version", mode="before")
     @classmethod
