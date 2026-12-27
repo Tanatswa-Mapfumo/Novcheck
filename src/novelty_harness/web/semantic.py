@@ -39,7 +39,9 @@ from novelty_harness.mcu.decomposition_faults import decomposition_faults
 from novelty_harness.mcu.models import MCUDecomposition
 from novelty_harness.mcu.part_scope import (
     FRAMING_MESSAGE,
-    part_scope_faults,
+    SUMMARY_MESSAGE,
+    framing_faults,
+    summary_faults,
     validate_part_scope,
 )
 from novelty_harness.mcu.prompts import (
@@ -195,12 +197,22 @@ class _GraphRejection(ValueError):
 _SCOPE_NOTES = {
     FRAMING_MESSAGE: (
         "PART_SCOPE_FRAMING",
-        "A candidate is only something the idea is or does. Remove every candidate whose "
-        "statement only restates the idea's framing (problem, users or setting, "
-        "significance, claimed advantages, constraints, unknowns, the user's own evidence "
-        "or expected figures); those facts stay in the CIR. Also remove every combination "
-        "member and relationship that names a removed candidate, and any combination left "
-        "with fewer than two members. Keep every other candidate unchanged.",
+        "Never delete a component, mechanism or step. For each candidate named below: if it "
+        "states what the idea is or does, keep it and set its mechanism to the input's own "
+        "words for how it works; otherwise it is framing (problem, users or setting, "
+        "significance, claimed advantages, constraints, the user's own evidence or expected "
+        "figures) that the CIR already carries as context, so leave it out, together with "
+        "any combination member or relationship that names it. Keep every other candidate "
+        "unchanged.",
+    ),
+    SUMMARY_MESSAGE: (
+        "PART_SCOPE_SUMMARY",
+        "Never delete a component, mechanism or step. Each candidate named below only "
+        "repeats the candidates listed with it: state it as a combination of them instead "
+        "(its statement as the combination statement, with relationships only in the "
+        "input's own words), move its relationships to that combination, change every "
+        "combination or relationship that named it, and keep every listed candidate as "
+        "it is.",
     ),
 }
 
@@ -305,7 +317,9 @@ def _native_detail(
             idea = CanonicalIdeaRepresentation.model_validate_json(ideas[0])
             result = MCUDecomposition.model_validate_json(canonical_json(data), strict=True)
             if message == FRAMING_MESSAGE:  # ADR-114
-                return describe_faults(part_scope_faults(result, idea), DECOMPOSITION_RULE)
+                return describe_faults(framing_faults(result, idea), DECOMPOSITION_RULE)
+            if message == SUMMARY_MESSAGE:
+                return describe_faults(summary_faults(result, idea), DECOMPOSITION_RULE)
             return describe_faults(
                 decomposition_faults(message, result, idea.original_input), DECOMPOSITION_RULE
             )

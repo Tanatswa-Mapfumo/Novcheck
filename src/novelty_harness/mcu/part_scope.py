@@ -1,34 +1,36 @@
 """ADR-114: a part is only what the idea is or does (selector ``part-scope-v1``).
 
-Two native rules, each with one named re-ask through the existing loops:
+Two native rules on each decomposition, each with a named re-ask through the existing
+loop. Neither ever asks for a component, mechanism or step to be deleted.
 
-1. Framing (decomposition): a candidate whose statement only restates the idea's
-   framing (its problem, users or setting, significance, claimed advantages,
-   constraints, unknowns or the user's own evidence, as the CIR holds them) is not a
-   part. Those facts stay in the CIR, which every later step already carries.
+1. Framing: a candidate with no mechanism whose statement only restates the idea's
+   grounded framing (problem, users or setting, significance, claimed advantages,
+   constraints, the user's own evidence, unknowns, as the CIR holds them) is refused. The
+   re-ask says: if it states what the idea is or does, keep it and give its mechanism
+   in the input's own words; otherwise leave it to the CIR, which already carries it
+   as context. An unknown counts only when its text is quoted from the input.
    A statement counts as framing only when each of its sentences is a whole sentence
-   (or the whole text) of a CIR framing field. A leading section heading such as
+   (or the whole text) of a framing field. A leading section heading such as
    ``Problem:`` is layout and is ignored, but only when it is short, starts a line of
    the original input and names none of the candidate's own feature concepts. A phrase
    that merely occurs inside a framing sentence is never enough.
-2. Containment (reconciliation plan): a represented group whose statement contains
-   another represented group's statement as one or more whole sentences would make a
-   section summary stand beside its own contents. The contained group is folded into
-   the containing one. Only a set of folds that is valid all at once under the
-   unchanged material and combination checks is ever asked for.
+2. Summary: a candidate whose every sentence is a whole sentence of other candidates
+   of the same decomposition (at least two of them) adds nothing of its own. It is
+   refused and the re-ask asks for it as a combination of those candidates (same
+   statement, relationships for its steps). The contained candidates always stay.
 
 Only additional refusals; nothing existing is loosened. Off unless selected.
 """
 
 import re
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Iterable
 
 from novelty_harness.domain.idea import CanonicalIdeaRepresentation
 from novelty_harness.mcu.models import MCUDecomposition
 
 PART_SCOPE = "part-scope-v1"
 FRAMING_MESSAGE = "candidate restates idea framing"
-CONTAINED_MESSAGE = "represented group statement contains another group's statement"
+SUMMARY_MESSAGE = "candidate only repeats other candidates"
 
 _SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+")
 _HEADING = re.compile(r"^([^.:!?]{1,60}):\s+")
@@ -46,7 +48,10 @@ def _norm(text: str) -> str:
 
 
 def framing_fields(idea: CanonicalIdeaRepresentation) -> tuple[tuple[str, str], ...]:
-    """(CIR path, whitespace-normalized text) of every populated framing field."""
+    """(CIR path, whitespace-normalized text) of every populated grounded framing field.
+
+    An unknown is used only when its text is quoted from the input; others may be model
+    text."""
     items: list[tuple[str, str | None]] = [
         ("problem.statement", idea.problem.statement),
         ("problem.target_users_or_context", idea.problem.target_users_or_context),
@@ -60,9 +65,12 @@ def framing_fields(idea: CanonicalIdeaRepresentation) -> tuple[tuple[str, str], 
             for i, a in enumerate(idea.claimed_advantages)
         ),
         *((f"constraints[{i}]", v) for i, v in enumerate(idea.constraints)),
-        *((f"unknowns[{i}]", v) for i, v in enumerate(idea.unknowns)),
         *((f"user_supplied_evidence[{i}]", v) for i, v in enumerate(idea.user_supplied_evidence)),
     ]
+    original = _norm(idea.original_input)
+    items.extend(  # only unknowns quoted from the input; others may be model text
+        (f"unknowns[{i}]", v) for i, v in enumerate(idea.unknowns) if _norm(v) in original
+    )
     return tuple((path, _norm(text)) for path, text in items if text and _norm(text))
 
 
@@ -98,8 +106,8 @@ def _is_heading(heading: str, original: str | None, concepts: Iterable[str]) -> 
     words = _WORD.findall(heading.casefold())
     if not words or len(words) > _HEADING_WORDS:
         return False
-    if original is not None and not re.search(
-        r"(?:^|\n)[ \t>*#\-]*" + re.escape(heading) + r"\s*:", original
+    if original is not None and not any(
+        _norm(line).lstrip(">*#- ").startswith(heading + ":") for line in original.splitlines()
     ):
         return False
     named = {
@@ -132,13 +140,59 @@ def framing_path(
     return found
 
 
+def _body(statement: str, original: str | None, concepts: Iterable[str]) -> str:
+    text = _norm(statement)
+    match = _HEADING.match(text)
+    if match and _is_heading(match.group(1), original, concepts):
+        return text[match.end() :]
+    return text
+
+
+def summarized(
+    statements: dict[int, str],
+    *,
+    original: str | None = None,
+    concepts: dict[int, tuple[str, ...]] | None = None,
+) -> dict[int, tuple[int, ...]]:
+    """Candidate position -> the other positions it only repeats (two or more).
+
+    Every sentence of the summary (two or more) must be a whole sentence of another
+    candidate, and the sentences together must come from at least two others; a sentence
+    of its own (beyond a heading) means it is not a summary. All matching candidates are
+    named, so the result does not depend on candidate order.
+    """
+    norm = {k: _norm(v) for k, v in statements.items()}
+    found: dict[int, tuple[int, ...]] = {}
+    for k, text in norm.items():
+        body = _body(text, original, (concepts or {}).get(k, ()))
+        sentences = [s for s in _SENTENCE_BREAK.split(body) if s]
+        if not sentences:
+            continue
+        # Every candidate each sentence is a whole sentence of, so the answer never
+        # depends on candidate order.
+        matches = [
+            {j for j, other in norm.items() if j != k and other != text and _aligned(s, other)}
+            for s in sentences
+        ]
+        inner = tuple(sorted(set[int]().union(*matches)))
+        if len(sentences) >= 2 and all(matches) and len(inner) >= 2:
+            found[k] = inner
+    return found
+
+
 def part_scope_faults(
     result: MCUDecomposition, idea: CanonicalIdeaRepresentation
 ) -> tuple[str, ...]:
-    """Positions and CIR paths only (never model text), for the named re-ask."""
+    """Positions and CIR paths only (never model text), for the named re-asks."""
+    return framing_faults(result, idea) + summary_faults(result, idea)
+
+
+def framing_faults(result: MCUDecomposition, idea: CanonicalIdeaRepresentation) -> tuple[str, ...]:
     fields = framing_fields(idea)
     found: list[str] = []
     for index, candidate in enumerate(result.candidates):
+        if candidate.mcu.mechanism:
+            continue  # it states how the idea works: never refused as framing
         path = framing_path(
             candidate.mcu.statement,
             fields,
@@ -147,96 +201,30 @@ def part_scope_faults(
         )
         if path is not None:
             found.append(
-                f"candidates[{index}]: its statement only restates the idea's {path}; "
-                "remove this candidate and every combination member or relationship that "
-                "names it"
+                f"candidates[{index}]: its statement only restates the idea's {path} and it "
+                "has no mechanism"
             )
     return tuple(found)
 
 
-def validate_part_scope(result: MCUDecomposition, idea: CanonicalIdeaRepresentation) -> None:
-    if part_scope_faults(result, idea):
-        raise ValueError(FRAMING_MESSAGE)
-
-
-Combination = tuple[tuple[frozenset[str], ...], tuple[tuple[frozenset[str], frozenset[str]], ...]]
-
-
-def contained_pairs(
-    statements: Mapping[str, str],
-    fields: Mapping[str, Mapping[str, str | None]],
-    combinations: Sequence[Combination] = (),
-) -> tuple[tuple[str, str], ...]:
-    """(containing group, contained group) pairs the containment rule refuses.
-
-    ``statements`` maps each represented group to its bound statement; ``fields`` to
-    every bound material field. Each combination is (the output groups of each member,
-    the (subject groups, object groups) of each relationship).
-
-    A pair qualifies when the contained statement is one or more whole sentences of the
-    containing one (never a phrase inside a sentence). Pairs are then taken greedily in
-    a fixed order (longest containing statement first) and kept only while folding ALL
-    kept pairs together stays valid under the unchanged constructor rules: in each fold,
-    for every material field one value contains every other; every combination keeps at
-    least two distinct groups; no combination relationship joins a group to itself.
-    So the refusal always names a set of folds that can be made at once.
-    """
-    norm = {group: _norm(text) for group, text in statements.items()}
-    candidates = sorted(
-        (
-            (outer, inner)
-            for outer, outer_text in norm.items()
-            for inner, inner_text in norm.items()
-            if outer != inner
-            and _aligned(inner_text, outer_text)
-            and not (inner_text == outer_text and inner < outer)  # an identical pair once
-        ),
-        key=lambda pair: (-len(norm[pair[0]]), pair[0], -len(norm[pair[1]]), pair[1]),
+def summary_faults(result: MCUDecomposition, idea: CanonicalIdeaRepresentation) -> tuple[str, ...]:
+    found = summarized(
+        {k: c.mcu.statement for k, c in enumerate(result.candidates)},
+        original=idea.original_input,
+        concepts={
+            k: tuple(f.concept for f in c.mcu.features) for k, c in enumerate(result.candidates)
+        },
     )
-    parent = {group: group for group in norm}
-
-    def root(group: str, links: Mapping[str, str]) -> str:
-        while links[group] != group:
-            group = links[group]
-        return group
-
-    kept: list[tuple[str, str]] = []
-    for outer, inner in candidates:
-        if root(outer, parent) == root(inner, parent):
-            continue
-        trial = dict(parent)
-        trial[root(inner, trial)] = root(outer, trial)
-        if _fold_valid(trial, fields, combinations, root):
-            parent = trial
-            kept.append((outer, inner))
-    return tuple(kept)
+    return tuple(
+        f"candidates[{k}]: every sentence of its statement is a sentence of "
+        + ", ".join(f"candidates[{j}]" for j in inner)
+        + f"; state candidates[{k}] as a combination of them instead"
+        for k, inner in sorted(found.items())
+    )
 
 
-def _fold_valid(
-    links: Mapping[str, str],
-    fields: Mapping[str, Mapping[str, str | None]],
-    combinations: Sequence[Combination],
-    root: Callable[[str, Mapping[str, str]], str],
-) -> bool:
-    folds: dict[str, list[str]] = {}
-    for group in links:
-        folds.setdefault(root(group, links), []).append(group)
-    for members in folds.values():
-        names = {name for group in members for name in fields.get(group, {})}
-        for name in names:
-            values = {_norm(fields.get(g, {}).get(name) or "") for g in members} - {""}
-            if values and not any(all(v in top for v in values) for top in values):
-                return False
-    for member_groups, relationships in combinations:
-        mapped = {root(g, links) for groups in member_groups for g in groups if g in links}
-        if len(mapped) < 2:
-            return False
-        for subjects, objects in relationships:
-            if any(
-                root(s, links) == root(o, links)
-                for s in subjects
-                for o in objects
-                if s in links and o in links
-            ):
-                return False
-    return True
+def validate_part_scope(result: MCUDecomposition, idea: CanonicalIdeaRepresentation) -> None:
+    if framing_faults(result, idea):
+        raise ValueError(FRAMING_MESSAGE)
+    if summary_faults(result, idea):
+        raise ValueError(SUMMARY_MESSAGE)

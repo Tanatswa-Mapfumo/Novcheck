@@ -91,7 +91,7 @@ class AlphaSettings(BaseSettings):
         default=None, ge=1, le=LIVE_SMOKE_MAX_PROBE_FULL_RUN_CALLS
     )
     # ADR-114: parts are only what the idea is and does (decompositions v3 with the
-    # framing check, plan v4 with the containment check). "original" (the default)
+    # framing and summary checks; the plan is unchanged). "original" (the default)
     # leaves every request byte unchanged; only a marked reference-profile live smoke
     # run may select part-scope-v1.
     decomposition_scope: Literal["original", "part-scope-v1"] = "original"

@@ -54,7 +54,7 @@ async def test_framing_candidates_are_named_and_the_trimmed_answer_is_accepted(t
     assert len(result.candidates) == 3
     first, retry = texts
     assert "PART_SCOPE_FRAMING" not in first.split("Native validation contract")[0]
-    assert "A candidate is only something the idea is or does." in first
+    assert "Never delete a component, mechanism or step." in first
     assert "Native rejection category PART_SCOPE_FRAMING" in retry
     assert "candidates[3]: its statement only restates the idea's constraints[0]" in retry
     assert "candidates[4]: its statement only restates the idea's claimed_advantages[0]" in retry
@@ -66,7 +66,7 @@ async def test_the_earlier_version_accepts_the_same_answer_and_keeps_its_bytes(t
     version = "decomposition-a-v2"
     result, texts = await run(tmp_path, version, [answer(version, trimmed=False)])
     assert len(result.candidates) == 5 and len(texts) == 1
-    assert "A candidate is only something the idea is or does." not in texts[0]
+    assert "Never delete a component, mechanism or step." not in texts[0]
 
 
 def side(name: str, version: str, *, trimmed: bool) -> dict[str, object]:
@@ -129,3 +129,51 @@ async def test_the_native_decomposer_applies_the_same_check():
     earlier = _Fixed(answer("decomposition-a-v2", trimmed=False))
     result = await ReferenceIndependenceFocusedDecomposer(earlier).decompose_result(idea())
     assert len(result.candidates) == 5 and earlier.specs[0].prompt_version == "decomposition-a-v2"
+
+
+def summary_answer(version: str) -> dict[str, object]:
+    """Candidates 0 and 1 are two adjacent input sentences; candidate 2 states both."""
+    import re as _re
+
+    data = answer(version, trimmed=True)
+    original = idea().original_input
+    sentences = [s for s in _re.split(r"(?<=[.!?])\s+", " ".join(original.split())) if s]
+    pair = next(
+        (a, b)
+        for a, b in zip(sentences, sentences[1:], strict=False)
+        if f"{a} {b}" in original and a.endswith(".") and b.endswith(".")
+    )
+    texts = (pair[0], pair[1], f"{pair[0]} {pair[1]}")
+    candidates = data["candidates"]
+    assert isinstance(candidates, list)
+    for candidate, text in zip(candidates, texts, strict=True):
+        mcu = candidate["mcu"]
+        mcu.update(statement=text, features=[], relationships=[])
+        for field in ("mechanism", "purpose", "object_or_target", "intended_effect", "context"):
+            mcu[field] = None
+        candidate["source_support"] = [text]
+    data["combinations"] = []
+    return data
+
+
+@pytest.mark.asyncio
+async def test_a_summary_candidate_is_reasked_as_a_combination(tmp_path):
+    version = "decomposition-a-v3"
+    fixed = summary_answer(version)
+    candidates = fixed["candidates"]
+    assert isinstance(candidates, list)
+    fixed["candidates"] = candidates[:2]
+    provider = SequentialProvider([summary_answer(version), fixed])
+    runner = AlphaSemanticRunner(provider, recovery_dir=tmp_path, step_guards=True)
+    result = await runner.run(
+        SemanticTaskSpec("decompose_a", version, MCUDecomposition),
+        "Decompose.",
+        [ContextBlock(label="canonical_idea", text=idea().model_dump_json())],
+    )
+    assert len(result.candidates) == 2
+    retry = "\n".join(b.text for b in provider.requests[1]["context"] if b.trusted_instruction)
+    assert "Native rejection category PART_SCOPE_SUMMARY" in retry
+    assert (
+        "candidates[2]: every sentence of its statement is a sentence of candidates[0], "
+        "candidates[1]; state candidates[2] as a combination of them instead"
+    ) in retry

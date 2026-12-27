@@ -18,7 +18,6 @@ from novelty_harness.mcu.critic import (
     validate_criticism,
 )
 from novelty_harness.mcu.models import MCUDecomposition
-from novelty_harness.mcu.part_scope import CONTAINED_MESSAGE
 from novelty_harness.mcu.prompts import CRITIC_VERSION
 from novelty_harness.mcu.reconciliation import ReconciliationResult, derive_reconciliation_result
 from novelty_harness.mcu.reference_models import (
@@ -30,8 +29,6 @@ from novelty_harness.mcu.reference_models import (
 from novelty_harness.mcu.reference_plan_faults import RULE as PLAN_FAULT_RULE
 from novelty_harness.mcu.reference_plan_faults import plan_faults
 from novelty_harness.mcu.reference_prompts import (
-    PART_SCOPE_PLAN_INSTRUCTION,
-    PART_SCOPE_PLAN_VERSION,
     REFERENCE_PLAN_INSTRUCTION,
     REFERENCE_PLAN_VERSION,
     REFERENCE_REVIEW_INSTRUCTION,
@@ -43,10 +40,7 @@ from novelty_harness.mcu.reference_reask import (
     VERDICT_CHANGED,
     run_with_reask,
 )
-from novelty_harness.mcu.reference_reconciliation import (
-    construct_reconciliation,
-    scope_containment_faults,
-)
+from novelty_harness.mcu.reference_reconciliation import construct_reconciliation
 from novelty_harness.mcu.source_inventory import MCUSourceInventoryV1, build_source_inventory
 from novelty_harness.ports.models import ContextBlock
 from novelty_harness.runtime.semantic.fault_text import describe as describe_faults
@@ -135,10 +129,6 @@ _REVIEW_SPEC = SemanticTaskSpec(
 )
 _PLAN_SPEC = SemanticTaskSpec(
     "plan_mcu_reconciliation", REFERENCE_PLAN_VERSION, ReconciliationPlanV1
-)
-# ADR-114 (part-scope-v1 only): the plan v4 text and the containment rule.
-_PART_SCOPE_PLAN_SPEC = SemanticTaskSpec(
-    "plan_mcu_reconciliation", PART_SCOPE_PLAN_VERSION, ReconciliationPlanV1
 )
 
 
@@ -412,7 +402,6 @@ async def reconcile_reference_decompositions(
     *,
     runner: SemanticRunner,
     on_artifact: Callable[[str, ContractModel], None] | None = None,
-    part_scope: bool = False,
 ) -> ReconciliationResultV2:
     """Build mechanically first, then independently review with no gate waiver.
 
@@ -441,24 +430,16 @@ async def reconcile_reference_decompositions(
     # ADR-053: the constructor and validator stay the only judges; one re-ask each.
     plan, construction = await run_with_reask(
         runner,
-        _PART_SCOPE_PLAN_SPEC if part_scope else _PLAN_SPEC,
-        PART_SCOPE_PLAN_INSTRUCTION if part_scope else REFERENCE_PLAN_INSTRUCTION,
+        _PLAN_SPEC,
+        REFERENCE_PLAN_INSTRUCTION,
         reference_plan_context(inventory, alignment_json=alignment.model_dump_json()),
-        # ADR-114: the earlier call shape stays exactly as it was when not selected.
-        check=(
-            (lambda proposal: construct_reconciliation(idea, inventory, proposal, part_scope=True))
-            if part_scope
-            else (lambda proposal: construct_reconciliation(idea, inventory, proposal))
-        ),
+        check=lambda proposal: construct_reconciliation(idea, inventory, proposal),
         notes=PLAN_NOTES,
         judge="constructor",
         on_proposal=emitter("mcu_reconciliation_plan_v1.json"),
         # ADR-074: the plan items at fault, by position or inventory reference ID.
         detail=lambda proposal, message: describe_faults(
-            scope_containment_faults(idea, inventory, proposal)
-            if message == CONTAINED_MESSAGE
-            else plan_faults(message, idea, inventory, proposal),
-            PLAN_FAULT_RULE,
+            plan_faults(message, idea, inventory, proposal), PLAN_FAULT_RULE
         ),
     )
     emit("mcu_reconciliation_construction_v1.json", construction)

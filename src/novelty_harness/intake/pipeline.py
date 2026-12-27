@@ -84,7 +84,7 @@ class UnderstandingComponents:
             raise ValueError("unsupported reconciliation profile")
         if part_scope and reconciliation_profile != "mcu-reference-plan-v1":
             raise ValueError("part scope requires the reference reconciliation profile")
-        # ADR-114: parts are only what the idea is and does (decompositions v3, plan v4).
+        # ADR-114: parts are only what the idea is and does (decompositions v3).
         self.part_scope = part_scope
         if intake_prompts not in INTAKE_PROMPTS:
             raise ValueError("unsupported intake prompts")
@@ -195,7 +195,6 @@ class UnderstandingComponents:
                 aligned,
                 runner=self.runner,
                 on_artifact=record_reference,
-                part_scope=self.part_scope,
             )
         else:
             reconciled = await reconcile_decompositions(

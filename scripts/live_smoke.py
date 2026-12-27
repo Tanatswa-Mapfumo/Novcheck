@@ -739,7 +739,7 @@ def preflight(
         Check(
             "decomposition_scope",
             args.decomposition_scope in DECOMPOSITION_SCOPES,
-            "parts are only what the idea is and does (decompositions v3, plan v4)"
+            "parts are only what the idea is and does (decompositions v3)"
             if args.decomposition_scope == "part-scope-v1"
             else f"decomposition scope {args.decomposition_scope!r}",
         )
