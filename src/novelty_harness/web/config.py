@@ -11,7 +11,11 @@ from novelty_harness.research.review_failure import PERMISSION_ID_PATTERN
 
 ORDINARY_MAX_DEADLINE_SECONDS = 1800
 LIVE_SMOKE_MAX_DEADLINE_SECONDS = 5400
-LIVE_SMOKE_MAX_MODEL_CALLS = 60  # owner-approved 2026-12-13T04:01Z, up to 60 calls a run (ADR-054)
+# Owner-approved 2026-12-13T04:01Z, up to 60 calls a run (ADR-054). PROPOSED (ADR-106,
+# needs Tanatswa's card): 75 for a marked reference-profile live smoke run only; every
+# other run keeps 60 (ORDINARY_MAX_MODEL_CALLS).
+ORDINARY_MAX_MODEL_CALLS = 60
+LIVE_SMOKE_MAX_MODEL_CALLS = 75
 # ADR-059: the Phase 6 per-unit source default; a per-run setting may only lower it.
 PHASE6_DEFAULT_MAX_SOURCES_PER_MCU = 3
 # ADR-068: the owner-approved (15 Dec 2026 21:56 UTC) per-run search documents for a
@@ -30,7 +34,7 @@ class AlphaSettings(BaseSettings):
     host: Literal["127.0.0.1"] = "127.0.0.1"
     port: int = Field(default=8765, ge=1024, le=65535)
     data_dir: Path = Path.home() / ".local/share/novcheck-alpha"
-    max_model_calls: int = Field(default=60, ge=1, le=60)
+    max_model_calls: int = Field(default=60, ge=1, le=LIVE_SMOKE_MAX_MODEL_CALLS)
     max_output_tokens: int = Field(default=8192, ge=256, le=32768)
     max_report_calls: int = Field(default=12, ge=0, le=12)
     max_provider_calls: int = Field(default=24, ge=1, le=24)
@@ -145,7 +149,18 @@ class AlphaSettings(BaseSettings):
         ):
             raise ValueError(
                 "deadlines above 1800 s require a marked reference-profile live smoke run "
-                "capped at 60 model calls"
+                "capped at 75 model calls"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def bound_live_smoke_calls(self) -> "AlphaSettings":
+        # ADR-106: above 60 calls only on a marked reference-profile live smoke run.
+        if self.max_model_calls > ORDINARY_MAX_MODEL_CALLS and not (
+            self.live_smoke_run and self.execution_profile == "private-alpha-reference-batch-v1"
+        ):
+            raise ValueError(
+                "more than 60 model calls require a marked reference-profile live smoke run"
             )
         return self
 
