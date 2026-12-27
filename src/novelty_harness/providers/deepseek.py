@@ -2,7 +2,7 @@
 
 import json
 from collections.abc import Callable, Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import cast
 
 import httpx
@@ -27,6 +27,24 @@ class DeepSeekObservation:
     input_tokens: int | None
     output_tokens: int | None
     outcome: str
+    # Information only (DeepSeek's context cache): the provider's split of
+    # input_tokens into cache hits and misses. Spend stops keep pricing every input
+    # token at the full price. None when the provider did not report them.
+    cache_hit_input_tokens: int | None = None
+    cache_miss_input_tokens: int | None = None
+
+
+_CACHE_FIELDS = ("cache_hit_input_tokens", "cache_miss_input_tokens")
+
+
+def observation_record(observation: DeepSeekObservation) -> dict[str, object]:
+    """The journal row: today's five keys, plus the cache split only when reported,
+    so rows without it keep their exact bytes."""
+    record: dict[str, object] = asdict(observation)
+    for key in _CACHE_FIELDS:
+        if record[key] is None:
+            del record[key]
+    return record
 
 
 @dataclass(frozen=True, slots=True)
@@ -367,6 +385,8 @@ class DeepSeekProvider:
         actual_model: str | None = None
         input_tokens: int | None = None
         output_tokens: int | None = None
+        cache_hit_tokens: int | None = None
+        cache_miss_tokens: int | None = None
         finish_reason: str | None = None
         content_characters: int | None = None
         nonwhitespace_characters: int | None = None
@@ -380,7 +400,13 @@ class DeepSeekProvider:
             failure: str | None = None,
         ) -> StructuredResult:
             observation = DeepSeekObservation(
-                request_hash, actual_model, input_tokens, output_tokens, failure or "SUCCESS"
+                request_hash,
+                actual_model,
+                input_tokens,
+                output_tokens,
+                failure or "SUCCESS",
+                cache_hit_input_tokens=cache_hit_tokens,
+                cache_miss_input_tokens=cache_miss_tokens,
             )
             self._observations.append(observation)
             if self._on_observation is not None:
@@ -447,6 +473,8 @@ class DeepSeekProvider:
                 counts = cast(dict[str, object], usage)
                 input_tokens = _tokens(counts.get("prompt_tokens"))
                 output_tokens = _tokens(counts.get("completion_tokens"))
+                cache_hit_tokens = _tokens(counts.get("prompt_cache_hit_tokens"))
+                cache_miss_tokens = _tokens(counts.get("prompt_cache_miss_tokens"))
             choices_value = body.get("choices")
             if not isinstance(choices_value, list):
                 raise ValueError("completion choices must be an array")
@@ -483,6 +511,7 @@ class DeepSeekProvider:
             parsed: object = json.loads(text, object_pairs_hook=_unique_object)
             if _contains_credential(parsed, self._key):
                 actual_model, input_tokens, output_tokens = None, None, None
+                cache_hit_tokens, cache_miss_tokens = None, None
                 finish_reason, content_characters, nonwhitespace_characters = None, None, None
                 return result(failure="DEEPSEEK_CREDENTIAL_REFLECTION")
             if not isinstance(parsed, dict):

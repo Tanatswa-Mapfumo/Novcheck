@@ -80,8 +80,12 @@ def review_response(construction, *, failure=None):
 
 
 class ReferenceLLM(RecordedLLM):
-    def __init__(self, *, plan_factory=merged_fixture_plan, review_change=None):
+    def __init__(
+        self, *, plan_factory=merged_fixture_plan, review_change=None, intake_prompts="intake-v2"
+    ):
         super().__init__(understanding_responses())
+        # ADR-071: the reference profile sends intake-v2; pass "intake-v1" for the product.
+        self.intake_prompts = intake_prompts
         self.plan_factory = plan_factory
         self.review_change = review_change
 
@@ -98,6 +102,14 @@ class ReferenceLLM(RecordedLLM):
             self.responses[task] = data
         elif task in {"decompose_a", "decompose_b"}:
             self.responses[task]["prompt_version"] = config.metadata["prompt_version"]
+        elif task in {"normalize_idea", "assess_sufficiency"}:
+            # ADR-071: answer only the version this profile must instruct (same
+            # contents, no part-kind unknown in this fixture); any other fails loudly.
+            from tests.fixtures.reference_alpha_transport import expected_intake_version
+
+            self.responses[task]["prompt_version"] = expected_intake_version(
+                self.intake_prompts, task, config.metadata["prompt_version"]
+            )
         return await super().generate_structured(
             task=task, schema=schema, context=context, config=config
         )
@@ -250,6 +262,7 @@ async def test_scope_and_validation_limitations_remain_qualifiers():
         SemanticRunner(provider),
         clock=lambda: FIXED_TIME,
         reconciliation_profile="mcu-reference-plan-v1",
+        intake_prompts="intake-v2",
     )
     idea = await components.normalize(request)
     await components.analyze(idea)
@@ -289,6 +302,7 @@ async def test_failed_plan_preserves_actual_partial_artifacts_without_version_pu
     components = UnderstandingComponents(
         SemanticRunner(ReferenceLLM(plan_factory=bad_plan)),
         reconciliation_profile="mcu-reference-plan-v1",
+        intake_prompts="intake-v2",
     )
     idea = await components.normalize(make_fixture().request)
     await components.analyze(idea)
@@ -316,7 +330,9 @@ async def test_finalized_graph_is_checked_after_version_creation(monkeypatch):
 
     monkeypatch.setattr(pipeline, "create_mcu_version", corrupt_after_native_creation)
     components = UnderstandingComponents(
-        SemanticRunner(ReferenceLLM()), reconciliation_profile="mcu-reference-plan-v1"
+        SemanticRunner(ReferenceLLM()),
+        reconciliation_profile="mcu-reference-plan-v1",
+        intake_prompts="intake-v2",
     )
     idea = await components.normalize(make_fixture().request)
     await components.analyze(idea)
@@ -355,7 +371,9 @@ async def test_alpha_recovery_uses_opt_in_v2_decomposition_identity(tmp_path):
 
     provider = IdentityLLM()
     runner = AlphaSemanticRunner(provider, recovery_dir=tmp_path)
-    components = UnderstandingComponents(runner, reconciliation_profile="mcu-reference-plan-v1")
+    components = UnderstandingComponents(
+        runner, reconciliation_profile="mcu-reference-plan-v1", intake_prompts="intake-v2"
+    )
     idea = await components.normalize(make_fixture().request)
     await components.analyze(idea)
     await components.decompose(idea)

@@ -14,6 +14,11 @@ LIVE_SMOKE_MAX_DEADLINE_SECONDS = 5400
 LIVE_SMOKE_MAX_MODEL_CALLS = 60  # owner-approved 2026-12-13T04:01Z, up to 60 calls a run (ADR-054)
 # ADR-059: the Phase 6 per-unit source default; a per-run setting may only lower it.
 PHASE6_DEFAULT_MAX_SOURCES_PER_MCU = 3
+# ADR-068: the owner-approved (15 Dec 2026 21:56 UTC) per-run search documents for a
+# marked reference-profile live smoke run, with its page floor. max_documents (12) and
+# max_provider_calls (24) stay the defaults and ceilings for every other run.
+LIVE_SMOKE_MAX_SEARCH_DOCUMENTS = 36
+LIVE_SMOKE_MAX_SEARCH_PAGE_FLOOR = 3
 
 
 class AlphaSettings(BaseSettings):
@@ -41,6 +46,13 @@ class AlphaSettings(BaseSettings):
     phase6_max_sources_per_mcu: int | None = Field(
         default=None, ge=1, le=PHASE6_DEFAULT_MAX_SOURCES_PER_MCU
     )
+    # ADR-068: absent (the default) keeps max_documents and unit-round-robin-v1. Both or
+    # neither; only a marked reference-profile live smoke run may set them. Documents
+    # must exceed max_documents (13..36); the page floor is 2..3 (unit-round-robin-v2).
+    search_max_documents: int | None = Field(
+        default=None, ge=13, le=LIVE_SMOKE_MAX_SEARCH_DOCUMENTS
+    )
+    search_page_floor: int | None = Field(default=None, ge=2, le=LIVE_SMOKE_MAX_SEARCH_PAGE_FLOOR)
     # ADR-062: the owner's per-run permission identity to record a failed search-plan
     # review (BLOCKED at the revision limit with MATERIAL issues open) and continue.
     # Absent (the default) keeps BLOCKED a hard stop. Only a marked reference-profile
@@ -96,6 +108,21 @@ class AlphaSettings(BaseSettings):
         return self
 
     @model_validator(mode="after")
+    def bound_search_documents(self) -> "AlphaSettings":
+        values = (self.search_max_documents, self.search_page_floor)
+        if all(value is None for value in values):
+            return self
+        if any(value is None for value in values):
+            raise ValueError("per-run search documents and their page floor go together")
+        if not (
+            self.live_smoke_run and self.execution_profile == "private-alpha-reference-batch-v1"
+        ):
+            raise ValueError(
+                "per-run search documents require a marked reference-profile live smoke run"
+            )
+        return self
+
+    @model_validator(mode="after")
     def bound_extended_deadline(self) -> "AlphaSettings":
         if self.deadline_seconds > ORDINARY_MAX_DEADLINE_SECONDS and not (
             self.live_smoke_run
@@ -144,6 +171,8 @@ _OVERLAY_FIELDS = frozenset(
         "deadline_seconds",
         "live_smoke_run",
         "phase6_max_sources_per_mcu",
+        "search_max_documents",
+        "search_page_floor",
         "search_review_failure_permission",
         "peak_hours_permission",
         "peak_price_input_per_mtok",
