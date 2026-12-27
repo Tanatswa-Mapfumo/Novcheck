@@ -1,6 +1,6 @@
 # ADR-105: a live smoke run can stop at the Phase 7 freeze; the report follows at no cost
 
-Status: Proposed (27 Dec 2026, cloud). Rides on the card of the run that uses it. The Mac's review of 27 Dec found it CONFORMING with two minors, both fixed on `claude/v9-stop-at-freeze` (see "Mac review of 27 Dec" at the end).
+Status: **Accepted**. Owner card cmsg_013vPvbKqECnSwXDG4Wp1FhmJGYSp8DJVMvaM1oyAr9x6S answered 2026-12-27T07:10:27Z, "Done, adopt everything in it" ("After the Mac's review: wider search, clearer report, your own idea as input, report written free after a run, one resend after a dropped connection, three kinds of slip recorded. Nothing paid now."); merged on main as part of claude/v10-adopt-plus a7bb8f8a (merge 556561c), reached via GitHub per Tanatswa's typed choice of 27 Dec 15:02-15:04Z. Mac review 27 Dec: 2fc5a528 CONFORMING WITH FINDINGS; corrected v9-stop-at-freeze f21f7bff CONFORMING (117 passed): request_sha256 printed and required by the report step; JobStore ends at freeze only for a stop-after-freeze job. Earlier status: Status: Proposed (27 Dec 2026, cloud). Rides on the card of the run that uses it. The Mac's review of 27 Dec found it CONFORMING with two minors, both fixed on `claude/v9-stop-at-freeze` (see "Mac review of 27 Dec" at the end).
 
 ## Context
 

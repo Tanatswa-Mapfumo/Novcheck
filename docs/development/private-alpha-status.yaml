@@ -1290,3 +1290,18 @@ v8_search_part_ruling_20261227:
   verdict: "NOT PASSED at this tip because of ADR-071 finding 1 (Gate A part-kind sentence can hide combination_topology, INSUFFICIENT to LIMITED). The corrected file is to carry a new tip for this part, which gets a fresh review. ADR-068's spend-estimate finding also stands for any paid run."
   not_passed_total: "four parts: v7-adr099-words 90b265cf, v7-adr078 b689e7d1, v7-direct-match-words a945314c, v7-search 4d592c4e"
   paid_calls: NONE
+v10_adopt_20261227:
+  card: "cmsg_013vPvbKqECnSwXDG4Wp1FhmJGYSp8DJVMvaM1oyAr9x6S answered 2026-12-27T07:10:27Z, Done, adopt everything in it"
+  route: "GitHub Tanatswa-Mapfumo/Novcheck (public, owner's choice 27 Dec 15:02-15:04Z); fetched 41 claude/* refs; tips and tree 402626ac verified"
+  merged: "claude/v10-adopt-plus a7bb8f8a into main dcb5260 as 556561c, no conflicts; src, scripts and tests equal a7bb8f8a"
+  reviews:
+    v9-adr099-words b929bd00: "CONFORMING (22 passed); same-rule-twice now says the retry was refused for the same reason. ADR-099's two 26 Dec wording points are closed."
+    v9-adr078 59f89ab6: "CONFORMING WITH FINDINGS (48 passed). Minor: judge-rules-table.md:111 stale."
+    v9-direct-match-words 924eb491: "CONFORMING WITH FINDINGS (58 passed); report-only call guarded, ContinuationRefused re-raised. Minor: guard proven by source match; wrapped refusal theoretical."
+    v9-search d5f02285: "CONFORMING WITH FINDINGS (127 passed); Gate A topology/direction no longer hidden; kit requires assumed input >= 400000 (3 sources) / 270000 (1). Minor: stale 'ADR-071 (Proposed)' in intake/prompts.py:29 and three test docstrings; ADR-071 row cites :220 (now :242); the estimate is unmeasured. ADR-071 finding 2 kept as an open owner question."
+    v9-stop-at-freeze f21f7bff: "CONFORMING (117 passed)"
+    v10-adopt-plus a7bb8f8a: "CONFORMING (53 passed); exactly the five parts, docs commit ead3014 and the test fix; no ADR-106/107/109/110 code; HARD_CALL_CAP 60"
+    unchanged_parts: "keep the morning's verdicts (v8_review_20261227 and v8_search_adr_review_20261227)"
+  accepted_now: "ADR-078, ADR-085, ADR-086, ADR-103, ADR-104, ADR-105, ADR-108 (ADR-066/067/068/071/099/100/102 were already accepted)"
+  not_merged: "ADR-106 and ADR-109 (call caps), ADR-107 (order check), ADR-110 (judge set-aside): stay Proposed, refs kept"
+  paid_calls: NONE

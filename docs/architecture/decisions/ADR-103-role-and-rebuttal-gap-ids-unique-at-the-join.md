@@ -1,6 +1,6 @@
 # ADR-103: Role and rebuttal gap and need IDs kept apart at the join
 
-Status: Proposed (27 Dec 2026, cloud). Owner decision: this widens what the join accepts.
+Status: **Accepted**. Owner card cmsg_013vPvbKqECnSwXDG4Wp1FhmJGYSp8DJVMvaM1oyAr9x6S answered 2026-12-27T07:10:27Z, "Done, adopt everything in it" ("After the Mac's review: wider search, clearer report, your own idea as input, report written free after a run, one resend after a dropped connection, three kinds of slip recorded. Nothing paid now."); merged on main as part of claude/v10-adopt-plus a7bb8f8a (merge 556561c), reached via GitHub per Tanatswa's typed choice of 27 Dec 15:02-15:04Z. Mac review 27 Dec (v7-role-label-clash 60cd8ae9): CONFORMING WITH FINDINGS (22 passed). Nothing dropped; researched role gaps keep their IDs. Minor: output_rules.py:67-69 'is rejected' now stale; no store round-trip test. Earlier status: Status: Proposed (27 Dec 2026, cloud). Owner decision: this widens what the join accepts.
 
 ## Context
 

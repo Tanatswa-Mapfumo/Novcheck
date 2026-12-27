@@ -1,6 +1,6 @@
 # ADR-104: live_smoke can run an idea from a file
 
-Status: Proposed (27 Dec 2026, cloud). Rides on the card of the run that uses it.
+Status: **Accepted**. Owner card cmsg_013vPvbKqECnSwXDG4Wp1FhmJGYSp8DJVMvaM1oyAr9x6S answered 2026-12-27T07:10:27Z, "Done, adopt everything in it" ("After the Mac's review: wider search, clearer report, your own idea as input, report written free after a run, one resend after a dropped connection, three kinds of slip recorded. Nothing paid now."); merged on main as part of claude/v10-adopt-plus a7bb8f8a (merge 556561c), reached via GitHub per Tanatswa's typed choice of 27 Dec 15:02-15:04Z. Mac review 27 Dec (v8-idea-file ec5cde14): CONFORMING WITH FINDINGS (65 passed). Record names sha256 and as_of; no idea text in records; reference idea stays default; file re-read and refused if changed. Minor: no test of the changed-after-preflight refusal; evidence copy holds the idea text (as the ADR says). The owner's own idea file must live in an ignored folder. Earlier status: Status: Proposed (27 Dec 2026, cloud). Rides on the card of the run that uses it.
 
 ## Context
 

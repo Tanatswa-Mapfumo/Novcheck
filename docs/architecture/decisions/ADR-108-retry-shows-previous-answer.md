@@ -1,6 +1,6 @@
 # ADR-108: a whole-answer named retry shows the previous answer (show-v1)
 
-Status: Proposed (27 Dec 2026, cloud). Written after the Mac's review of 27 Dec found that this part, `claude/v7-previous-answer` 4d73cd91, had no ADR. The code is unchanged by this record. It rides on the owner's card for the part.
+Status: **Accepted**. Owner card cmsg_013vPvbKqECnSwXDG4Wp1FhmJGYSp8DJVMvaM1oyAr9x6S answered 2026-12-27T07:10:27Z, "Done, adopt everything in it" ("After the Mac's review: wider search, clearer report, your own idea as input, report written free after a run, one resend after a dropped connection, three kinds of slip recorded. Nothing paid now."); merged on main as part of claude/v10-adopt-plus a7bb8f8a (merge 556561c), reached via GitHub per Tanatswa's typed choice of 27 Dec 15:02-15:04Z. Mac review 27 Dec (v7-previous-answer 4d73cd91): CONFORMING WITH FINDINGS (108 passed). Only the whole-answer retry request changes; guard and validators unchanged. Minor: recovery store accepts retry text with or without the note under show-v1; unknown selector ignored under generic-v1. Earlier status: Status: Proposed (27 Dec 2026, cloud). Written after the Mac's review of 27 Dec found that this part, `claude/v7-previous-answer` 4d73cd91, had no ADR. The code is unchanged by this record. It rides on the owner's card for the part.
 
 ## Context
 
