@@ -228,3 +228,41 @@ def test_an_evidence_folder_without_a_frozen_stop_is_refused(tmp_path):
             expect_frozen_store_sha256="a" * 64,
         )
     assert not (tmp_path / "out").exists()
+
+
+def test_the_job_refuses_to_freeze_a_store_with_a_side_file(tmp_path):
+    from types import SimpleNamespace
+
+    from novelty_harness.application.evidence_phase5 import GRAPH_REF
+    from novelty_harness.web import assessment
+
+    store = tmp_path / "runs" / "asm_a" / GRAPH_REF
+    store.parent.mkdir(parents=True)
+    store.write_bytes(b"store")
+    store.with_name(store.name + "-wal").write_bytes(b"x")
+    result = SimpleNamespace(run_dir=tmp_path / "runs" / "asm_a")
+    with pytest.raises(RuntimeError, match="side file"):
+        assessment._frozen_result(result, tmp_path, lambda stage: None)  # type: ignore[arg-type]
+    assert not (tmp_path / "frozen.json").exists()
+
+
+def test_the_frozen_record_binds_the_store_and_the_request(tmp_path):
+    from types import SimpleNamespace
+
+    from novelty_harness.application.evidence_phase5 import GRAPH_REF
+    from novelty_harness.web import assessment
+
+    store = tmp_path / "runs" / "asm_a" / GRAPH_REF
+    store.parent.mkdir(parents=True)
+    store.write_bytes(b"store")
+    (tmp_path / "request.json").write_text('{"idea": "x"}')
+    result = SimpleNamespace(
+        run_dir=tmp_path / "runs" / "asm_a",
+        record=SimpleNamespace(assessment_id="asm_a"),
+        adjudication=SimpleNamespace(adjudication_id="p7frozen_a", run_id="p7run_a"),
+    )
+    done = assessment._frozen_result(result, tmp_path, lambda stage: None)  # type: ignore[arg-type]
+    record = json.loads(done.outputs["frozen"].read_text())
+    assert record["frozen_store_sha256"] == hashlib.sha256(b"store").hexdigest()
+    assert record["request_sha256"] == hashlib.sha256(b'{"idea": "x"}').hexdigest()
+    assert done.report_id == "p7frozen_a" and set(done.outputs) == {"frozen"}

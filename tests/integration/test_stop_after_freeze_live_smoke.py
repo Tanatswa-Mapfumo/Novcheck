@@ -118,6 +118,7 @@ def test_the_live_smoke_job_ends_at_the_freeze_with_no_report(frozen_workflow):
         "store": f"runs/{result.assessment_id}/{GRAPH_REF}",
         "frozen_store_sha256": hashlib.sha256(store.read_bytes()).hexdigest(),
         "report_step_owed": True,
+        "request_sha256": hashlib.sha256((world.job / "request.json").read_bytes()).hexdigest(),
     }
     repository = SqlAlchemyEvidenceGraphRepository(store, read_only=True)
     try:
@@ -285,3 +286,35 @@ def test_a_summary_with_a_spend_stop_is_refused(frozen_workflow, tmp_path, capsy
     live_smoke.dump(evidence / "summary.json", {**world.summary, "spend_stop": {"at": "x"}})
     assert cont.main(_argv(world, evidence, tmp_path / "out")) == 2
     assert "did not end at a frozen adjudication" in capsys.readouterr().out
+
+
+def test_an_edited_job_request_is_refused(frozen_workflow, tmp_path, capsys):
+    world = frozen_workflow
+    evidence = _copy(world, tmp_path)
+    request = evidence / "job" / "request.json"
+    request.write_text(request.read_text().replace("rowing", "Rowing").replace("idea", "Idea"))
+    assert cont.main(_argv(world, evidence, tmp_path / "out")) == 2
+    assert "job request differs" in capsys.readouterr().out
+
+
+def test_a_run_folder_through_a_link_is_refused(frozen_workflow, tmp_path, capsys):
+    world = frozen_workflow
+    evidence = _copy(world, tmp_path)
+    run = evidence / "job" / "runs" / world.result.assessment_id
+    moved = tmp_path / "elsewhere"
+    run.rename(moved)
+    run.symlink_to(moved)
+    assert cont.main(_argv(world, evidence, tmp_path / "out")) == 2
+    assert "goes through a link" in capsys.readouterr().out
+
+
+def test_store_bytes_changed_behind_consistent_records_are_refused(
+    frozen_workflow, tmp_path, capsys
+):
+    world = frozen_workflow
+    evidence = _copy(world, tmp_path)
+    store = evidence / "job" / "runs" / world.result.assessment_id / GRAPH_REF
+    with store.open("ab") as stream:
+        stream.write(b"\0")
+    assert cont.main(_argv(world, evidence, tmp_path / "out")) == 2
+    assert "differs from the live smoke run's" in capsys.readouterr().out

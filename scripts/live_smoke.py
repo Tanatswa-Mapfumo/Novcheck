@@ -818,11 +818,15 @@ def summarize_job(job: Path) -> dict[str, Any]:
         and frozen.is_file()
         and not frozen.is_symlink()
         and isinstance(artifact, dict)
-        # The record the job store accepted at completion, not a later copy.
-        and cast(dict[str, Any], artifact).get("sha256")
-        == hashlib.sha256(frozen.read_bytes()).hexdigest()
     ):
-        record = json.loads(frozen.read_text())
+        frozen_bytes = frozen.read_bytes()
+        # The record the job store accepted at completion, not a later copy.
+        if cast(dict[str, Any], artifact).get("sha256") != hashlib.sha256(frozen_bytes).hexdigest():
+            frozen_bytes = None
+    else:
+        frozen_bytes = None
+    if frozen_bytes is not None:
+        record = json.loads(frozen_bytes)
         summary["adjudication_id"] = record.get("adjudication_id")
         summary["frozen_store_sha256"] = record.get("frozen_store_sha256")
         summary["report_step"] = {"owed": True, "model_calls": 0}

@@ -143,6 +143,7 @@ from novelty_harness.runtime.tracing.hashing import canonical_hash, canonical_js
 from novelty_harness.runtime.tracing.models import TraceEvent
 from novelty_harness.runtime.wire_records import parse_wire_rows
 from novelty_harness.web.config import PHASE6_DEFAULT_MAX_SOURCES_PER_MCU, AlphaSettings
+from novelty_harness.web.jobs import atomic_json
 from novelty_harness.web.semantic import AlphaSemanticRunner
 
 
@@ -725,7 +726,7 @@ def _frozen_result(
         raise RuntimeError("frozen store has a journal side file")
     with store.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256")
-    record = {
+    record: dict[str, JsonValue] = {
         "contract_kind": "private-alpha-frozen-stop-v1",
         "assessment_id": str(result.record.assessment_id),
         "adjudication_id": result.adjudication.adjudication_id,
@@ -734,12 +735,13 @@ def _frozen_result(
         "frozen_store_sha256": digest.hexdigest(),
         "report_step_owed": True,
     }
+    # The submission the report step takes its idea text from, bound by its sha256.
+    request = data_dir / "request.json"
+    if request.is_file() and not request.is_symlink():
+        with request.open("rb") as stream:
+            record["request_sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
     path = data_dir / "frozen.json"
-    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-        stream.write(json.dumps(record, indent=1) + "\n")
-        stream.flush()
-        os.fsync(stream.fileno())
+    atomic_json(path, record)
     progress("Frozen; the report is written afterwards at no cost")
     return AlphaAssessmentResult(
         str(result.record.assessment_id),

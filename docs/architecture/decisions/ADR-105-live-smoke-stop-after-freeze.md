@@ -93,3 +93,11 @@ CONFORMING WITH FINDINGS. Fixed:
    - a spend stop.
 
 The same side-file pattern in ADR-094's report_only (paid continuation) is not changed here. It is listed for a later fix.
+
+Re-review of the fixes: CONFORMING WITH FINDINGS. Fixed:
+- every file Job.load reads (the runs folder, run folders, request.json and run-settings.json) is checked for links before it is read;
+- frozen.json records request_sha256, and the report step refuses a request.json that differs, so the report's idea text is the frozen run's own;
+- the store is opened with O_NOFOLLOW and checked to be a regular file, then copied from that same descriptor;
+- frozen.json is written atomically (temp file, fsync, replace);
+- summarize_job hashes and parses the same bytes;
+- added tests: a linked run folder, an edited request, store bytes changed behind consistent records, a side file at freeze time, and the frozen record's bindings.

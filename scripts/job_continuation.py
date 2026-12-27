@@ -67,6 +67,7 @@ import json
 import os
 import shutil
 import sqlite3
+import stat
 import sys
 import tempfile
 from collections import Counter
@@ -1239,6 +1240,17 @@ def report_from_live_smoke(
         frozen_record.get("frozen_store_sha256") != expect_frozen_store_sha256
     ):
         raise ContinuationRefused("frozen store hash differs from the expected one")
+    # Before anything opens or reads the job: every file Job.load reads lies inside the
+    # folder through no link, and the submission is the one the job froze with.
+    runs = _inside(root, job_dir / "runs", "runs folder")
+    for item in [*runs.glob("asm_*"), *runs.glob("asm_*/phase5"), *runs.glob("asm_*/phase5/*")]:
+        _inside(root, item, "run folder")
+    request_bytes, _request = read(job_dir / "request.json", "job request")
+    if frozen_record.get("request_sha256") != hashlib.sha256(request_bytes).hexdigest():
+        raise ContinuationRefused("the job request differs from the one the run froze with")
+    settings_path = job_dir / "run-settings.json"
+    if os.path.lexists(settings_path):
+        _inside(root, settings_path, "run settings")
     # Before anything opens the store: a side file holds writes the hash does not cover.
     if any(
         True
@@ -1262,7 +1274,11 @@ def report_from_live_smoke(
     workdir.mkdir(parents=True, mode=0o700)
     copy = workdir / "evidence_graph.sqlite3"
     try:
-        shutil.copyfile(store, copy, follow_symlinks=False)
+        source_fd = os.open(store, os.O_RDONLY | os.O_NOFOLLOW)
+        with os.fdopen(source_fd, "rb") as source, copy.open("xb") as target:
+            if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
+                raise ContinuationRefused("the frozen store is not a regular file")
+            shutil.copyfileobj(source, target, 1024 * 1024)
     except OSError as error:
         raise ContinuationRefused(f"frozen store unreadable: {type(error).__name__}") from error
     # The bytes compiled from are the bytes hashed.
