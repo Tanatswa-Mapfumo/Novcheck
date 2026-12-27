@@ -26,6 +26,7 @@ from novelty_harness.adjudication.judge_no_decision import (
 from novelty_harness.adjudication.reask_guard import UNREADABLE_MESSAGE
 from novelty_harness.domain.enums import EvidenceFamily, ValueMaturity, VerdictState
 from novelty_harness.reporting.citations import ReportCitation
+from novelty_harness.reporting.direct_match_notice import DirectMatchNotice
 from novelty_harness.reporting.ir import CompiledAssessmentReport
 from novelty_harness.reporting.models import ReportProposalError
 from novelty_harness.reporting.reused_first_pass_notice import (
@@ -350,10 +351,12 @@ class _View:
         report: CompiledAssessmentReport,
         review_failure: ReviewFailureNotice | None = None,
         reused_first_passes: ReusedFirstPassNotice | None = None,
+        direct_matches: DirectMatchNotice | None = None,
     ) -> None:
         self.report = report
         self.review_failure = review_failure
         self.reused_first_passes = reused_first_passes
+        self.direct_matches = direct_matches
         self.ir = report.ir
         self.as_of = self.ir.as_of.isoformat()
         self.parts = tuple(_Part(i, f) for i, f in enumerate(self.ir.target_findings, 1))
@@ -506,6 +509,68 @@ def _main_reason(view: _View, part: _Part) -> str:
     return "No limitation recorded"
 
 
+def _direct_match_lines(view: _View) -> list[str]:
+    """Parts a checked source matched directly but whose verdict does not rely on it."""
+    notice = view.direct_matches
+    if notice is None:
+        return []
+    vague = [
+        p for p in view.parts if (m := notice.get(p.finding.target_id)) and m.description_too_vague
+    ]
+    other = [
+        p
+        for p in view.parts
+        if (m := notice.get(p.finding.target_id)) and not m.description_too_vague
+    ]
+    out: list[str] = []
+    for group, vague_group in ((vague, True), (other, False)):
+        if not group:
+            continue
+        one = len(group) == 1
+        reason = (
+            "the description was not detailed enough to rely on that match, so it is not "
+            "counted as proof that the part already exists. Adding the missing details "
+            + ("would let the part be judged" if one else "would let these parts be judged")
+            if vague_group
+            else "other checks did not allow the result to rely on that match; the "
+            "limitations in evidence.md say which"
+        )
+        anchors = ", ".join(f"[{p.anchor}]" for p in group)
+        out += [
+            "",
+            "**A direct match that was not relied on.** "
+            + (
+                f"For the part marked {anchors}, a checked earlier source matched it directly"
+                if one
+                else f"For each of the parts marked {anchors}, a checked earlier source "
+                "matched it directly"
+            )
+            + f", but {reason}.",
+        ]
+    return out
+
+
+def _direct_match_evidence(view: _View, target_id: str) -> list[str]:
+    notice = view.direct_matches
+    match = notice.get(target_id) if notice is not None else None
+    if match is None:
+        return []
+    why = (
+        "Gate A found the description not detailed enough"
+        if match.description_too_vague
+        else "another gate kept the verdict from relying on it"
+    )
+    return [
+        f"- Direct match not relied on: Gate C {_text(match.gate_c_id)} is DIRECT_ESTABLISHED"
+        + (
+            " on " + ", ".join(_text(i) for i in match.comparison_ids)
+            if match.comparison_ids
+            else ""
+        )
+        + f"; {why}"
+    ]
+
+
 def _summary(view: _View, idea_text: str | None, sources_per_unit: int | None = None) -> str:
     ir = view.ir
     overall = ir.overall_finding.verdict
@@ -567,6 +632,7 @@ def _summary(view: _View, idea_text: str | None, sources_per_unit: int | None = 
             f"{VERDICT_SHORT[f.verdict]} | {closest} | "
             f"{_main_reason(view, part)} [{part.anchor}] |"
         )
+    lines += _direct_match_lines(view)
     lines += ["", *_questions(view, sources_per_unit)]
     lines += [
         "",
@@ -870,6 +936,7 @@ def _evidence(view: _View) -> str:
             "- Permitted language: " + ", ".join(c.value for c in f.language_permission),
             "- Gates: "
             + ", ".join(_text(g) for g in (f.gate_a_id, f.gate_b_id, f.gate_c_id, f.gate_d_id)),
+            *_direct_match_evidence(view, f.target_id),
             "- Decisive: "
             + (", ".join(_text(i) for i in f.decisive_phase6_ids) or "none recorded"),
             "- Supporting: "
@@ -1006,13 +1073,14 @@ def render_reader_report(
     sources_per_unit: int | None = None,
     review_failure: ReviewFailureNotice | None = None,
     reused_first_passes: ReusedFirstPassNotice | None = None,
+    direct_matches: DirectMatchNotice | None = None,
 ) -> ReaderRenditions:
     """Render the reader report and its evidence appendix from one accepted report.
 
     ``sources_per_unit`` (ADR-059) is set only for a run whose Phase 6 compared fewer
     sources per unit than the default; when absent the output bytes are unchanged.
     """
-    view = _View(report, review_failure, reused_first_passes)
+    view = _View(report, review_failure, reused_first_passes, direct_matches)
     summary = _summary(view, idea_text, sources_per_unit)
     evidence = _evidence(view)
     return ReaderRenditions(
@@ -1035,6 +1103,7 @@ def validate_reader_renditions(
     sources_per_unit: int | None = None,
     review_failure: ReviewFailureNotice | None = None,
     reused_first_passes: ReusedFirstPassNotice | None = None,
+    direct_matches: DirectMatchNotice | None = None,
 ) -> None:
     """Re-render and require identical bytes, and that every summary reference resolves."""
     expected = render_reader_report(
@@ -1043,6 +1112,7 @@ def validate_reader_renditions(
         sources_per_unit=sources_per_unit,
         review_failure=review_failure,
         reused_first_passes=reused_first_passes,
+        direct_matches=direct_matches,
     )
     if expected != renditions:
         raise ReportProposalError("reader rendition differs from its deterministic re-render")
