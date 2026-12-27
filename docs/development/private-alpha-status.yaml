@@ -1234,3 +1234,15 @@ run15_continuation_4_decision_20261226:
   fix_range_review: "88a3ead7..28e926f7 CONFORMING WITH FINDINGS (minor): stored patch not bound to the patch call's response_hash and attempt-1 hash checked only against its own answer (a three-field forgery is not caught); the ADR-089 store fields change patch-items-v1 without a version bump; bundle.py:452 accepts a negative challenge index in is_role_ref; no test that a stored p7-rebuttal-v5 link-rule retry with the old note validates; default method set rebuttal request changed shape but keeps p7-rebuttal-v3. 84 + 46 passed"
   merged: "claude/v5-card 70da2b4e onto 3153f43 at 35bc9a6; two ADR status-line conflicts (ADR-091, ADR-092) resolved by keeping main's Accepted line; src, scripts and tests identical to the card set"
   cleanup: "owner message 2026-12-26T18:57:52Z ('please also delete unnecessary files as you go'): 23 clean review worktrees removed (410072 KB); further clean-up approved on card answered 2026-12-26T19:02:43Z, to run after the paid part"
+run15_continuation_4_20261226:
+  record: "alpha-evidence/20261226/job-continuation-approval-run15-d.json sha256 d9c322a28fbfb4af0e07c1130cc63a02411fb599a86b3e7d4cd8e0982fea6c46; permission job-continuation-run15-20261226-d; main 9e26015; carry-on from 20261219/probe-02 (4 requests reused, 0 calls)"
+  ran: "2026-12-26T20:32:32Z to 20:36:53Z"
+  result: "STOPPED ValueError 'Proposed research gap ID conflicts' (adjudication/needs.py:634, artifact_proposed_needs, first called after judging at application/phase7.py:483). All 8 judge calls VALIDATED at attempt 1, no retries, no no-decision records; 7 named the counterfactual by number. On 3 targets both order judges proposed judge-<target>-gap-1 with different content. No freeze."
+  spend: "8 calls, 730974 input / 18602 output tokens, 0.5193 USD; ledger 426 -> 434 of 485; about 8.084 of 10 USD committed"
+  evidence: "novcheck-run15-continuation-d-evidence-20261226.tgz, 839581 bytes, sha256 0b20a05f9079c9f6e605c2d6e688457e11b60a089c5d24d4110c9c6741502969"
+  slow_tests: "test_job_final_stage_probe.py and test_job_continuation.py on 9e26015: 30 passed (2026-12-26T23:04Z to 2026-12-27T00:10Z)"
+run15_continuation_5_decision_20261227:
+  card: "cmsg_013vPvbKqECnSwXDG4Wp1Fhm8UPkDeJ67Sn3nayJzkWrnf answered 2026-12-27T01:10:35Z ('Done, finish it from saved answers': 12 saved answers reused, no call, spend limit one cent)"
+  bundle: "novcheck-next-card-v6.bundle, 8670 bytes, sha256 463ce9ae4cf723efc3c236b7c98bf541e0ccc571b1fb70b348627449eb7f5d93"
+  review: "ADR-102 70da2b4e..6939cb52 CONFORMING WITH FINDINGS (minor: order across different gap keys still follows artifact order); 61 passed"
+  merged: "claude/v6-card 6939cb52 onto 9e26015 at 98288ff; src, scripts and tests identical to the card set"

@@ -1,6 +1,6 @@
 # ADR-102: Two order-judges' clashing gap and need IDs are kept apart at the join
 
-- Status: **Proposed**. Needs the owner's card. Branch `claude/p7-join-unique-gap-ids` on 70da2b4e (claude/v5-card).
+- Status: **Accepted**. Owner card cmsg_013vPvbKqECnSwXDG4Wp1Fhm8UPkDeJ67Sn3nayJzkWrnf answered 2026-12-27T01:10:35Z (answer message cmsg_013vPvbKqECnSwXDG4Wp1FhmD8vR1q7CURYoaxCsEMcqho; "Done, finish it from saved answers": after the Mac's review, when two judges give different follow-up searches the same label, both are kept; the 12 saved answers are reused, no call is made, and the spend limit is one cent). Merged into main at 98288ff (claude/v6-card 6939cb52). Independent Mac review 27 Dec of 70da2b4e..6939cb52: CONFORMING WITH FINDINGS (minor: groups are output in the order their original keys were first seen, so order across different keys still follows artifact order and phase7.py:283 may dispatch a different first gap when the dispatch limit is 1; this predates the change, but the claim that the first dispatched gap does not depend on which judge was loaded first holds only within a clashing group. Open as the ADR says: no end-to-end store test with suffixed IDs). 61 passed.
 - Date: 26 December 2026
 - Follows: ADR-092 (the same class of clash: an identity the model writes, joined across answers).
 
