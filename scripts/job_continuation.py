@@ -1051,6 +1051,18 @@ def report_only(
             if session is not None
             else []
         )
+        # Requests the paid step really sent (not answered from saved answers); the
+        # reader then says "no other model step was needed" instead of "asked afresh".
+        sent_rows: Any = record.get("requests")
+        later_sent = (
+            sum(
+                1
+                for row in cast(list[Any], sent_rows)
+                if not (isinstance(row, dict) and cast(dict[str, Any], row).get("reused_not_sent"))
+            )
+            if isinstance(sent_rows, list)
+            else None
+        )
         notice = (
             ReusedFirstPassNotice(
                 source=str(cast(dict[str, Any], session)["source"]),
@@ -1058,6 +1070,7 @@ def report_only(
                 requests=tuple(zip(labels, (str(r["request_sha256"]) for r in walk), strict=True)),
                 answers=tuple(zip(labels, (str(r["answer_sha256"]) for r in walk), strict=True)),
                 scope="session",
+                later_sent=later_sent,
             )
             if session is not None
             else None
@@ -1067,6 +1080,7 @@ def report_only(
                 source_started_at=str(cast(dict[str, Any], reused)["source_started_at"]),
                 requests=tuple(sorted(cast(dict[str, str], reused["request_sha256"]).items())),
                 answers=tuple(sorted(cast(dict[str, str], reused["answer_sha256"]).items())),
+                later_sent=later_sent,
             )
         )
     except (sqlite3.Error, KeyError, TypeError, AttributeError, ValueError) as error:
