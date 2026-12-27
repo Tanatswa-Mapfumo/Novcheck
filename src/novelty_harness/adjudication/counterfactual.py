@@ -23,6 +23,27 @@ class CounterfactualLocalization(TargetScoped):
     limiting_factors: tuple[str, ...] = ()
 
 
+GATE_D_JUDGE_STATES = frozenset({"SUBSTANTIVE", "NON_SUBSTANTIVE"})
+
+
+def counterfactual_can_set_gate_d(
+    proposed_gate_d: str | None,
+    phase6_basis_ids: tuple[str, ...],
+    localization: CounterfactualLocalization | None,
+) -> bool:
+    """The judge-side condition under which gates.evaluate_gate_d takes the judge's Gate D
+    from this counterfactual: a Gate D proposal, equivalence after removal, a nearest
+    comparison the judge cited, and no remaining difference (ADR-107 shares it)."""
+    return (
+        localization is not None
+        and proposed_gate_d in GATE_D_JUDGE_STATES
+        and localization.substantial_equivalence_after_removal is True
+        and localization.nearest_comparison_id is not None
+        and not localization.remaining_differences
+        and localization.nearest_comparison_id in phase6_basis_ids
+    )
+
+
 def validate_counterfactual(
     packet: "AdjudicationCasePacket", target: TargetRef, proposal: CounterfactualLocalization
 ) -> CounterfactualLocalization:

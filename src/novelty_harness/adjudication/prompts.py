@@ -286,3 +286,14 @@ if JUDGE_INSTRUCTION_V6.count(JUDGE_COUNTERFACTUAL_SENTENCE_V6) != 1:
 JUDGE_INSTRUCTION_V7 = JUDGE_INSTRUCTION_V6.replace(
     JUDGE_COUNTERFACTUAL_SENTENCE_V6, JUDGE_COUNTERFACTUAL_SENTENCE_V7
 )
+
+# ADR-107: rubric v8 asks exactly what v7 asks (same instruction, schema and
+# validators; same request bytes). It differs only after the answers: its order check
+# counts a counterfactual difference only when one of the two counterfactuals could set
+# Gate D (judge.compare_counterbalance). v7 stays registered so frozen records reverify.
+JUDGE_RUBRIC_VERSION_V8 = "p7-judge-rubric-v8"
+JUDGE_INSTRUCTION_V8 = JUDGE_INSTRUCTION_V7
+# Rubrics whose counterfactual is named by number (ADR-101).
+NUMBERED_COUNTERFACTUAL_RUBRICS = frozenset({JUDGE_RUBRIC_VERSION_V7, JUDGE_RUBRIC_VERSION_V8})
+# Rubrics whose order check counts only gate-capable counterfactual differences (ADR-107).
+GATE_CAPABLE_ORDER_CHECK_RUBRICS = frozenset({JUDGE_RUBRIC_VERSION_V8})

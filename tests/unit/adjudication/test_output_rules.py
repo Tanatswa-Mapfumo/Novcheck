@@ -178,7 +178,8 @@ def test_compact_set_uses_the_v5_methods_on_the_same_rule_set() -> None:
         "REBUTTAL": ("p7-rebuttal-v7", V5_INSTRUCTIONS["REBUTTAL"] + REBUTTAL_SCOPE_SENTENCE),
         # ADR-100: v6 is v5 with the judge-gates sentence split per field.
         # ADR-101 switch: v7 names the counterfactual by number.
-        "JUDGE_RUN": ("p7-judge-rubric-v7", JUDGE_INSTRUCTION_V7),
+        # ADR-107 switch: v8 asks exactly what v7 asks.
+        "JUDGE_RUN": ("p7-judge-rubric-v8", JUDGE_INSTRUCTION_V7),
         "BATCH_PROSECUTION": ("p7-batch-prosecution-v4", V5_INSTRUCTIONS["PROSECUTION"]),
         "BATCH_DEFENSE": ("p7-batch-defense-v4", V5_INSTRUCTIONS["DEFENSE"]),
     }

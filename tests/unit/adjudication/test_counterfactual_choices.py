@@ -121,6 +121,7 @@ def test_v6_states_the_copy_rule_and_v5_is_unchanged() -> None:
     assert current_method("JUDGE_RUN", COMPACT_METHOD_SET).version in {
         "p7-judge-rubric-v6",
         "p7-judge-rubric-v7",
+        "p7-judge-rubric-v8",
     }
 
 
