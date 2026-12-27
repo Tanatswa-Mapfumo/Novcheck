@@ -503,3 +503,11 @@ compatibility_decisions:
     independent_review: CONFORMING WITH FINDINGS (27 Dec; F1 canonical as_of, F2 as_of must match, F3 reservation names hash and date, F4 comment, F5 bounded read: all fixed)
     user_approval: WITH_THE_RUN_CARD
     paid_calls: NONE
+  ADR-105:
+    status: PROPOSED_NOT_ACCEPTED
+    artifact: docs/architecture/decisions/ADR-105-live-smoke-stop-after-freeze.md
+    branch: claude/v8-stop-at-freeze (on claude/v7-card, unmerged)
+    scope: live_smoke --stop-after-freeze ends the paid job at the Phase 7 freeze (frozen.json, job succeeds with the frozen output alone); job_continuation --report-only --report-from-live-smoke writes the report at 0 calls; no validator, guard, limit or request change
+    independent_review: CONFORMING WITH FINDINGS (27 Dec; folder binding, SQLite side files, links, streaming hash, atomic frozen.json, web page wording, summary digest check: all fixed)
+    user_approval: WITH_THE_RUN_CARD
+    paid_calls: NONE

@@ -66,6 +66,10 @@ class AlphaSettings(BaseSettings):
     peak_hours_permission: str | None = Field(default=None, pattern=PERMISSION_ID_PATTERN)
     peak_price_input_per_mtok: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     peak_price_output_per_mtok: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    # ADR-105: the paid part ends at the Phase 7 freeze; the report is written afterwards
+    # at no cost (scripts/job_continuation.py --report-only --report-from-live-smoke).
+    # Only a marked reference-profile live smoke run may set it.
+    stop_after_freeze: bool = False
 
     @model_validator(mode="after")
     def bound_peak_hours_permission(self) -> "AlphaSettings":
@@ -83,6 +87,16 @@ class AlphaSettings(BaseSettings):
         ):
             raise ValueError(
                 "a peak-hours permission requires a marked reference-profile live smoke run"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def bound_stop_after_freeze(self) -> "AlphaSettings":
+        if self.stop_after_freeze and not (
+            self.live_smoke_run and self.execution_profile == "private-alpha-reference-batch-v1"
+        ):
+            raise ValueError(
+                "stopping at the freeze requires a marked reference-profile live smoke run"
             )
         return self
 
@@ -177,6 +191,7 @@ _OVERLAY_FIELDS = frozenset(
         "peak_hours_permission",
         "peak_price_input_per_mtok",
         "peak_price_output_per_mtok",
+        "stop_after_freeze",
     }
 )
 
