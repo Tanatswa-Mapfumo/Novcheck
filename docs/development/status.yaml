@@ -482,8 +482,8 @@ compatibility_decisions:
   ADR-078:
     status: PROPOSED_NOT_ACCEPTED
     artifact: docs/architecture/decisions/ADR-078-judge-unproved-direct-applicability.md
-    branch: claude/v7-adr078 (rebased on 6939cb52, unmerged)
-    scope: evaluate_gate_d records a judge's NOT_APPLICABLE_TO_DIRECT without a Phase 6 direct chain as judge_contribution_unresolved instead of raising; no validator, guard, prompt or limit change; judge request bytes unchanged
-    independent_review: CONFORMING (17 Dec, nit fixed); rebase review pending
+    branch: claude/v9-adr078 (on claude/v7-adr102-test-fix 0a362378, unmerged; after ADR-082's Gate C branch)
+    scope: evaluate_gate_d records a judge's NOT_APPLICABLE_TO_DIRECT without a Phase 6 direct chain as judge_gate_d_claim_unproved (reader states it in ADR-082's style) instead of raising; no validator, guard, prompt or limit change; judge request bytes unchanged
+    independent_review: CONFORMING (17 Dec); Mac 27 Dec NOT CONFORMING (claim rendered as "could not settle"), fixed 27 Dec; re-review pending
     user_approval: REQUIRED_OWNER_DECISION_CARD
     paid_calls: NONE

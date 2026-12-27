@@ -1,6 +1,7 @@
 """ADR-078: a judge's NOT_APPLICABLE_TO_DIRECT proposal on a target without a Phase 6
-direct chain is an unusable judge contribution, recorded as UNRESOLVED with
-judge_contribution_unresolved, instead of ending the run in the final gate pass. The
+direct chain is an unproved claim, recorded as UNRESOLVED with
+judge_gate_d_claim_unproved (as ADR-082 records judge_gate_c_claim_unproved), instead
+of ending the run in the final gate pass. The
 judge retry guard pins proposed_gate_d, so no re-ask could have corrected it."""
 
 from __future__ import annotations
@@ -81,20 +82,31 @@ def _accepted(packet, gate_d="NOT_APPLICABLE_TO_DIRECT"):
 @pytest.mark.parametrize("case", ["STRONG_PARTIAL_PRECEDENT", "SCOPED_PARTIAL"])
 def test_unproved_direct_applicability_is_unresolved_not_fatal(tmp_path, case) -> None:
     packet = _matrix_packet(tmp_path, case)
-    count = 0
+    count = named = 0
     for target, finding in _accepted(packet):
         gate_a, needs = evaluate_gate_a(packet, target)
         assert gate_a.state != "INSUFFICIENT" and not needs  # the path that used to raise
-        assert evaluate_gate_c(packet, target, finding).state != "DIRECT_ESTABLISHED"
+        gate_c = evaluate_gate_c(packet, target, finding)
+        assert gate_c.state != "DIRECT_ESTABLISHED"
         gate_d = evaluate_gate_d(packet, target, finding, finding.counterfactual)
         assert gate_d.state == "UNRESOLVED"
-        assert "judge_contribution_unresolved" in gate_d.limiting_factors
+        assert gate_d.accepted_judge_finding_ids == ()
         count += 1
-    assert count > 0
+        if "judge_gate_c_claim_unproved" in gate_c.limiting_factors:
+            # ADR-082 comes first: nothing is taken from a judge whose Gate C claim is
+            # itself unproved, and that claim is the one the report states.
+            assert "judge_contribution_unresolved" in gate_d.limiting_factors
+            assert "judge_gate_d_claim_unproved" not in gate_d.limiting_factors
+            continue
+        assert "judge_gate_d_claim_unproved" in gate_d.limiting_factors
+        assert "judge_contribution_unresolved" not in gate_d.limiting_factors
+        named += 1
+    assert count > 0 and named > 0
 
 
-def test_same_outcome_as_a_null_gate_d_proposal(tmp_path) -> None:
-    """The unproved claim gets exactly the treatment of a judge that proposed no Gate D."""
+def test_same_outcome_as_a_null_gate_d_proposal_but_named(tmp_path) -> None:
+    """The unproved claim gets the treatment of a judge that proposed no Gate D; only the
+    recorded reason differs, so the report can say what the judge claimed."""
     packet = _matrix_packet(tmp_path, "STRONG_PARTIAL_PRECEDENT")
     unproved = list(_accepted(packet))
     plain = list(_accepted(packet, gate_d=None))
@@ -102,4 +114,15 @@ def test_same_outcome_as_a_null_gate_d_proposal(tmp_path) -> None:
     for (target, a), (_, b) in zip(unproved, plain, strict=True):
         da = evaluate_gate_d(packet, target, a, a.counterfactual)
         db = evaluate_gate_d(packet, target, b, b.counterfactual)
-        assert da == db
+        named = tuple(
+            "judge_contribution_unresolved" if code == "judge_gate_d_claim_unproved" else code
+            for code in da.limiting_factors
+        )
+        assert named == db.limiting_factors
+        assert (da.state, da.nearest_comparison_ids, da.counterfactual_id, da.basis_ids) == (
+            db.state,
+            db.nearest_comparison_ids,
+            db.counterfactual_id,
+            db.basis_ids,
+        )
+        assert da.accepted_judge_finding_ids == db.accepted_judge_finding_ids == ()

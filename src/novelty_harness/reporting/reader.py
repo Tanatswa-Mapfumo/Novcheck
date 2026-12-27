@@ -139,6 +139,11 @@ LIMITATION_WORDS: dict[str, str] = {
         "The judge claimed a kind of earlier work that the checked evidence does not "
         "show, so that claim was not used."
     ),
+    # ADR-078: the Gate D counterpart of ADR-082's sentence.
+    "judge_gate_d_claim_unproved": (
+        "The judge claimed that earlier work matches this part directly, which the checked "
+        "evidence does not show, so that claim was not used."
+    ),
     "mechanism_unspecified": "The description does not say how it works.",
     "unknown_material_mechanism": "An important part of how it works is not described.",
     "no_new_yield_is_not_saturation": (
@@ -489,11 +494,10 @@ def _main_reason(view: _View, part: _Part) -> str:
             return reason
     # ADR-082: an unproved judge claim is the part's main reason whenever it is recorded,
     # so the summary states it rather than a baseline limitation recorded before it.
-    if "judge_gate_c_claim_unproved" in finding.limiting_factors:
-        return (
-            view.words("judge_gate_c_claim_unproved")
-            or LIMITATION_WORDS["judge_gate_c_claim_unproved"]
-        ).rstrip(".")
+    # ADR-078: likewise an unproved Gate D claim of direct applicability.
+    for claim in ("judge_gate_c_claim_unproved", "judge_gate_d_claim_unproved"):
+        if claim in finding.limiting_factors:
+            return (view.words(claim) or LIMITATION_WORDS[claim]).rstrip(".")
     for code in finding.limiting_factors:
         if code in LIMITATION_WORDS and code not in {
             "budget_stopped",

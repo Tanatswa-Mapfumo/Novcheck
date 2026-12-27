@@ -1,6 +1,7 @@
 # ADR-078: A judge's unproved NOT_APPLICABLE_TO_DIRECT is unresolved, not fatal
 
-- Status: **Proposed**. Independent review CONFORMING. Needs the owner's decision card: it changes what the Gate D pass does with an answer it used to refuse. Branch `claude/judge-gate-d-unresolved` on 454ea22. Not merged.
+- Status: **Proposed**. Needs the owner's decision card: it changes what the Gate D pass does with an answer it used to refuse. Branch `claude/v9-adr078` (on claude/v7-adr102-test-fix 0a362378; first built as `claude/judge-gate-d-unresolved` on 454ea22). Not merged.
+- Reviews: CONFORMING (17 Dec). The Mac's review of 27 Dec found the claim was recorded only as `judge_contribution_unresolved`, which the report renders as "the judge could not settle what the contribution is", when in fact the judge claimed a direct match the evidence does not show. Fixed on 27 Dec: Gate D now records `judge_gate_d_claim_unproved`, and the report states it in ADR-082's style.
 - Date: 17 December 2026
 - Found by: the Phase 6-8 crash sweep of 16-17 Dec (rank 1). No live run has hit it.
 
@@ -12,7 +13,18 @@ The judge-gates output rule already tells the judge not to do this. Moving the c
 
 ## Decision
 
-`evaluate_gate_d` treats this proposal like every other unusable judge Gate D contribution. It records `judge_contribution_unresolved`, the state stays UNRESOLVED, and the judge finding is not accepted. The outcome is the same as for a judge that proposed no Gate D (tested). The now-unraised message is removed from the judge-gates rule's message set; the rule text, the prompts and the request bytes are unchanged.
+`evaluate_gate_d` treats this proposal as an unusable judge Gate D contribution, as ADR-082 treats an unproved Gate C claim:
+- it records `judge_gate_d_claim_unproved` (gates.JUDGE_GATE_D_UNPROVED);
+- the state stays UNRESOLVED;
+- the judge finding is not accepted.
+
+The outcome is that of a judge that proposed no Gate D, except for the named reason (tested).
+
+The reader report states the reason in ADR-082's style: "The judge claimed that earlier work matches this part directly, which the checked evidence does not show, so that claim was not used." Like ADR-082's claim, it is the part's main reason in the summary.
+
+The now-unraised message is removed from the judge-gates rule's message set (an empty `frozenset()`). The rule text, the prompts and the request bytes are unchanged.
+
+**How it fits with ADR-082.** ADR-082's branch comes first. If the judge's Gate C claim is unproved, Gate D takes nothing from the judge and records `judge_contribution_unresolved`, as before. ADR-078's record applies only when Gate C is not DIRECT_ESTABLISHED and the judge's Gate C claim is not itself unproved. The new code appears only on answers that used to end the run, so no stored frozen run changes.
 
 ## Consequences
 
@@ -22,4 +34,6 @@ The judge-gates output rule already tells the judge not to do this. Moving the c
 - Rejected alternatives:
   - Add the check to `validate_judge_finding`. The guard makes the retry useless (see Context).
   - Let the guard release Gate D to null on this message. That is a guard change, and the call is wasted when the outcome is the same as this decision.
-- Tests: `tests/unit/adjudication/test_judge_gate_d_applicability.py`. Without the fix, 3 of 3 fail. The sweep's exhaustive judge property check (gate C × gate D × counterfactual × basis × group on 8 packet types) failed 6 of 8 packet types before and passed 8 of 8 after.
+- Tests:
+  - `tests/unit/adjudication/test_judge_gate_d_applicability.py`: without the fix, 3 of 3 fail;
+  - `tests/unit/reporting/test_reader.py::test_an_unproved_judge_claim_is_the_summary_reason[judge_gate_d_claim_unproved]`: the summary and the evidence file state the claim. The sweep's exhaustive judge property check (gate C × gate D × counterfactual × basis × group on 8 packet types) failed 6 of 8 packet types before and passed 8 of 8 after.
