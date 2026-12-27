@@ -32,11 +32,13 @@ from novelty_harness.adjudication.prompts import (
     JUDGE_INSTRUCTION_V5,
     JUDGE_INSTRUCTION_V6,
     JUDGE_INSTRUCTION_V7,
+    JUDGE_INSTRUCTION_V8,
     JUDGE_RUBRIC_VERSION,
     JUDGE_RUBRIC_VERSION_V4,
     JUDGE_RUBRIC_VERSION_V5,
     JUDGE_RUBRIC_VERSION_V6,
     JUDGE_RUBRIC_VERSION_V7,
+    JUDGE_RUBRIC_VERSION_V8,
     PROSECUTOR_INSTRUCTION,
     PROSECUTOR_INSTRUCTION_V4,
     PROSECUTOR_INSTRUCTION_V5,
@@ -361,6 +363,16 @@ PHASE7_METHODS = Phase7MethodRegistry(
             output_schema_hash="ff78d47303090211234e54f956760e5b31d0fb8ff984a27ef97f2ede4c814d31",
             rule_set_id=VALIDATORS_V2,
         ),
+        # ADR-107: v7's instruction (same hash), schema and validators; its order check
+        # counts only a counterfactual difference that could set Gate D.
+        Phase7Method(
+            role="JUDGE_RUN",
+            version=JUDGE_RUBRIC_VERSION_V8,
+            instruction=JUDGE_INSTRUCTION_V8,
+            instruction_hash="239d9584a0fe1fce491852b80a649d1573775da7b14d00f18d13b04714ba51a0",
+            output_schema_hash="ff78d47303090211234e54f956760e5b31d0fb8ff984a27ef97f2ede4c814d31",
+            rule_set_id=VALIDATORS_V2,
+        ),
         Phase7Method(
             role="BATCH_PROSECUTION",
             version="p7-batch-prosecution-v4",
@@ -415,7 +427,8 @@ PHASE7_METHODS = Phase7MethodRegistry(
             "PROSECUTION_CASE": PROSECUTOR_PROMPT_VERSION_V5,
             "DEFENSE_CASE": DEFENDER_PROMPT_VERSION_V5,
             "REBUTTAL": REBUTTAL_PROMPT_VERSION_V7,
-            "JUDGE_RUN": JUDGE_RUBRIC_VERSION_V7,
+            # PROPOSED (ADR-107, needs Tanatswa's card): v8, same request bytes as v7.
+            "JUDGE_RUN": JUDGE_RUBRIC_VERSION_V8,
             "BATCH_PROSECUTION": "p7-batch-prosecution-v4",
             "BATCH_DEFENSE": "p7-batch-defense-v4",
         }

@@ -7,6 +7,7 @@ from pydantic import ConfigDict, JsonValue, model_validator
 
 from novelty_harness.adjudication.counterfactual import (
     CounterfactualLocalization,
+    counterfactual_can_set_gate_d,
     validate_counterfactual,
 )
 from novelty_harness.adjudication.frozen import TargetFinding
@@ -23,6 +24,7 @@ from novelty_harness.adjudication.needs import (
     validate_proposed_needs,
 )
 from novelty_harness.adjudication.packet import AdjudicationCasePacket
+from novelty_harness.adjudication.prompts import GATE_CAPABLE_ORDER_CHECK_RUBRICS
 from novelty_harness.adjudication.qualifications import DomainQualification, RobustnessQualification
 from novelty_harness.adjudication.roles import (
     DefenseCase,
@@ -525,8 +527,19 @@ def classify_dispute_impact(
     )
 
 
-def normalize_judge_finding(finding: JudgeFinding) -> NormalizedJudgeFinding:
+def normalize_judge_finding(
+    finding: JudgeFinding, *, gate_capable_counterfactual_only: bool = False
+) -> NormalizedJudgeFinding:
+    """``gate_capable_counterfactual_only`` (ADR-107, rubric v8): a counterfactual that
+    could not set Gate D is left out of the normalized finding, so two such
+    counterfactuals never make an order difference. One that could set it is kept."""
     finding = JudgeFinding.model_validate_json(finding.model_dump_json())
+    counts = finding.counterfactual is not None and (
+        not gate_capable_counterfactual_only
+        or counterfactual_can_set_gate_d(
+            finding.proposed_gate_d, finding.phase6_basis_ids, finding.counterfactual
+        )
+    )
     return NormalizedJudgeFinding(
         assessment_id=finding.assessment_id,
         assessment_context_id=finding.assessment_context_id,
@@ -550,7 +563,7 @@ def normalize_judge_finding(finding: JudgeFinding) -> NormalizedJudgeFinding:
                     },
                 )
             )
-            if finding.counterfactual is not None
+            if counts and finding.counterfactual is not None
             else None
         ),
     )
@@ -598,8 +611,14 @@ def compare_counterbalance(
         raise ValueError("Counterbalance needs two distinct runs in reversed orders")
     if len(set(first.argument_ids)) != 2 or not first.model_config_id.strip():
         raise ValueError("Counterbalance needs distinct arguments and an explicit configuration")
-    normalized_first = normalize_judge_finding(first.finding)
-    normalized_second = normalize_judge_finding(second.finding)
+    # ADR-107: the rubric both runs executed under selects the order check.
+    gate_capable_only = first.rubric_version in GATE_CAPABLE_ORDER_CHECK_RUBRICS
+    normalized_first = normalize_judge_finding(
+        first.finding, gate_capable_counterfactual_only=gate_capable_only
+    )
+    normalized_second = normalize_judge_finding(
+        second.finding, gate_capable_counterfactual_only=gate_capable_only
+    )
     dimensions = _material_dimensions(normalized_first, normalized_second)
     if dimensions:
         stability = JudgeStability.MATERIAL_ORDER_INSTABILITY
