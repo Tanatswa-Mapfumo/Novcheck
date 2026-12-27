@@ -432,12 +432,16 @@ def _with_summary(version: str, *, trimmed: bool) -> dict[str, object]:
 
 
 @pytest.mark.asyncio
-async def test_a_summary_left_out_keeps_its_own_relationship(tmp_path):
+@pytest.mark.parametrize("combination", [True, False])
+async def test_a_summary_left_out_keeps_its_own_relationship(tmp_path, combination):
     """Mac review of v4, MAT-A (its probe), and m1: the framing re-ask also names the
-    summary; leaving the summary out loses its relationship and is re-asked."""
+    summary; leaving the summary out loses its relationship and is re-asked. Mac review
+    of v5, m-a: also with no combination left in the answer."""
     version = "decomposition-a-v3"
     first = _with_summary(version, trimmed=False)
     left_out = answer(version, trimmed=True)
+    if not combination:
+        left_out["combinations"] = []
     provider = SequentialProvider([first, left_out, left_out])
     runner = AlphaSemanticRunner(provider, recovery_dir=tmp_path, step_guards=True)
     with pytest.raises(ValueError, match="^set-aside candidate feature not retained$"):
@@ -472,3 +476,59 @@ async def test_a_later_rejected_answer_is_not_a_baseline(tmp_path):
     )
     assert len(result.candidates) == 3
     assert "PART_SCOPE_RETENTION" not in "\n".join(texts)
+
+
+def _with_lookalike(version: str, *, combination: bool) -> dict[str, object]:
+    """The trimmed answer, summary left out, plus an unrelated part whose relationship
+    only looks like the summary's (Mac review of v5, MAT-B)."""
+    data = answer(version, trimmed=True)
+    candidates = cast(list[dict[str, Any]], data["candidates"])
+    housing = json.loads(json.dumps(candidates[1]))
+    housing["mcu"].update(
+        mcu_id="mcu_housing",
+        label="housing",
+        statement="Sensor housing controls lamp holder.",
+        features=[
+            {"feature_id": "f_housing", "concept": "Sensor housing"},
+            {"feature_id": "f_holder", "concept": "lamp holder"},
+        ],
+        relationships=[{"subject": "f_housing", "relation": "controls", "object": "f_holder"}],
+    )
+    housing["source_support"] = ["Sensor housing controls lamp holder."]
+    candidates.append(housing)
+    if not combination:
+        data["combinations"] = []
+    return data
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("combination", [True, False])
+async def test_a_lookalike_relationship_does_not_hold_a_summary_relationship(tmp_path, combination):
+    """Mac review of v5, MAT-B: "Sensor housing controls lamp holder" does not stand in
+    for the left-out summary's "Sensor controls lamp"; re-asked, then the typed stop."""
+    version = "decomposition-a-v3"
+    # The lookalike part is quoted from the input, so only retention can refuse it.
+    base = idea()
+    grounded = base.model_copy(
+        update={"original_input": base.original_input + "\nSensor housing controls lamp holder."}
+    )
+    first = _with_summary(version, trimmed=False)
+    lookalike = _with_lookalike(version, combination=combination)
+    provider = SequentialProvider([first, lookalike, lookalike])
+    runner = AlphaSemanticRunner(provider, recovery_dir=tmp_path, step_guards=True)
+    with pytest.raises(ValueError, match="^set-aside candidate feature not retained$"):
+        await runner.run(
+            SemanticTaskSpec("decompose_a", version, MCUDecomposition),
+            "Decompose.",
+            [ContextBlock(label="canonical_idea", text=grounded.model_dump_json())],
+        )
+    texts = [
+        "\n".join(b.text for b in r["context"] if b.trusted_instruction) for r in provider.requests
+    ]
+    assert len(texts) == 3
+    assert (
+        "candidates[5] of named proposal 1: its relationships[0] is held by no candidate or "
+        "combination relationship of this answer"
+    ) in texts[2]
+    record = json.loads((tmp_path / "part-scope-v1.json").read_text())
+    assert record["stopped"] == ["decompose_a"]

@@ -637,8 +637,9 @@ def test_an_id_alone_never_records_a_featureless_candidate_as_kept() -> None:
     assert scope_outcomes(flags, thief)[0]["outcome"] == "set_aside_as_background"
 
 
-def test_a_summary_relationship_is_held_by_an_inner_step_naming_the_same_concepts() -> None:
-    """Ninth round: "sensor unit controls relay" is held by "Sensor controls relay"."""
+def test_a_summary_relationship_is_not_held_by_a_lookalike() -> None:
+    """Mac review of v5, MAT-B (replaces the ninth round's lookalike rule): "sensor unit
+    controls relay" is not held by "Sensor controls relay"; exact match only."""
     from novelty_harness.domain.mcu import MCUFeature, MCURelationship
 
     idea, _, _ = valid()
@@ -665,4 +666,7 @@ def test_a_summary_relationship_is_held_by_an_inner_step_naming_the_same_concept
     )
     assert flags[3].rule == "summary"
     moved = [f for f in retention_faults(flags, base) if "relationships" in f]
-    assert moved == []
+    assert moved == [
+        "candidates[3] of named proposal 1: its relationships[0] is held by no candidate or "
+        "combination relationship of this answer; move it to the combination that states it"
+    ]

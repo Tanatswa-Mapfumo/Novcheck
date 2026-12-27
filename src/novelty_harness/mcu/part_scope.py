@@ -401,23 +401,6 @@ def _as_it_was(flag: ScopeFlag, mcu: MCU) -> list[str]:
     return missing
 
 
-def _same_concept(a: str, b: str) -> bool:
-    """One concept names the other: equal, or one a whole phrase of the other ("sensor"
-    and "sensor unit"), with a word of its own (ninth round)."""
-    return a == b or (
-        _substantive(a) and _substantive(b) and (_phrase_in(a, b) or _phrase_in(b, a))
-    )
-
-
-def _alike(triple: tuple[str, str, str], relations: Iterable[tuple[str, str, str]]) -> bool:
-    """A candidate relationship with the same relation whose ends name the same concepts."""
-    subject, relation, obj = triple
-    return any(
-        r == relation and _same_concept(subject, s) and _same_concept(obj, o)
-        for s, r, o in relations
-    )
-
-
 def _relations(mcu: MCU) -> tuple[tuple[str, str, str], ...]:
     concepts = {f.feature_id: _fold(f.concept) for f in mcu.features}
     return tuple(
@@ -653,11 +636,10 @@ def retention_faults(
         if rule == "summary":
             # Its own relationships stay, whatever the answer does with it: stated as a
             # combination, or left out (Mac review of v4, MAT-A).
-            moved = [
-                i
-                for i, r in enumerate(flag.relations)
-                if r not in relations | linked and not _alike(r, relations)
-            ]
+            # Exact match only: a lookalike ("sensor housing controls lamp holder") may
+            # not stand in for it, so a miss costs a re-ask, never a part (Mac review of
+            # v5, MAT-B).
+            moved = [i for i, r in enumerate(flag.relations) if r not in relations | linked]
             if moved:
                 add(
                     f"{where}: its "
