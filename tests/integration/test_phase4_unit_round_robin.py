@@ -138,10 +138,16 @@ def many_hits():
 
 
 async def run_five(
-    *, limits=REFERENCE_LIMITS, writer=None, units=UNITS, families=FAMILIES, **scheduling
+    *,
+    limits=REFERENCE_LIMITS,
+    writer=None,
+    units=UNITS,
+    families=FAMILIES,
+    respond=None,
+    **scheduling,
 ):
     requests: list[httpx.Request] = []
-    respond = many_hits()
+    respond = respond or many_hits()
 
     def handler(request: httpx.Request) -> httpx.Response:
         requests.append(request)
@@ -361,3 +367,58 @@ async def test_v1_schedule_record_is_unchanged_by_the_v2_rule():
 async def test_page_floor_and_schedule_must_agree(scheduling, floor):
     with pytest.raises(ValueError):
         await run_five(initial_scheduling=scheduling, initial_page_floor=floor)
+
+
+def short_crossref_pages(hits: int):
+    """OpenAlex fills every page; Crossref returns at most ``hits`` works a request."""
+    full = many_hits()
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "api.openalex.org":
+            return full(request)
+        rows = min(hits, int(request.url.params.get("rows", "20")))
+        items = [
+            {
+                "DOI": f"10.5555/short{request.url.params.get('query', '')}{index}",
+                "title": ["Thermal relay prior work"],
+                "type": "journal-article",
+                "published": {"date-parts": [[2020, 1, 2]]},
+                "URL": "https://doi.org/10.5555/short",
+                "score": 5.0,
+            }
+            for index in range(rows)
+        ]
+        return httpx.Response(200, json={"status": "ok", "message": {"items": items}})
+
+    return respond
+
+
+async def test_v2_documents_not_a_multiple_of_the_floor_end_with_a_smaller_page():
+    # Mac review, 27 Dec: D = 35, k = 3, A = 40: eleven pages of 3, then the
+    # remaining 2; never more than D documents and within 24 provider calls.
+    result, requests, _ = await run_five(
+        limits=REFERENCE_LIMITS.model_copy(update={"max_retrieved_documents": 35}),
+        initial_scheduling=UNIT_ROUND_ROBIN_V2,
+        initial_page_floor=3,
+    )
+    assert wire_pages(requests) == [3] * 11 + [2]
+    assert result.budget_usage.retrieved_documents == 35
+    assert result.budget_usage.provider_calls == len(requests) <= 24
+
+
+async def test_v2_short_pages_leave_documents_for_further_queries():
+    # Mac review, 27 Dec: when Crossref returns one work for a page of 3, only the
+    # documents received are counted, so the remainder reaches further query texts.
+    result, requests, _ = await run_five(
+        limits=THIRTY_SIX,
+        initial_scheduling=UNIT_ROUND_ROBIN_V2,
+        initial_page_floor=3,
+        respond=short_crossref_pages(1),
+    )
+    received = [len(b.candidates) for b in result.batches]
+    assert sum(received) == result.budget_usage.retrieved_documents == 36
+    assert 1 in received  # the short Crossref pages
+    assert len(requests) > 12  # more requests than the twelve full pages would need
+    assert result.budget_usage.provider_calls == len(requests) <= 24
+    assert all(page <= 3 for page in wire_pages(requests))
+    assert screened_pairs(result) == {(u, p) for u in UNITS for p in ("openalex", "crossref")}

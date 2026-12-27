@@ -60,6 +60,22 @@ SEARCH_DOCUMENTS_RANGE = (13, 36)
 SEARCH_PAGE_FLOOR_RANGE = (2, 3)
 SEARCH_DOCUMENTS_KEY = "NOVCHECK_ALPHA_SEARCH_MAX_DOCUMENTS"
 SEARCH_PAGE_FLOOR_KEY = "NOVCHECK_ALPHA_SEARCH_PAGE_FLOOR"
+# ADR-068 (Mac review, 27 Dec): every Phase 7 request carries the whole case packet,
+# which grows with the search documents and the Phase 6 comparisons. The spend stop
+# prices each unobserved call at the assumed input, so with per-run search documents
+# that value must cover the largest Phase 7 request the settings allow. Run 15's first
+# Phase 7 request was 220,727 characters (6 targets, 6 comparisons, 12 documents) and
+# 89,563 input tokens, 0.376 tokens a character. The sizes below are at or above the
+# largest item of each kind in it (a target at 1.5 times the average), with Phase 7's
+# limit of 8 targets, every target compared with the full sources per unit, 0.40
+# tokens a character, and one whole earlier answer on top (rebuttal and judge requests
+# also carry earlier arguments). Not measured at 36 documents; see FRESH-RUN-COST.md.
+PHASE7_PACKET_FIXED_CHARS = 36_000
+PHASE7_PACKET_TARGET_CHARS = 14_000
+PHASE7_PACKET_COMPARISON_CHARS = 20_500
+PHASE7_PACKET_DOCUMENT_CHARS = 7_700
+PHASE7_TOKENS_PER_CHAR = 0.40
+PHASE7_MAX_TARGETS = 8
 # ADR-062: the owner's per-run permission to record a failed search-plan review and
 # continue. Absent (the default): a BLOCKED review stops the run as before.
 SEARCH_REVIEW_PERMISSION_KEY = "NOVCHECK_ALPHA_SEARCH_REVIEW_FAILURE_PERMISSION"
@@ -421,6 +437,19 @@ def peak_permission_uses(jobs_dir: Path, evidence_root: Path, permission: str) -
     return used
 
 
+def safe_assumed_input_tokens(documents: int, sources_per_mcu: int) -> int:
+    """ADR-068: the smallest assumed input per call that covers the largest Phase 7
+    request at these search settings, rounded up to 10,000 tokens."""
+    chars = (
+        PHASE7_PACKET_FIXED_CHARS
+        + PHASE7_MAX_TARGETS * PHASE7_PACKET_TARGET_CHARS
+        + PHASE7_MAX_TARGETS * sources_per_mcu * PHASE7_PACKET_COMPARISON_CHARS
+        + documents * PHASE7_PACKET_DOCUMENT_CHARS
+    )
+    tokens = math.ceil(chars * PHASE7_TOKENS_PER_CHAR) + MAX_OUTPUT_TOKENS
+    return math.ceil(tokens / 10_000) * 10_000
+
+
 def worst_call_cost(input_tokens_per_call: int, price_in: float, price_out: float) -> float:
     return (input_tokens_per_call * price_in + MAX_OUTPUT_TOKENS * price_out) / 1_000_000
 
@@ -507,6 +536,22 @@ def preflight(
         except ValueError as error:
             checks.append(Check("search_documents", False, str(error)))
             search_documents = search_floor = None
+    if search_documents is not None:
+        # ADR-068 (Mac review, 27 Dec): refuse per-run search documents unless the spend
+        # stop's assumed input per call covers the largest Phase 7 request they allow.
+        safe = safe_assumed_input_tokens(
+            search_documents, sources or PHASE6_DEFAULT_MAX_SOURCES_PER_MCU
+        )
+        facts["safe_assumed_input_tokens_per_call"] = safe
+        checks.append(
+            Check(
+                "assumed_input_covers_search",
+                args.assumed_input_tokens_per_call >= safe,
+                f"--assumed-input-tokens-per-call {args.assumed_input_tokens_per_call}; "
+                f"at least {safe} needed for {search_documents} documents and "
+                f"{sources or PHASE6_DEFAULT_MAX_SOURCES_PER_MCU} sources per unit",
+            )
+        )
     permission: str | None = args.search_review_failure_permission
     if permission is not None:
         try:
