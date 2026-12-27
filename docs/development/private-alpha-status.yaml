@@ -1246,3 +1246,9 @@ run15_continuation_5_decision_20261227:
   bundle: "novcheck-next-card-v6.bundle, 8670 bytes, sha256 463ce9ae4cf723efc3c236b7c98bf541e0ccc571b1fb70b348627449eb7f5d93"
   review: "ADR-102 70da2b4e..6939cb52 CONFORMING WITH FINDINGS (minor: order across different gap keys still follows artifact order); 61 passed"
   merged: "claude/v6-card 6939cb52 onto 9e26015 at 98288ff; src, scripts and tests identical to the card set"
+run15_finish_20261227:
+  record: "alpha-evidence/20261227/job-continuation-approval-run15-e.json sha256 d1d9a963292b813fcd70d8c3df1804759bfe8bf10d91999efb7c1ba610e5aa69; permission job-continuation-run15-20261227-e; main 7fbb35a; carry-on from 20261226/probe-01 (12 requests reused)"
+  ran: "2026-12-27T01:17:04Z to 01:19:54Z"
+  result: "FROZEN, 0 calls: adjudication_id p7frozen_b1a9d585a466bf263079477365081f6b951d59660a628c1a466e5c501eb9e4be, frozen_store_sha256 598b1cbdeb3fed64cee42dd5258a656e81b5e718ecae92fa3329d82fb0d7750a; ledger 434 of 485; 6 judge gap IDs renamed by ADR-102"
+  evidence: "novcheck-run15-continuation-e-evidence-20261227.tgz, 915554 bytes, sha256 35a1b441846e3ea71612e3e6a5959cfe877fc3b6616d96b2b2919e310061561b"
+  report: "p8report_9ed010af48b15b985d596d9b2caae4fa35617924803bc80b704688a24a8bf1db, written on the cloud 2026-12-27T02:34Z from the frozen store (report-only step, 0 calls; both expected values matched)"
