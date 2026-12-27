@@ -24,7 +24,7 @@ import subprocess
 import sys
 import time
 from dataclasses import asdict, dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 
@@ -37,6 +37,34 @@ REFERENCE_IDEA = (
 )
 REFERENCE_IDEA_SHA256 = "0057e35add18d20a8110b54e6575a20866f48685a70b84f3fced1a0352243e28"
 REFERENCE_AS_OF = "2026-11-29"
+# ADR-104 (Proposed): --idea-file runs another idea. Its exact text (UTF-8, as read) is
+# what is submitted; the approval record names its sha256 under input_sha256 and its
+# cutoff under as_of. The text is never written to preflight, refusal or summary records
+# (the copied job folder holds it, as it holds the reference idea).
+IDEA_FILE_MAX_BYTES = 32000
+
+
+def load_idea(path: Path | None, as_of: str | None) -> tuple[str, str, str]:
+    """The idea text, its sha256 and its as-of date; the reference idea when no file."""
+    if path is None:
+        if as_of is not None:
+            raise ValueError("--as-of is only for --idea-file")
+        return REFERENCE_IDEA, REFERENCE_IDEA_SHA256, REFERENCE_AS_OF
+    if as_of is None:
+        raise ValueError("--idea-file needs --as-of (YYYY-MM-DD)")
+    with path.open("rb") as stream:
+        raw = stream.read(IDEA_FILE_MAX_BYTES + 1)
+    if len(raw) > IDEA_FILE_MAX_BYTES:
+        raise ValueError(f"idea file is over {IDEA_FILE_MAX_BYTES} bytes")
+    text = raw.decode("utf-8")
+    if not text.strip():
+        raise ValueError("idea file is empty")
+    if date.fromisoformat(as_of).isoformat() != as_of:
+        raise ValueError("--as-of must be YYYY-MM-DD")
+    if date.fromisoformat(as_of) > datetime.now(UTC).date():
+        raise ValueError("--as-of cannot be in the future")
+    return text, hashlib.sha256(raw).hexdigest(), as_of
+
 
 PROFILE = "private-alpha-reference-batch-v1"
 MODEL = "deepseek-v4-pro"
@@ -259,11 +287,13 @@ def validate_approval(
     peak_hours_permission: str | None = None,
     search_max_documents: int | None = None,
     search_page_floor: int | None = None,
+    input_sha256: str = REFERENCE_IDEA_SHA256,
+    as_of: str | None = None,
 ) -> list[str]:
     """Return every mismatch between the owner approval record and this run."""
     expected: dict[str, Any] = {
         "status": "EXPLICITLY_APPROVED",
-        "input_sha256": REFERENCE_IDEA_SHA256,
+        "input_sha256": input_sha256,
         "execution_profile": PROFILE,
         "model": MODEL,
         "authorized_submissions": 1,
@@ -272,6 +302,11 @@ def validate_approval(
         "overall_cap": overall_cap,
         "prior_actual_calls": prior_calls,
     }
+    # ADR-104: an --idea-file run's record also names its as-of date exactly.
+    # A record that names as_of must match the run's date, so a file record holding the
+    # reference text cannot authorise a reference run with another date (review F2).
+    if as_of is not None or "as_of" in record:
+        expected["as_of"] = REFERENCE_AS_OF if as_of is None else as_of
     problems = [
         f"{key}: expected {value!r}, found {record.get(key)!r}"
         for key, value in expected.items()
@@ -557,8 +592,32 @@ def preflight(
     facts["DEEPSEEK_API_KEY_env_present_informational"] = (
         os.environ.get("DEEPSEEK_API_KEY") is not None
     )
-    idea_ok = hashlib.sha256(REFERENCE_IDEA.encode()).hexdigest() == REFERENCE_IDEA_SHA256
-    checks.append(Check("reference_idea", idea_ok, f"sha256={REFERENCE_IDEA_SHA256}"))
+    idea_sha256 = REFERENCE_IDEA_SHA256
+    idea_as_of: str | None = None
+    if args.idea_file is None and args.as_of is None:
+        idea_ok = hashlib.sha256(REFERENCE_IDEA.encode()).hexdigest() == REFERENCE_IDEA_SHA256
+        checks.append(Check("reference_idea", idea_ok, f"sha256={REFERENCE_IDEA_SHA256}"))
+    else:
+        # ADR-104: only the hash, size and date are recorded, never the text.
+        try:
+            text, idea_sha256, idea_as_of = load_idea(args.idea_file, args.as_of)
+            facts.update(idea_sha256=idea_sha256, idea_bytes=len(text.encode()), as_of=idea_as_of)
+            checks.append(Check("idea_file", True, f"sha256={idea_sha256} as_of={idea_as_of}"))
+        except (OSError, ValueError) as error:
+            checks.append(
+                Check(
+                    "idea_file",
+                    False,
+                    type(error).__name__
+                    + ": "
+                    + (
+                        str(error)
+                        if isinstance(error, ValueError)
+                        and not isinstance(error, UnicodeDecodeError)
+                        else "unreadable"
+                    ),
+                )
+            )
     jobs_dir = args.config.parent / "data" / "jobs"
     if jobs_dir.is_dir():
         total, jobs = ledger_total(jobs_dir)
@@ -662,6 +721,8 @@ def preflight(
                 peak_hours_permission=args.peak_hours_permission,
                 search_max_documents=args.search_max_documents,
                 search_page_floor=args.search_page_floor,
+                input_sha256=idea_sha256,
+                as_of=idea_as_of,
             )
             consumed = consumed_approvals(args.evidence_root)
             digest = hashlib.sha256(args.approval_record.read_bytes()).hexdigest()
@@ -875,8 +936,16 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
         settings.data_dir / "jobs",
         launcher=create_launcher(config=derived, library=library, cwd=ROOT),
     )
+    try:
+        idea, idea_sha256, idea_as_of = load_idea(args.idea_file, args.as_of)
+    except (OSError, ValueError) as error:
+        print(f"REFUSED: the idea file could not be read again ({type(error).__name__})")
+        return 2
+    if idea_sha256 != facts.get("idea_sha256", REFERENCE_IDEA_SHA256):
+        print("REFUSED: the idea file changed after the checks")
+        return 2
     submission = AlphaSubmission.model_validate(
-        {"idea": REFERENCE_IDEA, "as_of": REFERENCE_AS_OF, "consent": True}
+        {"idea": idea, "as_of": idea_as_of, "consent": True}
     )
     reservation = {
         "state": "SUBMITTING",
@@ -885,6 +954,10 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
         "prior_actual_model_attempts": facts.get("ledger_calls"),
         "max_new_attempts": args.cap,
         "overall_attempt_cap": args.overall_cap,
+        # ADR-104: which idea and date this submission was (hash only, never the text).
+        **(
+            {"input_sha256": idea_sha256, "as_of": idea_as_of} if args.idea_file is not None else {}
+        ),
         "deadline_seconds": args.deadline_seconds,
         "derived_config": str(derived),
         "effective_settings": effective,
@@ -983,6 +1056,11 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     # and continue; the approval record must name the same value under
     # search_review_failure_permission. Absent: a BLOCKED review stops the run.
     parser.add_argument("--search-review-failure-permission")
+    # ADR-104: optional idea file (UTF-8, at most 32,000 bytes) with its as-of date; the
+    # approval record must name its sha256 under input_sha256 and the date under as_of.
+    # Absent: the built-in reference idea, as before.
+    parser.add_argument("--idea-file", type=Path)
+    parser.add_argument("--as-of")
     # ADR-064: optional owner permission identity for ONE run to start in DeepSeek peak
     # hours; the approval record must name it under peak_hours_permission together with
     # peak_price_input_per_mtok/peak_price_output_per_mtok, and the price flags must equal

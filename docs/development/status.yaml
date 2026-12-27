@@ -495,3 +495,11 @@ compatibility_decisions:
     independent_review: CONFORMING (17 Dec, nit fixed); rebase review pending
     user_approval: REQUIRED_OWNER_DECISION_CARD
     paid_calls: NONE
+  ADR-104:
+    status: PROPOSED_NOT_ACCEPTED
+    artifact: docs/architecture/decisions/ADR-104-live-smoke-idea-file.md
+    branch: claude/v8-idea-file (on claude/v7-card, unmerged)
+    scope: live_smoke --idea-file/--as-of; approval record names the file's sha256 and as_of; reference idea stays the pinned default; no validator, guard, limit or request change
+    independent_review: CONFORMING WITH FINDINGS (27 Dec; F1 canonical as_of, F2 as_of must match, F3 reservation names hash and date, F4 comment, F5 bounded read: all fixed)
+    user_approval: WITH_THE_RUN_CARD
+    paid_calls: NONE
