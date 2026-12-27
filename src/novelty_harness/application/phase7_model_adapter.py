@@ -76,6 +76,8 @@ from novelty_harness.adjudication.step_recovery import (
     ITEMS_NOTE,
     NAMED_TASKS,
     PATCH_NOTES,
+    PREVIOUS_ANSWER_LABEL,
+    PREVIOUS_ANSWER_NOTE,
     StepPatchMismatch,
     apply_field_patch,
     apply_step_patch,
@@ -86,6 +88,7 @@ from novelty_harness.adjudication.step_recovery import (
     judge_items,
     named_step_note,
     patch_instruction,
+    previous_answer_selected,
     rebuttal_items,
     rejected_fields_block,
     rejected_lists_block,
@@ -378,6 +381,7 @@ class Phase7ModelAdapter:
                     recording=recording,
                     start=start,
                 )
+            current_blocks: Sequence[ContextBlock] = blocks
             if attempt:
                 current_instruction += RECOVERY_INSTRUCTION
                 if keep is not None:
@@ -390,6 +394,10 @@ class Phase7ModelAdapter:
                         rule,
                         prompt_version=step_version,
                     )
+                    shown, current_blocks = _with_previous_answer(
+                        runner.config.metadata, blocks, first_data
+                    )
+                    current_instruction += shown
                     if items is not None:
                         current_instruction += items_note(items)
             validating = False  # ADR-099: True only while the validator reads the answer
@@ -411,7 +419,7 @@ class Phase7ModelAdapter:
                         trusted_instruction=True,
                         text=current_instruction + UNTRUSTED_CONTEXT_SUFFIX,
                     ),
-                    *(ContextBlock(label=b.label, text=b.text) for b in blocks),
+                    *(ContextBlock(label=b.label, text=b.text) for b in current_blocks),
                 ]
                 request_hash = canonical_hash(
                     {
@@ -434,7 +442,7 @@ class Phase7ModelAdapter:
                         None,
                     )
                 else:
-                    result = await runner.run(spec, current_instruction, blocks)
+                    result = await runner.run(spec, current_instruction, current_blocks)
                 if not attempt:
                     first_data = result.model_dump(mode="json")
                 elif guarded is not None and first_facts is not None:
@@ -922,6 +930,20 @@ def rebuttal_scope_block(other_case: ProsecutionCase | DefenseCase) -> ContextBl
         label="rebuttal_scope",
         text=canonical_json({"role": role, "target_id": other_case.target_id}),
     )
+
+
+def _with_previous_answer(
+    metadata: Mapping[str, JsonValue], blocks: Sequence[ContextBlock], first_data: Any
+) -> tuple[str, tuple[ContextBlock, ...]]:
+    """Previous answer (Proposed): when selected and attempt 1's answer was readable,
+    the note and the request blocks followed by a previous_answer block; otherwise
+    nothing added."""
+    if not previous_answer_selected(metadata) or first_data is None:
+        return "", tuple(blocks)
+    shown = ContextBlock(
+        label=PREVIOUS_ANSWER_LABEL, text=canonical_json(cast(JsonValue, first_data))
+    )
+    return PREVIOUS_ANSWER_NOTE, (*blocks, shown)
 
 
 def basis_choices_block(packet: AdjudicationCasePacket, target_id: str) -> ContextBlock:

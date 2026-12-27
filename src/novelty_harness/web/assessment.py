@@ -26,7 +26,12 @@ from novelty_harness.adjudication.judge_no_decision import JUDGE_NO_DECISION_KEY
 from novelty_harness.adjudication.packet import AdjudicationCasePacket
 from novelty_harness.adjudication.prompts import RECOVERY_INSTRUCTION as PHASE7_RECOVERY_INSTRUCTION
 from novelty_harness.adjudication.repository import Phase7AdjudicationRepository
-from novelty_harness.adjudication.step_recovery import REJECTED_RULE_MARKER, STEP_RECOVERY_KEY
+from novelty_harness.adjudication.step_recovery import (
+    PREVIOUS_ANSWER_KEY,
+    PREVIOUS_ANSWER_SELECTOR,
+    REJECTED_RULE_MARKER,
+    STEP_RECOVERY_KEY,
+)
 from novelty_harness.application.evidence_phase5 import GRAPH_REF, Phase5EvidenceComponents
 from novelty_harness.application.evidence_phase6 import Phase6EvidenceComponents
 from novelty_harness.application.execution_budget import (
@@ -902,6 +907,8 @@ async def _run_with_clients(
             # ADR-099: a judge answer still refused after its retry is recorded as no
             # judge decision for that part and order, and the run goes on.
             metadata[JUDGE_NO_DECISION_KEY] = RECORD_NOTE
+            # A named whole-answer retry shows attempt 1's answer (Proposed).
+            metadata[PREVIOUS_ANSWER_KEY] = PREVIOUS_ANSWER_SELECTOR
         if batch:
             # Reference profile only: the compact display selects the ADR-065 batch
             # versions (p7-batch-*-v3); without it batches keep canonical-typed-v2.
