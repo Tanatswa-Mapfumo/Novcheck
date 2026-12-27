@@ -1138,6 +1138,8 @@ def report_only(
 
 def _journals(workdir: Path, runners: Sequence[Any], provider: Any) -> None:
     """As the web job's ``finally``: semantic call audits, observations, diagnostics."""
+    from novelty_harness.providers.deepseek import observation_record
+
     with contextlib.suppress(OSError):
         with (workdir / "semantic-calls.jsonl").open("w") as stream:
             for scoped in runners:
@@ -1145,7 +1147,7 @@ def _journals(workdir: Path, runners: Sequence[Any], provider: Any) -> None:
                     stream.write(audit.model_dump_json() + "\n")
         with (workdir / "model-observations.jsonl").open("w") as stream:
             for observation in provider.observations:
-                stream.write(json.dumps(asdict(observation)) + "\n")
+                stream.write(json.dumps(observation_record(observation)) + "\n")
         descriptor = os.open(
             workdir / "model-diagnostics.jsonl",
             os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW,
