@@ -164,6 +164,8 @@ def namespace(tmp_path, **changes):
         "phase6_max_sources_per_mcu": None,
         "search_review_failure_permission": None,
         "peak_hours_permission": None,
+        "search_max_documents": None,
+        "search_page_floor": None,
         "dry_run": False,
         "i_approve_paid_run": True,
     }

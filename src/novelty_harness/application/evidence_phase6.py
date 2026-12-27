@@ -13,7 +13,9 @@ from novelty_harness.evidence.graph.sqlalchemy_repository import (
 )
 from novelty_harness.evidence.mapping.prompts import MAPPER_PROMPT_VERSION
 from novelty_harness.evidence.phase6_pipeline import (
+    DISCOVERY_HASH_V1,
     Phase6EvidenceResult,
+    SourceSelectionRule,
     verify_evidence_against_mcus,
 )
 from novelty_harness.evidence.pipeline import EvidenceNormalizationResult
@@ -42,12 +44,15 @@ class Phase6EvidenceComponents:
         reask: StepReask | None = None,
         verifier_prompt_version: str = VERIFIER_PROMPT_VERSION,
         mapper_prompt_version: str = MAPPER_PROMPT_VERSION,
+        source_selection_rule: SourceSelectionRule = DISCOVERY_HASH_V1,
     ) -> None:
         self.runner = runner
         # ADR-056: both set only by the reference profile.
         self.reask = reask
         self.verifier_prompt_version = verifier_prompt_version
         self.mapper_prompt_version = mapper_prompt_version
+        # ADR-067: set to unit-rrf-v1 only by the reference profile.
+        self.source_selection_rule: SourceSelectionRule = source_selection_rule
         self.max_sources_per_mcu = max_sources_per_mcu
         self.max_expansions = max_expansions
         self.window_chars = window_chars
@@ -86,6 +91,7 @@ class Phase6EvidenceComponents:
                 reask=self.reask,
                 verifier_prompt_version=self.verifier_prompt_version,
                 mapper_prompt_version=self.mapper_prompt_version,
+                source_selection_rule=self.source_selection_rule,
             )
         finally:
             repository.close()
