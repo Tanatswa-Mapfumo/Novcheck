@@ -523,7 +523,7 @@ compatibility_decisions:
     status: PROPOSED_NOT_ACCEPTED
     artifact: docs/architecture/decisions/ADR-107-order-check-gate-capable.md
     branch: claude/v9-order-check (on claude/v9-adopt-plus 7f1ad518, unmerged)
-    scope: judge rubric v8 (same request bytes as v7) in the compact set; the order check counts a counterfactual difference only when a counterfactual could set Gate D; v7 records re-verify unchanged
-    independent_review: PENDING
+    scope: judge rubric v8 (same request bytes as v7) in the compact set; the order check counts a counterfactual difference only when a counterfactual could set Gate D; the store re-verifies under the pair's rubric; v7 records re-verify unchanged
+    independent_review: first review NOT CONFORMING (store re-verification ignored v8), fixed; re-review PENDING
     user_approval: REQUIRED_OWNER_DECISION_CARD (item 13)
     paid_calls: NONE

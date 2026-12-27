@@ -25,13 +25,14 @@ Under v8, `normalize_judge_finding` leaves out a counterfactual unless it could 
 
 `gates.evaluate_gate_d` now calls the same function, so the two conditions cannot drift apart.
 
-The rubric that both runs executed under selects the check, so v7 records re-verify unchanged. Choice by number (ADR-101) covers v7 and v8 (`NUMBERED_COUNTERFACTUAL_RUBRICS`).
+The rubric that both runs executed under selects the check, and the store's re-verification of a frozen judge resolution (`phase7_store`) normalizes the witness under the same rubric. v7 records re-verify unchanged, and v8 records re-verify under v8. Choice by number (ADR-101) covers v7 and v8 (`NUMBERED_COUNTERFACTUAL_RUBRICS`).
 
 ## Consequences
 
 - Less cautious: a part whose two runs differ only in counterfactuals that neither run could use is no longer unstable. Its other four fields must still agree.
 - That part cannot be ruled already-existing or new through the counterfactual, because neither run's counterfactual can set Gate D.
 - Retries are unchanged, so a retry still cannot change a verdict.
+- When a stable v8 pair has two different counterfactuals that cannot set Gate D, the first run's counterfactual is the witness. Gate D's record therefore names its nearest comparison and removed element, which enter the Gate D ID. Gate D's state cannot come from it.
 
 ## Tests
 
@@ -40,6 +41,6 @@ The rubric that both runs executed under selects the check, so v7 records re-ver
 - a gate-capable pair that differs: unstable;
 - the other fields: still compared;
 - the v8 request: equal to v7's;
-- `evaluate_gate_d`'s condition: unchanged.
+- the cases of the shared condition. That `evaluate_gate_d`'s condition is unchanged was checked by independent review against the parent, and by the zero-call replay of run 15's real answers.
 
 Registry tests are updated for the compact set.
