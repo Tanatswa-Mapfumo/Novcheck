@@ -200,6 +200,12 @@ def no_decision_reason(code: str) -> str | None:
         return text + ", so no retry was made"
     if retry is not None:
         text += ", and its one retry was refused because " + _refusal_words(retry)
+    else:
+        # The code drops the retry part when the retry was refused on the first answer's
+        # own rule. Only an unreadable first answer (above) has no retry; every other
+        # refusal was recorded after both attempts (JudgeRefusal.checked), so the retry
+        # was made and refused (Mac review, 27 Dec).
+        text += ", and its one retry was refused for the same reason"
     return text
 
 
