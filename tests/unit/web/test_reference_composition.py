@@ -620,3 +620,5 @@ async def test_unreadable_answers_are_journaled_on_the_reference_profile_only(
     else:
         assert journal is None
     assert not (tmp_path / "model-unreadable.jsonl").exists()
+    # ADR-085: the one transport resend is on the reference profile only.
+    assert kwargs["transport_retry_wait_seconds"] == (20.0 if kept else None)

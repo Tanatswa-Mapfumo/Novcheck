@@ -682,7 +682,7 @@ async def continue_job(
     )
     from novelty_harness.ports.adjudication import Phase7Ports
     from novelty_harness.ports.models import LLMCallConfig
-    from novelty_harness.providers.deepseek import DeepSeekProvider
+    from novelty_harness.providers.deepseek import TRANSPORT_RETRY_WAIT_SECONDS, DeepSeekProvider
     from novelty_harness.reporting.minimal import summarize_frozen_phase7
     from novelty_harness.runtime.artifacts.writer import RunArtifactWriter
     from novelty_harness.runtime.semantic.reask import StepReask
@@ -746,6 +746,8 @@ async def continue_job(
                 if reuse is None
                 else _SkipReused(LiveUsageJournal(usage_journal), reuse),
                 on_unreadable=UnreadableAnswerJournal(workdir / "model-unreadable.jsonl"),
+                # As web.assessment on the reference profile (ADR-085).
+                transport_retry_wait_seconds=TRANSPORT_RETRY_WAIT_SECONDS,
             )
             audited = assessment._AuditedModelProvider(  # pyright: ignore[reportPrivateUsage]
                 provider, workdir / "model-results.jsonl", journal_notes=True
