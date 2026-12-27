@@ -65,10 +65,10 @@ def test_vague_description_note_in_summary_and_evidence(report_shape):
 
 def test_other_reason_and_plural_wording(report_shape):
     count = len(report_shape.ir.target_findings)
+    assert count > 1  # the fixture has several parts, so the plural is always checked
     notice = _notice(report_shape, vague=False, count=count)
     summary = reader.render_reader_report(report_shape, direct_matches=notice).summary
-    if count > 1:
-        assert "For each of the parts marked [E1], [E2]" in summary
+    assert "For each of the parts marked [E1], [E2]" in summary
     assert "other checks did not allow the result to rely on that match" in summary
 
 
