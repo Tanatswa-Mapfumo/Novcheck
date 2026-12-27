@@ -25,8 +25,14 @@ async function poll(jobId) {
     const job = await api("/api/jobs/" + encodeURIComponent(jobId));
     $("state").textContent = job.state;
     $("stage").textContent = job.stage;
-    $("status-title").textContent = job.state === "succeeded" ? "Your report is ready" : "Assessment progress";
-    if (job.state === "succeeded") {
+    // ADR-105: a run that stopped at the freeze has no report yet; it is written separately.
+    const frozen = job.state === "succeeded" && job.formats.includes("frozen");
+    $("status-title").textContent = frozen ? "Findings frozen; report not written yet" : job.state === "succeeded" ? "Your report is ready" : "Assessment progress";
+    if (frozen) {
+      $("downloads").replaceChildren();
+      $("downloads").hidden = true;
+      $("progress-help").textContent = "This run stopped at the frozen findings. The report is written afterwards by the separate report step; nothing is offered here.";
+    } else if (job.state === "succeeded") {
       $("downloads").replaceChildren();
       const labels = {
         "summary.md": "Short report (2 pages)",

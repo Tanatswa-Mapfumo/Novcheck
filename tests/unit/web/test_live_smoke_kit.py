@@ -190,6 +190,7 @@ def namespace(tmp_path, **changes):
         "search_page_floor": None,
         "idea_file": None,
         "as_of": None,
+        "stop_after_freeze": False,
         "dry_run": False,
         "i_approve_paid_run": True,
     }
