@@ -817,6 +817,9 @@ def _check_set_aside_derivation(
     note = execution.recovery_set_aside
     if artifact.kind != "JUDGE_RUN" or note is None:
         raise JudgeSetAsideRejected("A judge set-aside is stored on a judge answer only")
+    # No attempt 2 was made: the stored answer is the one this call's audit hashed.
+    if execution.response_hash != execution.recovery_first_response_hash:
+        raise JudgeSetAsideRejected("Stored judge set-aside answer is not this call's answer")
     configurations = [
         a
         for a in artifacts

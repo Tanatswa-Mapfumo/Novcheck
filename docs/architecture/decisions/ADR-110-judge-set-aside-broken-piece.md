@@ -30,11 +30,12 @@ The application also adds a fixed sentence naming what was set aside and the rul
 
 The unchanged validator then reads the rest:
 - If it accepts the rest, that is the proposal. No retry is made, and no model call.
-- If it refuses the rest, the step goes on exactly as before: the one retry, then ADR-099.
+- If it refuses the rest, the step goes on exactly as before: the one retry, then ADR-099. A set-aside is never tried on an unreadable answer or after the model configuration changed.
 
 The execution record stores `recovery_set_aside` (rule and piece) with attempt 1's answer and hash.
 
 The store accepts a set-aside only when all of these hold:
+- the stored answer is this call's own answer (its response hash);
 - the committed judge configuration selects drop-v1;
 - attempt 1's stored answer really breaks the recorded rule, checked with its choices written out;
 - removing that piece, read as the adapter read it, re-derives the stored proposal hash.
@@ -54,7 +55,8 @@ If the owner sees a broken counterfactual as a sign that the whole answer is unr
 `tests/integration/test_phase7_judge_set_aside.py`:
 - a broken counterfactual is set aside, with 2 judge calls and no retry, and the run freezes and reloads with the sentence in its limitations;
 - without the selector, the same answer is retried and recorded as no decision;
-- the store refuses another rule, another proposal, and a configuration without the selector;
+- the store refuses another rule, another proposal, another answer, a piece that was not broken, and a missing configuration or one without the selector;
+- when the rest still fails, the retry and ADR-099 run as before;
 - foreign gaps are removed while the part's own gaps are kept;
 - an unknown selector value is refused.
 

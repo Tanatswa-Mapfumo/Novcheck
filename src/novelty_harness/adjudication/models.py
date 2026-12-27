@@ -255,6 +255,11 @@ class SemanticExecutionRecord(ContractModel):
             or self.recovery_fields is not None
         ):
             raise StepRecoveryItemsRejected("A judge set-aside carries no retry recovery")
+        if (
+            self.recovery_set_aside is not None
+            and self.recovery_first_response_hash != self.response_hash
+        ):
+            raise StepRecoveryItemsRejected("A judge set-aside keeps this call's own answer")
         patched = (
             self.recovery_patch is not None
             or self.recovery_field_patch is not None

@@ -412,6 +412,7 @@ class Phase7ModelAdapter:
             validating = False  # ADR-099: True only while the validator reads the answer
             request_hash: str | None = None  # ADR-110: set before the call is made
             actual_blocks: list[ContextBlock] = []
+            config_id = self.model_config_id
             try:
                 config_id = self.model_config_id
                 call_config = LLMCallConfig.model_validate(
@@ -565,7 +566,14 @@ class Phase7ModelAdapter:
                 # ADR-099: only the validator's refusal of an answer may be recorded,
                 # never a provider, configuration or audit error raised as a ValueError.
                 integrity = not validating or str(error) in _INTEGRITY_MESSAGES
-                if not attempt and setting_aside and not integrity and type(error) is ValueError:
+                if (
+                    not attempt
+                    and setting_aside
+                    and not integrity
+                    and readable is not False
+                    and type(error) is ValueError
+                    and self.model_config_id == config_id
+                ):
                     # ADR-110: a rule no retry can fix; remove only the broken piece of
                     # attempt 1's answer and validate the rest, with no model call.
                     kept = self._set_aside_proposal(
@@ -578,6 +586,7 @@ class Phase7ModelAdapter:
                         actual_blocks,
                         instruction,
                         runner.config.model,
+                        config_id,
                     )
                     if kept is not None:
                         self._record(
@@ -647,6 +656,7 @@ class Phase7ModelAdapter:
         actual_blocks: Sequence[ContextBlock],
         instruction: str,
         model_name: str | None,
+        config_id: str,
     ) -> T | None:
         """ADR-110: attempt 1's answer, read strictly as the store reads it, with only
         the broken piece removed, if the unchanged validator then accepts it; else None
@@ -680,7 +690,7 @@ class Phase7ModelAdapter:
             invocation_prompt_hash=canonical_hash(actual_blocks[0].text),
             prompt_version=audit.prompt_version,
             prompt_hash=canonical_hash(instruction),
-            model_config_id=self.model_config_id,
+            model_config_id=config_id,
             provider_name=audit.call.provider_name,
             execution_mode="SEMANTIC_RUNNER",
             request_hash=audit.request_hash,
