@@ -70,7 +70,10 @@ PROFILE = "private-alpha-reference-batch-v1"
 MODEL = "deepseek-v4-pro"
 MAX_OUTPUT_TOKENS = 32768
 MAX_REPORT_CALLS = 0
-HARD_CALL_CAP = 60  # owner-approved 2026-12-13T04:01Z, up to 60 calls a run (ADR-054)
+# Owner-approved 2026-12-13T04:01Z, up to 60 calls a run (ADR-054). PROPOSED: 75 (ADR-106),
+# for a fresh full run whose largest sizing is 45 to 60 calls; needs Tanatswa's card.
+HARD_CALL_CAP = 75
+DEFAULT_CALL_CAP = 60
 OVERALL_CALL_CAP = 169
 DEFAULT_DEADLINE_SECONDS = 5400
 MIN_DEADLINE_SECONDS = 1800
@@ -1034,7 +1037,8 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument(
         "--evidence-root", type=Path, default=ROOT / ".novelty-harness/alpha-evidence"
     )
-    parser.add_argument("--cap", type=int, default=HARD_CALL_CAP)
+    # ADR-106: the default stays 60; a run above it names --cap and its record covers it.
+    parser.add_argument("--cap", type=int, default=DEFAULT_CALL_CAP)
     parser.add_argument("--deadline-seconds", type=int, default=DEFAULT_DEADLINE_SECONDS)
     parser.add_argument("--approval-record", type=Path)
     parser.add_argument("--assumed-input-tokens-per-call", type=int, default=160_000)
