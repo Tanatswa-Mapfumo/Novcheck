@@ -407,3 +407,68 @@ async def test_a_reask_that_drops_a_part_whose_concepts_live_elsewhere_is_reaske
     )
     assert len(result.candidates) == 3 and len(result.combinations) == 1
     assert "candidates[2] of named proposal 1: no candidate of this answer states" in texts[2]
+
+
+def _with_summary(version: str, *, trimmed: bool) -> dict[str, object]:
+    """Fixture A plus a summary of candidates 1 and 2 that carries its own relationship
+    (Sensor controls lamp), which no inner step carries."""
+    data = answer(version, trimmed=trimmed)
+    candidates = cast(list[dict[str, Any]], data["candidates"])
+    statement = "Timer controls lamp. Sensor enables Timer."
+    summary = json.loads(json.dumps(candidates[1]))
+    summary["mcu"].update(
+        mcu_id="mcu_summary",
+        label="summary",
+        statement=statement,
+        features=[
+            {"feature_id": "f_sum_sensor", "concept": "Sensor"},
+            {"feature_id": "f_sum_lamp", "concept": "lamp"},
+        ],
+        relationships=[{"subject": "f_sum_sensor", "relation": "controls", "object": "f_sum_lamp"}],
+    )
+    summary["source_support"] = [statement]
+    candidates.append(summary)
+    return data
+
+
+@pytest.mark.asyncio
+async def test_a_summary_left_out_keeps_its_own_relationship(tmp_path):
+    """Mac review of v4, MAT-A (its probe), and m1: the framing re-ask also names the
+    summary; leaving the summary out loses its relationship and is re-asked."""
+    version = "decomposition-a-v3"
+    first = _with_summary(version, trimmed=False)
+    left_out = answer(version, trimmed=True)
+    provider = SequentialProvider([first, left_out, left_out])
+    runner = AlphaSemanticRunner(provider, recovery_dir=tmp_path, step_guards=True)
+    with pytest.raises(ValueError, match="^set-aside candidate feature not retained$"):
+        await runner.run(
+            SemanticTaskSpec("decompose_a", version, MCUDecomposition),
+            "Decompose.",
+            [ContextBlock(label="canonical_idea", text=idea().model_dump_json())],
+        )
+    texts = [
+        "\n".join(b.text for b in r["context"] if b.trusted_instruction) for r in provider.requests
+    ]
+    assert "Native rejection category PART_SCOPE_FRAMING" in texts[1]
+    assert "state candidates[5] as a combination of them instead" in texts[1]  # m1
+    assert (
+        "candidates[5] of named proposal 1: its relationships[0] is held by no candidate or "
+        "combination relationship of this answer"
+    ) in texts[2]
+    record = json.loads((tmp_path / "part-scope-v1.json").read_text())
+    assert record["stopped"] == ["decompose_a"]
+
+
+@pytest.mark.asyncio
+async def test_a_later_rejected_answer_is_not_a_baseline(tmp_path):
+    """Mac review of v4, m2: answer 2 (rejected again) adds an unnamed candidate that
+    answer 1 did not have as one; answer 3 may leave it out, since answer 1 is the
+    baseline."""
+    version = "decomposition-a-v3"
+    statement = "The relay controller uses less energy than a fixed timer."
+    second = _edit(answer(version, trimmed=False), {0, 1, 2, 3, 4}, c4={"mechanism": statement})
+    result, texts = await run(
+        tmp_path, version, [answer(version, trimmed=False), second, answer(version, trimmed=True)]
+    )
+    assert len(result.candidates) == 3
+    assert "PART_SCOPE_RETENTION" not in "\n".join(texts)

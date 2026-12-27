@@ -624,3 +624,45 @@ def test_seventh_round_feature_list_and_stem_forms() -> None:
         "candidates[0] of named proposal 1: the candidate stating exactly its statement lacks "
         "its features[2]; keep that candidate as it was",
     )
+
+
+def test_an_id_alone_never_records_a_featureless_candidate_as_kept() -> None:
+    """Mac review of v4, m3: "Only indoors." has no features; another candidate taking
+    its id does not keep it."""
+    idea, _, _ = valid()
+    result = candidates("A")
+    flags = [f for f in answer_snapshot(result, idea) if f.rule == "framing"]
+    assert flags[0].features == ()
+    thief = _with(_keep(result, {0, 1, 2}, combinations=True), 0, mcu_id=flags[0].mcu_id)
+    assert scope_outcomes(flags, thief)[0]["outcome"] == "set_aside_as_background"
+
+
+def test_a_summary_relationship_is_held_by_an_inner_step_naming_the_same_concepts() -> None:
+    """Ninth round: "sensor unit controls relay" is held by "Sensor controls relay"."""
+    from novelty_harness.domain.mcu import MCUFeature, MCURelationship
+
+    idea, _, _ = valid()
+    base = _keep(candidates("A"), {0, 1, 2}, combinations=False)
+    features = (
+        MCUFeature(feature_id="f_unit", concept="sensor unit"),
+        MCUFeature(feature_id="f_relay", concept="relay"),
+    )
+    rel = MCURelationship(subject="f_unit", relation="controls", object="f_relay")
+    summary = base.candidates[0].model_copy(
+        update={
+            "mcu": base.candidates[0].mcu.model_copy(
+                update={
+                    "mcu_id": "mcu_sum",
+                    "statement": "Sensor controls relay. Timer controls lamp.",
+                    "features": features,
+                    "relationships": (rel,),
+                }
+            )
+        }
+    )
+    flags = answer_snapshot(
+        base.model_copy(update={"candidates": (*base.candidates, summary)}), idea
+    )
+    assert flags[3].rule == "summary"
+    moved = [f for f in retention_faults(flags, base) if "relationships" in f]
+    assert moved == []

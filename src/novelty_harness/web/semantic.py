@@ -338,8 +338,12 @@ def _native_detail(
                 return ""
             idea = CanonicalIdeaRepresentation.model_validate_json(ideas[0])
             result = MCUDecomposition.model_validate_json(canonical_json(data), strict=True)
-            if message == FRAMING_MESSAGE:  # ADR-114
-                return describe_faults(framing_faults(result, idea), DECOMPOSITION_RULE, limit=None)
+            if message == FRAMING_MESSAGE:  # ADR-114: summary faults ride along (m1)
+                return describe_faults(
+                    framing_faults(result, idea) + summary_faults(result, idea),
+                    DECOMPOSITION_RULE,
+                    limit=None,
+                )
             if message == SUMMARY_MESSAGE:
                 return describe_faults(summary_faults(result, idea), DECOMPOSITION_RULE, limit=None)
             return describe_faults(
@@ -860,15 +864,27 @@ class AlphaSemanticRunner(SemanticRunner):
                                 for k in used
                             )
                         else:
-                            # Every candidate of this answer, named or not, is now held
-                            # to feature retention (Mac review of v3, MAT-2).
-                            named_proposals.append(text)
+                            # The first re-asked answer is the no-loss baseline: every
+                            # candidate and combination of it is held (Mac review of v3,
+                            # MAT-2). A later rejected answer adds only the candidates
+                            # it newly names, never demands a match with itself (m2).
                             idea = _context_idea(context)
-                            number = len(named_proposals)
-                            flagged.extend(answer_snapshot(named, idea, answer=number))
-                            flagged_combinations.extend(
-                                combination_snapshot(named, idea, answer=number)
-                            )
+                            number = len(named_proposals) + 1
+                            snapshot = answer_snapshot(named, idea, answer=number)
+                            if named_proposals:
+                                known = {(f.rule, f.statement) for f in flagged}
+                                snapshot = tuple(
+                                    f
+                                    for f in snapshot
+                                    if f.rule != "unnamed" and (f.rule, f.statement) not in known
+                                )
+                            else:
+                                flagged_combinations.extend(
+                                    combination_snapshot(named, idea, answer=number)
+                                )
+                            if snapshot:
+                                named_proposals.append(text)
+                                flagged.extend(snapshot)
                         last_named = named
                     except ValueError:
                         # Fail closed (minor 8): without its flags the retention check
@@ -916,11 +932,20 @@ class AlphaSemanticRunner(SemanticRunner):
                 if conflict:  # a rejected answer changed an earlier verdict: stop here
                     self._verdict_changed(spec.task_name, attempt, last_attempt)
                 if attempt >= last_attempt or unreadable:
-                    if scoped_run and flagged and last_named is not None:
-                        # The typed stop is recorded too (minor 7).
-                        self._record_part_scope(
-                            spec.task_name, scope_outcomes(flagged, last_named), stopped=True
-                        )
+                    if scoped_run and flagged:
+                        # The typed stop is recorded too (minor 7), against the LAST
+                        # answer when it can be read (v4 review m3).
+                        last = last_named
+                        try:
+                            last = MCUDecomposition.model_validate_json(
+                                canonical_json(self.capture.result.data), strict=True
+                            )
+                        except ValueError:
+                            pass
+                        if last is not None:
+                            self._record_part_scope(
+                                spec.task_name, scope_outcomes(flagged, last), stopped=True
+                            )
                     raise
                 if isinstance(error, _AlignmentRejection):
                     align_first = cast(AlignmentProposal, error.proposal)
