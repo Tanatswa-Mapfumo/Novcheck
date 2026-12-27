@@ -165,3 +165,69 @@ async def test_without_the_setting_the_reference_run_keeps_12_documents_and_v1(
     assert research.initial_scheduling == "unit-round-robin-v1"
     assert research.initial_page_floor is None
     assert not (tmp_path / "run-settings.json").exists()
+
+
+@pytest.mark.parametrize(
+    ("documents", "sources", "safe"),
+    [(36, 3, 400_000), (36, 1, 270_000), (36, 2, 340_000), (13, 1, 200_000), (24, 3, 370_000)],
+)
+def test_safe_assumed_input_is_derived_from_the_search_settings(documents, sources, safe):
+    """Mac review, 27 Dec: the spend stop must price a call at the largest Phase 7
+    request the settings allow; the default 160,000 is too small for any of them."""
+    assert live_smoke.safe_assumed_input_tokens(documents, sources) == safe
+    assert safe > 160_000
+
+
+def test_preflight_refuses_search_settings_with_too_small_an_assumed_input(tmp_path):
+    def check(**changes):
+        checks, facts = live_smoke.preflight(
+            namespace(tmp_path, search_max_documents=36, search_page_floor=3, **changes)
+        )
+        return by_name(checks)["assumed_input_covers_search"], facts
+
+    for assumed in (160_000, 399_999):
+        refused, facts = check(assumed_input_tokens_per_call=assumed)
+        assert not refused.ok and "at least 400000" in refused.detail
+        assert facts["safe_assumed_input_tokens_per_call"] == 400_000
+    assert check(assumed_input_tokens_per_call=400_000)[0].ok
+    # One source per unit needs less; the value follows the per-run Phase 6 setting.
+    one, facts = check(assumed_input_tokens_per_call=270_000, phase6_max_sources_per_mcu=1)
+    assert one.ok and facts["safe_assumed_input_tokens_per_call"] == 270_000
+    # Without per-run search documents nothing changes.
+    checks, facts = live_smoke.preflight(namespace(tmp_path))
+    assert "assumed_input_covers_search" not in by_name(checks)
+    assert "safe_assumed_input_tokens_per_call" not in facts
+
+
+@pytest.mark.parametrize(
+    "effective",
+    [
+        {"search_max_documents": 24, "search_page_floor": 3},
+        {"search_max_documents": 36, "search_page_floor": 2},
+        {"search_max_documents": None, "search_page_floor": None},
+    ],
+)
+def test_paid_run_refuses_effective_search_settings_that_differ(tmp_path, monkeypatch, effective):
+    """Mac review, 27 Dec: the effective-settings mismatch refusal covers search_*."""
+    import novelty_harness.web.config as config
+
+    private(tmp_path / "alpha.env", BASE_TEXT)
+    record = tmp_path / "approval.json"
+    record.write_text(json.dumps(approval(search_max_documents=36, search_page_floor=3)))
+    real = config.read_private_settings
+
+    def drifted(path):
+        return real(path).model_copy(update=effective)
+
+    monkeypatch.setattr(config, "read_private_settings", drifted)
+    args = namespace(
+        tmp_path,
+        cap=45,
+        approval_record=record,
+        search_max_documents=36,
+        search_page_floor=3,
+        assumed_input_tokens_per_call=400_000,
+    )
+    assert live_smoke.paid_run(args, [], {}) == 2
+    (refused,) = list((tmp_path / "evidence").glob("*/*/refused.json"))
+    assert json.loads(refused.read_text())["reason"] == "effective settings mismatch"
