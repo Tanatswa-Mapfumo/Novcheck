@@ -106,6 +106,32 @@ def test_a_clash_involving_a_role_or_rebuttal_is_kept_apart_too(other):
     assert {g.reason for g in gaps} == {"x", gap()["reason"]}
 
 
+@pytest.mark.parametrize("role", ["PROSECUTION_CASE", "DEFENSE_CASE"])
+@pytest.mark.parametrize("later", ["REBUTTAL", "JUDGE_RUN"])
+def test_a_single_role_entry_keeps_the_id_the_earlier_join_gave_it(role, later):
+    # The research loop before the judges joins the role cases alone, so a role's gap
+    # may already be dispatched under its own ID; a later clash must not rename it.
+    _, before = joined(artifact(role, gaps=[gap(reason="role")]))
+    _, after = joined(
+        artifact(role, gaps=[gap(reason="role")]), artifact(later, gaps=[gap(reason="later")])
+    )
+    by_reason = {g.reason: g.request_id for g in after}
+    assert by_reason["role"] == before[0].request_id == "judge-mcu_t-gap-1"
+    assert by_reason["later"].startswith("judge-mcu_t-gap-1-")
+
+
+def test_two_clashing_roles_get_the_same_ids_before_and_after_a_rebuttal():
+    roles = (
+        artifact("PROSECUTION_CASE", gaps=[gap(reason="one")]),
+        artifact("DEFENSE_CASE", gaps=[gap(reason="two")]),
+    )
+    _, before = joined(*roles)
+    _, after = joined(*roles, artifact("REBUTTAL", gaps=[gap(reason="three")]))
+    assert len(before) == 2
+    assert all(g.request_id.startswith("judge-mcu_t-gap-1-") for g in before)
+    assert set(before) <= set(after) and len(after) == 3
+
+
 @pytest.mark.parametrize(
     ("first", "second"),
     [
@@ -119,9 +145,8 @@ def test_two_roles_or_a_role_and_a_rebuttal_clashing_keep_both(first, second):
     b = artifact(second, gaps=[gap(reason="two")])
     _, forward = joined(a, b)
     _, backward = joined(b, a)
-    assert forward == backward
-    assert len(forward) == 2
-    assert all(g.request_id.startswith("judge-mcu_t-gap-1-") for g in forward)
+    assert set(forward) == set(backward)
+    assert len(forward) == 2 and len({g.request_id for g in forward}) == 2
 
 
 def test_one_judge_repeating_an_id_with_two_contents_is_also_kept_apart():

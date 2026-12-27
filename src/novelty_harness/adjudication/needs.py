@@ -645,6 +645,7 @@ def artifact_proposed_needs(
 # case or a rebuttal (two roles, or a role and its rebuttal, can also pick one ID for
 # different content); only a suffixed ID that is itself taken still ends the join.
 JUDGE_ID_SUFFIX_LENGTH = 12
+ROLE_KINDS = frozenset({"PROSECUTION_CASE", "DEFENSE_CASE"})
 
 
 def _conflict(field: str) -> NoReturn:
@@ -670,6 +671,18 @@ def _joined[T: InputClarificationNeed | ResearchGapRequest](
         if len(distinct) == 1:
             joined[key] = distinct[0]
             continue
+        # ADR-103: the research loop before the judges joins the role cases alone and
+        # may already have dispatched and recorded a role's gap under its own ID. So
+        # when exactly one distinct entry comes from a role case, it keeps that ID and
+        # only the others are suffixed; the earlier join gave it the same ID.
+        role_entries = [
+            entry
+            for entry in distinct
+            if any(kind in ROLE_KINDS and found_entry == entry for kind, found_entry in found)
+        ]
+        kept = role_entries[0] if len(role_entries) == 1 else None
+        if kept is not None:
+            joined[key] = kept
         # Sorted by the new ID, so the entries' order (which gap is dispatched first)
         # does not depend on artifact order either (independent review, 26 Dec).
         suffixed = {
@@ -677,6 +690,7 @@ def _joined[T: InputClarificationNeed | ResearchGapRequest](
             + "-"
             + canonical_hash(entry.model_dump(mode="json"))[:JUDGE_ID_SUFFIX_LENGTH]: entry
             for entry in distinct
+            if entry is not kept
         }
         for unique, entry in sorted(suffixed.items(), key=lambda pair: pair[0]):
             if unique in joined or unique in entries:
