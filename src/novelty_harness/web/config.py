@@ -11,11 +11,11 @@ from novelty_harness.research.review_failure import PERMISSION_ID_PATTERN
 
 ORDINARY_MAX_DEADLINE_SECONDS = 1800
 LIVE_SMOKE_MAX_DEADLINE_SECONDS = 5400
-# Owner-approved 2026-12-13T04:01Z, up to 60 calls a run (ADR-054). PROPOSED (ADR-106,
-# needs Tanatswa's card): 75 for a marked reference-profile live smoke run only; every
-# other run keeps 60 (ORDINARY_MAX_MODEL_CALLS).
+# Owner-approved 2026-12-13T04:01Z, up to 60 calls a run (ADR-054). PROPOSED: a marked
+# reference-profile live smoke run only may go to 75 (ADR-106) or 100 (ADR-109, only if
+# the run card picks 3 sources per part); every other run keeps 60.
 ORDINARY_MAX_MODEL_CALLS = 60
-LIVE_SMOKE_MAX_MODEL_CALLS = 75
+LIVE_SMOKE_MAX_MODEL_CALLS = 100
 # ADR-059: the Phase 6 per-unit source default; a per-run setting may only lower it.
 PHASE6_DEFAULT_MAX_SOURCES_PER_MCU = 3
 # ADR-068: the owner-approved (15 Dec 2026 21:56 UTC) per-run search documents for a
@@ -149,7 +149,7 @@ class AlphaSettings(BaseSettings):
         ):
             raise ValueError(
                 "deadlines above 1800 s require a marked reference-profile live smoke run "
-                "capped at 75 model calls"
+                "capped at 100 model calls"
             )
         return self
 

@@ -72,7 +72,9 @@ MAX_OUTPUT_TOKENS = 32768
 MAX_REPORT_CALLS = 0
 # Owner-approved 2026-12-13T04:01Z, up to 60 calls a run (ADR-054). PROPOSED: 75 (ADR-106),
 # for a fresh full run whose largest sizing is 45 to 60 calls; needs Tanatswa's card.
-HARD_CALL_CAP = 75
+# PROPOSED: 100 (ADR-109), for a fresh run comparing 3 sources per part (about 88 calls
+# with retries, FRESH-RUN-COST.md); needs Tanatswa's run card choosing 3 sources.
+HARD_CALL_CAP = 100
 DEFAULT_CALL_CAP = 60
 OVERALL_CALL_CAP = 169
 DEFAULT_DEADLINE_SECONDS = 5400
