@@ -484,6 +484,6 @@ compatibility_decisions:
     artifact: docs/architecture/decisions/ADR-106-live-smoke-call-cap-75.md
     branch: claude/v8-call-cap-75 (on claude/v7-card, unmerged)
     scope: live_smoke HARD_CALL_CAP and LIVE_SMOKE_MAX_MODEL_CALLS 60 to 75, above 60 only on a marked reference-profile live smoke run; ordinary runs keep 60
-    independent_review: PENDING
+    independent_review: CONFORMING WITH FINDINGS (minor, all fixed)
     user_approval: REQUIRED_OWNER_DECISION_CARD
     paid_calls: NONE

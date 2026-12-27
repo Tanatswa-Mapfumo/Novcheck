@@ -29,6 +29,20 @@ def test_run_bounds_accept_approved_values():
     live_smoke.validate_run_bounds(75, 5400)  # ADR-106 (proposed)
     live_smoke.validate_run_bounds(1, 1800)
     assert live_smoke.HARD_CALL_CAP == 75
+    assert live_smoke.parse(["--dry-run"]).cap == 60  # the default is unchanged
+
+
+def test_an_overlay_at_75_calls_reaches_the_settings(tmp_path):
+    from novelty_harness.web.config import read_private_settings
+
+    tmp_path.chmod(0o700)
+    base = tmp_path / "alpha.env"
+    base.write_text("DEEPSEEK_API_KEY=" + "k" * 24 + "\nNOVCHECK_ALPHA_PASSWORD=" + "p" * 24 + "\n")
+    base.chmod(0o600)
+    derived = tmp_path / "derived.env"
+    live_smoke.write_smoke_overlay(base, derived, live_smoke.overrides(75, 5400))
+    settings = read_private_settings(derived)
+    assert settings.max_model_calls == 75 and settings.deadline_seconds == 5400
 
 
 def test_web_default_deadline_is_unchanged_and_ordinary_configs_stay_capped():
