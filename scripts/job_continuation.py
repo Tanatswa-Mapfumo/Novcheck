@@ -668,6 +668,7 @@ async def continue_job(
     the real network (paid mode only). ``result`` is filled as the work proceeds, so a
     caller that cuts the work at its deadline still has every sent body."""
     from novelty_harness.adjudication.judge_no_decision import JUDGE_NO_DECISION_KEY, RECORD_NOTE
+    from novelty_harness.adjudication.judge_set_aside import JUDGE_SET_ASIDE_KEY, SET_ASIDE_NOTE
     from novelty_harness.adjudication.packet import build_adjudication_case
     from novelty_harness.adjudication.step_recovery import (
         PREVIOUS_ANSWER_KEY,
@@ -767,6 +768,8 @@ async def continue_job(
                     metadata[JUDGE_NO_DECISION_KEY] = RECORD_NOTE
                     # A named whole retry shows attempt 1's answer (Proposed).
                     metadata[PREVIOUS_ANSWER_KEY] = PREVIOUS_ANSWER_SELECTOR
+                    # ADR-110: a judge piece no retry can fix is set aside (Proposed).
+                    metadata[JUDGE_SET_ASIDE_KEY] = SET_ASIDE_NOTE
                 if batch:
                     metadata["batch_packet_projection"] = COMPACT_DISPLAY_VERSION
                     metadata["batch_recovery_note"] = BATCH_RECOVERY[0]
