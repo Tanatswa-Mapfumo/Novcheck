@@ -17,7 +17,7 @@ def test_kit_uses_the_recorded_reference_idea():
     assert live_smoke.REFERENCE_IDEA == small_reference_recording()[0]
 
 
-@pytest.mark.parametrize(("cap", "deadline"), [(0, 5400), (61, 5400), (60, 1799), (60, 5401)])
+@pytest.mark.parametrize(("cap", "deadline"), [(0, 5400), (76, 5400), (60, 1799), (60, 5401)])
 def test_run_bounds_refuse_raised_cap_or_unbounded_deadline(cap, deadline):
     with pytest.raises(ValueError):
         live_smoke.validate_run_bounds(cap, deadline)
@@ -25,11 +25,10 @@ def test_run_bounds_refuse_raised_cap_or_unbounded_deadline(cap, deadline):
 
 def test_run_bounds_accept_approved_values():
     live_smoke.validate_run_bounds(33, 5400)
-    live_smoke.validate_run_bounds(
-        60, 5400
-    )  # owner-approved 2026-12-13T04:01Z, up to 60 calls a run (ADR-054)
+    live_smoke.validate_run_bounds(60, 5400)  # ADR-054
+    live_smoke.validate_run_bounds(75, 5400)  # ADR-106 (proposed)
     live_smoke.validate_run_bounds(1, 1800)
-    assert live_smoke.HARD_CALL_CAP == 60
+    assert live_smoke.HARD_CALL_CAP == 75
 
 
 def test_web_default_deadline_is_unchanged_and_ordinary_configs_stay_capped():
@@ -43,18 +42,27 @@ def test_web_default_deadline_is_unchanged_and_ordinary_configs_stay_capped():
         deadline_seconds=5400,
         live_smoke_run=True,
         execution_profile=live_smoke.PROFILE,
-        max_model_calls=60,
+        max_model_calls=75,  # ADR-106 (proposed)
         _env_file=None,
     )
-    with pytest.raises(ValueError):  # reference profile but cap above 60
+    with pytest.raises(ValueError):  # reference profile but cap above 75
         AlphaSettings(
             **SECRETS,
             deadline_seconds=5400,
             live_smoke_run=True,
             execution_profile=live_smoke.PROFILE,
-            max_model_calls=61,
+            max_model_calls=76,
             _env_file=None,
         )
+    for marked, profile in ((False, live_smoke.PROFILE), (True, "legacy-v1")):
+        with pytest.raises(ValueError):  # 61 to 75 only on a marked reference live smoke run
+            AlphaSettings(
+                **SECRETS,
+                live_smoke_run=marked,
+                execution_profile=profile,
+                max_model_calls=61,
+                _env_file=None,
+            )
     with pytest.raises(ValueError):  # never above 90 minutes
         AlphaSettings(
             **SECRETS,
