@@ -2,7 +2,7 @@
 
 artifact_proposed_needs keeps such a clash between JUDGE_RUN answers as separate
 entries with content-derived IDs, independent of artifact order. Equal entries join as
-one, and a clash involving a role case or a rebuttal still ends the join.
+one. ADR-103 (Proposed): a clash involving a role case or a rebuttal is kept apart too.
 """
 
 import json
@@ -95,11 +95,33 @@ def test_no_clash_is_unchanged():
 
 
 @pytest.mark.parametrize("other", ["PROSECUTION_CASE", "DEFENSE_CASE", "REBUTTAL"])
-def test_a_clash_involving_a_role_or_rebuttal_still_ends_the_join(other):
-    with pytest.raises(ValueError, match="Proposed research gap ID conflicts"):
-        joined(artifact(other, gaps=[gap(reason="x")]), artifact("JUDGE_RUN", gaps=[gap()]))
-    with pytest.raises(ValueError, match="Proposed input need ID conflicts"):
-        joined(artifact(other, needs=[need(reason="x")]), artifact("JUDGE_RUN", needs=[need()]))
+def test_a_clash_involving_a_role_or_rebuttal_is_kept_apart_too(other):
+    # ADR-103: a role case or a rebuttal clashing with a judge keeps both entries.
+    needs, gaps = joined(
+        artifact(other, gaps=[gap(reason="x")], needs=[need(reason="x")]),
+        artifact("JUDGE_RUN", gaps=[gap()], needs=[need()]),
+    )
+    assert len(gaps) == 2 and len({g.request_id for g in gaps}) == 2
+    assert len(needs) == 2 and len({n.need_id for n in needs}) == 2
+    assert {g.reason for g in gaps} == {"x", gap()["reason"]}
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ("PROSECUTION_CASE", "DEFENSE_CASE"),
+        ("PROSECUTION_CASE", "REBUTTAL"),
+        ("DEFENSE_CASE", "REBUTTAL"),
+    ],
+)
+def test_two_roles_or_a_role_and_a_rebuttal_clashing_keep_both(first, second):
+    a = artifact(first, gaps=[gap(reason="one")])
+    b = artifact(second, gaps=[gap(reason="two")])
+    _, forward = joined(a, b)
+    _, backward = joined(b, a)
+    assert forward == backward
+    assert len(forward) == 2
+    assert all(g.request_id.startswith("judge-mcu_t-gap-1-") for g in forward)
 
 
 def test_one_judge_repeating_an_id_with_two_contents_is_also_kept_apart():
@@ -128,10 +150,10 @@ def test_equal_judge_and_role_entries_join_as_one():
     assert [g.request_id for g in gaps] == ["judge-mcu_t-gap-1"]
 
 
-def test_a_judge_equal_to_a_role_entry_and_a_different_judge_still_end_the_join():
-    with pytest.raises(ValueError, match="Proposed research gap ID conflicts"):
-        joined(
-            artifact("PROSECUTION_CASE", gaps=[gap()]),
-            artifact("JUDGE_RUN", gaps=[gap()]),
-            artifact("JUDGE_RUN", gaps=[gap(reason="second judge")]),
-        )
+def test_a_judge_equal_to_a_role_entry_and_a_different_judge_keep_two_entries():
+    _, gaps = joined(
+        artifact("PROSECUTION_CASE", gaps=[gap()]),
+        artifact("JUDGE_RUN", gaps=[gap()]),
+        artifact("JUDGE_RUN", gaps=[gap(reason="second judge")]),
+    )
+    assert len(gaps) == 2

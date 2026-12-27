@@ -639,9 +639,11 @@ def artifact_proposed_needs(
 # (fourth try, 26 Dec 2026: three targets, "judge-<target>-gap-1"). Such a clash between
 # JUDGE_RUN answers only is kept as separate entries: each distinct entry gets its ID
 # plus "-" and the first 12 characters of its content hash, and the entries are ordered
-# by that ID, so neither depends on artifact order. Equal entries still join as one; a
-# clash that involves a role case or a rebuttal still ends the join, as before. No
+# by that ID, so neither depends on artifact order. Equal entries still join as one. No
 # request byte changes.
+# ADR-103 (Proposed, owner decision): the same holds for a clash that involves a role
+# case or a rebuttal (two roles, or a role and its rebuttal, can also pick one ID for
+# different content); only a suffixed ID that is itself taken still ends the join.
 JUDGE_ID_SUFFIX_LENGTH = 12
 
 
@@ -661,15 +663,13 @@ def _joined[T: InputClarificationNeed | ResearchGapRequest](
 
     joined: dict[str, T] = {}
     for key, found in entries.items():
-        distinct: list[T] = []
+        distinct: list[T] = []  # every kind of answer (ADR-103)
         for _, entry in found:
             if entry not in distinct:
                 distinct.append(entry)
         if len(distinct) == 1:
             joined[key] = distinct[0]
             continue
-        if any(kind != "JUDGE_RUN" for kind, _ in found):
-            _conflict(field)
         # Sorted by the new ID, so the entries' order (which gap is dispatched first)
         # does not depend on artifact order either (independent review, 26 Dec).
         suffixed = {

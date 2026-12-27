@@ -479,3 +479,11 @@ compatibility_decisions:
     independent_review: CONFORMING (re-review after one fix round)
     user_approval: REQUIRED_OWNER_DECISION_CARD
     paid_calls: NONE
+  ADR-103:
+    status: PROPOSED_NOT_ACCEPTED
+    artifact: docs/architecture/decisions/ADR-103-role-and-rebuttal-gap-ids-unique-at-the-join.md
+    branch: claude/v7-role-label-clash (on 6939cb52, unmerged)
+    scope: artifact_proposed_needs keeps a gap or need ID clash that involves a role case or a rebuttal as separate suffixed entries (ADR-102's rule for judges); no request, validator, guard, limit or schema change
+    independent_review: PENDING
+    user_approval: REQUIRED_OWNER_DECISION_CARD
+    paid_calls: NONE
