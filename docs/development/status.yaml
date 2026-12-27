@@ -541,4 +541,11 @@ compatibility_decisions:
     scope: judge rubric v8 (same request bytes as v7) in the compact set; the order check counts a counterfactual difference only when a counterfactual could set Gate D; the store re-verifies under the pair's rubric; v7 records re-verify unchanged
     independent_review: first review NOT CONFORMING (store re-verification ignored v8), fixed; re-review CONFORMING WITH FINDINGS (store round-trip test added)
     user_approval: REQUIRED_OWNER_DECISION_CARD (item 13)
+  ADR-110:
+    status: PROPOSED_NOT_ACCEPTED
+    artifact: docs/architecture/decisions/ADR-110-judge-set-aside-broken-piece.md
+    branch: claude/v10-judge-set-aside (on claude/v9-adopt-plus 7f1ad518 plus the stale-test fix, unmerged)
+    scope: phase7_judge_set_aside=drop-v1 on the reference profile; a judge answer refused for one of four rules no retry can fix keeps the rest, the broken piece (counterfactual or foreign needs) is set aside with no model call; the store re-derives it from attempt 1
+    independent_review: CONFORMING WITH FINDINGS (fixed - response-hash binding, unreadable and configuration paths, tests; the step log still shows attempt 1 as refused with no retry)
+    user_approval: REQUIRED_OWNER_DECISION_CARD (item 10)
     paid_calls: NONE

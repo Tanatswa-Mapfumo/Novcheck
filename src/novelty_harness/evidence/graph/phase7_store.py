@@ -1,7 +1,7 @@
 """Sealed Phase 7 assessment-context transactions in the Phase 6 database."""
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from functools import partial
 from typing import cast
 from uuid import uuid4
@@ -77,6 +77,13 @@ from novelty_harness.adjudication.judge_no_decision import (
     check_no_decision,
     judge_no_decision_selected,
     with_no_judge_decisions,
+)
+from novelty_harness.adjudication.judge_set_aside import (
+    FOREIGN_TARGET_RULE,
+    NEAREST_NOT_CITED_RULE,
+    JudgeSetAsideRejected,
+    judge_set_aside_selected,
+    set_aside,
 )
 from novelty_harness.adjudication.method_registry import (
     DEFAULT_METHOD_SET,
@@ -744,9 +751,18 @@ def load_phase7_artifacts_in_session(
     return artifacts
 
 
-def _check_step_items(artifact: Phase7Artifact, packet: AdjudicationCasePacket) -> None:
+def _check_step_items(
+    artifact: Phase7Artifact,
+    packet: AdjudicationCasePacket,
+    artifacts: Sequence[AnyPhase7Artifact] = (),
+) -> None:
     """ADR-084: a stored execution's step recovery items must fit the packet."""
     execution = artifact.execution
+    if execution is not None and execution.recovery_set_aside is not None:
+        try:  # ADR-110
+            _check_set_aside_derivation(artifact, execution, packet, artifacts)
+        except (JudgeSetAsideRejected, StepRecoveryItemsRejected) as error:
+            raise Phase7AuthorityError(str(error)) from error
     if execution is not None and execution.recovery_field_patch is not None:
         try:  # ADR-098
             _check_field_patch_derivation(artifact.kind, execution, packet)
@@ -789,6 +805,79 @@ def _check_step_patch_derivation(
         raise StepRecoveryItemsRejected("Stored step list patch does not re-derive") from error
     if canonical_hash(derived) != execution.proposal_hash:
         raise StepRecoveryItemsRejected("Stored step list patch does not re-derive the proposal")
+
+
+def _check_set_aside_derivation(
+    artifact: Phase7Artifact,
+    execution: SemanticExecutionRecord,
+    packet: AdjudicationCasePacket,
+    artifacts: Sequence[AnyPhase7Artifact],
+) -> None:
+    """ADR-110: a set-aside is allowed only under a judge configuration selecting
+    drop-v1; attempt 1's stored answer (bound to its response_hash by the record) must
+    really break the recorded rule; removing only that piece, read as the adapter read
+    it, must give the stored proposal."""
+    note = execution.recovery_set_aside
+    if artifact.kind != "JUDGE_RUN" or note is None:
+        raise JudgeSetAsideRejected("A judge set-aside is stored on a judge answer only")
+    # No attempt 2 was made: the stored answer is the one this call's audit hashed.
+    if execution.response_hash != execution.recovery_first_response_hash:
+        raise JudgeSetAsideRejected("Stored judge set-aside answer is not this call's answer")
+    configurations = [
+        a
+        for a in artifacts
+        if a.kind == "SEMANTIC_CONFIGURATION" and a.artifact_id == execution.configuration_id
+    ]
+    if len(configurations) != 1:
+        raise JudgeSetAsideRejected("A judge set-aside has no committed configuration")
+    config = SemanticConfiguration.model_validate_json(configurations[0].document_json)
+    actual = config.configuration.get("config")
+    metadata = actual.get("metadata") if isinstance(actual, dict) else None
+    if not (isinstance(metadata, dict) and judge_set_aside_selected(metadata)):
+        raise JudgeSetAsideRejected("A judge set-aside needs the drop-v1 selector")
+    try:
+        first = JudgeFinding.model_validate_json(
+            canonical_json(execution.recovery_first_response), strict=True
+        )
+        resolved = _resolve_choices(execution, first, packet)
+    except ValueError as error:  # pydantic ValidationError is a ValueError
+        raise JudgeSetAsideRejected("Stored judge set-aside does not re-derive") from error
+    if not _breaks_set_aside_rule(resolved, note.rule, packet):
+        raise JudgeSetAsideRejected("Stored judge set-aside removed a piece that was not broken")
+    removed = set_aside(first, note.rule)
+    if removed is None or removed[1] != note:
+        raise JudgeSetAsideRejected("Stored judge set-aside does not re-derive")
+    try:
+        derived = clarify_unproved_gate_d(_resolve_choices(execution, removed[0], packet), packet)
+    except ValueError as error:
+        raise JudgeSetAsideRejected("Stored judge set-aside does not re-derive") from error
+    if canonical_hash(derived) != execution.proposal_hash:
+        raise JudgeSetAsideRejected("Stored judge set-aside does not re-derive the proposal")
+
+
+def _breaks_set_aside_rule(
+    finding: JudgeFinding, rule: str, packet: AdjudicationCasePacket
+) -> bool:
+    """ADR-110: whether attempt 1's answer (choices written out) breaks ``rule``."""
+    if rule == FOREIGN_TARGET_RULE:
+        return any(
+            item.target_id != finding.target_id
+            for item in (*finding.input_needs, *finding.research_gaps)
+        )
+    counterfactual = finding.counterfactual
+    profile = next((p for p in packet.target_profiles if p.target_id == finding.target_id), None)
+    if counterfactual is None or profile is None:
+        return False
+    try:
+        localization = validate_counterfactual(
+            packet, TargetRef(kind=profile.target_kind, id=finding.target_id), counterfactual
+        )
+    except ValueError as error:
+        return type(error) is ValueError and str(error) == rule
+    return (
+        rule == NEAREST_NOT_CITED_RULE
+        and localization.nearest_comparison_id not in finding.phase6_basis_ids
+    )
 
 
 def _resolve_choices[M: BaseModel](
@@ -1409,7 +1498,7 @@ def record_phase7_artifact(
         or artifact.document_json != canonical_json(proposal)
     ):
         raise Phase7AuthorityError("Artifact document differs from its scoped proposal")
-    _check_step_items(artifact, packet)
+    _check_step_items(artifact, packet, committed)
     validate_semantic_execution(artifact, committed)
     with Session(engine) as session, session.begin():
         in_session = load_phase7_artifacts_in_session(session, run_id)
@@ -2090,7 +2179,7 @@ def _validate_phase7_freeze_in_session(
                 frozen=frozen,
             )
         if isinstance(artifact, Phase7Artifact):
-            _check_step_items(artifact, packet)
+            _check_step_items(artifact, packet, artifacts)
             validate_semantic_execution(artifact, artifacts, frozen=frozen)
         elif artifact.kind not in {"PROSECUTION_CASE", "DEFENSE_CASE"}:
             raise Phase7AuthorityError("Unsupported batch artifact kind")
