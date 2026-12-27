@@ -26,7 +26,7 @@ def test_run_bounds_refuse_raised_cap_or_unbounded_deadline(cap, deadline):
 def test_run_bounds_accept_approved_values():
     live_smoke.validate_run_bounds(33, 5400)
     live_smoke.validate_run_bounds(60, 5400)  # ADR-054
-    live_smoke.validate_run_bounds(75, 5400)  # ADR-106 (proposed)
+    live_smoke.validate_run_bounds(75, 5400)  # ADR-106
     live_smoke.validate_run_bounds(1, 1800)
     assert live_smoke.HARD_CALL_CAP == 75
     assert live_smoke.parse(["--dry-run"]).cap == 60  # the default is unchanged
@@ -56,7 +56,7 @@ def test_web_default_deadline_is_unchanged_and_ordinary_configs_stay_capped():
         deadline_seconds=5400,
         live_smoke_run=True,
         execution_profile=live_smoke.PROFILE,
-        max_model_calls=75,  # ADR-106 (proposed)
+        max_model_calls=75,  # ADR-106
         _env_file=None,
     )
     with pytest.raises(ValueError):  # reference profile but cap above 75

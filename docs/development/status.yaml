@@ -520,10 +520,10 @@ compatibility_decisions:
     user_approval: WITH_THE_RUN_CARD
     paid_calls: NONE
   ADR-106:
-    status: PROPOSED_NOT_ACCEPTED
+    status: ACCEPTED
     artifact: docs/architecture/decisions/ADR-106-live-smoke-call-cap-75.md
-    branch: claude/v8-call-cap-75 ec0f7b36 (on claude/v7-card 4fffcf82, unmerged)
+    branch: claude/v8-call-cap-75 ec0f7b36, merged on main via claude/v10-run-cap-plus 68837b1f
     scope: live_smoke HARD_CALL_CAP and LIVE_SMOKE_MAX_MODEL_CALLS 60 to 75, above 60 only on a marked reference-profile live smoke run; ordinary runs keep 60
-    independent_review: CONFORMING WITH FINDINGS (minor, all fixed); Mac 27 Dec reviewed, no finding
-    user_approval: REQUIRED_OWNER_DECISION_CARD
+    independent_review: CONFORMING WITH FINDINGS (minor, all fixed); Mac 27 Dec: ec0f7b36 CONFORMING, 68837b1f CONFORMING WITH FINDINGS (stale comments, fixed)
+    user_approval: "card cmsg_013vPvbKqECnSwXDG4Wp1FhmVUMkkbkNWXu4qQLLgS5Hy1, 2026-12-27T15:53:24Z, Yes, run the relay draft now"
     paid_calls: NONE

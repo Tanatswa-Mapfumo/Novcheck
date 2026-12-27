@@ -11,8 +11,8 @@ from novelty_harness.research.review_failure import PERMISSION_ID_PATTERN
 
 ORDINARY_MAX_DEADLINE_SECONDS = 1800
 LIVE_SMOKE_MAX_DEADLINE_SECONDS = 5400
-# Owner-approved 2026-12-13T04:01Z, up to 60 calls a run (ADR-054). PROPOSED (ADR-106,
-# needs Tanatswa's card): 75 for a marked reference-profile live smoke run only; every
+# Owner-approved 2026-12-13T04:01Z, up to 60 calls a run (ADR-054). ADR-106 (Accepted,
+# owner card 2026-12-27T15:53:24Z): 75 for a marked reference-profile live smoke run only; every
 # other run keeps 60 (ORDINARY_MAX_MODEL_CALLS).
 ORDINARY_MAX_MODEL_CALLS = 60
 LIVE_SMOKE_MAX_MODEL_CALLS = 75

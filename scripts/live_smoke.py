@@ -70,8 +70,8 @@ PROFILE = "private-alpha-reference-batch-v1"
 MODEL = "deepseek-v4-pro"
 MAX_OUTPUT_TOKENS = 32768
 MAX_REPORT_CALLS = 0
-# Owner-approved 2026-12-13T04:01Z, up to 60 calls a run (ADR-054). PROPOSED: 75 (ADR-106),
-# for a fresh full run whose largest sizing is 45 to 60 calls; needs Tanatswa's card.
+# Owner-approved 2026-12-13T04:01Z, up to 60 calls a run (ADR-054). 75 (ADR-106, Accepted:
+# owner card 2026-12-27T15:53:24Z) for a marked reference-profile live smoke run; --cap default stays 60.
 HARD_CALL_CAP = 75
 DEFAULT_CALL_CAP = 60
 OVERALL_CALL_CAP = 169

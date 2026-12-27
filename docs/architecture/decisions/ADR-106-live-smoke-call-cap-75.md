@@ -1,6 +1,6 @@
 # ADR-106: per-run call cap of 75 for a marked live smoke run
 
-Status: Proposed (27 Dec 2026, cloud). NEEDS TANATSWA'S CARD: this raises a limit.
+Status: **Accepted**. Owner card cmsg_013vPvbKqECnSwXDG4Wp1FhmVUMkkbkNWXu4qQLLgS5Hy1 answered 2026-12-27T15:53:24Z, "Yes, run the relay draft now" ("Per-run limit goes from 60 to 75 calls. Up to 75 calls and 3.50 dollars, 1.40 to 1.80 expected, about 45 minutes. Totals rise to 560 calls and 12 dollars. One source per part. Report free afterwards."). Merged on main from claude/v10-run-cap-plus 68837b1f. Mac review 27 Dec: ec0f7b36 CONFORMING; 68837b1f CONFORMING WITH FINDINGS (src/scripts/tests identical to ec0f7b36; 75 passed; minor stale 'Proposed' comments, fixed here). Earlier status: Proposed (27 Dec 2026, cloud), needed Tanatswa's card because it raises a limit.
 
 ## Context
 
