@@ -389,3 +389,15 @@ def test_compile_and_export_takes_the_note_through_the_guard() -> None:
     source = inspect.getsource(cont.compile_and_export)
     assert "direct_matches=direct_matches_or_none(" in source
     assert "direct_match_notice(" not in source
+
+
+def test_a_network_refusal_while_building_the_note_still_stops_the_step(monkeypatch) -> None:
+    """Independent review, 27 Dec: only ordinary failures become 'note unavailable'."""
+    import novelty_harness.reporting.direct_match_notice as notice_module
+
+    def refused(*args, **kwargs):
+        raise cont.ContinuationRefused("network blocked")
+
+    monkeypatch.setattr(notice_module, "direct_match_notice", refused)
+    with pytest.raises(cont.ContinuationRefused):
+        cont.direct_matches_or_none(_NoticeRepository(fail=False), "asm_x", "p7frozen_x")

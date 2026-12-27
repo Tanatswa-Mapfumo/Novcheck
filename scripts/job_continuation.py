@@ -949,6 +949,8 @@ def direct_matches_or_none(repository: Any, assessment_id: Any, adjudication_id:
 
     try:
         return direct_match_notice(repository, assessment_id, adjudication_id)
+    except ContinuationRefused:
+        raise  # the no-network guard's refusal still stops the step
     except Exception as error:
         print(
             f"Direct-match note unavailable ({type(error).__name__}); "
