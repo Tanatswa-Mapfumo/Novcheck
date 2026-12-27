@@ -479,3 +479,11 @@ compatibility_decisions:
     independent_review: CONFORMING (re-review after one fix round)
     user_approval: REQUIRED_OWNER_DECISION_CARD
     paid_calls: NONE
+  ADR-105:
+    status: PROPOSED_NOT_ACCEPTED
+    artifact: docs/architecture/decisions/ADR-105-live-smoke-stop-after-freeze.md
+    branch: claude/v8-stop-at-freeze (on claude/v7-card, unmerged)
+    scope: live_smoke --stop-after-freeze ends the paid job at the Phase 7 freeze (frozen.json, job succeeds with the frozen output alone); job_continuation --report-only --report-from-live-smoke writes the report at 0 calls; no validator, guard, limit or request change
+    independent_review: PENDING
+    user_approval: WITH_THE_RUN_CARD
+    paid_calls: NONE

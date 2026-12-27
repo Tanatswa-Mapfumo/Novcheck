@@ -1,0 +1,209 @@
+"""ADR-105: the recorded reference workflow, run as a live smoke job that stops at the
+Phase 7 freeze, then finished by the separate zero-call report step on its evidence folder.
+
+No network, no credential, no model call beyond the recording: the paid part's model
+calls are answered by the same recording as test_reference_batch_alpha.py."""
+
+import asyncio
+import hashlib
+import json
+import shutil
+from datetime import date
+from pathlib import Path
+from types import SimpleNamespace
+
+import httpx
+import pytest
+
+from novelty_harness.adjudication.batch_frozen import FrozenAdjudicationV2
+from novelty_harness.application.evidence_phase5 import GRAPH_REF
+from novelty_harness.domain.assessment import AssessmentRequest
+from novelty_harness.evidence.graph.sqlalchemy_repository import SqlAlchemyEvidenceGraphRepository
+from novelty_harness.reporting.reader import render_reader_report, validate_reader_renditions
+from novelty_harness.web.assessment import run_live_assessment
+from novelty_harness.web.config import AlphaSettings
+from scripts import job_continuation as cont
+from scripts import live_smoke
+from tests.fixtures.reference_alpha_transport import ReferenceHTTPRecording
+
+AS_OF = date(2026, 11, 29)
+
+
+@pytest.fixture(scope="module")
+def frozen_workflow(tmp_path_factory):
+    root = tmp_path_factory.mktemp("stop-after-freeze")
+    job = root / "data" / "jobs" / ("f" * 32)
+    job.mkdir(parents=True)
+    recording = ReferenceHTTPRecording()
+    original = httpx.AsyncClient
+
+    def clients(**kwargs):
+        return original(transport=httpx.MockTransport(recording), **kwargs)
+
+    settings = AlphaSettings.model_validate(
+        {
+            "DEEPSEEK_API_KEY": "recorded-only-key",
+            "password": "recorded-only-owner-password",
+            "execution_profile": "private-alpha-reference-batch-v1",
+            "model": "deepseek-v4-pro",
+            "max_model_calls": 33,
+            "max_report_calls": 0,
+            "max_output_tokens": 32768,
+            "live_smoke_run": True,
+            "stop_after_freeze": True,
+        }
+    )
+    request = AssessmentRequest(
+        idea_id="idea_reference_alpha", input_text=recording.input_text, as_of=AS_OF
+    )
+    progress: list[str] = []
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(httpx, "AsyncClient", clients)
+        result = asyncio.run(
+            run_live_assessment(request, settings=settings, data_dir=job, progress=progress.append)
+        )
+    # What the job store and worker add around the assessment (see web/jobs.py).
+    (job / "request.json").write_text(
+        json.dumps({"idea": recording.input_text, "as_of": AS_OF.isoformat()})
+    )
+    (job / "status.json").write_text(
+        json.dumps({"state": "succeeded", "stage": "Frozen; report step owed"})
+    )
+    evidence = root / "evidence" / "20261227" / "live-smoke-01"
+    evidence.mkdir(parents=True)
+    (evidence / "live-submission-approval.json").write_text(
+        json.dumps({"status": "EXPLICITLY_APPROVED", "stop_after_freeze": True})
+    )
+    shutil.copytree(job, evidence / "job", symlinks=True)
+    summary = live_smoke.summarize_job(evidence / "job")
+    live_smoke.dump(evidence / "summary.json", summary)
+    yield SimpleNamespace(
+        root=root,
+        job=job,
+        evidence=evidence,
+        recording=recording,
+        result=result,
+        request=request,
+        summary=summary,
+        progress=progress,
+    )
+
+
+def test_the_live_smoke_job_ends_at_the_freeze_with_no_report(frozen_workflow):
+    world = frozen_workflow
+    result = world.result
+    assert set(result.outputs) == {"frozen"}
+    assert result.report_id.startswith("p7frozen_")
+    record = json.loads(result.outputs["frozen"].read_text())
+    store = world.job / "runs" / result.assessment_id / GRAPH_REF
+    assert record == {
+        "contract_kind": "private-alpha-frozen-stop-v1",
+        "assessment_id": result.assessment_id,
+        "adjudication_id": result.report_id,
+        "phase7_run_id": record["phase7_run_id"],
+        "store": f"runs/{result.assessment_id}/{GRAPH_REF}",
+        "frozen_store_sha256": hashlib.sha256(store.read_bytes()).hexdigest(),
+        "report_step_owed": True,
+    }
+    repository = SqlAlchemyEvidenceGraphRepository(store, read_only=True)
+    try:
+        frozen = repository.load_frozen_adjudication(
+            result.assessment_id, adjudication_id=result.report_id
+        )
+        assert isinstance(frozen, FrozenAdjudicationV2)
+    finally:
+        repository.close()
+    # The paid part made every Phase 7 call and no report call; nothing was exported.
+    assert world.recording.tasks.count("phase7_batch_prosecution") == 1
+    assert world.recording.tasks.count("phase7_judge") >= 2
+    assert all(not task.startswith("phase8") for task in world.recording.tasks)
+    assert not list((world.job / "runs").glob("*/reports"))
+    assert world.progress[-1] == "Frozen; the report is written afterwards at no cost"
+    settings = json.loads((world.job / "run-settings.json").read_text())
+    assert settings["stop_after_freeze"] is True
+    assert world.summary["stop_after_freeze"] is True
+    assert world.summary["adjudication_id"] == result.report_id
+    assert world.summary["frozen_store_sha256"] == record["frozen_store_sha256"]
+    assert world.summary["report_step"] == {"owed": True, "model_calls": 0}
+
+
+def test_the_report_step_finishes_the_report_from_the_evidence_folder(frozen_workflow):
+    world = frozen_workflow
+    out = world.root / "report-01"
+    store = world.evidence / "job" / "runs" / world.result.assessment_id / GRAPH_REF
+    before = hashlib.sha256(store.read_bytes()).hexdigest()
+    calls_before = len(world.recording.tasks)
+    code = cont.main(
+        [
+            "--report-only",
+            "--report-from-live-smoke",
+            str(world.evidence),
+            "--out",
+            str(out),
+            "--expect-adjudication-id",
+            world.summary["adjudication_id"],
+            "--expect-frozen-store-sha256",
+            world.summary["frozen_store_sha256"],
+        ]
+    )
+    assert code == 0
+    summary = json.loads((out / "report-summary.json").read_text())
+    assert summary["stop"] is None and summary["model_calls"] == 0
+    assert summary["mode"] == "report-only-live-smoke"
+    assert {"md", "json", "yaml", "summary.md", "evidence.md"} <= set(summary["outputs"])
+    assert len(world.recording.tasks) == calls_before  # no request of any kind
+    assert hashlib.sha256(store.read_bytes()).hexdigest() == before  # only read
+    repository = SqlAlchemyEvidenceGraphRepository(out / "work" / "evidence_graph.sqlite3")
+    try:
+        accepted = repository.load_compiled_report(
+            world.result.assessment_id, report_id=summary["report_id"]
+        )
+        assert accepted.scope.adjudication_id == world.summary["adjudication_id"]
+        assert tuple(s.question_id for s in accepted.ir.sections) == tuple(range(1, 10))
+        reader = render_reader_report(accepted, idea_text=world.request.input_text)
+        validate_reader_renditions(accepted, reader, idea_text=world.request.input_text)
+        assert reader.summary == Path(summary["output_paths"]["summary.md"]).read_text()
+    finally:
+        repository.close()
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "reason"),
+    [
+        ("--expect-adjudication-id", "p7frozen_other", "frozen adjudication ID differs"),
+        ("--expect-frozen-store-sha256", "0" * 64, "frozen store hash differs"),
+    ],
+)
+def test_the_report_step_refuses_other_printed_values(
+    frozen_workflow, tmp_path, capsys, field, value, reason
+):
+    world = frozen_workflow
+    values = {
+        "--expect-adjudication-id": world.summary["adjudication_id"],
+        "--expect-frozen-store-sha256": world.summary["frozen_store_sha256"],
+        field: value,
+    }
+    argv = ["--report-only", "--report-from-live-smoke", str(world.evidence)]
+    argv += ["--out", str(tmp_path / "out")]
+    for key, item in values.items():
+        argv += [key, item]
+    assert cont.main(argv) == 2
+    assert reason in capsys.readouterr().out
+    assert not (tmp_path / "out").exists()
+
+
+def test_the_report_step_refuses_a_run_that_did_not_stop_at_the_freeze(
+    frozen_workflow, tmp_path, capsys
+):
+    world = frozen_workflow
+    evidence = tmp_path / "live-smoke-02"
+    shutil.copytree(world.evidence, evidence, symlinks=True)
+    (evidence / "live-submission-approval.json").write_text(
+        json.dumps({"status": "EXPLICITLY_APPROVED"})
+    )
+    argv = ["--report-only", "--report-from-live-smoke", str(evidence)]
+    argv += ["--out", str(tmp_path / "out")]
+    argv += ["--expect-adjudication-id", world.summary["adjudication_id"]]
+    argv += ["--expect-frozen-store-sha256", world.summary["frozen_store_sha256"]]
+    assert cont.main(argv) == 2
+    assert "did not end at a frozen adjudication" in capsys.readouterr().out

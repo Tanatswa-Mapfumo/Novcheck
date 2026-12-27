@@ -1136,6 +1136,128 @@ def report_only(
     return summary
 
 
+def report_from_live_smoke(
+    evidence: Path,
+    out: Path,
+    *,
+    expect_adjudication_id: str,
+    expect_frozen_store_sha256: str,
+) -> dict[str, Any]:
+    """ADR-105: the same zero-call report step on a live smoke run that stopped at the
+    Phase 7 freeze (``live_smoke.py --stop-after-freeze``). The evidence folder's copy
+    of the job is only read; its store is copied (SQLite online backup) into ``out``, so
+    the step can be repeated. No credential is read, no network is reachable, no ledger
+    row is written."""
+    from novelty_harness.evidence.graph.sqlalchemy_repository import (
+        SqlAlchemyEvidenceGraphRepository,
+    )
+
+    def read(path: Path, what: str) -> tuple[bytes, dict[str, Any]]:
+        try:
+            if path.is_symlink():
+                raise ContinuationRefused(f"{what} is a link")
+            data = path.read_bytes()
+            value: Any = json.loads(data)
+        except (OSError, ValueError) as error:
+            raise ContinuationRefused(f"{what} unreadable: {type(error).__name__}") from error
+        if not isinstance(value, dict):
+            raise ContinuationRefused(f"{what} unreadable")
+        return data, cast(dict[str, Any], value)
+
+    summary_bytes, paid = read(evidence / "summary.json", "live smoke summary")
+    _approval_bytes, approval = read(
+        evidence / "live-submission-approval.json", "live smoke approval record"
+    )
+    job_dir = evidence / "job"
+    _frozen_bytes, frozen_record = read(job_dir / "frozen.json", "frozen record")
+    step: Any = paid.get("report_step")
+    if (
+        paid.get("state") != "succeeded"
+        or paid.get("stop_after_freeze") is not True
+        or approval.get("stop_after_freeze") is not True
+        or not isinstance(step, dict)
+        or cast(dict[str, Any], step).get("owed") is not True
+        or frozen_record.get("contract_kind") != "private-alpha-frozen-stop-v1"
+        or frozen_record.get("report_step_owed") is not True
+    ):
+        raise ContinuationRefused("the live smoke run did not end at a frozen adjudication")
+    adjudication_id = expect_adjudication_id
+    if paid.get("adjudication_id") != adjudication_id or (
+        frozen_record.get("adjudication_id") != adjudication_id
+    ):
+        raise ContinuationRefused("frozen adjudication ID differs from the expected one")
+    if paid.get("frozen_store_sha256") != expect_frozen_store_sha256 or (
+        frozen_record.get("frozen_store_sha256") != expect_frozen_store_sha256
+    ):
+        raise ContinuationRefused("frozen store hash differs from the expected one")
+    job = Job.load(job_dir, expect_packet_digest="", need_answers=False)
+    store = job.asm_dir / "phase5" / "evidence_graph.sqlite3"
+    if (
+        frozen_record.get("assessment_id") != job.assessment_id
+        or frozen_record.get("store") != str(store.relative_to(job_dir))
+        or store.is_symlink()
+    ):
+        raise ContinuationRefused("the frozen record names another assessment or store")
+    if file_sha256(store) != expect_frozen_store_sha256:
+        raise ContinuationRefused("the frozen store differs from the live smoke run's")
+    if out.exists() and any(out.iterdir()):
+        raise ContinuationRefused(f"report directory is not empty: {out}")
+    workdir = out / "work"
+    workdir.mkdir(parents=True, mode=0o700)
+    copy = workdir / "evidence_graph.sqlite3"
+    try:
+        with (
+            contextlib.closing(sqlite3.connect(f"file:{store}?mode=ro", uri=True)) as original,
+            contextlib.closing(sqlite3.connect(copy)) as target,
+        ):
+            original.backup(target)
+    except sqlite3.Error as error:
+        raise ContinuationRefused(f"frozen store unreadable: {type(error).__name__}") from error
+    result = Continued(
+        adjudication_id=adjudication_id, run_id=str(frozen_record.get("phase7_run_id"))
+    )
+    started = datetime.now(UTC)
+    repository = SqlAlchemyEvidenceGraphRepository(copy)
+    try:
+        with no_network():
+            frozen = repository.load_frozen_adjudication(
+                job.assessment_id, adjudication_id=adjudication_id
+            )
+            asyncio.run(
+                compile_and_export(
+                    job,
+                    repository,
+                    frozen.assessment_id,
+                    adjudication_id,
+                    workdir,
+                    _Trace(workdir / "trace-stages.jsonl"),
+                    None,
+                    result,
+                )
+            )
+    except Exception as error:  # recorded; the summary below is still written
+        result.stop = stop_text(error, workdir / "stop-detail.txt")
+    finally:
+        repository.close()
+    summary = {
+        "mode": "report-only-live-smoke",
+        "job": paid.get("job_id"),
+        "paid_step": evidence.name,
+        "paid_summary_sha256": hashlib.sha256(summary_bytes).hexdigest(),
+        "frozen_store_sha256": expect_frozen_store_sha256,
+        "adjudication_id": adjudication_id,
+        "report_id": result.report_id,
+        "outputs": sorted(result.outputs),
+        "output_paths": result.outputs,
+        "model_calls": 0,
+        "stop": result.stop,
+        "started_at": started.isoformat(),
+        "finished_at": datetime.now(UTC).isoformat(),
+    }
+    live_smoke.dump(out / "report-summary.json", summary)
+    return summary
+
+
 def _journals(workdir: Path, runners: Sequence[Any], provider: Any) -> None:
     """As the web job's ``finally``: semantic call audits, observations, diagnostics."""
     from novelty_harness.providers.deepseek import observation_record
@@ -1592,8 +1714,9 @@ def paid(
 
 def parse(argv: Sequence[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--job", type=Path, required=True)
-    parser.add_argument("--expect-packet-digest", required=True)
+    # Required in every mode but ADR-105's --report-from-live-smoke (checked in main).
+    parser.add_argument("--job", type=Path)
+    parser.add_argument("--expect-packet-digest")
     parser.add_argument("--out", type=Path, help="render output directory")
     parser.add_argument("--rendered", type=Path, help="render.json of the same job (paid mode)")
     parser.add_argument("--scratch-dir", type=Path, help="scratch for the packet check")
@@ -1643,6 +1766,12 @@ def parse(argv: Sequence[str] | None) -> argparse.Namespace:
     )
     parser.add_argument("--report-from", type=Path, help="paid evidence directory (probe-NN)")
     parser.add_argument(
+        "--report-from-live-smoke",
+        type=Path,
+        help="ADR-105: --report-only on a live smoke evidence folder (live-smoke-NN) whose "
+        "run stopped at the Phase 7 freeze; takes no --job or --expect-packet-digest",
+    )
+    parser.add_argument(
         "--expect-adjudication-id",
         help="--report-only: the adjudication_id the paid step printed (required)",
     )
@@ -1655,6 +1784,44 @@ def parse(argv: Sequence[str] | None) -> argparse.Namespace:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = parse(argv)
+    if args.report_from_live_smoke is not None:
+        if (
+            not args.report_only
+            or args.report_from is not None
+            or args.job is not None
+            or args.expect_packet_digest is not None
+            or args.reuse_first_passes is not None
+            or args.reuse_session is not None
+        ):
+            print(
+                "REFUSED: --report-from-live-smoke goes with --report-only alone "
+                "(no --job, --expect-packet-digest, --report-from or reuse)"
+            )
+            return 2
+        if args.out is None or None in (
+            args.expect_adjudication_id,
+            args.expect_frozen_store_sha256,
+        ):
+            print(
+                "REFUSED: --report-from-live-smoke needs --out, --expect-adjudication-id "
+                "and --expect-frozen-store-sha256 (both printed by live_smoke.py)"
+            )
+            return 2
+        try:
+            summary = report_from_live_smoke(
+                args.report_from_live_smoke,
+                args.out,
+                expect_adjudication_id=args.expect_adjudication_id,
+                expect_frozen_store_sha256=args.expect_frozen_store_sha256,
+            )
+        except (ContinuationRefused, jfsp.JobRefused) as error:
+            print(f"REFUSED: {error}")
+            return 2
+        print(json.dumps(summary, indent=2))
+        return 0 if summary["stop"] is None else 1
+    if args.job is None or args.expect_packet_digest is None:
+        print("REFUSED: --job and --expect-packet-digest are required")
+        return 2
     try:
         set_batch_recovery(args.batch_recovery)
         job = Job.load(args.job, expect_packet_digest=args.expect_packet_digest, need_answers=True)

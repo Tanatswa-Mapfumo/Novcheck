@@ -166,6 +166,7 @@ def namespace(tmp_path, **changes):
         "peak_hours_permission": None,
         "search_max_documents": None,
         "search_page_floor": None,
+        "stop_after_freeze": False,
         "dry_run": False,
         "i_approve_paid_run": True,
     }

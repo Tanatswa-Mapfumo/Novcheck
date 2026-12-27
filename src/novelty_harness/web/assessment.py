@@ -60,7 +60,11 @@ from novelty_harness.application.phase8_model_adapter import ReportModelAdapter
 from novelty_harness.application.research import Phase3ResearchComponents
 from novelty_harness.application.research_phase4 import Phase4ResearchComponents
 from novelty_harness.application.understanding import UnderstandingUpdate
-from novelty_harness.application.vertical_slice import Phase8VerticalSliceResult, run_vertical_slice
+from novelty_harness.application.vertical_slice import (
+    Phase7VerticalSliceResult,
+    Phase8VerticalSliceResult,
+    run_vertical_slice,
+)
 from novelty_harness.domain.assessment import AssessmentRequest
 from novelty_harness.domain.base import utc_now
 from novelty_harness.domain.enums import TraceStatus
@@ -704,6 +708,36 @@ class AlphaAssessmentResult:
     outputs: dict[str, Path]
 
 
+# ADR-105: the job output of a run that stopped at the Phase 7 freeze.
+FROZEN_FORMAT = "frozen"
+
+
+def _frozen_result(
+    result: Phase7VerticalSliceResult, data_dir: Path, progress: Callable[[str], None]
+) -> AlphaAssessmentResult:
+    """The frozen record the separate zero-call report step starts from: the frozen
+    adjudication's identity and the sha256 of the store it lives in. Nothing else is
+    written, and the store is not opened again by this job."""
+    store = result.run_dir / GRAPH_REF
+    record = {
+        "contract_kind": "private-alpha-frozen-stop-v1",
+        "assessment_id": str(result.record.assessment_id),
+        "adjudication_id": result.adjudication.adjudication_id,
+        "phase7_run_id": result.adjudication.run_id,
+        "store": str(store.relative_to(data_dir)),
+        "frozen_store_sha256": hashlib.sha256(store.read_bytes()).hexdigest(),
+        "report_step_owed": True,
+    }
+    path = data_dir / "frozen.json"
+    path.write_text(json.dumps(record, indent=1) + "\n")
+    progress("Frozen; the report is written afterwards at no cost")
+    return AlphaAssessmentResult(
+        str(result.record.assessment_id),
+        result.adjudication.adjudication_id,
+        {FROZEN_FORMAT: path},
+    )
+
+
 # ADR-062: the export name of a recorded search-plan review failure.
 REVIEW_FAILURE_FORMAT = "search-plan-review-failure.json"
 
@@ -894,6 +928,12 @@ async def _run_with_clients(
             "search_page_floor": search_page_floor,
             "search_scheduling": UNIT_ROUND_ROBIN_V2,
             "search_documents_source": "live-smoke per-run owner approval (ADR-068)",
+        }
+    stop_after_freeze = reference_profile and settings.stop_after_freeze
+    if stop_after_freeze:
+        run_settings |= {
+            "stop_after_freeze": True,
+            "stop_after_freeze_source": "live-smoke per-run owner approval (ADR-105)",
         }
     if run_settings:
         (data_dir / "run-settings.json").write_text(json.dumps(run_settings) + "\n")
@@ -1133,7 +1173,10 @@ async def _run_with_clients(
                 source_selection_rule=UNIT_RRF_V1 if reference_profile else DISCOVERY_HASH_V1,
             ),
             phase7=phase7,
-            phase8=ReportCompilationRequest(
+            # ADR-105: with stop_after_freeze the run ends at the Phase 7 freeze.
+            phase8=None
+            if stop_after_freeze
+            else ReportCompilationRequest(
                 ReportOptions(
                     detail="SHORT",
                     limits=ReportGenerationLimits(
@@ -1156,6 +1199,10 @@ async def _run_with_clients(
         )
         if any(item.outcome == "DEEPSEEK_CALL_BUDGET" for item in provider.observations):
             raise BudgetExhausted("Model budget denied a call; no completed assessment claimed")
+        if stop_after_freeze:
+            if not isinstance(result, Phase7VerticalSliceResult):
+                raise RuntimeError("Phase 7 did not freeze")
+            return _frozen_result(result, data_dir, progress)
         if not isinstance(result, Phase8VerticalSliceResult):
             raise RuntimeError("Native accepted report was not produced")
         progress("Validating and exporting the accepted report")
