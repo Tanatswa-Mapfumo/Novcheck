@@ -521,6 +521,9 @@ def _authorized_gate_c_relations(
 
 
 JUDGE_GATE_C_UNPROVED = "judge_gate_c_claim_unproved"
+# ADR-078: a judge's NOT_APPLICABLE_TO_DIRECT on a part whose Gate C is not
+# DIRECT_ESTABLISHED claims direct applicability the checked evidence does not show.
+JUDGE_GATE_D_UNPROVED = "judge_gate_d_claim_unproved"
 
 
 def judge_gate_c_unproved(proposed: GateCState | None, direct: bool, partial: bool) -> bool:
@@ -812,10 +815,14 @@ def evaluate_gate_d(
                 judge_accepted = True
             else:
                 limits.append("counterfactual_or_judge_basis_unresolved")
+        elif judge.proposed_gate_d == "NOT_APPLICABLE_TO_DIRECT":
+            # ADR-078: NOT_APPLICABLE_TO_DIRECT without a Phase 6 direct chain (Gate C is
+            # not DIRECT_ESTABLISHED here) is an unproved claim. Gate D stays UNRESOLVED,
+            # nothing is taken from the judge, and the claim is recorded by name, as
+            # ADR-082 records an unproved Gate C claim; the report states it. It no longer
+            # ends the run after the retry guard has pinned the judge's Gate D.
+            limits.append(JUDGE_GATE_D_UNPROVED)
         else:
-            # ADR-078: NOT_APPLICABLE_TO_DIRECT without a Phase 6 direct chain is an
-            # unusable judge contribution like any other, recorded as unresolved; it no
-            # longer ends the run after the retry guard has pinned the judge's Gate D.
             limits.append("judge_contribution_unresolved")
     if gate_c.state in {"UNASSESSABLE", "DISPUTED"} and state != "NOT_APPLICABLE_TO_DIRECT":
         state = "UNRESOLVED"
