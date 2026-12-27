@@ -65,11 +65,25 @@ def test_a_real_retry_is_still_reported_as_refused(kind, first, final, retry_wor
     assert "no retry was made" not in reason
 
 
-def test_same_rule_twice_is_unchanged():
-    code = _code("VALIDATOR", SCHEMA_RULE, SCHEMA_RULE, (ATTEMPT, ATTEMPT))
+@pytest.mark.parametrize(
+    ("kind", "rule", "words"),
+    [
+        ("VALIDATOR", SCHEMA_RULE, "the answer did not match the required answer format"),
+        ("SCHEMA", SCHEMA_RULE, "the answer did not match the required answer format"),
+        ("VALIDATOR", UNNAMED_RULE, "the answer failed a check that has no stated rule"),
+    ],
+)
+def test_same_rule_twice_says_the_retry_was_refused_for_the_same_reason(kind, rule, words):
+    code = _code(kind, rule, rule, (ATTEMPT, ATTEMPT))
     assert no_decision_reason(code) == (
-        "The judge's answer for this part could not be used: the answer did not match the"
-        " required answer format"
+        "The judge's answer for this part could not be used: "
+        + words
+        + ", and its one retry was refused for the same reason"
+    )
+    sentence = no_decision_sentence(code)
+    assert sentence is not None and "no retry was made" not in sentence
+    assert sentence.endswith(
+        "for the same reason. No judge decision was used for this part, so it is left unassessed."
     )
 
 
