@@ -1180,6 +1180,7 @@ def report_from_live_smoke(
     *,
     expect_adjudication_id: str,
     expect_frozen_store_sha256: str,
+    expect_request_sha256: str,
 ) -> dict[str, Any]:
     """ADR-105: the same zero-call report step on a live smoke run that stopped at the
     Phase 7 freeze (``live_smoke.py --stop-after-freeze``). The evidence folder is only
@@ -1263,7 +1264,13 @@ def report_from_live_smoke(
     for item in [*runs.glob("asm_*"), *runs.glob("asm_*/phase5"), *runs.glob("asm_*/phase5/*")]:
         _inside(root, item, "run folder")
     request_bytes, _request = read(job_dir / "request.json", "job request")
-    if frozen_record.get("request_sha256") != hashlib.sha256(request_bytes).hexdigest():
+    # Mac review, 27 Dec: the printed request hash is expected too, so editing the
+    # request, the frozen record and the status together is refused as well.
+    if paid.get("request_sha256") != expect_request_sha256 or (
+        frozen_record.get("request_sha256") != expect_request_sha256
+    ):
+        raise ContinuationRefused("job request hash differs from the expected one")
+    if hashlib.sha256(request_bytes).hexdigest() != expect_request_sha256:
         raise ContinuationRefused("the job request differs from the one the run froze with")
     settings_path = job_dir / "run-settings.json"
     if os.path.lexists(settings_path):
@@ -1333,6 +1340,7 @@ def report_from_live_smoke(
         "paid_step": evidence.name,
         "paid_summary_sha256": hashlib.sha256(summary_bytes).hexdigest(),
         "frozen_store_sha256": expect_frozen_store_sha256,
+        "request_sha256": expect_request_sha256,
         "adjudication_id": adjudication_id,
         "report_id": result.report_id,
         "outputs": sorted(result.outputs),
@@ -1867,6 +1875,10 @@ def parse(argv: Sequence[str] | None) -> argparse.Namespace:
         "--expect-frozen-store-sha256",
         help="--report-only: the frozen_store_sha256 the paid step printed (required)",
     )
+    parser.add_argument(
+        "--expect-request-sha256",
+        help="--report-from-live-smoke: the request_sha256 live_smoke.py printed (required)",
+    )
     return parser.parse_args(argv)
 
 
@@ -1889,10 +1901,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.out is None or None in (
             args.expect_adjudication_id,
             args.expect_frozen_store_sha256,
+            args.expect_request_sha256,
         ):
             print(
-                "REFUSED: --report-from-live-smoke needs --out, --expect-adjudication-id "
-                "and --expect-frozen-store-sha256 (both printed by live_smoke.py)"
+                "REFUSED: --report-from-live-smoke needs --out, --expect-adjudication-id, "
+                "--expect-frozen-store-sha256 and --expect-request-sha256 "
+                "(all printed by live_smoke.py)"
             )
             return 2
         try:
@@ -1901,6 +1915,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 args.out,
                 expect_adjudication_id=args.expect_adjudication_id,
                 expect_frozen_store_sha256=args.expect_frozen_store_sha256,
+                expect_request_sha256=args.expect_request_sha256,
             )
         except (ContinuationRefused, jfsp.JobRefused) as error:
             print(f"REFUSED: {error}")

@@ -11,7 +11,7 @@ from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import Literal
+from typing import Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator
 
@@ -236,6 +236,8 @@ class JobStore:
             raise ValueError("all three report formats are required")
         if frozen and not report_id.startswith("p7frozen_"):
             raise ValueError("a frozen stop names its frozen adjudication")
+        if frozen and not self._stops_after_freeze(job_id):
+            raise ValueError("only a job run with stop_after_freeze may end at the freeze")
         artifacts: dict[str, ArtifactFile] = {}
         for kind, path in outputs.items():
             if kind not in REPORT_FORMATS and not frozen:
@@ -257,6 +259,20 @@ class JobStore:
             artifacts,
         )
         self._save(record)
+
+    def _stops_after_freeze(self, job_id: str) -> bool:
+        """ADR-105 (Mac review, 27 Dec): the job's own run settings, as the worker
+        wrote them, must say the run stops at the freeze."""
+        path = self.directory(job_id) / "run-settings.json"
+        if path.is_symlink() or not path.is_file():
+            return False
+        try:
+            settings: object = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return False
+        if not isinstance(settings, dict):
+            return False
+        return cast(dict[str, object], settings).get("stop_after_freeze") is True
 
     def _checked_path(self, job_id: str, path: Path) -> Path:
         directory = self.directory(job_id)

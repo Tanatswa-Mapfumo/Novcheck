@@ -1,6 +1,6 @@
 # ADR-105: a live smoke run can stop at the Phase 7 freeze; the report follows at no cost
 
-Status: Proposed (27 Dec 2026, cloud). Rides on the card of the run that uses it.
+Status: Proposed (27 Dec 2026, cloud). Rides on the card of the run that uses it. The Mac's review of 27 Dec found it CONFORMING with two minors, both fixed on `claude/v9-stop-at-freeze` (see "Mac review of 27 Dec" at the end).
 
 ## Context
 
@@ -44,7 +44,7 @@ ADR-094 already solved this for job continuation: --stop-after-freeze, then a se
 - summary.json prints adjudication_id, frozen_store_sha256 and report_step {owed: true, model_calls: 0}.
 
 **The report step (scripts/job_continuation.py)**
-- New option: `--report-only --report-from-live-smoke <evidence folder> --out DIR --expect-adjudication-id ID --expect-frozen-store-sha256 SHA`. It takes no --job or --expect-packet-digest. Every other mode still requires those two, now checked in main.
+- New option: `--report-only --report-from-live-smoke <evidence folder> --out DIR --expect-adjudication-id ID --expect-frozen-store-sha256 SHA --expect-request-sha256 SHA` (all three printed by live_smoke.py). It takes no --job or --expect-packet-digest. Every other mode still requires those two, now checked in main.
 - The step checks all of the following:
   - the summary, the approval record and frozen.json each say the run stopped at the freeze;
   - both printed values match all three files;
@@ -101,3 +101,8 @@ Re-review of the fixes: CONFORMING WITH FINDINGS. Fixed:
 - frozen.json is written atomically (temp file, fsync, replace);
 - summarize_job hashes and parses the same bytes;
 - added tests: a linked run folder, an edited request, store bytes changed behind consistent records, a side file at freeze time, and the frozen record's bindings.
+
+## Mac review of 27 Dec (minors, fixed)
+
+- The request.json binding reached only status.json, so editing request.json, frozen.json and status.json together passed. live_smoke.py now prints `request_sha256` next to the adjudication ID and the store hash. The report step requires `--expect-request-sha256` and refuses when the paid summary, frozen.json or request.json differ from it. Test: `test_a_request_edited_together_with_its_records_is_refused`.
+- JobStore.complete accepted a frozen output with any `p7frozen_` report ID. It now also requires the job's own run-settings.json, a regular file reached through no link, to say `"stop_after_freeze": true`. Tests: `test_only_a_job_run_with_stop_after_freeze_may_end_at_the_freeze` and `test_run_settings_through_a_link_do_not_count`.

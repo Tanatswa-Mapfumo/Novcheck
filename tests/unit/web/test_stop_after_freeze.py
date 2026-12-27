@@ -109,8 +109,13 @@ def _store(tmp_path):
     return store, job_id
 
 
+def _stopping(store, job_id, settings='{"stop_after_freeze": true}'):
+    (store.directory(job_id) / "run-settings.json").write_text(settings)
+
+
 def test_a_frozen_stop_completes_the_job_with_its_record_alone(tmp_path):
     store, job_id = _store(tmp_path)
+    _stopping(store, job_id)
     frozen = store.directory(job_id) / "frozen.json"
     frozen.write_text("{}")
     store.complete(job_id, {"frozen": frozen}, assessment_id="asm_a", report_id="p7frozen_a")
@@ -124,6 +129,7 @@ def test_a_frozen_stop_completes_the_job_with_its_record_alone(tmp_path):
 
 def test_a_frozen_stop_must_name_a_frozen_adjudication_and_stand_alone(tmp_path):
     store, job_id = _store(tmp_path)
+    _stopping(store, job_id)
     frozen = store.directory(job_id) / "frozen.json"
     frozen.write_text("{}")
     with pytest.raises(ValueError, match="frozen adjudication"):
@@ -138,6 +144,32 @@ def test_a_frozen_stop_must_name_a_frozen_adjudication_and_stand_alone(tmp_path)
     assert store.get(job_id)["state"] == "queued"
 
 
+@pytest.mark.parametrize(
+    "settings", [None, "{}", '{"stop_after_freeze": false}', '{"stop_after_freeze": "true"}', "x"]
+)
+def test_only_a_job_run_with_stop_after_freeze_may_end_at_the_freeze(tmp_path, settings):
+    """Mac review, 27 Dec: a p7frozen_ ID alone is not enough."""
+    store, job_id = _store(tmp_path)
+    if settings is not None:
+        _stopping(store, job_id, settings)
+    frozen = store.directory(job_id) / "frozen.json"
+    frozen.write_text("{}")
+    with pytest.raises(ValueError, match="stop_after_freeze"):
+        store.complete(job_id, {"frozen": frozen}, assessment_id="asm_a", report_id="p7frozen_a")
+    assert store.get(job_id)["state"] == "queued"
+
+
+def test_run_settings_through_a_link_do_not_count(tmp_path):
+    store, job_id = _store(tmp_path)
+    real = tmp_path / "elsewhere.json"
+    real.write_text('{"stop_after_freeze": true}')
+    (store.directory(job_id) / "run-settings.json").symlink_to(real)
+    frozen = store.directory(job_id) / "frozen.json"
+    frozen.write_text("{}")
+    with pytest.raises(ValueError, match="stop_after_freeze"):
+        store.complete(job_id, {"frozen": frozen}, assessment_id="asm_a", report_id="p7frozen_a")
+
+
 def test_the_supervisor_accepts_a_report_or_a_frozen_stop_only():
     assert jobs.valid_output_kinds({"frozen"})
     assert jobs.valid_output_kinds({"md", "json", "yaml"})
@@ -150,7 +182,13 @@ def test_the_supervisor_accepts_a_report_or_a_frozen_stop_only():
 def _summarized(tmp_path, *, settings, state="succeeded", digest=None):
     job = tmp_path / "job"
     job.mkdir()
-    frozen = json.dumps({"adjudication_id": "p7frozen_a", "frozen_store_sha256": "a" * 64})
+    frozen = json.dumps(
+        {
+            "adjudication_id": "p7frozen_a",
+            "frozen_store_sha256": "a" * 64,
+            "request_sha256": "b" * 64,
+        }
+    )
     (job / "frozen.json").write_text(frozen)
     digest = digest or hashlib.sha256(frozen.encode()).hexdigest()
     status = {"state": state, "stage": "x", "artifacts": {"frozen": {"sha256": digest}}}
@@ -164,6 +202,7 @@ def test_the_summary_prints_the_values_the_report_step_needs(tmp_path):
     assert summary["stop_after_freeze"] is True
     assert summary["adjudication_id"] == "p7frozen_a"
     assert summary["frozen_store_sha256"] == "a" * 64
+    assert summary["request_sha256"] == "b" * 64
     assert summary["report_step"] == {"owed": True, "model_calls": 0}
 
 
@@ -192,6 +231,7 @@ def test_no_report_step_is_owed_for_a_frozen_record_the_job_store_did_not_accept
 def test_the_live_smoke_report_step_takes_only_its_own_arguments(tmp_path, capsys, extra):
     argv = ["--report-only", "--report-from-live-smoke", str(tmp_path), "--out", str(tmp_path)]
     argv += ["--expect-adjudication-id", "p7frozen_a", "--expect-frozen-store-sha256", "a" * 64]
+    argv += ["--expect-request-sha256", "b" * 64]
     assert cont.main([*argv, *extra]) == 2
     assert "goes with --report-only alone" in capsys.readouterr().out
 
@@ -202,10 +242,14 @@ def test_the_live_smoke_report_step_is_a_report_only_mode(tmp_path, capsys):
     assert "goes with --report-only alone" in capsys.readouterr().out
 
 
-def test_the_live_smoke_report_step_needs_both_printed_values(tmp_path, capsys):
+def test_the_live_smoke_report_step_needs_every_printed_value(tmp_path, capsys):
     argv = ["--report-only", "--report-from-live-smoke", str(tmp_path), "--out", str(tmp_path)]
     assert cont.main([*argv, "--expect-adjudication-id", "p7frozen_a"]) == 2
     assert "needs --out, --expect-adjudication-id" in capsys.readouterr().out
+    # Mac review, 27 Dec: the request hash is one of them.
+    argv += ["--expect-adjudication-id", "p7frozen_a", "--expect-frozen-store-sha256", "a" * 64]
+    assert cont.main(argv) == 2
+    assert "--expect-request-sha256" in capsys.readouterr().out
 
 
 def test_other_modes_still_need_the_job_and_packet(capsys, tmp_path):
@@ -226,6 +270,7 @@ def test_an_evidence_folder_without_a_frozen_stop_is_refused(tmp_path):
             tmp_path / "out",
             expect_adjudication_id="p7frozen_a",
             expect_frozen_store_sha256="a" * 64,
+            expect_request_sha256="b" * 64,
         )
     assert not (tmp_path / "out").exists()
 
