@@ -530,7 +530,7 @@ def _direct_match_lines(view: _View) -> list[str]:
         reason = (
             "the description was not detailed enough to rely on that match, so it is not "
             "counted as proof that the part already exists. Adding the missing details "
-            + ("would let the part be judged" if one else "would let these parts be judged")
+            + ("may let the part be judged" if one else "may let these parts be judged")
             if vague_group
             else "other checks did not allow the result to rely on that match; the "
             "limitations in evidence.md say which"

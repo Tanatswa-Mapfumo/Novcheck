@@ -383,7 +383,9 @@ async def test_reader_export_failure_leaves_the_accepted_job_with_complete_expor
         return AcceptedResult(
             run_dir=tmp_path,
             record=SimpleNamespace(assessment_id="assessment-1"),
-            report=SimpleNamespace(report_id="report-1"),
+            report=SimpleNamespace(
+                report_id="report-1", scope=SimpleNamespace(adjudication_id="p7frozen_x")
+            ),
         )
 
     def fail_reader(*args, idea_text, **kwargs):
@@ -403,6 +405,7 @@ async def test_reader_export_failure_leaves_the_accepted_job_with_complete_expor
         lambda *a, **k: (complete["json"], complete["yaml"], complete["md"]),
     )
     monkeypatch.setattr(assessment, "export_reader_report", fail_reader)
+    monkeypatch.setattr(assessment, "direct_match_notice", lambda *a: None)
     settings = AlphaSettings.model_validate(
         {
             "DEEPSEEK_API_KEY": "recorded-only-key",
@@ -438,6 +441,105 @@ async def test_reader_export_failure_leaves_the_accepted_job_with_complete_expor
     (record,) = [r for r in caplog.records if r.name == assessment.__name__]
     assert record.exc_info is None and record.exc_text is None
     assert failure.__name__ in record.getMessage()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", [OSError, ValueError, RuntimeError])
+async def test_direct_match_note_failure_still_writes_the_reader_report(
+    tmp_path, monkeypatch, caplog, failure
+):
+    """The direct-match note is optional: if it cannot be built the reader report is
+    written without it, and only the error type is logged."""
+    from types import SimpleNamespace
+
+    from tests.fixtures.phase1 import make_fixture
+    from tests.unit.mcu.test_reference_understanding import ReferenceLLM
+
+    class RecordedProvider(ReferenceLLM):
+        observations = ()
+        diagnostics = ()
+
+    class AcceptedResult(SimpleNamespace):
+        pass
+
+    secret_marker = "IDEA-TEXT-MUST-NOT-BE-LOGGED"
+    request = make_fixture().request
+    request = request.model_copy(update={"input_text": request.input_text + " " + secret_marker})
+    complete = {kind: tmp_path / f"report.{kind}" for kind in ("json", "yaml", "md")}
+    closed = []
+
+    async def accepted(**kwargs):
+        return AcceptedResult(
+            run_dir=tmp_path,
+            record=SimpleNamespace(assessment_id="assessment-1"),
+            report=SimpleNamespace(
+                report_id="report-1", scope=SimpleNamespace(adjudication_id="p7frozen_x")
+            ),
+        )
+
+    seen: list[object] = []
+
+    def good_reader(*args, idea_text, direct_matches, **kwargs):
+        seen.append(direct_matches)
+        return tmp_path / "summary.md", tmp_path / "evidence.md"
+
+    def fail_note(*args):
+        raise failure(f"note failed on {secret_marker}")
+
+    monkeypatch.setattr(assessment, "DeepSeekProvider", lambda *a, **k: RecordedProvider())
+    monkeypatch.setattr(assessment, "run_vertical_slice", accepted)
+    monkeypatch.setattr(assessment, "Phase8VerticalSliceResult", AcceptedResult)
+    monkeypatch.setattr(
+        assessment,
+        "SqlAlchemyEvidenceGraphRepository",
+        lambda path: SimpleNamespace(close=lambda: closed.append(path)),
+    )
+    monkeypatch.setattr(
+        assessment,
+        "export_compiled_report",
+        lambda *a, **k: (complete["json"], complete["yaml"], complete["md"]),
+    )
+    monkeypatch.setattr(assessment, "export_reader_report", good_reader)
+    monkeypatch.setattr(assessment, "direct_match_notice", fail_note)
+    settings = AlphaSettings.model_validate(
+        {
+            "DEEPSEEK_API_KEY": "recorded-only-key",
+            "password": "recorded-owner-password",
+            "execution_profile": "private-alpha-reference-batch-v1",
+            "max_model_calls": 33,
+            "max_report_calls": 0,
+        }
+    )
+    budget = assessment.WireBudget(tmp_path / "model-attempts.jsonl", limit=33, category="model")
+    progress: list[str] = []
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _: pytest.fail("unexpected HTTP dispatch")),
+        event_hooks={"request": [budget.before_request]},
+    ) as client:
+        with caplog.at_level("DEBUG", logger=assessment.__name__):
+            result = await assessment._run_with_clients(
+                request,
+                settings=settings,
+                data_dir=tmp_path,
+                progress=progress.append,
+                model_client=client,
+                research_client=client,
+                model_budget=budget,
+            )
+    assert result.outputs == {
+        "md": complete["md"],
+        "json": complete["json"],
+        "yaml": complete["yaml"],
+        "summary.md": tmp_path / "summary.md",
+        "evidence.md": tmp_path / "evidence.md",
+    }
+    assert seen == [None]
+    assert "Short report unavailable; the full report is ready" not in progress
+    assert closed == [tmp_path / assessment.GRAPH_REF]
+    (record,) = [r for r in caplog.records if r.name == assessment.__name__]
+    assert record.exc_info is None and record.exc_text is None
+    assert failure.__name__ in record.getMessage()
+    assert secret_marker not in record.getMessage()
     logged = record.getMessage() + repr(vars(record))
     for forbidden in (secret_marker, "recorded-only-key", "recorded-owner-password"):
         assert forbidden not in logged
