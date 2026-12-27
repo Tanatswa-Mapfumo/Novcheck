@@ -39,7 +39,8 @@ REFERENCE_IDEA_SHA256 = "0057e35add18d20a8110b54e6575a20866f48685a70b84f3fced1a0
 REFERENCE_AS_OF = "2026-11-29"
 # ADR-104 (Proposed): --idea-file runs another idea. Its exact text (UTF-8, as read) is
 # what is submitted; the approval record names its sha256 under input_sha256 and its
-# cutoff under as_of. The text is never printed or written to the evidence folder.
+# cutoff under as_of. The text is never written to preflight, refusal or summary records
+# (the copied job folder holds it, as it holds the reference idea).
 IDEA_FILE_MAX_BYTES = 32000
 
 
@@ -51,12 +52,15 @@ def load_idea(path: Path | None, as_of: str | None) -> tuple[str, str, str]:
         return REFERENCE_IDEA, REFERENCE_IDEA_SHA256, REFERENCE_AS_OF
     if as_of is None:
         raise ValueError("--idea-file needs --as-of (YYYY-MM-DD)")
-    raw = path.read_bytes()
+    with path.open("rb") as stream:
+        raw = stream.read(IDEA_FILE_MAX_BYTES + 1)
     if len(raw) > IDEA_FILE_MAX_BYTES:
         raise ValueError(f"idea file is over {IDEA_FILE_MAX_BYTES} bytes")
     text = raw.decode("utf-8")
     if not text.strip():
         raise ValueError("idea file is empty")
+    if date.fromisoformat(as_of).isoformat() != as_of:
+        raise ValueError("--as-of must be YYYY-MM-DD")
     if date.fromisoformat(as_of) > datetime.now(UTC).date():
         raise ValueError("--as-of cannot be in the future")
     return text, hashlib.sha256(raw).hexdigest(), as_of
@@ -299,8 +303,10 @@ def validate_approval(
         "prior_actual_calls": prior_calls,
     }
     # ADR-104: an --idea-file run's record also names its as-of date exactly.
-    if as_of is not None:
-        expected["as_of"] = as_of
+    # A record that names as_of must match the run's date, so a file record holding the
+    # reference text cannot authorise a reference run with another date (review F2).
+    if as_of is not None or "as_of" in record:
+        expected["as_of"] = REFERENCE_AS_OF if as_of is None else as_of
     problems = [
         f"{key}: expected {value!r}, found {record.get(key)!r}"
         for key, value in expected.items()
@@ -948,6 +954,10 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
         "prior_actual_model_attempts": facts.get("ledger_calls"),
         "max_new_attempts": args.cap,
         "overall_attempt_cap": args.overall_cap,
+        # ADR-104: which idea and date this submission was (hash only, never the text).
+        **(
+            {"input_sha256": idea_sha256, "as_of": idea_as_of} if args.idea_file is not None else {}
+        ),
         "deadline_seconds": args.deadline_seconds,
         "derived_config": str(derived),
         "effective_settings": effective,

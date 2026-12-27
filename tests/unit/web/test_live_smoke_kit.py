@@ -752,3 +752,17 @@ def test_preflight_refuses_an_unreadable_or_undated_idea_file(tmp_path):
     checks, _ = live_smoke.preflight(missing)
     assert not by_name(checks)["idea_file"].ok
     assert live_smoke.refusal(missing, checks).startswith("pre-flight failed")
+
+
+@pytest.mark.parametrize("as_of", ["20261220", "2026-W51-7"])
+def test_non_canonical_as_of_is_refused(tmp_path, as_of):
+    path = tmp_path / "idea.txt"
+    path.write_bytes(IDEA.encode())
+    with pytest.raises(ValueError, match="YYYY-MM-DD"):
+        live_smoke.load_idea(path, as_of)
+
+
+def test_a_record_naming_another_date_cannot_authorise_a_reference_run():
+    run = {"cap": 33, "deadline": 5400, "prior_calls": 136}
+    assert live_smoke.validate_approval(approval(as_of="2026-12-20"), **run)
+    assert live_smoke.validate_approval(approval(as_of=live_smoke.REFERENCE_AS_OF), **run) == []

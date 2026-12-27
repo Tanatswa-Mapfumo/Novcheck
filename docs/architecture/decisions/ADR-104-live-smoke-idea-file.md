@@ -30,3 +30,12 @@ tests/unit/web/test_live_smoke_kit.py covers:
 - the approval record naming the hash and date, both ways round;
 - preflight recording only the hash, size and date, never the text;
 - refusal of an unreadable or undated file.
+
+## Independent review (27 Dec, cloud)
+
+CONFORMING WITH FINDINGS, with no bypass and no leak of the idea text. All five findings are fixed:
+- --as-of must be in canonical YYYY-MM-DD form;
+- a record that names as_of must match the run's date, so a record for a file holding the reference text cannot authorise a reference run;
+- the submission reservation names the file's hash and date;
+- the comment is corrected;
+- the file is read only up to the limit plus one byte.
