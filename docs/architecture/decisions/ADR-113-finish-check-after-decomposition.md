@@ -51,3 +51,14 @@ The check only ever refuses more. It runs only when the kit sets the maximum, an
 - **Kit** (`tests/unit/web/test_finish_check_kit.py`): the defaults, the overlay, and the record rules.
 - Both runs used 1 source per part: run 15 by the owner's 13 Dec choice, and run 16 by its approval record. Run 15 had 12 documents and the 160,000 default assumed input. Run 16 had 36 documents and 270,000.
 - **Proof on the saved evidence** (cloud, not committed): run 16's own execution-budget plan and graph are refused on all three counts, and run 15's pass.
+
+## Amendment (27 Dec 2026, on `claude/v10-part-scope`)
+
+Recorded as accepted with ADR-114 (owner card cmsg_013vPvbKqECnSwXDG4Wp1FhmUrREipdqHXiLGHkf29Y9cN, 27 Dec 2026 17:09:20 UTC, "Yes, build both fixes"), after the Mac reviews of the part-scope change; merged on Mac main in the same squashed commit.
+
+The probe had a flaw found while preparing its record: a probe runs with a small cap (for example 15 calls) to bound its spend, so the existing known-calls check and the finish floor, both counted against that small cap, would refuse every probe before it could report. Now:
+- `--stop-after-decomposition` needs `--probe-full-run-cap N`, the cap of the full run the probe stands in for (1 to the kit's hard cap). The approval record names it as `probe_full_run_cap`, and a record that names it without the probe, or the probe without it, is refused.
+- In a probe the calls left are counted as N minus the calls the probe has used, and the existing known-calls check (`require_budget_feasible`) is not applied, since the finish floor already includes the known calls.
+- The probe's own cap and spend ceiling still bound what it can spend.
+- The live smoke job summary now shows the finish check's outcome (Mac review minor 5).
+Tests: `tests/integration/test_finish_check_live_smoke.py` (a 15-call probe judged against 75 ends as a probe; against a full run too small to finish it is refused with only the floor refusal), `tests/unit/web/test_finish_check_kit.py`.

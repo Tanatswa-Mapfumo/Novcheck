@@ -11,7 +11,7 @@ import traceback
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Never
+from typing import Never, cast
 from uuid import uuid4
 
 import httpx
@@ -926,6 +926,10 @@ async def _run_with_clients(
             "stop_after_decomposition": settings.stop_after_decomposition,
             "finish_check_source": "live-smoke per-run owner approval (ADR-113)",
         }
+        if settings.probe_full_run_calls is not None:
+            run_settings["probe_full_run_calls"] = settings.probe_full_run_calls
+    if reference_profile and settings.decomposition_scope != "original":  # ADR-114
+        run_settings |= {"decomposition_scope": settings.decomposition_scope}
     if per_run_sources is not None:
         run_settings |= {
             "phase6_max_sources_per_mcu": per_run_sources,
@@ -1040,6 +1044,8 @@ async def _run_with_clients(
                 else "legacy-v1",
                 # ADR-071 (Accepted): unstated part kinds, reference profile only.
                 intake_prompts="intake-v2" if reference_profile else "intake-v1",
+                # ADR-114: parts are only what the idea is and does (selected runs only).
+                part_scope=reference_profile and settings.decomposition_scope == "part-scope-v1",
             ),
             failure_dir=data_dir / "preparation",
         )
@@ -1068,7 +1074,9 @@ async def _run_with_clients(
         )
         if plan_recorder is not None:
             plan_recorder.record(budget_plan)
-        require_budget_feasible(budget_plan)
+        probe = reference_profile and settings.stop_after_decomposition
+        if not probe:  # a probe is judged by the finish check against the full run's cap
+            require_budget_feasible(budget_plan)
         if reference_profile and settings.max_targets is not None:
             # ADR-113: refuse a run that cannot be expected to reach the freeze before
             # any research, counting what every finished run also needs.
@@ -1079,8 +1087,14 @@ async def _run_with_clients(
                 documents=search_documents or settings.max_documents,
                 max_targets=settings.max_targets,
                 assumed_input_tokens_per_call=settings.assumed_input_tokens_per_call,
+                full_run_calls=settings.probe_full_run_calls if probe else None,
             )
-            atomic_json(data_dir / "finish-check-v1.json", check.as_json())
+            record = check.as_json()
+            if reference_profile and settings.decomposition_scope == "part-scope-v1":
+                # ADR-114: what became of every candidate a part-scope re-ask named
+                # (counts only; per candidate in part-scope-v1.json).
+                record["part_scope"] = cast(JsonValue, understanding_runner.part_scope_summary())
+            atomic_json(data_dir / "finish-check-v1.json", record)
             require_finishable(budget_plan, check)
             if settings.stop_after_decomposition:
                 raise AssessmentStoppedAfterDecomposition(check)

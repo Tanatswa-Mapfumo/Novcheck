@@ -120,6 +120,12 @@ ASSUMED_INPUT_MAX = 1_000_000  # the worker setting's own bound
 MAX_TARGETS_KEY = "NOVCHECK_ALPHA_MAX_TARGETS"
 ASSUMED_INPUT_KEY = "NOVCHECK_ALPHA_ASSUMED_INPUT_TOKENS_PER_CALL"
 STOP_AFTER_DECOMPOSITION_KEY = "NOVCHECK_ALPHA_STOP_AFTER_DECOMPOSITION"
+PROBE_FULL_RUN_KEY = "NOVCHECK_ALPHA_PROBE_FULL_RUN_CALLS"
+# ADR-114: parts are only what the idea is and does. The kit selects it by default; an
+# approval record names any other choice ("original") as decomposition_scope.
+DECOMPOSITION_SCOPES = ("part-scope-v1", "original")
+DEFAULT_DECOMPOSITION_SCOPE = "part-scope-v1"
+DECOMPOSITION_SCOPE_KEY = "NOVCHECK_ALPHA_DECOMPOSITION_SCOPE"
 # ADR-062: the owner's per-run permission to record a failed search-plan review and
 # continue. Absent (the default): a BLOCKED review stops the run as before.
 SEARCH_REVIEW_PERMISSION_KEY = "NOVCHECK_ALPHA_SEARCH_REVIEW_FAILURE_PERMISSION"
@@ -205,6 +211,8 @@ def overrides(
     max_targets: int | None = None,
     assumed_input_tokens_per_call: int | None = None,
     stop_after_decomposition: bool = False,
+    decomposition_scope: str = "original",
+    probe_full_run_cap: int | None = None,
 ) -> dict[str, str]:
     validate_run_bounds(cap, deadline)
     values = {
@@ -240,10 +248,22 @@ def overrides(
         values[MAX_TARGETS_KEY] = str(max_targets)
         if assumed_input_tokens_per_call is not None:
             values[ASSUMED_INPUT_KEY] = str(assumed_input_tokens_per_call)
-        if stop_after_decomposition:
+        if stop_after_decomposition != (probe_full_run_cap is not None):
+            raise ValueError("a probe and its full-run cap go together")
+        if stop_after_decomposition and probe_full_run_cap is not None:
+            validate_run_bounds(probe_full_run_cap, MIN_DEADLINE_SECONDS)
             values[STOP_AFTER_DECOMPOSITION_KEY] = "true"
-    elif assumed_input_tokens_per_call is not None or stop_after_decomposition:
+            values[PROBE_FULL_RUN_KEY] = str(probe_full_run_cap)
+    elif (
+        assumed_input_tokens_per_call is not None
+        or stop_after_decomposition
+        or probe_full_run_cap is not None
+    ):
         raise ValueError("the finish check's settings need its maximum of targets")
+    if decomposition_scope not in DECOMPOSITION_SCOPES:  # ADR-114
+        raise ValueError(f"decomposition scope must be one of {DECOMPOSITION_SCOPES}")
+    if decomposition_scope != "original":
+        values[DECOMPOSITION_SCOPE_KEY] = decomposition_scope
     return values
 
 
@@ -345,6 +365,8 @@ def validate_approval(
     stop_after_freeze: bool = False,
     max_targets: int | None = None,
     stop_after_decomposition: bool = False,
+    decomposition_scope: str | None = None,
+    probe_full_run_cap: int | None = None,
 ) -> list[str]:
     """Return every mismatch between the owner approval record and this run."""
     expected: dict[str, Any] = {
@@ -424,6 +446,18 @@ def validate_approval(
         problems.append(
             f"stop_after_decomposition: expected {stop_after_decomposition!r}, "
             f"found {found_probe!r}"
+        )
+    # ADR-114: absent means the kit default (part-scope-v1); "original" must be named.
+    if decomposition_scope is not None:
+        found_scope = record.get("decomposition_scope", DEFAULT_DECOMPOSITION_SCOPE)
+        if found_scope != decomposition_scope:
+            problems.append(
+                f"decomposition_scope: expected {decomposition_scope!r}, found {found_scope!r}"
+            )
+    found_full = record.get("probe_full_run_cap")  # with the probe: named exactly
+    if found_full != probe_full_run_cap or (found_full is not None and type(found_full) is not int):
+        problems.append(
+            f"probe_full_run_cap: expected {probe_full_run_cap!r}, found {found_full!r}"
         )
     approved_calls = record.get("maximum_new_calls")
     if not isinstance(approved_calls, int) or approved_calls < cap:
@@ -680,19 +714,36 @@ def preflight(
         validate_max_targets(args.max_targets)
         if not 1 <= args.assumed_input_tokens_per_call <= ASSUMED_INPUT_MAX:
             raise ValueError(f"assumed input per call must be within 1..{ASSUMED_INPUT_MAX}")
+        if args.stop_after_decomposition != (args.probe_full_run_cap is not None):
+            raise ValueError("a probe and its full-run cap go together")
+        if args.probe_full_run_cap is not None:
+            validate_run_bounds(args.probe_full_run_cap, MIN_DEADLINE_SECONDS)
         checks.append(
             Check(
                 "finish_check",
                 True,
                 f"at most {args.max_targets} targets; refused after decomposition if the run "
                 "cannot be expected to reach the freeze"
-                + ("; ends after decomposition (probe)" if args.stop_after_decomposition else ""),
+                + (
+                    f"; ends after decomposition (probe for a {args.probe_full_run_cap}-call run)"
+                    if args.stop_after_decomposition
+                    else ""
+                ),
             )
         )
         max_targets: int | None = args.max_targets
     except ValueError as error:
         checks.append(Check("finish_check", False, str(error)))
         max_targets = None
+    checks.append(  # ADR-114
+        Check(
+            "decomposition_scope",
+            args.decomposition_scope in DECOMPOSITION_SCOPES,
+            "parts are only what the idea is and does (decompositions v3)"
+            if args.decomposition_scope == "part-scope-v1"
+            else f"decomposition scope {args.decomposition_scope!r}",
+        )
+    )
     prices: tuple[float, float] | None = None
     if args.price_input_per_mtok is not None and args.price_output_per_mtok is not None:
         prices = (args.price_input_per_mtok, args.price_output_per_mtok)
@@ -713,6 +764,10 @@ def preflight(
             if max_targets is not None
             else None,
             stop_after_decomposition=args.stop_after_decomposition and max_targets is not None,
+            decomposition_scope=args.decomposition_scope,
+            probe_full_run_cap=args.probe_full_run_cap
+            if args.stop_after_decomposition and max_targets is not None
+            else None,
         ).items()
     }
     checks.append(
@@ -860,6 +915,8 @@ def preflight(
                 stop_after_freeze=args.stop_after_freeze,
                 max_targets=args.max_targets,
                 stop_after_decomposition=args.stop_after_decomposition,
+                decomposition_scope=args.decomposition_scope,
+                probe_full_run_cap=args.probe_full_run_cap,
             )
             consumed = consumed_approvals(args.evidence_root)
             digest = hashlib.sha256(args.approval_record.read_bytes()).hexdigest()
@@ -985,6 +1042,35 @@ def summarize_job(job: Path) -> dict[str, Any]:
                 summary[key] = recorded[key]
         if recorded.get("stop_after_freeze") is True:  # ADR-105
             summary["stop_after_freeze"] = True
+        for key in (
+            "max_targets",
+            "stop_after_decomposition",
+            "probe_full_run_calls",
+            "decomposition_scope",
+        ):
+            if key in recorded:  # ADR-113, ADR-114
+                summary[key] = recorded[key]
+    finish = job / "finish-check-v1.json"
+    if finish.is_file() and not finish.is_symlink():  # ADR-113: passed or refused
+        try:
+            checked: Any = json.loads(finish.read_text())
+        except (OSError, ValueError):
+            checked = None
+        if isinstance(checked, dict):
+            summary["finish_check"] = {
+                key: cast(dict[str, Any], checked).get(key)
+                for key in (
+                    "parts",
+                    "targets",
+                    "finish_floor",
+                    "remaining_calls",
+                    "refusals",
+                    "part_scope",  # ADR-114
+                )
+                if key != "part_scope" or key in checked  # ADR-114: only when recorded
+            }
+        else:
+            summary["finish_check"] = "unreadable"
     frozen = job / "frozen.json"
     artifacts: Any = status.get("artifacts")
     artifact: Any = (
@@ -1054,6 +1140,8 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
         max_targets=args.max_targets,
         assumed_input_tokens_per_call=args.assumed_input_tokens_per_call,
         stop_after_decomposition=args.stop_after_decomposition,
+        decomposition_scope=args.decomposition_scope,
+        probe_full_run_cap=args.probe_full_run_cap,
     )
     write_smoke_overlay(args.config, derived, values)
     settings = read_private_settings(derived)
@@ -1082,6 +1170,8 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
         "max_targets": settings.max_targets,
         "assumed_input_tokens_per_call": settings.assumed_input_tokens_per_call,
         "stop_after_decomposition": settings.stop_after_decomposition,
+        "decomposition_scope": settings.decomposition_scope,  # ADR-114
+        "probe_full_run_calls": settings.probe_full_run_calls,
     }
     print("effective settings: " + json.dumps(effective))
     wanted = (PROFILE, MODEL, args.cap, MAX_OUTPUT_TOKENS, MAX_REPORT_CALLS, args.deadline_seconds)
@@ -1103,6 +1193,8 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
         or settings.max_targets != args.max_targets
         or settings.assumed_input_tokens_per_call != args.assumed_input_tokens_per_call
         or settings.stop_after_decomposition is not args.stop_after_decomposition
+        or settings.decomposition_scope != args.decomposition_scope
+        or settings.probe_full_run_calls != args.probe_full_run_cap
     ):
         dump(evidence / "refused.json", {"reason": "effective settings mismatch", **effective})
         print("REFUSED: effective settings do not match the approved run")
@@ -1242,6 +1334,14 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     # there (a probe of Phases 1 to 2); the record must say stop_after_decomposition.
     parser.add_argument("--max-targets", type=int, default=DEFAULT_MAX_TARGETS)
     parser.add_argument("--stop-after-decomposition", action="store_true")
+    # With the probe: the cap of the full run it stands in for (the record names it as
+    # probe_full_run_cap); the finish floor is counted against it, not the probe's cap.
+    parser.add_argument("--probe-full-run-cap", type=int, default=None)
+    # ADR-114: parts are only what the idea is and does (default); "original" keeps the
+    # earlier decomposition and plan requests and must be named in the approval record.
+    parser.add_argument(
+        "--decomposition-scope", choices=DECOMPOSITION_SCOPES, default=DEFAULT_DECOMPOSITION_SCOPE
+    )
     # ADR-062: optional owner permission identity to record a failed search-plan review
     # and continue; the approval record must name the same value under
     # search_review_failure_permission. Absent: a BLOCKED review stops the run.

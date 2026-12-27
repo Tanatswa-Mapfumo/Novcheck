@@ -78,9 +78,14 @@ class UnderstandingComponents:
         clock: Callable[[], datetime] = utc_now,
         reconciliation_profile: Literal["legacy-v1", "mcu-reference-plan-v1"] = "legacy-v1",
         intake_prompts: IntakePrompts = "intake-v1",
+        part_scope: bool = False,
     ) -> None:
         if reconciliation_profile not in {"legacy-v1", "mcu-reference-plan-v1"}:
             raise ValueError("unsupported reconciliation profile")
+        if part_scope and reconciliation_profile != "mcu-reference-plan-v1":
+            raise ValueError("part scope requires the reference reconciliation profile")
+        # ADR-114: parts are only what the idea is and does (decompositions v3).
+        self.part_scope = part_scope
         if intake_prompts not in INTAKE_PROMPTS:
             raise ValueError("unsupported intake prompts")
         # ADR-071: web/assessment.py selects intake-v2 on the reference profile only.
@@ -147,13 +152,23 @@ class UnderstandingComponents:
             if self.reconciliation_profile == "mcu-reference-plan-v1"
             else RelationshipFocusedDecomposer
         )
-        self.decomposition_a = await decomposer_a(self.runner).decompose_result(
-            idea.model_copy(deep=True)
-        )
+        if self.part_scope:
+            self.decomposition_a = await ReferenceIndependenceFocusedDecomposer(
+                self.runner, part_scope=True
+            ).decompose_result(idea.model_copy(deep=True))
+        else:
+            self.decomposition_a = await decomposer_a(self.runner).decompose_result(
+                idea.model_copy(deep=True)
+            )
         self._pending.append(("mcu_candidates_A.json", self.decomposition_a))
-        self.decomposition_b = await decomposer_b(self.runner).decompose_result(
-            idea.model_copy(deep=True)
-        )
+        if self.part_scope:
+            self.decomposition_b = await ReferenceRelationshipFocusedDecomposer(
+                self.runner, part_scope=True
+            ).decompose_result(idea.model_copy(deep=True))
+        else:
+            self.decomposition_b = await decomposer_b(self.runner).decompose_result(
+                idea.model_copy(deep=True)
+            )
         self._pending.append(("mcu_candidates_B.json", self.decomposition_b))
         return tuple(c.mcu for c in self.decomposition_a.candidates)
 
@@ -174,7 +189,12 @@ class UnderstandingComponents:
                 self._pending.append((name, value))
 
             reconciled = await reconcile_reference_decompositions(
-                idea, left, right, aligned, runner=self.runner, on_artifact=record_reference
+                idea,
+                left,
+                right,
+                aligned,
+                runner=self.runner,
+                on_artifact=record_reference,
             )
         else:
             reconciled = await reconcile_decompositions(

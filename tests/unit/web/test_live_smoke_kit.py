@@ -193,6 +193,8 @@ def namespace(tmp_path, **changes):
         "stop_after_freeze": False,
         "max_targets": 8,  # ADR-113: the kit's default
         "stop_after_decomposition": False,
+        "decomposition_scope": "part-scope-v1",
+        "probe_full_run_cap": None,
         "dry_run": False,
         "i_approve_paid_run": True,
     }

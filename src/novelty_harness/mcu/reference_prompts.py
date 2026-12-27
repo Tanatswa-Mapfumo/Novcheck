@@ -51,6 +51,30 @@ map to at least two distinct groups.
 Native checks will reject loss, unused/foreign references, collapsed combinations or
 unclear scope.
 """
+# ADR-114 (selector part-scope-v1, off unless selected): parts are only what the idea
+# is and does. The v2 decomposition texts above stay byte-identical; the plan is unchanged.
+PART_SCOPE_A_VERSION = "decomposition-a-v3"
+PART_SCOPE_B_VERSION = "decomposition-b-v3"
+_PART_SCOPE = """
+Part scope (ADR-114): a candidate is something the idea is or does: a component, a
+mechanism, a step of its operation, or a combination of these. Never drop one of those.
+The idea's framing is not a candidate: the problem it addresses, who uses it and where,
+today's approach it is compared with, its claimed advantages or outcomes, how it would
+be measured and the expected figures, its constraints and limits, and what is not yet
+known. Those facts already sit in the CIR and stay there as context. A sentence of the
+input can be both: when a sentence the CIR also holds as framing states what the idea is
+or does, keep the candidate and give its mechanism in the input's own words. A section
+heading is layout. A summary of other candidates (a section restating them, or a
+sequence of steps) is a combination of those candidates, with its statement and its
+steps as relationships, never a candidate beside them.
+Native checks: a candidate with no mechanism whose statement only restates grounded CIR
+framing sentence by sentence is rejected, and so is a candidate with no mechanism whose
+sentences are spread over two or more smaller candidates, none holding them all. After
+a re-ask, no feature of any candidate of the earlier answer may be lost: each stays with
+a candidate, or in the background sentences a named candidate matched.
+"""
+PART_SCOPE_A_INSTRUCTION = REFERENCE_A_INSTRUCTION + _PART_SCOPE
+PART_SCOPE_B_INSTRUCTION = REFERENCE_B_INSTRUCTION + _PART_SCOPE
 REFERENCE_REVIEW_INSTRUCTION = """Independently criticize the actual constructed graph.
 Run REMOVAL, INDEPENDENCE, RELATIONSHIP_PRESERVATION, MERGE, PARAPHRASE_STABILITY,
 SPECIFICITY exactly once each, with actual output IDs and literal original-input

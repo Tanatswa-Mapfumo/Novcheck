@@ -24,6 +24,8 @@ PHASE6_DEFAULT_MAX_SOURCES_PER_MCU = 3
 LIVE_SMOKE_MAX_SEARCH_DOCUMENTS = 36
 # ADR-113: the most targets an owner may allow on one paid run (the default is 8).
 LIVE_SMOKE_MAX_TARGETS = 32
+# ADR-113 amendment: a probe's full-run cap stays within the largest approved cap (ADR-109).
+LIVE_SMOKE_MAX_PROBE_FULL_RUN_CALLS = 100
 LIVE_SMOKE_MAX_SEARCH_PAGE_FLOOR = 3
 
 
@@ -83,6 +85,24 @@ class AlphaSettings(BaseSettings):
     max_targets: int | None = Field(default=None, ge=1, le=LIVE_SMOKE_MAX_TARGETS)
     assumed_input_tokens_per_call: int | None = Field(default=None, ge=1, le=1_000_000)
     stop_after_decomposition: bool = False
+    # ADR-113 amendment (ADR-114 ref): a probe's calls-left are counted against the cap
+    # of the full run it stands in for; the probe's own small cap only bounds its spend.
+    probe_full_run_calls: int | None = Field(
+        default=None, ge=1, le=LIVE_SMOKE_MAX_PROBE_FULL_RUN_CALLS
+    )
+    # ADR-114: parts are only what the idea is and does (decompositions v3 with the
+    # framing and summary checks; the plan is unchanged). "original" (the default)
+    # leaves every request byte unchanged; only a marked reference-profile live smoke
+    # run may select part-scope-v1.
+    decomposition_scope: Literal["original", "part-scope-v1"] = "original"
+
+    @model_validator(mode="after")
+    def bound_decomposition_scope(self) -> "AlphaSettings":
+        if self.decomposition_scope != "original" and not (
+            self.live_smoke_run and self.execution_profile == "private-alpha-reference-batch-v1"
+        ):
+            raise ValueError("part scope requires a marked reference-profile live smoke run")
+        return self
 
     @model_validator(mode="after")
     def bound_finish_check(self) -> "AlphaSettings":
@@ -96,6 +116,8 @@ class AlphaSettings(BaseSettings):
             raise ValueError("the finish check requires a marked reference-profile live smoke run")
         if self.stop_after_decomposition and self.max_targets is None:
             raise ValueError("stopping after decomposition needs the finish check's maximum")
+        if self.stop_after_decomposition != (self.probe_full_run_calls is not None):
+            raise ValueError("a probe and its full-run cap go together")
         return self
 
     @model_validator(mode="after")
@@ -233,6 +255,8 @@ _OVERLAY_FIELDS = frozenset(
         "max_targets",
         "assumed_input_tokens_per_call",
         "stop_after_decomposition",
+        "decomposition_scope",
+        "probe_full_run_calls",
     }
 )
 
