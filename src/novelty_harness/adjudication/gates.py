@@ -807,11 +807,10 @@ def evaluate_gate_d(
                 judge_accepted = True
             else:
                 limits.append("counterfactual_or_judge_basis_unresolved")
-        elif judge.proposed_gate_d == "NOT_APPLICABLE_TO_DIRECT":
-            raise ValueError(
-                "Judge cannot declare direct applicability without a Phase 6 direct chain"
-            )
         else:
+            # ADR-078: NOT_APPLICABLE_TO_DIRECT without a Phase 6 direct chain is an
+            # unusable judge contribution like any other, recorded as unresolved; it no
+            # longer ends the run after the retry guard has pinned the judge's Gate D.
             limits.append("judge_contribution_unresolved")
     if gate_c.state in {"UNASSESSABLE", "DISPUTED"} and state != "NOT_APPLICABLE_TO_DIRECT":
         state = "UNRESOLVED"

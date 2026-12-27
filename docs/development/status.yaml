@@ -485,5 +485,11 @@ compatibility_decisions:
     branch: claude/v7-role-label-clash (on 6939cb52, unmerged)
     scope: artifact_proposed_needs keeps a gap or need ID clash that involves a role case or a rebuttal as separate suffixed entries (ADR-102's rule for judges); no request, validator, guard, limit or schema change
     independent_review: PENDING
+  ADR-078:
+    status: PROPOSED_NOT_ACCEPTED
+    artifact: docs/architecture/decisions/ADR-078-judge-unproved-direct-applicability.md
+    branch: claude/v7-adr078 (rebased on 6939cb52, unmerged)
+    scope: evaluate_gate_d records a judge's NOT_APPLICABLE_TO_DIRECT without a Phase 6 direct chain as judge_contribution_unresolved instead of raising; no validator, guard, prompt or limit change; judge request bytes unchanged
+    independent_review: CONFORMING (17 Dec, nit fixed); rebase review pending
     user_approval: REQUIRED_OWNER_DECISION_CARD
     paid_calls: NONE
