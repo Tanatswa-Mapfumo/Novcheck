@@ -101,6 +101,7 @@ from novelty_harness.providers.deepseek import DeepSeekObservation, DeepSeekProv
 from novelty_harness.providers.http import HTTPRuntime
 from novelty_harness.providers.openalex_semantic import OpenAlexRetrievalProvider
 from novelty_harness.providers.registry import ProviderRegistry
+from novelty_harness.reporting.direct_match_notice import direct_match_notice
 from novelty_harness.reporting.models import ReportGenerationLimits, ReportOptions
 from novelty_harness.reporting.prompts import RECOVERY_INSTRUCTION as REPORT_RECOVERY_INSTRUCTION
 from novelty_harness.reporting.reader import ReviewFailureIssue, ReviewFailureNotice
@@ -1164,6 +1165,11 @@ async def _run_with_clients(
                         idea_text=request.input_text,
                         sources_per_unit=per_run_sources,
                         review_failure=notice,
+                        direct_matches=direct_match_notice(
+                            repository,
+                            result.record.assessment_id,
+                            result.report.scope.adjudication_id,
+                        ),
                     )
                 except Exception as error:
                     if notice is not None:

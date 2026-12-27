@@ -867,6 +867,7 @@ async def compile_and_export(
         export_reader_report,
     )
     from novelty_harness.ports.reporting import ReportPorts
+    from novelty_harness.reporting.direct_match_notice import direct_match_notice
     from novelty_harness.reporting.models import ReportGenerationLimits, ReportOptions
     from novelty_harness.research.review_failure import REVIEW_FAILURE_PATH
     from novelty_harness.runtime.artifacts.writer import RunArtifactWriter
@@ -928,6 +929,7 @@ async def compile_and_export(
         sources_per_unit=sources if isinstance(sources, int) else None,
         review_failure=notice,
         reused_first_passes=reused_notice,
+        direct_matches=direct_match_notice(repository, assessment_id, report.scope.adjudication_id),
     )
     outputs |= {"summary.md": summary_path, "evidence.md": evidence_path}
     result.outputs = {k: str(v) for k, v in outputs.items()}
