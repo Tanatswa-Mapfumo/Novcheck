@@ -68,8 +68,10 @@ heading is layout. A summary of other candidates (a section restating them, or a
 sequence of steps) is a combination of those candidates, with its statement and its
 steps as relationships, never a candidate beside them.
 Native checks: a candidate with no mechanism whose statement only restates grounded CIR
-framing sentence by sentence is rejected, and so is a candidate whose every sentence is
-a sentence of two or more other candidates.
+framing sentence by sentence is rejected, and so is a candidate with no mechanism whose
+sentences are spread over two or more other candidates, none holding them all. A
+candidate named in a re-ask may be left out only if each of its features stays with a
+kept candidate or in the background it matched.
 """
 PART_SCOPE_A_INSTRUCTION = REFERENCE_A_INSTRUCTION + _PART_SCOPE
 PART_SCOPE_B_INSTRUCTION = REFERENCE_B_INSTRUCTION + _PART_SCOPE

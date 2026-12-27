@@ -11,7 +11,7 @@ import traceback
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Never
+from typing import Never, cast
 from uuid import uuid4
 
 import httpx
@@ -1089,7 +1089,12 @@ async def _run_with_clients(
                 assumed_input_tokens_per_call=settings.assumed_input_tokens_per_call,
                 full_run_calls=settings.probe_full_run_calls if probe else None,
             )
-            atomic_json(data_dir / "finish-check-v1.json", check.as_json())
+            record = check.as_json()
+            if reference_profile and settings.decomposition_scope == "part-scope-v1":
+                # ADR-114: what became of every candidate a part-scope re-ask named
+                # (counts only; per candidate in part-scope-v1.json).
+                record["part_scope"] = cast(JsonValue, understanding_runner.part_scope_summary())
+            atomic_json(data_dir / "finish-check-v1.json", record)
             require_finishable(budget_plan, check)
             if settings.stop_after_decomposition:
                 raise AssessmentStoppedAfterDecomposition(check)

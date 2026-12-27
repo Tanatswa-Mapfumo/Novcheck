@@ -84,6 +84,7 @@ def test_a_run_above_its_maximum_of_targets_is_refused_after_decomposition(
     record = json.loads((tmp_path / "job" / "finish-check-v1.json").read_text())
     assert record["refusals"] == list(raised.check.refusals)
     assert record["targets"] > 1
+    assert "part_scope" not in record  # decomposition scope "original" in this record
 
 
 def test_the_probe_ends_after_decomposition(tmp_path: Path) -> None:

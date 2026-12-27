@@ -538,8 +538,8 @@ compatibility_decisions:
   ADR-114:
     status: PROPOSED_NOT_ACCEPTED
     artifact: docs/architecture/decisions/ADR-114-parts-are-what-the-idea-is-and-does.md
-    branch: claude/v10-part-scope-v2 (on claude/v10-part-scope b638e726, Mac main ad0710b)
-    scope: 'selector decomposition_scope part-scope-v1 (live smoke default; original elsewhere); decompositions v3 only: a candidate with no mechanism that only restates grounded CIR framing is re-asked (keep it with its mechanism if it states what the idea is or does, else leave it out), and a candidate whose every sentence is a sentence of two or more other candidates is re-asked as a combination of them; plan unchanged (v4 withdrawn); refuses more only. Also the ADR-113 probe amendment and the job summary fields'
-    independent_review: 'b638e726: NOT CONFORMING then fixed, CONFORMING WITH FINDINGS; Mac review of b638e726 NOT CONFORMING (M1 guard, M2 framing refuses real parts, M3 fold direction); v2 cloud subagent re-review CONFORMING WITH FINDINGS (M1 to M3 hold; 5 minor, fixed)'
+    branch: claude/v10-part-scope-v3 (on claude/v10-part-scope-v2 ea284515 and claude/v10-part-scope b638e726, Mac main ad0710b)
+    scope: 'selector decomposition_scope part-scope-v1 (live smoke default; original elsewhere); decompositions v3 only: a candidate with no mechanism that only restates grounded CIR framing is re-asked (keep it with its mechanism, or set it aside as background); a candidate with no mechanism whose sentences are spread over two or more other candidates, none holding them all, is re-asked as their combination; a named candidate left out must not take a feature held nowhere else (re-ask); every named candidate recorded in part-scope-v1.json and counted in finish-check-v1.json; one re-ask names every fault; plan unchanged; refuses more only. Also the ADR-113 probe amendment and the job summary fields'
+    independent_review: 'b638e726: NOT CONFORMING then fixed, CONFORMING WITH FINDINGS; Mac review of b638e726 NOT CONFORMING (M1, M2, M3); ea284515: cloud re-review CONFORMING WITH FINDINGS (5 minor, fixed); Mac review of ea284515 F1 material; v3 cloud re-review CONFORMING WITH FINDINGS (1 material: the retention re-ask now carries the answer it names; 6 minor, fixed)'
     user_approval: OWNER_CARD_20261227T170920Z build and merge after review
     paid_calls: NONE

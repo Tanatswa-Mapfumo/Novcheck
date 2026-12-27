@@ -1,6 +1,7 @@
 """ADR-114: a framing candidate gets one named re-ask on a part-scope decomposition only."""
 
 import json
+from typing import Any, cast
 
 import pytest
 
@@ -177,3 +178,144 @@ async def test_a_summary_candidate_is_reasked_as_a_combination(tmp_path):
         "candidates[2]: every sentence of its statement is a sentence of candidates[0], "
         "candidates[1]; state candidates[2] as a combination of them instead"
     ) in retry
+
+
+@pytest.mark.asyncio
+async def test_unfixed_framing_stops_after_the_attempt_limit_and_names_it_each_time(tmp_path):
+    """Mac review F5: a decomposition that keeps its framing candidates stops at the
+    attempt limit (one first request and two re-asks); it never continues."""
+    version = "decomposition-a-v3"
+    provider = SequentialProvider([answer(version, trimmed=False) for _ in range(4)])
+    runner = AlphaSemanticRunner(provider, recovery_dir=tmp_path, step_guards=True)
+    with pytest.raises(ValueError, match="^candidate restates idea framing$"):
+        await runner.run(
+            SemanticTaskSpec("decompose_a", version, MCUDecomposition),
+            "Decompose.",
+            [ContextBlock(label="canonical_idea", text=idea().model_dump_json())],
+        )
+    assert len(provider.requests) == 3
+    for request in provider.requests[1:]:
+        text = "\n".join(b.text for b in request["context"] if b.trusted_instruction)
+        assert "Native rejection category PART_SCOPE_FRAMING" in text
+
+
+def test_one_reask_names_every_part_scope_fault() -> None:
+    """Mac review F4: run 16's A had 14 framing candidates; the cap of 12 named items does
+    not apply to part-scope faults, so one re-ask can carry all of them."""
+    from novelty_harness.runtime.semantic.fault_text import MAX_ITEMS, describe
+
+    items = [f"candidates[{i}]: x" for i in range(MAX_ITEMS + 8)]
+    assert "more" in describe(items, " Rule.")
+    full = describe(items, " Rule.", limit=None)
+    assert "more" not in full and all(item in full for item in items)
+
+
+def _edit(data: dict[str, object], keep: set[int], **mcu: dict[str, object]) -> dict[str, object]:
+    candidates = cast(list[dict[str, Any]], data["candidates"])
+    for key, changes in mcu.items():
+        candidates[int(key.removeprefix("c"))]["mcu"].update(changes)
+    ids = {c["mcu"]["mcu_id"] for i, c in enumerate(candidates) if i not in keep}
+    data["candidates"] = [c for i, c in enumerate(candidates) if i in keep]
+    combinations = cast(list[dict[str, Any]], data["combinations"])
+    data["combinations"] = [
+        c for c in combinations if not ids & set(c["combination"]["member_ids"])
+    ]
+    return data
+
+
+@pytest.mark.asyncio
+async def test_a_set_aside_candidate_may_not_take_a_feature_with_it(tmp_path):
+    """Mac review of ea284515: a named candidate may be left out only if each of its
+    features is carried by a kept candidate or is in the framing it matched."""
+    version = "decomposition-a-v3"
+    energy = cast(list[dict[str, Any]], answer(version, trimmed=False)["candidates"])[4]
+    lamp = {"features": [*energy["mcu"]["features"], {"feature_id": "f_lamp", "concept": "lamp"}]}
+    support = ["Timer controls lamp.", "The relay controller uses less energy than a fixed timer."]
+    first = _edit(answer(version, trimmed=False), {0, 1, 2, 3, 4}, c4=lamp)
+    cast(list[dict[str, Any]], first["candidates"])[4]["source_support"] = support
+    lost = _edit(answer(version, trimmed=False), {0, 2})  # "lamp" now held by nobody
+    statement = "The relay controller uses less energy than a fixed timer."
+    kept = _edit(answer(version, trimmed=False), {0, 2, 4}, c4={**lamp, "mechanism": statement})
+    cast(list[dict[str, Any]], kept["candidates"])[2]["source_support"] = support
+    result, texts = await run(tmp_path, version, [first, lost, kept])
+    assert [c.mcu.mcu_id for c in result.candidates][-1] == "mcu_energy_advantage"
+    assert "Native rejection category PART_SCOPE_FRAMING" in texts[1]
+    assert "Native rejection category PART_SCOPE_RETENTION" in texts[2]
+    assert (
+        "the candidate left out from candidates[4] of named proposal 1: its "
+        "features[2] is held by no kept candidate"
+    ) in texts[2]
+    assert "lamp" not in texts[2].split("Native rejection category")[1]
+    record = json.loads((tmp_path / "part-scope-v1.json").read_text())
+    rows = record["decompositions"]["decompose_a"]
+    assert [(r["mcu_id"], r["outcome"], r["matched"]) for r in rows] == [
+        ("mcu_indoor_constraint", "set_aside_as_background", ["constraints[0]"]),
+        (
+            "mcu_energy_advantage",
+            "kept_with_mechanism",
+            ["claimed_advantages[0].statement"],
+        ),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_background_set_aside_is_recorded_per_candidate(tmp_path):
+    version = "decomposition-a-v3"
+    result, _ = await run(
+        tmp_path, version, [answer(version, trimmed=False), answer(version, trimmed=True)]
+    )
+    assert len(result.candidates) == 3
+    rows = json.loads((tmp_path / "part-scope-v1.json").read_text())["decompositions"][
+        "decompose_a"
+    ]
+    assert [(r["rule"], r["first_position"], r["outcome"]) for r in rows] == [
+        ("framing", 3, "set_aside_as_background"),
+        ("framing", 4, "set_aside_as_background"),
+    ]
+    assert rows[1]["features"] == rows[1]["features_in_matched_framing"] == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("task", "name", "version"),
+    [("decompose_a", "A", "decomposition-a-v3"), ("decompose_b", "B", "decomposition-b-v3")],
+)
+async def test_the_retention_reask_shows_the_answer_its_positions_refer_to(
+    tmp_path, task, name, version
+):
+    """Re-review of v3 (material): the retention re-ask names positions in an earlier
+    answer, so that answer goes with it as untrusted data (decompositions A and B)."""
+    energy = cast(list[dict[str, Any]], side(name, version, trimmed=False)["candidates"])[4]
+    concept = {"feature_id": "f_lamp", "concept": "lamp"}
+    lamp = {"features": [*energy["mcu"]["features"], concept]}
+    support = ["Timer controls lamp.", energy["mcu"]["statement"]]
+
+    def variant(keep: set[int], **changes: dict[str, object]) -> dict[str, object]:
+        data = _edit(side(name, version, trimmed=False), keep, **changes)
+        for candidate in cast(list[dict[str, Any]], data["candidates"]):
+            if candidate["mcu"]["mcu_id"] == energy["mcu"]["mcu_id"]:
+                candidate["source_support"] = support
+        return data
+
+    named = variant({0, 1, 2, 3, 4}, c4=lamp)
+    lost = variant({0, 2})
+    kept = variant({0, 2, 4}, c4={**lamp, "mechanism": energy["mcu"]["statement"]})
+    provider = SequentialProvider([named, lost, kept])
+    runner = AlphaSemanticRunner(provider, recovery_dir=tmp_path, step_guards=True)
+    result = await runner.run(
+        SemanticTaskSpec(task, version, MCUDecomposition),
+        "Decompose.",
+        [ContextBlock(label="canonical_idea", text=idea().model_dump_json())],
+    )
+    assert energy["mcu"]["mcu_id"] in {c.mcu.mcu_id for c in result.candidates}
+    shown = [
+        b for b in provider.requests[2]["context"] if b.label.startswith("alpha_part_scope_named")
+    ]
+    assert [b.label for b in shown] == ["alpha_part_scope_named_proposal_1"]
+    assert not shown[0].trusted_instruction
+    assert json.loads(shown[0].text)["candidates"][4]["mcu"]["features"][-1] == concept
+    assert not any(
+        b.label.startswith("alpha_part_scope_named") for b in provider.requests[1]["context"]
+    )
+    rows = json.loads((tmp_path / "part-scope-v1.json").read_text())["decompositions"][task]
+    assert {r["outcome"] for r in rows} == {"set_aside_as_background", "kept_with_mechanism"}

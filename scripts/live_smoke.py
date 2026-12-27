@@ -1059,7 +1059,15 @@ def summarize_job(job: Path) -> dict[str, Any]:
         if isinstance(checked, dict):
             summary["finish_check"] = {
                 key: cast(dict[str, Any], checked).get(key)
-                for key in ("parts", "targets", "finish_floor", "remaining_calls", "refusals")
+                for key in (
+                    "parts",
+                    "targets",
+                    "finish_floor",
+                    "remaining_calls",
+                    "refusals",
+                    "part_scope",  # ADR-114
+                )
+                if key != "part_scope" or key in checked  # ADR-114: only when recorded
             }
         else:
             summary["finish_check"] = "unreadable"
