@@ -931,6 +931,8 @@ async def compile_and_export(
         sources_per_unit=sources if isinstance(sources, int) else None,
         review_failure=notice,
         reused_first_passes=reused_notice,
+        # Unguarded on purpose: the report-only step is all or nothing, and it reads the
+        # same frozen store the report was just compiled from.
         direct_matches=direct_match_notice(repository, assessment_id, report.scope.adjudication_id),
     )
     outputs |= {"summary.md": summary_path, "evidence.md": evidence_path}
@@ -1138,6 +1140,8 @@ def report_only(
 
 def _journals(workdir: Path, runners: Sequence[Any], provider: Any) -> None:
     """As the web job's ``finally``: semantic call audits, observations, diagnostics."""
+    from novelty_harness.providers.deepseek import observation_record
+
     with contextlib.suppress(OSError):
         with (workdir / "semantic-calls.jsonl").open("w") as stream:
             for scoped in runners:
@@ -1145,7 +1149,7 @@ def _journals(workdir: Path, runners: Sequence[Any], provider: Any) -> None:
                     stream.write(audit.model_dump_json() + "\n")
         with (workdir / "model-observations.jsonl").open("w") as stream:
             for observation in provider.observations:
-                stream.write(json.dumps(asdict(observation)) + "\n")
+                stream.write(json.dumps(observation_record(observation)) + "\n")
         descriptor = os.open(
             workdir / "model-diagnostics.jsonl",
             os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW,
