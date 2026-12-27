@@ -120,3 +120,76 @@ def test_a_part_kind_sentence_with_the_word_mechanism_is_not_a_missing_mechanism
     # v1: the same sentence is an ordinary unknown and keeps the old keyword reading.
     assert finding.state == expected
     assert needs[0].missing_input_fields == ("mechanism",)
+
+
+def _cir_with(base, sentence: str, words: str, detail: str):
+    return base.manifest.cir.model_copy(
+        update={
+            "original_input": base.manifest.cir.original_input + f" {words}",
+            "unknowns": (*base.manifest.cir.unknowns, sentence),
+            "provenance": ArtifactProvenance(
+                kind="implemented", component="FaithfulIdeaNormalizer", detail=detail
+            ),
+        }
+    )
+
+
+def _reseal_view(packet, cir, targets, name: str):
+    manifest = packet.manifest.model_copy(update={"cir": cir})
+    view = packet.phase6_view.model_copy(update={"targets": targets})
+    context = SealedAssessmentContext(
+        context_id=f"p7ctx_fixture_part_kind_{name}",
+        assessment_id=packet.assessment_id,
+        snapshot_id=packet.phase6_snapshot_id,
+        phase6_view_digest=canonical_hash(view),
+        manifest_id="p7manifest_" + manifest.content_digest(),
+        manifest_digest=manifest.content_digest(),
+        manifest=manifest,
+    )
+    return build_adjudication_case(context, view)
+
+
+@pytest.mark.parametrize("detail", [V2, V1])
+def test_a_part_kind_sentence_naming_a_topology_still_limits_the_combination(base, detail) -> None:
+    """Mac review, 27 Dec: the sentence is left out of the mechanism check only."""
+    control = next(t for t in base.target_profiles if t.target_id == "mcu_control")
+    combination = next(t for t in base.target_profiles if t.target_kind == "COMBINATION")
+    # The combination gets a stated topology, so only the unknown can call it unknown.
+    targets = tuple(
+        t.model_copy(update={"combination_relationships": control.relationships})
+        if t.target_kind == "COMBINATION"
+        else t
+        for t in base.target_profiles
+    )
+    target = TargetRef(kind="COMBINATION", id=str(combination.target_id))
+    plain = _reseal_view(base, base.manifest.cir, targets, "topology_plain")
+    assert "combination_topology" not in evaluate_gate_a(plain, target)[0].missing_fields
+    cir = _cir_with(
+        base, "The kind of network topology is not stated.", "The network topology is open.", detail
+    )
+    finding, _ = evaluate_gate_a(_reseal_view(base, cir, targets, "topology"), target)
+    assert finding.state == "INSUFFICIENT"
+    assert "combination_topology" in finding.missing_fields
+    assert "unknown_combination_topology" in finding.limiting_factors
+
+
+@pytest.mark.parametrize("detail", [V2, V1])
+def test_a_part_kind_sentence_naming_a_relationship_direction_still_limits_the_part(
+    base, detail
+) -> None:
+    """Mac review, 27 Dec: the sentence is left out of the mechanism check only."""
+    plain, _ = evaluate_gate_a(base, CONTROL)
+    assert "relationship_direction" not in plain.missing_fields
+    cir = _cir_with(
+        base,
+        "The kind of mcu_control relationship direction is not stated.",
+        "The mcu_control relationship direction varies.",
+        detail,
+    )
+    finding, needs = evaluate_gate_a(
+        _reseal_view(base, cir, base.target_profiles, "direction"), CONTROL
+    )
+    assert finding.state == "INSUFFICIENT"
+    assert "relationship_direction" in finding.missing_fields
+    assert "unresolved_relationship_direction" in finding.limiting_factors
+    assert needs and needs[0].material_gate == "A"
