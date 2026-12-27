@@ -14,6 +14,7 @@ Apply ADR-102's rule to every clash, whatever kind of answer the entries come fr
 
 - Equal entries still join as one and keep their ID.
 - Distinct entries under one ID are each kept under the ID plus a 12-character content hash, ordered by that new ID.
+- Except: when exactly one of the distinct entries comes from a prosecution or defence case, that entry keeps the bare ID and only the others are suffixed. The research loop before the judges joins the role cases alone, and may already have dispatched and recorded that role's gap under its bare ID. Keeping it means a later rebuttal or judge that reuses the ID cannot detach the recorded research from its gap, or send the same gap a second time under a new ID (independent review, 27 Dec). When two role cases clash, both are suffixed, in the early join and the later one alike, so their IDs also stay the same.
 - A suffixed ID that is itself already taken still ends the join, with the same message as before.
 
 No request byte, validator, guard, limit or store schema changes. The model's own ID stays in its answer's `research_gap_ids` and `input_need_ids` lists, as with ADR-102.
@@ -34,4 +35,9 @@ Nothing can come out less cautious. Before this change, such a clash ended the r
 ## Limits
 
 - `evaluate_gate_a_with_needs` still refuses a proposed need that reuses an app-derived `p7need_` ID with other content.
-- Both entries are dispatched as research requests, within the existing research budget, so a clash can use one more slot of that budget than before. The budget itself is unchanged.
+- Each distinct entry is a separate research request within the existing research budget, so a clash can use one more slot of that budget than its answers' bare IDs would suggest. The budget itself is unchanged, and a request past it is refused as before.
+- A rebuttal or judge entry that clashes with a role's gap gets a new ID after the role's gap was already researched, so it is researched after the judges, if the budget allows, like any new gap.
+
+## Independent review (27 Dec, cloud)
+
+The first version suffixed every clashing entry. The review found that a role's gap researched before the judges under its bare ID would later be renamed by a clash, detaching its research record and dispatching it a second time. Fixed by the exception above, with tests (a single role entry keeps the ID the earlier join gave it; two clashing roles get the same IDs before and after a rebuttal). The "Effect on caution" claim was confirmed.
