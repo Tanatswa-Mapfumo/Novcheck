@@ -91,6 +91,8 @@ SEARCH_DOCUMENTS_RANGE = (13, 36)
 SEARCH_PAGE_FLOOR_RANGE = (2, 3)
 SEARCH_DOCUMENTS_KEY = "NOVCHECK_ALPHA_SEARCH_MAX_DOCUMENTS"
 SEARCH_PAGE_FLOOR_KEY = "NOVCHECK_ALPHA_SEARCH_PAGE_FLOOR"
+# ADR-105: the paid part ends at the Phase 7 freeze; the report step follows at no cost.
+STOP_AFTER_FREEZE_KEY = "NOVCHECK_ALPHA_STOP_AFTER_FREEZE"
 # ADR-062: the owner's per-run permission to record a failed search-plan review and
 # continue. Absent (the default): a BLOCKED review stops the run as before.
 SEARCH_REVIEW_PERMISSION_KEY = "NOVCHECK_ALPHA_SEARCH_REVIEW_FAILURE_PERMISSION"
@@ -172,6 +174,7 @@ def overrides(
     peak_prices: tuple[float, float] | None = None,
     search_max_documents: int | None = None,
     search_page_floor: int | None = None,
+    stop_after_freeze: bool = False,
 ) -> dict[str, str]:
     validate_run_bounds(cap, deadline)
     values = {
@@ -200,6 +203,8 @@ def overrides(
         values[PEAK_PERMISSION_KEY] = peak_hours_permission
         values[PEAK_PRICE_INPUT_KEY] = str(peak_prices[0])
         values[PEAK_PRICE_OUTPUT_KEY] = str(peak_prices[1])
+    if stop_after_freeze:
+        values[STOP_AFTER_FREEZE_KEY] = "true"
     return values
 
 
@@ -292,6 +297,7 @@ def validate_approval(
     search_page_floor: int | None = None,
     input_sha256: str = REFERENCE_IDEA_SHA256,
     as_of: str | None = None,
+    stop_after_freeze: bool = False,
 ) -> list[str]:
     """Return every mismatch between the owner approval record and this run."""
     expected: dict[str, Any] = {
@@ -354,6 +360,10 @@ def validate_approval(
                 or price <= 0
             ):
                 problems.append(f"{key}: a finite positive price is required, found {price!r}")
+    # ADR-105: the record says whether the paid part ends at the freeze; absent means no.
+    found_stop = record.get("stop_after_freeze", False)
+    if found_stop is not stop_after_freeze:
+        problems.append(f"stop_after_freeze: expected {stop_after_freeze!r}, found {found_stop!r}")
     approved_calls = record.get("maximum_new_calls")
     if not isinstance(approved_calls, int) or approved_calls < cap:
         problems.append(f"maximum_new_calls {approved_calls!r} does not cover cap {cap}")
@@ -568,6 +578,14 @@ def preflight(
         except ValueError as error:
             checks.append(Check("peak_hours_permission", False, str(error)))
             peak = None
+    if args.stop_after_freeze:  # ADR-105
+        checks.append(
+            Check(
+                "stop_after_freeze",
+                True,
+                "the paid part ends at the Phase 7 freeze; the report step follows at 0 calls",
+            )
+        )
     prices: tuple[float, float] | None = None
     if args.price_input_per_mtok is not None and args.price_output_per_mtok is not None:
         prices = (args.price_input_per_mtok, args.price_output_per_mtok)
@@ -582,6 +600,7 @@ def preflight(
             peak_prices=prices,
             search_max_documents=search_documents,
             search_page_floor=search_floor,
+            stop_after_freeze=args.stop_after_freeze,
         ).items()
     }
     checks.append(
@@ -726,6 +745,7 @@ def preflight(
                 search_page_floor=args.search_page_floor,
                 input_sha256=idea_sha256,
                 as_of=idea_as_of,
+                stop_after_freeze=args.stop_after_freeze,
             )
             consumed = consumed_approvals(args.evidence_root)
             digest = hashlib.sha256(args.approval_record.read_bytes()).hexdigest()
@@ -849,6 +869,31 @@ def summarize_job(job: Path) -> dict[str, Any]:
         for key in PEAK_FIELDS:  # ADR-064
             if key in recorded:
                 summary[key] = recorded[key]
+        if recorded.get("stop_after_freeze") is True:  # ADR-105
+            summary["stop_after_freeze"] = True
+    frozen = job / "frozen.json"
+    artifacts: Any = status.get("artifacts")
+    artifact: Any = (
+        cast(dict[str, Any], artifacts).get("frozen") if isinstance(artifacts, dict) else None
+    )
+    if (
+        summary.get("stop_after_freeze")
+        and summary["state"] == "succeeded"
+        and frozen.is_file()
+        and not frozen.is_symlink()
+        and isinstance(artifact, dict)
+    ):
+        frozen_bytes = frozen.read_bytes()
+        # The record the job store accepted at completion, not a later copy.
+        if cast(dict[str, Any], artifact).get("sha256") != hashlib.sha256(frozen_bytes).hexdigest():
+            frozen_bytes = None
+    else:
+        frozen_bytes = None
+    if frozen_bytes is not None:
+        record = json.loads(frozen_bytes)
+        summary["adjudication_id"] = record.get("adjudication_id")
+        summary["frozen_store_sha256"] = record.get("frozen_store_sha256")
+        summary["report_step"] = {"owed": True, "model_calls": 0}
     # ADR-062: a run that continued past a failed search-plan review says so plainly.
     failures = sorted(job.glob("runs/*/phase3/search_plan_review_failure.json"))
     if failures:
@@ -889,6 +934,7 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
         peak_prices=(args.price_input_per_mtok, args.price_output_per_mtok),
         search_max_documents=args.search_max_documents,
         search_page_floor=args.search_page_floor,
+        stop_after_freeze=args.stop_after_freeze,
     )
     write_smoke_overlay(args.config, derived, values)
     settings = read_private_settings(derived)
@@ -911,6 +957,8 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
         effective["search_review_failure_permission"] = settings.search_review_failure_permission
     if args.peak_hours_permission is not None:
         effective |= {key: getattr(settings, key) for key in PEAK_FIELDS}
+    if args.stop_after_freeze:
+        effective["stop_after_freeze"] = settings.stop_after_freeze
     print("effective settings: " + json.dumps(effective))
     wanted = (PROFILE, MODEL, args.cap, MAX_OUTPUT_TOKENS, MAX_REPORT_CALLS, args.deadline_seconds)
     if (
@@ -927,6 +975,7 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
         or settings.search_page_floor != args.search_page_floor
         or settings.search_review_failure_permission != args.search_review_failure_permission
         or settings.peak_hours_permission != args.peak_hours_permission
+        or settings.stop_after_freeze is not args.stop_after_freeze
     ):
         dump(evidence / "refused.json", {"reason": "effective settings mismatch", **effective})
         print("REFUSED: effective settings do not match the approved run")
@@ -1056,6 +1105,10 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     # and search_page_floor. Absent: 12 documents and unit-round-robin-v1 paging.
     parser.add_argument("--search-max-documents", type=int)
     parser.add_argument("--search-page-floor", type=int)
+    # ADR-105: end the paid part at the Phase 7 freeze; the record must name it. The report
+    # is then written at no cost: scripts/job_continuation.py --report-only
+    # --report-from-live-smoke <evidence folder>.
+    parser.add_argument("--stop-after-freeze", action="store_true")
     # ADR-062: optional owner permission identity to record a failed search-plan review
     # and continue; the approval record must name the same value under
     # search_review_failure_permission. Absent: a BLOCKED review stops the run.
