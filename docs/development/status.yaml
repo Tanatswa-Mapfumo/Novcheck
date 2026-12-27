@@ -503,3 +503,11 @@ compatibility_decisions:
     independent_review: CONFORMING WITH FINDINGS (27 Dec; F1 canonical as_of, F2 as_of must match, F3 reservation names hash and date, F4 comment, F5 bounded read: all fixed)
     user_approval: WITH_THE_RUN_CARD
     paid_calls: NONE
+  ADR-106:
+    status: PROPOSED_NOT_ACCEPTED
+    artifact: docs/architecture/decisions/ADR-106-live-smoke-call-cap-75.md
+    branch: claude/v8-call-cap-75 (on claude/v7-card, unmerged)
+    scope: live_smoke HARD_CALL_CAP and LIVE_SMOKE_MAX_MODEL_CALLS 60 to 75, above 60 only on a marked reference-profile live smoke run; ordinary runs keep 60
+    independent_review: CONFORMING WITH FINDINGS (minor, all fixed)
+    user_approval: REQUIRED_OWNER_DECISION_CARD
+    paid_calls: NONE
