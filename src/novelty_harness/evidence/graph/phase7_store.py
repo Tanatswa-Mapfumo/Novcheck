@@ -109,7 +109,10 @@ from novelty_harness.adjudication.needs import (
 )
 from novelty_harness.adjudication.packet import AdjudicationCasePacket, build_adjudication_case
 from novelty_harness.adjudication.policy import POLICY_VERSION, VerdictPermissionPolicy
-from novelty_harness.adjudication.prompts import JUDGE_RUBRIC_VERSION_V7
+from novelty_harness.adjudication.prompts import (
+    GATE_CAPABLE_ORDER_CHECK_RUBRICS,
+    NUMBERED_COUNTERFACTUAL_RUBRICS,
+)
 from novelty_harness.adjudication.qualifications import DomainQualification, RobustnessQualification
 from novelty_harness.adjudication.repository import Phase7AuthorityError
 from novelty_harness.adjudication.roles import (
@@ -793,7 +796,10 @@ def _resolve_choices[M: BaseModel](
 ) -> M:
     """ADR-101: a rubric v7 judge answer is re-derived as the adapter read it, with a
     counterfactual named "choice N" written out from the packet's choices."""
-    if isinstance(proposal, JudgeFinding) and execution.prompt_version == JUDGE_RUBRIC_VERSION_V7:
+    if (
+        isinstance(proposal, JudgeFinding)
+        and execution.prompt_version in NUMBERED_COUNTERFACTUAL_RUBRICS
+    ):
         return cast(M, resolve_counterfactual_choice(proposal, packet))
     return proposal
 
@@ -2386,7 +2392,15 @@ def _validate_phase7_freeze_in_session(
                 stable_pair = alternate if primary.resolution_if_stable is None else primary
                 assert stable_pair is not None
                 witness = stable_pair.first_finding
-                if normalize_judge_finding(witness) != resolution.resolved_semantics:
+                # ADR-107: normalized under the rubric the pair ran under, as
+                # compare_counterbalance did.
+                gate_capable_only = stable_pair.rubric_version in GATE_CAPABLE_ORDER_CHECK_RUBRICS
+                if (
+                    normalize_judge_finding(
+                        witness, gate_capable_counterfactual_only=gate_capable_only
+                    )
+                    != resolution.resolved_semantics
+                ):
                     raise Phase7AuthorityError(
                         "Resolved semantics differ from retained stable witness"
                     )

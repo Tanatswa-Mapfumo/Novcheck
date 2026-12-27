@@ -185,6 +185,8 @@ def _insert_fixture_dependency(repository, run_id, kind, payload, *, execution=N
 
 
 def _freeze_fixture(tmp_path, *, all_unassessable=False, observation_clock=None):
+    """A witness counterfactual, when the judge gives one, is recorded and used for
+    Gate D as Phase 7 does (ADR-107 store test)."""
     import asyncio
     import json
     from datetime import UTC, datetime
@@ -272,6 +274,7 @@ def _freeze_fixture(tmp_path, *, all_unassessable=False, observation_clock=None)
         comparisons = (comparison,)
         resolutions = (resolution,)
     findings = []
+    counterfactual_ids = []
     qualification_ids = []
     input_need_ids = []
     for profile in sorted(packet.target_profiles, key=lambda p: p.target_id):
@@ -281,12 +284,16 @@ def _freeze_fixture(tmp_path, *, all_unassessable=False, observation_clock=None)
             if judge_runs and profile.target_id == judge_runs[0].target_id
             else None
         )
+        localization = witness.counterfactual if witness is not None else None
+        if localization is not None:
+            _insert_fixture_dependency(repository, run.run_id, "COUNTERFACTUAL", localization)
+            counterfactual_ids.append(localization.localization_id)
         gate_a, needs = evaluate_gate_a(packet, target)
         gates = (
             gate_a,
             evaluate_gate_b(packet, target),
             evaluate_gate_c(packet, target, witness),
-            evaluate_gate_d(packet, target, witness, None),
+            evaluate_gate_d(packet, target, witness, localization),
         )
         robustness, domain = repository.load_phase7_qualifications(
             packet.assessment_context_id, target
@@ -340,6 +347,7 @@ def _freeze_fixture(tmp_path, *, all_unassessable=False, observation_clock=None)
             )
         ),
         input_need_ids=tuple(sorted(input_need_ids)),
+        counterfactual_ids=tuple(sorted(counterfactual_ids)),
         qualification_ids=tuple(sorted(qualification_ids)),
         judge_run_ids=tuple(sorted(r.run_id for r in judge_runs)),
         counterbalance_comparison_ids=tuple(sorted(c.comparison_id for c in comparisons)),

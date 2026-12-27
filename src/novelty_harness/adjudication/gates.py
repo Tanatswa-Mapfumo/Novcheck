@@ -9,6 +9,7 @@ from pydantic import JsonValue
 
 from novelty_harness.adjudication.counterfactual import (
     CounterfactualLocalization,
+    counterfactual_can_set_gate_d,
     validate_counterfactual,
 )
 from novelty_harness.adjudication.models import TargetRef, TargetScoped
@@ -805,11 +806,8 @@ def evaluate_gate_d(
         counterfactual_id = localization.localization_id
         differentiator = localization.removed_element
         if judge.proposed_gate_d in {"SUBSTANTIVE", "NON_SUBSTANTIVE"}:
-            if (
-                localization.substantial_equivalence_after_removal is True
-                and nearest
-                and not localization.remaining_differences
-                and localization.nearest_comparison_id in judge.phase6_basis_ids
+            if counterfactual_can_set_gate_d(
+                judge.proposed_gate_d, judge.phase6_basis_ids, localization
             ):
                 state = judge.proposed_gate_d
                 judge_accepted = True

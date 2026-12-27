@@ -42,7 +42,7 @@ from novelty_harness.adjudication.needs import clarify_unproved_gate_d, gate_d_e
 from novelty_harness.adjudication.packet import AdjudicationCasePacket
 from novelty_harness.adjudication.prompts import (
     JUDGE_RUBRIC_VERSION_V6,
-    JUDGE_RUBRIC_VERSION_V7,
+    NUMBERED_COUNTERFACTUAL_RUBRICS,
     REBUTTAL_PROMPT_VERSION_V7,
     RECOVERY_INSTRUCTION,
     UNTRUSTED_CONTEXT_SUFFIX,
@@ -961,7 +961,7 @@ def resolve_judge_choices(
 ) -> JudgeFinding:
     """ADR-101: under rubric v7 a counterfactual named "choice N" gets its text written
     in by the application; every other version reads the answer unchanged."""
-    if version != JUDGE_RUBRIC_VERSION_V7:
+    if version not in NUMBERED_COUNTERFACTUAL_RUBRICS:
         return finding
     return resolve_counterfactual_choice(finding, packet)
 
@@ -1194,10 +1194,11 @@ class EvidenceJudgeModelAdapter(Phase7ModelAdapter):
                         counterfactual_choices_block(
                             packet,
                             arguments[0].target_id,
-                            numbered=method.version == JUDGE_RUBRIC_VERSION_V7,
+                            numbered=method.version in NUMBERED_COUNTERFACTUAL_RUBRICS,
                         ),
                     )
-                    if method.version in (JUDGE_RUBRIC_VERSION_V6, JUDGE_RUBRIC_VERSION_V7)
+                    if method.version == JUDGE_RUBRIC_VERSION_V6
+                    or method.version in NUMBERED_COUNTERFACTUAL_RUBRICS
                     else ()
                 ),
             ),

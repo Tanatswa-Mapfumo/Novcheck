@@ -534,4 +534,11 @@ compatibility_decisions:
     scope: live_smoke HARD_CALL_CAP and LIVE_SMOKE_MAX_MODEL_CALLS 75 to 100, above 60 only on a marked reference-profile live smoke run; --cap default stays 60; ordinary runs keep 60
     independent_review: CONFORMING WITH FINDINGS (minor, all fixed)
     user_approval: REQUIRED_OWNER_DECISION_CARD (only if the run card picks 3 sources per part)
+  ADR-107:
+    status: PROPOSED_NOT_ACCEPTED
+    artifact: docs/architecture/decisions/ADR-107-order-check-gate-capable.md
+    branch: claude/v9-order-check (on claude/v9-adopt-plus 7f1ad518, unmerged)
+    scope: judge rubric v8 (same request bytes as v7) in the compact set; the order check counts a counterfactual difference only when a counterfactual could set Gate D; the store re-verifies under the pair's rubric; v7 records re-verify unchanged
+    independent_review: first review NOT CONFORMING (store re-verification ignored v8), fixed; re-review CONFORMING WITH FINDINGS (store round-trip test added)
+    user_approval: REQUIRED_OWNER_DECISION_CARD (item 13)
     paid_calls: NONE
