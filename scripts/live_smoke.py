@@ -829,6 +829,8 @@ def summarize_job(job: Path) -> dict[str, Any]:
         record = json.loads(frozen_bytes)
         summary["adjudication_id"] = record.get("adjudication_id")
         summary["frozen_store_sha256"] = record.get("frozen_store_sha256")
+        # Mac review, 27 Dec: printed, so the report step can expect the request too.
+        summary["request_sha256"] = record.get("request_sha256")
         summary["report_step"] = {"owed": True, "model_calls": 0}
     # ADR-062: a run that continued past a failed search-plan review says so plainly.
     failures = sorted(job.glob("runs/*/phase3/search_plan_review_failure.json"))
