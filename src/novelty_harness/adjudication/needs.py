@@ -1,6 +1,6 @@
 """Gate A input needs and B/C/D external evidence requests."""
 
-from typing import TYPE_CHECKING, Literal, Self
+from typing import TYPE_CHECKING, Literal, NoReturn, Self
 
 from pydantic import ConfigDict, Field, model_validator
 
@@ -629,8 +629,8 @@ def artifact_proposed_needs(
         for raw in document.get("research_gaps", ()):
             gap = ResearchGapRequest.model_validate(raw)
             gaps.setdefault(gap.request_id, []).append((artifact.kind, gap))
-    joined_needs = _joined(needs, "need_id", "Proposed input need ID conflicts")
-    joined_gaps = _joined(gaps, "request_id", "Proposed research gap ID conflicts")
+    joined_needs = _joined(needs, "need_id")
+    joined_gaps = _joined(gaps, "request_id")
     return joined_needs, joined_gaps
 
 
@@ -639,28 +639,50 @@ def artifact_proposed_needs(
 # (fourth try, 26 Dec 2026: three targets, "judge-<target>-gap-1"). Such a clash between
 # JUDGE_RUN answers only is kept as separate entries: each distinct entry gets its ID
 # plus "-" and the first 12 characters of its content hash, and the entries are ordered
-# by that ID, so neither depends on artifact order. Equal entries still join as one; a
-# clash that involves a role case or a rebuttal still ends the join, as before. No
+# by that ID, so neither depends on artifact order. Equal entries still join as one. No
 # request byte changes.
+# ADR-103 (Proposed, owner decision): the same holds for a clash that involves a role
+# case or a rebuttal (two roles, or a role and its rebuttal, can also pick one ID for
+# different content); only a suffixed ID that is itself taken still ends the join.
 JUDGE_ID_SUFFIX_LENGTH = 12
+ROLE_KINDS = frozenset({"PROSECUTION_CASE", "DEFENSE_CASE"})
+
+
+def _conflict(field: str) -> NoReturn:
+    # Literal messages at the raise sites, so the rule and re-ask tables that read the
+    # validators' raised literals still find them (test_output_rules,
+    # test_step_reask_phase7).
+    if field == "need_id":
+        raise ValueError("Proposed input need ID conflicts")
+    raise ValueError("Proposed research gap ID conflicts")
 
 
 def _joined[T: InputClarificationNeed | ResearchGapRequest](
-    entries: dict[str, list[tuple[str, T]]], field: str, conflict: str
+    entries: dict[str, list[tuple[str, T]]], field: str
 ) -> tuple[T, ...]:
     from novelty_harness.runtime.tracing.hashing import canonical_hash
 
     joined: dict[str, T] = {}
     for key, found in entries.items():
-        distinct: list[T] = []
+        distinct: list[T] = []  # every kind of answer (ADR-103)
         for _, entry in found:
             if entry not in distinct:
                 distinct.append(entry)
         if len(distinct) == 1:
             joined[key] = distinct[0]
             continue
-        if any(kind != "JUDGE_RUN" for kind, _ in found):
-            raise ValueError(conflict)
+        # ADR-103: the research loop before the judges joins the role cases alone and
+        # may already have dispatched and recorded a role's gap under its own ID. So
+        # when exactly one distinct entry comes from a role case, it keeps that ID and
+        # only the others are suffixed; the earlier join gave it the same ID.
+        role_entries = [
+            entry
+            for entry in distinct
+            if any(kind in ROLE_KINDS and found_entry == entry for kind, found_entry in found)
+        ]
+        kept = role_entries[0] if len(role_entries) == 1 else None
+        if kept is not None:
+            joined[key] = kept
         # Sorted by the new ID, so the entries' order (which gap is dispatched first)
         # does not depend on artifact order either (independent review, 26 Dec).
         suffixed = {
@@ -668,10 +690,11 @@ def _joined[T: InputClarificationNeed | ResearchGapRequest](
             + "-"
             + canonical_hash(entry.model_dump(mode="json"))[:JUDGE_ID_SUFFIX_LENGTH]: entry
             for entry in distinct
+            if entry is not kept
         }
         for unique, entry in sorted(suffixed.items(), key=lambda pair: pair[0]):
             if unique in joined or unique in entries:
-                raise ValueError(conflict)
+                _conflict(field)
             joined[unique] = entry.model_copy(update={field: unique})
     return tuple(joined.values())
 

@@ -88,6 +88,7 @@ def test_shipped_registry_holds_exactly_todays_methods():
         ("JUDGE_RUN", "p7-judge-rubric-v6"),
         # ADR-101: the counterfactual named by number.
         ("JUDGE_RUN", "p7-judge-rubric-v7"),
+        ("REBUTTAL", "p7-rebuttal-v7"),
         ("BATCH_PROSECUTION", "p7-batch-prosecution-v4"),
         ("BATCH_DEFENSE", "p7-batch-defense-v4"),
         # ADR-091: the rebuttal request shows selected_dispute_arguments (v5's text).

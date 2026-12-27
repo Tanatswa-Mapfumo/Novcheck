@@ -34,11 +34,14 @@ class Phase4ResearchComponents:
         stopping_policy: StoppingPolicy,
         *,
         initial_scheduling: InitialScheduling | None = None,
+        initial_page_floor: int | None = None,
     ) -> None:
         self.registry, self.coverage_policy = registry, coverage_policy
         self.budget_limits, self.stopping_policy = budget_limits, stopping_policy
         # ADR-058: None keeps plan-order initial screening (legacy, byte-identical).
         self.initial_scheduling: InitialScheduling | None = initial_scheduling
+        # ADR-068: set only with unit-round-robin-v2 (a marked reference live smoke run).
+        self.initial_page_floor = initial_page_floor
 
     async def execute(
         self,
@@ -65,5 +68,6 @@ class Phase4ResearchComponents:
             artifact_writer=writer,
             clock=clock,
             initial_scheduling=self.initial_scheduling,
+            initial_page_floor=self.initial_page_floor,
             review_failure=review_failure,
         )

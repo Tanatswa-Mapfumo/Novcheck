@@ -25,7 +25,9 @@ from novelty_harness.adjudication.judge_no_decision import (
 )
 from novelty_harness.adjudication.reask_guard import UNREADABLE_MESSAGE
 from novelty_harness.domain.enums import EvidenceFamily, ValueMaturity, VerdictState
+from novelty_harness.domain.part_kinds import PART_KIND_LIMITATION, part_kind_name
 from novelty_harness.reporting.citations import ReportCitation
+from novelty_harness.reporting.direct_match_notice import DirectMatchNotice
 from novelty_harness.reporting.ir import CompiledAssessmentReport
 from novelty_harness.reporting.models import ReportProposalError
 from novelty_harness.reporting.reused_first_pass_notice import (
@@ -139,6 +141,11 @@ LIMITATION_WORDS: dict[str, str] = {
         "The judge claimed a kind of earlier work that the checked evidence does not "
         "show, so that claim was not used."
     ),
+    # ADR-078: the Gate D counterpart of ADR-082's sentence.
+    "judge_gate_d_claim_unproved": (
+        "The judge claimed that earlier work matches this part directly, which the checked "
+        "evidence does not show, so that claim was not used."
+    ),
     "mechanism_unspecified": "The description does not say how it works.",
     "unknown_material_mechanism": "An important part of how it works is not described.",
     "no_new_yield_is_not_saturation": (
@@ -151,6 +158,10 @@ LIMITATION_WORDS: dict[str, str] = {
     "strong_coverage_not_established": "Search coverage was not strong enough for a firm answer.",
     "unassessed_candidate": "At least one candidate source was not assessed.",
     "unknown_combination_topology": "How the parts connect is not clear from the description.",
+    "unstated_part_kind": (
+        "The description does not say which kind of a named part is meant; "
+        "the findings depend on it."
+    ),
     "unresolved_graph_decomposition": "The idea could not be split into stable parts.",
     "unresolved_relationship_direction": (
         "The direction of a relationship between parts is unclear."
@@ -191,8 +202,21 @@ def no_decision_reason(code: str) -> str | None:
         return None
     first, retry = parsed
     text = "The judge's answer for this part could not be used: " + _refusal_words(first)
+    if retry == UNREADABLE_MESSAGE:
+        # An unreadable first answer is never retried: the adapter refuses it at attempt 1
+        # (kind UNREADABLE, one attempt), and UNREADABLE_MESSAGE is the final rule of no
+        # other kind. So the code's retry part here records no retry (review, 26 Dec).
+        return text + ", and its decision could not be read from it, so no retry was made"
+    if first == UNREADABLE_MESSAGE and retry is None:
+        return text + ", so no retry was made"
     if retry is not None:
         text += ", and its one retry was refused because " + _refusal_words(retry)
+    else:
+        # The code drops the retry part when the retry was refused on the first answer's
+        # own rule. Only an unreadable first answer (above) has no retry; every other
+        # refusal was recorded after both attempts (JudgeRefusal.checked), so the retry
+        # was made and refused (Mac review, 27 Dec).
+        text += ", and its one retry was refused for the same reason"
     return text
 
 
@@ -350,10 +374,12 @@ class _View:
         report: CompiledAssessmentReport,
         review_failure: ReviewFailureNotice | None = None,
         reused_first_passes: ReusedFirstPassNotice | None = None,
+        direct_matches: DirectMatchNotice | None = None,
     ) -> None:
         self.report = report
         self.review_failure = review_failure
         self.reused_first_passes = reused_first_passes
+        self.direct_matches = direct_matches
         self.ir = report.ir
         self.as_of = self.ir.as_of.isoformat()
         self.parts = tuple(_Part(i, f) for i, f in enumerate(self.ir.target_findings, 1))
@@ -439,6 +465,30 @@ class _View:
                 cells.append({**value, "_state": item.state})
         return tuple(cells)
 
+    def open_part_kinds(self) -> dict[str, tuple[str, ...]]:
+        """ADR-071: open part kinds, each with the parts whose own gate carried it.
+
+        Only a part whose finding carries ``unstated_part_kind`` counts, and only a
+        sentence its gate recorded that is also a recorded input unknown; so a run
+        without the v2 code renders exactly as before.
+        """
+        limited = {
+            p.finding.target_id
+            for p in self.parts
+            if PART_KIND_LIMITATION in p.finding.limiting_factors
+        }
+        recorded = {u.reason for u in self.uncertainty("INPUT_UNKNOWN")}
+        kinds: dict[str, dict[str, None]] = {}
+        for item in self.uncertainty("GATE_LIMITATION"):
+            if (
+                item.target is not None
+                and item.target.id in limited
+                and item.reason in recorded
+                and part_kind_name(item.reason) is not None
+            ):
+                kinds.setdefault(item.reason, {})[self.scope_label(item.target.id)] = None
+        return {sentence: tuple(scopes) for sentence, scopes in kinds.items()}
+
     def all_codes(self) -> tuple[str, ...]:
         codes = dict.fromkeys(code for part in self.parts for code in part.finding.limiting_factors)
         return tuple(codes)
@@ -489,11 +539,10 @@ def _main_reason(view: _View, part: _Part) -> str:
             return reason
     # ADR-082: an unproved judge claim is the part's main reason whenever it is recorded,
     # so the summary states it rather than a baseline limitation recorded before it.
-    if "judge_gate_c_claim_unproved" in finding.limiting_factors:
-        return (
-            view.words("judge_gate_c_claim_unproved")
-            or LIMITATION_WORDS["judge_gate_c_claim_unproved"]
-        ).rstrip(".")
+    # ADR-078: likewise an unproved Gate D claim of direct applicability.
+    for claim in ("judge_gate_c_claim_unproved", "judge_gate_d_claim_unproved"):
+        if claim in finding.limiting_factors:
+            return (view.words(claim) or LIMITATION_WORDS[claim]).rstrip(".")
     for code in finding.limiting_factors:
         if code in LIMITATION_WORDS and code not in {
             "budget_stopped",
@@ -504,6 +553,68 @@ def _main_reason(view: _View, part: _Part) -> str:
     if finding.limiting_factors:
         return _limitation_sentence(finding.limiting_factors[0], view).rstrip(".")
     return "No limitation recorded"
+
+
+def _direct_match_lines(view: _View) -> list[str]:
+    """Parts a checked source matched directly but whose verdict does not rely on it."""
+    notice = view.direct_matches
+    if notice is None:
+        return []
+    vague = [
+        p for p in view.parts if (m := notice.get(p.finding.target_id)) and m.description_too_vague
+    ]
+    other = [
+        p
+        for p in view.parts
+        if (m := notice.get(p.finding.target_id)) and not m.description_too_vague
+    ]
+    out: list[str] = []
+    for group, vague_group in ((vague, True), (other, False)):
+        if not group:
+            continue
+        one = len(group) == 1
+        reason = (
+            "the description was not detailed enough to rely on that match, so it is not "
+            "counted as proof that the part already exists. Adding the missing details "
+            + ("may let the part be judged" if one else "may let these parts be judged")
+            if vague_group
+            else "other checks did not allow the result to rely on that match; the "
+            "limitations in evidence.md say which"
+        )
+        anchors = ", ".join(f"[{p.anchor}]" for p in group)
+        out += [
+            "",
+            "**A direct match that was not relied on.** "
+            + (
+                f"For the part marked {anchors}, a checked earlier source matched it directly"
+                if one
+                else f"For each of the parts marked {anchors}, a checked earlier source "
+                "matched it directly"
+            )
+            + f", but {reason}.",
+        ]
+    return out
+
+
+def _direct_match_evidence(view: _View, target_id: str) -> list[str]:
+    notice = view.direct_matches
+    match = notice.get(target_id) if notice is not None else None
+    if match is None:
+        return []
+    why = (
+        "Gate A found the description not detailed enough"
+        if match.description_too_vague
+        else "another gate kept the verdict from relying on it"
+    )
+    return [
+        f"- Direct match not relied on: Gate C {_text(match.gate_c_id)} is DIRECT_ESTABLISHED"
+        + (
+            " on " + ", ".join(_text(i) for i in match.comparison_ids)
+            if match.comparison_ids
+            else ""
+        )
+        + f"; {why}"
+    ]
 
 
 def _summary(view: _View, idea_text: str | None, sources_per_unit: int | None = None) -> str:
@@ -567,6 +678,7 @@ def _summary(view: _View, idea_text: str | None, sources_per_unit: int | None = 
             f"{VERDICT_SHORT[f.verdict]} | {closest} | "
             f"{_main_reason(view, part)} [{part.anchor}] |"
         )
+    lines += _direct_match_lines(view)
     lines += ["", *_questions(view, sources_per_unit)]
     lines += [
         "",
@@ -820,6 +932,14 @@ def _not_checked(view: _View, sources_per_unit: int | None = None) -> list[str]:
         count = len(view.uncertainty(kind))
         if count:
             lines.append(f"- {_count(count, *text)}. [U]")
+        if kind == "INPUT_UNKNOWN":
+            # ADR-071: each open kind, with only the parts whose gate recorded it.
+            for sentence, scopes in view.open_part_kinds().items():
+                names = ", ".join(_quote(scope) for scope in scopes)
+                lines.append(
+                    f"- {_text(sentence)} The findings for {names} depend on which kind "
+                    "is meant. [U]"
+                )
     other = [c for c in codes if c not in LIMITATION_WORDS]
     if other:
         lines.append(
@@ -870,6 +990,7 @@ def _evidence(view: _View) -> str:
             "- Permitted language: " + ", ".join(c.value for c in f.language_permission),
             "- Gates: "
             + ", ".join(_text(g) for g in (f.gate_a_id, f.gate_b_id, f.gate_c_id, f.gate_d_id)),
+            *_direct_match_evidence(view, f.target_id),
             "- Decisive: "
             + (", ".join(_text(i) for i in f.decisive_phase6_ids) or "none recorded"),
             "- Supporting: "
@@ -1006,13 +1127,14 @@ def render_reader_report(
     sources_per_unit: int | None = None,
     review_failure: ReviewFailureNotice | None = None,
     reused_first_passes: ReusedFirstPassNotice | None = None,
+    direct_matches: DirectMatchNotice | None = None,
 ) -> ReaderRenditions:
     """Render the reader report and its evidence appendix from one accepted report.
 
     ``sources_per_unit`` (ADR-059) is set only for a run whose Phase 6 compared fewer
     sources per unit than the default; when absent the output bytes are unchanged.
     """
-    view = _View(report, review_failure, reused_first_passes)
+    view = _View(report, review_failure, reused_first_passes, direct_matches)
     summary = _summary(view, idea_text, sources_per_unit)
     evidence = _evidence(view)
     return ReaderRenditions(
@@ -1035,6 +1157,7 @@ def validate_reader_renditions(
     sources_per_unit: int | None = None,
     review_failure: ReviewFailureNotice | None = None,
     reused_first_passes: ReusedFirstPassNotice | None = None,
+    direct_matches: DirectMatchNotice | None = None,
 ) -> None:
     """Re-render and require identical bytes, and that every summary reference resolves."""
     expected = render_reader_report(
@@ -1043,6 +1166,7 @@ def validate_reader_renditions(
         sources_per_unit=sources_per_unit,
         review_failure=review_failure,
         reused_first_passes=reused_first_passes,
+        direct_matches=direct_matches,
     )
     if expected != renditions:
         raise ReportProposalError("reader rendition differs from its deterministic re-render")

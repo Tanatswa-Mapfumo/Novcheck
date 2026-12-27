@@ -26,7 +26,12 @@ from novelty_harness.adjudication.judge_no_decision import JUDGE_NO_DECISION_KEY
 from novelty_harness.adjudication.packet import AdjudicationCasePacket
 from novelty_harness.adjudication.prompts import RECOVERY_INSTRUCTION as PHASE7_RECOVERY_INSTRUCTION
 from novelty_harness.adjudication.repository import Phase7AdjudicationRepository
-from novelty_harness.adjudication.step_recovery import REJECTED_RULE_MARKER, STEP_RECOVERY_KEY
+from novelty_harness.adjudication.step_recovery import (
+    PREVIOUS_ANSWER_KEY,
+    PREVIOUS_ANSWER_SELECTOR,
+    REJECTED_RULE_MARKER,
+    STEP_RECOVERY_KEY,
+)
 from novelty_harness.application.evidence_phase5 import GRAPH_REF, Phase5EvidenceComponents
 from novelty_harness.application.evidence_phase6 import Phase6EvidenceComponents
 from novelty_harness.application.execution_budget import (
@@ -55,7 +60,11 @@ from novelty_harness.application.phase8_model_adapter import ReportModelAdapter
 from novelty_harness.application.research import Phase3ResearchComponents
 from novelty_harness.application.research_phase4 import Phase4ResearchComponents
 from novelty_harness.application.understanding import UnderstandingUpdate
-from novelty_harness.application.vertical_slice import Phase8VerticalSliceResult, run_vertical_slice
+from novelty_harness.application.vertical_slice import (
+    Phase7VerticalSliceResult,
+    Phase8VerticalSliceResult,
+    run_vertical_slice,
+)
 from novelty_harness.domain.assessment import AssessmentRequest
 from novelty_harness.domain.base import utc_now
 from novelty_harness.domain.enums import TraceStatus
@@ -66,6 +75,7 @@ from novelty_harness.evidence.mapping.prompts import (
     MAPPER_PROMPT_VERSION,
     MAPPER_REFERENCE_PROMPT_VERSION,
 )
+from novelty_harness.evidence.phase6_pipeline import DISCOVERY_HASH_V1, UNIT_RRF_V1
 from novelty_harness.evidence.verification.prompts import (
     VERIFIER_PROMPT_VERSION,
     VERIFIER_REFERENCE_PROMPT_VERSION,
@@ -92,14 +102,20 @@ from novelty_harness.ports.models import (
 from novelty_harness.ports.reporting import ReportPorts
 from novelty_harness.ports.retrieval_audit import BudgetExhausted
 from novelty_harness.providers.crossref_pagination import CrossrefRetrievalProvider
-from novelty_harness.providers.deepseek import DeepSeekObservation, DeepSeekProvider
+from novelty_harness.providers.deepseek import (
+    TRANSPORT_RETRY_WAIT_SECONDS,
+    DeepSeekObservation,
+    DeepSeekProvider,
+    observation_record,
+)
 from novelty_harness.providers.http import HTTPRuntime
 from novelty_harness.providers.openalex_semantic import OpenAlexRetrievalProvider
 from novelty_harness.providers.registry import ProviderRegistry
+from novelty_harness.reporting.direct_match_notice import direct_match_notice
 from novelty_harness.reporting.models import ReportGenerationLimits, ReportOptions
 from novelty_harness.reporting.prompts import RECOVERY_INSTRUCTION as REPORT_RECOVERY_INSTRUCTION
 from novelty_harness.reporting.reader import ReviewFailureIssue, ReviewFailureNotice
-from novelty_harness.research.adaptive.scheduling import UNIT_ROUND_ROBIN_V1
+from novelty_harness.research.adaptive.scheduling import UNIT_ROUND_ROBIN_V1, UNIT_ROUND_ROBIN_V2
 from novelty_harness.research.adaptive.stopping import StoppingPolicy
 from novelty_harness.research.applicability import EvidenceFamilyApplicabilityAssessor
 from novelty_harness.research.coverage import CoveragePolicy
@@ -128,6 +144,7 @@ from novelty_harness.runtime.tracing.hashing import canonical_hash, canonical_js
 from novelty_harness.runtime.tracing.models import TraceEvent
 from novelty_harness.runtime.wire_records import parse_wire_rows
 from novelty_harness.web.config import PHASE6_DEFAULT_MAX_SOURCES_PER_MCU, AlphaSettings
+from novelty_harness.web.jobs import atomic_json
 from novelty_harness.web.semantic import AlphaSemanticRunner
 
 
@@ -409,7 +426,7 @@ class LiveUsageJournal:
     def __call__(self, observation: DeepSeekObservation) -> None:
         fd = os.open(self.path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, "a") as stream:
-            stream.write(json.dumps(asdict(observation)) + "\n")
+            stream.write(json.dumps(observation_record(observation)) + "\n")
             stream.flush()
             os.fsync(stream.fileno())
 
@@ -693,6 +710,47 @@ class AlphaAssessmentResult:
     outputs: dict[str, Path]
 
 
+# ADR-105: the job output of a run that stopped at the Phase 7 freeze.
+FROZEN_FORMAT = "frozen"
+SQLITE_SIDE_FILES = ("-wal", "-shm", "-journal")
+
+
+def _frozen_result(
+    result: Phase7VerticalSliceResult, data_dir: Path, progress: Callable[[str], None]
+) -> AlphaAssessmentResult:
+    """The frozen record the separate zero-call report step starts from: the frozen
+    adjudication's identity and the sha256 of the store it lives in. Nothing else is
+    written, and the store is not opened again by this job."""
+    store = result.run_dir / GRAPH_REF
+    # The store must be whole and closed: a side file would hold writes its hash misses.
+    if any(store.with_name(store.name + side).exists() for side in SQLITE_SIDE_FILES):
+        raise RuntimeError("frozen store has a journal side file")
+    with store.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256")
+    record: dict[str, JsonValue] = {
+        "contract_kind": "private-alpha-frozen-stop-v1",
+        "assessment_id": str(result.record.assessment_id),
+        "adjudication_id": result.adjudication.adjudication_id,
+        "phase7_run_id": result.adjudication.run_id,
+        "store": str(store.relative_to(data_dir)),
+        "frozen_store_sha256": digest.hexdigest(),
+        "report_step_owed": True,
+    }
+    # The submission the report step takes its idea text from, bound by its sha256.
+    request = data_dir / "request.json"
+    if request.is_file() and not request.is_symlink():
+        with request.open("rb") as stream:
+            record["request_sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
+    path = data_dir / "frozen.json"
+    atomic_json(path, record)
+    progress("Frozen; the report is written afterwards at no cost")
+    return AlphaAssessmentResult(
+        str(result.record.assessment_id),
+        result.adjudication.adjudication_id,
+        {FROZEN_FORMAT: path},
+    )
+
+
 # ADR-062: the export name of a recorded search-plan review failure.
 REVIEW_FAILURE_FORMAT = "search-plan-review-failure.json"
 
@@ -756,6 +814,12 @@ def provider_query_contract(execution_profile: str) -> ProviderQueryContract | N
     if execution_profile == "private-alpha-reference-batch-v1":
         return PROVIDER_QUERY_CONTRACT
     return None
+
+
+def search_context_rule(execution_profile: str) -> bool:
+    """ADR-066: only the explicit reference profile states the idea-context rule
+    (strategist batch v4, reviser slice v4 and plan-wide v2, critic v6)."""
+    return execution_profile == "private-alpha-reference-batch-v1"
 
 
 def phase3_known_tail(
@@ -847,6 +911,10 @@ async def _run_with_clients(
     review_permission = settings.search_review_failure_permission if reference_profile else None
     # ADR-064: the owner's one-run peak-hours permission and the peak prices it ran at.
     peak_permission = settings.peak_hours_permission if reference_profile else None
+    # ADR-068: per-run search documents and page floor (reference profile, marked live
+    # smoke run only; the settings validator enforces both). Absent: 12 and v1 paging.
+    search_documents = settings.search_max_documents if reference_profile else None
+    search_page_floor = settings.search_page_floor if search_documents is not None else None
     run_settings: dict[str, object] = {}
     if per_run_sources is not None:
         run_settings |= {
@@ -866,6 +934,20 @@ async def _run_with_clients(
             "peak_price_output_per_mtok": settings.peak_price_output_per_mtok,
             "peak_hours_permission_source": "live-smoke one-run owner permission (ADR-064)",
         }
+    if search_documents is not None:
+        run_settings |= {
+            "search_max_documents": search_documents,
+            "search_default_max_documents": settings.max_documents,
+            "search_page_floor": search_page_floor,
+            "search_scheduling": UNIT_ROUND_ROBIN_V2,
+            "search_documents_source": "live-smoke per-run owner approval (ADR-068)",
+        }
+    stop_after_freeze = reference_profile and settings.stop_after_freeze
+    if stop_after_freeze:
+        run_settings |= {
+            "stop_after_freeze": True,
+            "stop_after_freeze_source": "live-smoke per-run owner approval (ADR-105)",
+        }
     if run_settings:
         (data_dir / "run-settings.json").write_text(json.dumps(run_settings) + "\n")
     provider = DeepSeekProvider(
@@ -879,6 +961,8 @@ async def _run_with_clients(
         on_unreadable=UnreadableAnswerJournal(data_dir / "model-unreadable.jsonl")
         if reference_profile
         else None,
+        # ADR-085: one resend after a transport failure, reference profile only.
+        transport_retry_wait_seconds=TRANSPORT_RETRY_WAIT_SECONDS if reference_profile else None,
     )
     runners: list[SemanticRunner] = []
     audited_provider = _AuditedModelProvider(
@@ -902,6 +986,8 @@ async def _run_with_clients(
             # ADR-099: a judge answer still refused after its retry is recorded as no
             # judge decision for that part and order, and the run goes on.
             metadata[JUDGE_NO_DECISION_KEY] = RECORD_NOTE
+            # A named whole-answer retry shows attempt 1's answer (Proposed).
+            metadata[PREVIOUS_ANSWER_KEY] = PREVIOUS_ANSWER_SELECTOR
         if batch:
             # Reference profile only: the compact display selects the ADR-065 batch
             # versions (p7-batch-*-v3); without it batches keep canonical-typed-v2.
@@ -942,6 +1028,8 @@ async def _run_with_clients(
                 reconciliation_profile="mcu-reference-plan-v1"
                 if reference_profile
                 else "legacy-v1",
+                # ADR-071 (Accepted): unstated part kinds, reference profile only.
+                intake_prompts="intake-v2" if reference_profile else "intake-v1",
             ),
             failure_dir=data_dir / "preparation",
         )
@@ -979,7 +1067,7 @@ async def _run_with_clients(
         policy = CoveragePolicy.standard()
         limits = BudgetLimits(
             max_provider_calls=settings.max_provider_calls,
-            max_retrieved_documents=settings.max_documents,
+            max_retrieved_documents=search_documents or settings.max_documents,
             max_deep_search_rounds=settings.max_deep_rounds,
             max_full_text_fetches=0,
             max_elapsed_seconds=settings.deadline_seconds,
@@ -1034,25 +1122,30 @@ async def _run_with_clients(
                 EvidenceFamilyApplicabilityAssessor(runner(), reask=step_reask),
                 # ADR-054: only the explicit reference profile plans and revises per MCU.
                 # ADR-061: and only it states and checks the provider query contract.
+                # ADR-066: and only it states the idea-context rule (batch v4).
                 SearchStrategist(
                     runner(thinking=True),
                     per_mcu_batches=per_mcu_planning,
                     query_contract=provider_query_contract(settings.execution_profile),
+                    context_rule=search_context_rule(settings.execution_profile),
                 ),
                 # ADR-058/ADR-060/ADR-063: only the reference profile uses the critic's
-                # design rules and set-aside (v3), the bounded answer (v4) and the
-                # provider query contract with its demand set-aside (v5).
+                # design rules and set-aside (v3), the bounded answer (v4), the
+                # provider query contract with its demand set-aside (v5) and, ADR-066,
+                # the idea-context rule (v6).
                 SearchPlanCritic(
                     runner(),
                     reask=step_reask,
-                    critic_version="search-critic-v5" if reference_profile else "search-critic-v2",
+                    critic_version="search-critic-v6" if reference_profile else "search-critic-v2",
                 ),
                 # ADR-063 fix 3: plan-wide issues are revised in one call (reference).
+                # ADR-066: slice v4 and plan-wide v2 restate the idea-context rule.
                 SearchPlanReviser(
                     runner(),
                     per_mcu_batches=per_mcu_planning,
                     query_contract=provider_query_contract(settings.execution_profile),
                     plan_wide=reference_profile,
+                    context_rule=search_context_rule(settings.execution_profile),
                 ),
                 ScreeningExecutor(registry, policy),
                 # ADR-058 part 2: only the reference profile plans searchable branches.
@@ -1068,7 +1161,15 @@ async def _run_with_clients(
                 ),
                 # ADR-058: only the explicit reference profile interleaves units and
                 # caps each initial request at a fair share of the document budget.
-                initial_scheduling=UNIT_ROUND_ROBIN_V1 if reference_profile else None,
+                initial_scheduling=(
+                    None
+                    if not reference_profile
+                    else UNIT_ROUND_ROBIN_V1
+                    if search_documents is None
+                    else UNIT_ROUND_ROBIN_V2
+                ),
+                # ADR-068: v2's page floor, only with per-run search documents.
+                initial_page_floor=search_page_floor,
             ),
             evidence=Phase5EvidenceComponents(),
             phase6=Phase6EvidenceComponents(
@@ -1083,9 +1184,14 @@ async def _run_with_clients(
                 mapper_prompt_version=MAPPER_REFERENCE_PROMPT_VERSION
                 if reference_profile
                 else MAPPER_PROMPT_VERSION,
+                # ADR-067: only the reference profile picks each unit's best-ranked sources.
+                source_selection_rule=UNIT_RRF_V1 if reference_profile else DISCOVERY_HASH_V1,
             ),
             phase7=phase7,
-            phase8=ReportCompilationRequest(
+            # ADR-105: with stop_after_freeze the run ends at the Phase 7 freeze.
+            phase8=None
+            if stop_after_freeze
+            else ReportCompilationRequest(
                 ReportOptions(
                     detail="SHORT",
                     limits=ReportGenerationLimits(
@@ -1108,6 +1214,10 @@ async def _run_with_clients(
         )
         if any(item.outcome == "DEEPSEEK_CALL_BUDGET" for item in provider.observations):
             raise BudgetExhausted("Model budget denied a call; no completed assessment claimed")
+        if stop_after_freeze:
+            if not isinstance(result, Phase7VerticalSliceResult):
+                raise RuntimeError("Phase 7 did not freeze")
+            return _frozen_result(result, data_dir, progress)
         if not isinstance(result, Phase8VerticalSliceResult):
             raise RuntimeError("Native accepted report was not produced")
         progress("Validating and exporting the accepted report")
@@ -1148,6 +1258,21 @@ async def _run_with_clients(
                 # ADR-051: the reader report and appendix are added beside, never
                 # instead of, the complete exports. They are derived views, so a
                 # failure here is reported and leaves the accepted job intact.
+                # The direct-match note is optional reader text: if it cannot be built
+                # the reader report is written without it, as before (type logged only).
+                try:
+                    direct_matches = direct_match_notice(
+                        repository,
+                        result.record.assessment_id,
+                        result.report.scope.adjudication_id,
+                    )
+                except Exception as error:
+                    direct_matches = None
+                    logging.getLogger(__name__).warning(
+                        "Direct-match note unavailable (%s); reader report written without it",
+                        type(error).__name__,
+                        extra={"report_id": result.report.report_id},
+                    )
                 try:
                     summary_path, evidence_path = export_reader_report(
                         result.record.assessment_id,
@@ -1157,6 +1282,7 @@ async def _run_with_clients(
                         idea_text=request.input_text,
                         sources_per_unit=per_run_sources,
                         review_failure=notice,
+                        direct_matches=direct_matches,
                     )
                 except Exception as error:
                     if notice is not None:
@@ -1190,7 +1316,7 @@ async def _run_with_clients(
                     stream.write(audit.model_dump_json() + "\n")
         with (data_dir / "model-observations.jsonl").open("w") as stream:
             for observation in provider.observations:
-                stream.write(json.dumps(asdict(observation)) + "\n")
+                stream.write(json.dumps(observation_record(observation)) + "\n")
         descriptor = os.open(
             data_dir / "model-diagnostics.jsonl",
             os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW,

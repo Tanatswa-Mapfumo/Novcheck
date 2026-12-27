@@ -65,7 +65,9 @@ import fcntl
 import hashlib
 import json
 import os
+import shutil
 import sqlite3
+import stat
 import sys
 import tempfile
 from collections import Counter
@@ -667,7 +669,11 @@ async def continue_job(
     caller that cuts the work at its deadline still has every sent body."""
     from novelty_harness.adjudication.judge_no_decision import JUDGE_NO_DECISION_KEY, RECORD_NOTE
     from novelty_harness.adjudication.packet import build_adjudication_case
-    from novelty_harness.adjudication.step_recovery import STEP_RECOVERY_KEY
+    from novelty_harness.adjudication.step_recovery import (
+        PREVIOUS_ANSWER_KEY,
+        PREVIOUS_ANSWER_SELECTOR,
+        STEP_RECOVERY_KEY,
+    )
     from novelty_harness.application import phase7
     from novelty_harness.application.phase7_model_adapter import (
         EvidenceJudgeModelAdapter,
@@ -678,7 +684,7 @@ async def continue_job(
     )
     from novelty_harness.ports.adjudication import Phase7Ports
     from novelty_harness.ports.models import LLMCallConfig
-    from novelty_harness.providers.deepseek import DeepSeekProvider
+    from novelty_harness.providers.deepseek import TRANSPORT_RETRY_WAIT_SECONDS, DeepSeekProvider
     from novelty_harness.reporting.minimal import summarize_frozen_phase7
     from novelty_harness.runtime.artifacts.writer import RunArtifactWriter
     from novelty_harness.runtime.semantic.reask import StepReask
@@ -742,6 +748,8 @@ async def continue_job(
                 if reuse is None
                 else _SkipReused(LiveUsageJournal(usage_journal), reuse),
                 on_unreadable=UnreadableAnswerJournal(workdir / "model-unreadable.jsonl"),
+                # As web.assessment on the reference profile (ADR-085).
+                transport_retry_wait_seconds=TRANSPORT_RETRY_WAIT_SECONDS,
             )
             audited = assessment._AuditedModelProvider(  # pyright: ignore[reportPrivateUsage]
                 provider, workdir / "model-results.jsonl", journal_notes=True
@@ -757,6 +765,8 @@ async def continue_job(
                     metadata[STEP_RECOVERY_KEY] = "patch-fields-v1"
                     # ADR-099: a judge answer refused after its retry is recorded.
                     metadata[JUDGE_NO_DECISION_KEY] = RECORD_NOTE
+                    # A named whole retry shows attempt 1's answer (Proposed).
+                    metadata[PREVIOUS_ANSWER_KEY] = PREVIOUS_ANSWER_SELECTOR
                 if batch:
                     metadata["batch_packet_projection"] = COMPACT_DISPLAY_VERSION
                     metadata["batch_recovery_note"] = BATCH_RECOVERY[0]
@@ -922,9 +932,32 @@ async def compile_and_export(
         sources_per_unit=sources if isinstance(sources, int) else None,
         review_failure=notice,
         reused_first_passes=reused_notice,
+        direct_matches=direct_matches_or_none(
+            repository, assessment_id, report.scope.adjudication_id
+        ),
     )
     outputs |= {"summary.md": summary_path, "evidence.md": evidence_path}
     result.outputs = {k: str(v) for k, v in outputs.items()}
+
+
+def direct_matches_or_none(repository: Any, assessment_id: Any, adjudication_id: str) -> Any:
+    """The direct-match note is optional reader text, as on the web path
+    (web/assessment.py): if it cannot be built (it reads the run's Phase 7 artifacts,
+    which the report itself does not), the reader report is written without it, as
+    before, and only the error's type is printed (Mac review, 27 Dec)."""
+    from novelty_harness.reporting.direct_match_notice import direct_match_notice
+
+    try:
+        return direct_match_notice(repository, assessment_id, adjudication_id)
+    except ContinuationRefused:
+        raise  # the no-network guard's refusal still stops the step
+    except Exception as error:
+        print(
+            f"Direct-match note unavailable ({type(error).__name__}); "
+            "reader report written without it",
+            file=sys.stderr,
+        )
+        return None
 
 
 @contextlib.contextmanager
@@ -1045,6 +1078,18 @@ def report_only(
             if session is not None
             else []
         )
+        # Requests the paid step really sent (not answered from saved answers); the
+        # reader then says "no other model step was needed" instead of "asked afresh".
+        sent_rows: Any = record.get("requests")
+        later_sent = (
+            sum(
+                1
+                for row in cast(list[Any], sent_rows)
+                if not (isinstance(row, dict) and cast(dict[str, Any], row).get("reused_not_sent"))
+            )
+            if isinstance(sent_rows, list)
+            else None
+        )
         notice = (
             ReusedFirstPassNotice(
                 source=str(cast(dict[str, Any], session)["source"]),
@@ -1052,6 +1097,7 @@ def report_only(
                 requests=tuple(zip(labels, (str(r["request_sha256"]) for r in walk), strict=True)),
                 answers=tuple(zip(labels, (str(r["answer_sha256"]) for r in walk), strict=True)),
                 scope="session",
+                later_sent=later_sent,
             )
             if session is not None
             else None
@@ -1061,6 +1107,7 @@ def report_only(
                 source_started_at=str(cast(dict[str, Any], reused)["source_started_at"]),
                 requests=tuple(sorted(cast(dict[str, str], reused["request_sha256"]).items())),
                 answers=tuple(sorted(cast(dict[str, str], reused["answer_sha256"]).items())),
+                later_sent=later_sent,
             )
         )
     except (sqlite3.Error, KeyError, TypeError, AttributeError, ValueError) as error:
@@ -1112,8 +1159,209 @@ def report_only(
     return summary
 
 
+SQLITE_SIDE_FILES = ("-wal", "-shm", "-journal")
+
+
+def _inside(root: Path, path: Path, what: str) -> Path:
+    """``path`` as it lies under ``root``, with no link in any part of it below root."""
+    try:
+        relative = path.relative_to(root)
+    except ValueError as error:
+        raise ContinuationRefused(f"{what} lies outside the evidence folder") from error
+    current = root
+    for part in relative.parts:
+        current = current / part
+        if current.is_symlink():
+            raise ContinuationRefused(f"{what} goes through a link")
+    if not current.resolve().is_relative_to(root.resolve()):
+        raise ContinuationRefused(f"{what} lies outside the evidence folder")
+    return current
+
+
+def report_from_live_smoke(
+    evidence: Path,
+    out: Path,
+    *,
+    expect_adjudication_id: str,
+    expect_frozen_store_sha256: str,
+    expect_request_sha256: str,
+) -> dict[str, Any]:
+    """ADR-105: the same zero-call report step on a live smoke run that stopped at the
+    Phase 7 freeze (``live_smoke.py --stop-after-freeze``). The evidence folder is only
+    read. Its store is copied byte for byte into ``out`` and the copy is hashed and opened,
+    so the step can be repeated. No credential is read, no network is reachable, no ledger
+    row is written."""
+    from novelty_harness.evidence.graph.sqlalchemy_repository import (
+        SqlAlchemyEvidenceGraphRepository,
+    )
+
+    if evidence.is_symlink():
+        raise ContinuationRefused("the evidence folder is a link")
+    root = evidence.absolute()
+
+    def read(path: Path, what: str) -> tuple[bytes, dict[str, Any]]:
+        checked = _inside(root, path, what)
+        try:
+            data = checked.read_bytes()
+            value: Any = json.loads(data)
+        except (OSError, ValueError) as error:
+            raise ContinuationRefused(f"{what} unreadable: {type(error).__name__}") from error
+        if not isinstance(value, dict):
+            raise ContinuationRefused(f"{what} unreadable")
+        return data, cast(dict[str, Any], value)
+
+    summary_bytes, paid = read(root / "summary.json", "live smoke summary")
+    approval_bytes, approval = read(
+        root / "live-submission-approval.json", "live smoke approval record"
+    )
+    _reservation_bytes, reservation = read(
+        root / "submission-reservation.json", "submission reservation"
+    )
+    job_dir = _inside(root, root / "job", "job folder")
+    _status_bytes, status = read(job_dir / "status.json", "job status")
+    frozen_bytes, frozen_record = read(job_dir / "frozen.json", "frozen record")
+    step: Any = paid.get("report_step")
+    artifacts: Any = status.get("artifacts")
+    frozen_artifact: Any = (
+        cast(dict[str, Any], artifacts).get("frozen") if isinstance(artifacts, dict) else None
+    )
+    if (
+        paid.get("state") != "succeeded"
+        or paid.get("stop_after_freeze") is not True
+        or paid.get("spend_stop") is not None
+        or paid.get("kit_observation_timed_out") is not False
+        or approval.get("stop_after_freeze") is not True
+        or not isinstance(step, dict)
+        or cast(dict[str, Any], step).get("owed") is not True
+        or status.get("state") != "succeeded"
+        or not isinstance(artifacts, dict)
+        or set(cast(dict[str, Any], artifacts)) != {"frozen"}
+        or frozen_record.get("contract_kind") != "private-alpha-frozen-stop-v1"
+        or frozen_record.get("report_step_owed") is not True
+    ):
+        raise ContinuationRefused("the live smoke run did not end at a frozen adjudication")
+    # The folder's parts belong together: the record the job store accepted at completion,
+    # the job the kit submitted, and the approval record the kit consumed for it.
+    if (
+        not isinstance(frozen_artifact, dict)
+        or cast(dict[str, Any], frozen_artifact).get("sha256")
+        != hashlib.sha256(frozen_bytes).hexdigest()
+        or status.get("job_id") != paid.get("job_id")
+        or reservation.get("job_id") != paid.get("job_id")
+        or reservation.get("approval_sha256") != hashlib.sha256(approval_bytes).hexdigest()
+    ):
+        raise ContinuationRefused("the evidence folder's records do not belong together")
+    adjudication_id = expect_adjudication_id
+    if (
+        paid.get("adjudication_id") != adjudication_id
+        or frozen_record.get("adjudication_id") != adjudication_id
+        or status.get("report_id") != adjudication_id
+    ):
+        raise ContinuationRefused("frozen adjudication ID differs from the expected one")
+    if paid.get("frozen_store_sha256") != expect_frozen_store_sha256 or (
+        frozen_record.get("frozen_store_sha256") != expect_frozen_store_sha256
+    ):
+        raise ContinuationRefused("frozen store hash differs from the expected one")
+    # Before anything opens or reads the job: every file Job.load reads lies inside the
+    # folder through no link, and the submission is the one the job froze with.
+    runs = _inside(root, job_dir / "runs", "runs folder")
+    for item in [*runs.glob("asm_*"), *runs.glob("asm_*/phase5"), *runs.glob("asm_*/phase5/*")]:
+        _inside(root, item, "run folder")
+    request_bytes, _request = read(job_dir / "request.json", "job request")
+    # Mac review, 27 Dec: the printed request hash is expected too, so editing the
+    # request, the frozen record and the status together is refused as well.
+    if paid.get("request_sha256") != expect_request_sha256 or (
+        frozen_record.get("request_sha256") != expect_request_sha256
+    ):
+        raise ContinuationRefused("job request hash differs from the expected one")
+    if hashlib.sha256(request_bytes).hexdigest() != expect_request_sha256:
+        raise ContinuationRefused("the job request differs from the one the run froze with")
+    settings_path = job_dir / "run-settings.json"
+    if os.path.lexists(settings_path):
+        _inside(root, settings_path, "run settings")
+    # Before anything opens the store: a side file holds writes the hash does not cover.
+    if any(
+        True
+        for side in SQLITE_SIDE_FILES
+        for _ in (job_dir / "runs").glob(f"*/phase5/evidence_graph.sqlite3{side}")
+    ):
+        raise ContinuationRefused("the frozen store has a journal side file")
+    job = Job.load(job_dir, expect_packet_digest="", need_answers=False)
+    store = _inside(root, job.asm_dir / "phase5" / "evidence_graph.sqlite3", "frozen store")
+    if (
+        frozen_record.get("assessment_id") != job.assessment_id
+        or status.get("assessment_id") != job.assessment_id
+        or frozen_record.get("store") != str(store.relative_to(job_dir))
+    ):
+        raise ContinuationRefused("the frozen record names another assessment or store")
+    if any(store.with_name(store.name + side).exists() for side in SQLITE_SIDE_FILES):
+        raise ContinuationRefused("the frozen store has a journal side file")
+    if out.exists() and any(out.iterdir()):
+        raise ContinuationRefused(f"report directory is not empty: {out}")
+    workdir = out / "work"
+    workdir.mkdir(parents=True, mode=0o700)
+    copy = workdir / "evidence_graph.sqlite3"
+    try:
+        source_fd = os.open(store, os.O_RDONLY | os.O_NOFOLLOW)
+        with os.fdopen(source_fd, "rb") as source, copy.open("xb") as target:
+            if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
+                raise ContinuationRefused("the frozen store is not a regular file")
+            shutil.copyfileobj(source, target, 1024 * 1024)
+    except OSError as error:
+        raise ContinuationRefused(f"frozen store unreadable: {type(error).__name__}") from error
+    # The bytes compiled from are the bytes hashed.
+    if file_sha256(copy) != expect_frozen_store_sha256:
+        raise ContinuationRefused("the frozen store differs from the live smoke run's")
+    result = Continued(
+        adjudication_id=adjudication_id, run_id=str(frozen_record.get("phase7_run_id"))
+    )
+    started = datetime.now(UTC)
+    repository = SqlAlchemyEvidenceGraphRepository(copy)
+    try:
+        with no_network():
+            frozen = repository.load_frozen_adjudication(
+                job.assessment_id, adjudication_id=adjudication_id
+            )
+            asyncio.run(
+                compile_and_export(
+                    job,
+                    repository,
+                    frozen.assessment_id,
+                    adjudication_id,
+                    workdir,
+                    _Trace(workdir / "trace-stages.jsonl"),
+                    None,
+                    result,
+                )
+            )
+    except Exception as error:  # recorded; the summary below is still written
+        result.stop = stop_text(error, workdir / "stop-detail.txt")
+    finally:
+        repository.close()
+    summary = {
+        "mode": "report-only-live-smoke",
+        "job": paid.get("job_id"),
+        "paid_step": evidence.name,
+        "paid_summary_sha256": hashlib.sha256(summary_bytes).hexdigest(),
+        "frozen_store_sha256": expect_frozen_store_sha256,
+        "request_sha256": expect_request_sha256,
+        "adjudication_id": adjudication_id,
+        "report_id": result.report_id,
+        "outputs": sorted(result.outputs),
+        "output_paths": result.outputs,
+        "model_calls": 0,
+        "stop": result.stop,
+        "started_at": started.isoformat(),
+        "finished_at": datetime.now(UTC).isoformat(),
+    }
+    live_smoke.dump(out / "report-summary.json", summary)
+    return summary
+
+
 def _journals(workdir: Path, runners: Sequence[Any], provider: Any) -> None:
     """As the web job's ``finally``: semantic call audits, observations, diagnostics."""
+    from novelty_harness.providers.deepseek import observation_record
+
     with contextlib.suppress(OSError):
         with (workdir / "semantic-calls.jsonl").open("w") as stream:
             for scoped in runners:
@@ -1121,7 +1369,7 @@ def _journals(workdir: Path, runners: Sequence[Any], provider: Any) -> None:
                     stream.write(audit.model_dump_json() + "\n")
         with (workdir / "model-observations.jsonl").open("w") as stream:
             for observation in provider.observations:
-                stream.write(json.dumps(asdict(observation)) + "\n")
+                stream.write(json.dumps(observation_record(observation)) + "\n")
         descriptor = os.open(
             workdir / "model-diagnostics.jsonl",
             os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW,
@@ -1566,8 +1814,9 @@ def paid(
 
 def parse(argv: Sequence[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--job", type=Path, required=True)
-    parser.add_argument("--expect-packet-digest", required=True)
+    # Required in every mode but ADR-105's --report-from-live-smoke (checked in main).
+    parser.add_argument("--job", type=Path)
+    parser.add_argument("--expect-packet-digest")
     parser.add_argument("--out", type=Path, help="render output directory")
     parser.add_argument("--rendered", type=Path, help="render.json of the same job (paid mode)")
     parser.add_argument("--scratch-dir", type=Path, help="scratch for the packet check")
@@ -1617,6 +1866,12 @@ def parse(argv: Sequence[str] | None) -> argparse.Namespace:
     )
     parser.add_argument("--report-from", type=Path, help="paid evidence directory (probe-NN)")
     parser.add_argument(
+        "--report-from-live-smoke",
+        type=Path,
+        help="ADR-105: --report-only on a live smoke evidence folder (live-smoke-NN) whose "
+        "run stopped at the Phase 7 freeze; takes no --job or --expect-packet-digest",
+    )
+    parser.add_argument(
         "--expect-adjudication-id",
         help="--report-only: the adjudication_id the paid step printed (required)",
     )
@@ -1624,11 +1879,56 @@ def parse(argv: Sequence[str] | None) -> argparse.Namespace:
         "--expect-frozen-store-sha256",
         help="--report-only: the frozen_store_sha256 the paid step printed (required)",
     )
+    parser.add_argument(
+        "--expect-request-sha256",
+        help="--report-from-live-smoke: the request_sha256 live_smoke.py printed (required)",
+    )
     return parser.parse_args(argv)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = parse(argv)
+    if args.report_from_live_smoke is not None:
+        if (
+            not args.report_only
+            or args.report_from is not None
+            or args.job is not None
+            or args.expect_packet_digest is not None
+            or args.reuse_first_passes is not None
+            or args.reuse_session is not None
+        ):
+            print(
+                "REFUSED: --report-from-live-smoke goes with --report-only alone "
+                "(no --job, --expect-packet-digest, --report-from or reuse)"
+            )
+            return 2
+        if args.out is None or None in (
+            args.expect_adjudication_id,
+            args.expect_frozen_store_sha256,
+            args.expect_request_sha256,
+        ):
+            print(
+                "REFUSED: --report-from-live-smoke needs --out, --expect-adjudication-id, "
+                "--expect-frozen-store-sha256 and --expect-request-sha256 "
+                "(all printed by live_smoke.py)"
+            )
+            return 2
+        try:
+            summary = report_from_live_smoke(
+                args.report_from_live_smoke,
+                args.out,
+                expect_adjudication_id=args.expect_adjudication_id,
+                expect_frozen_store_sha256=args.expect_frozen_store_sha256,
+                expect_request_sha256=args.expect_request_sha256,
+            )
+        except (ContinuationRefused, jfsp.JobRefused) as error:
+            print(f"REFUSED: {error}")
+            return 2
+        print(json.dumps(summary, indent=2))
+        return 0 if summary["stop"] is None else 1
+    if args.job is None or args.expect_packet_digest is None:
+        print("REFUSED: --job and --expect-packet-digest are required")
+        return 2
     try:
         set_batch_recovery(args.batch_recovery)
         job = Job.load(args.job, expect_packet_digest=args.expect_packet_digest, need_answers=True)

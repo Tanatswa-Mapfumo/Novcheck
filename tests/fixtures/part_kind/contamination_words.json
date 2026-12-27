@@ -1,0 +1,24 @@
+{
+  "purpose": "ADR-071: words that prompt examples and the over-reach idea set must not use.",
+  "provenance": {
+    "branch": "claude/planner-v5-wording",
+    "commit": "a2e37d86824b31a9a1d689575042831a2711fbb5",
+    "files": {
+      "tests/fixtures/run11/planner_inputs.json": "3f007aa5bb56c65ee98d72a3bc2e895ff3505776",
+      "tests/fixtures/heldout/magnet_planner_inputs.json": "a630617187ec6a57cd7e39d15f5829db6a9a427d"
+    },
+    "method": "Content words of idea.original_input, constraints, claimed advantages, application_setting, unknowns and MCU labels/statements; only this word list is copied, the branch is not merged."
+  },
+  "reference_idea": [
+    "controller", "controls", "enables", "energy", "fixed", "indoor", "indoors",
+    "lamp", "relay", "sensor", "timer"
+  ],
+  "magnet_idea": [
+    "attraction", "door", "hold", "holds", "magnet", "magnetic", "paper", "permanent",
+    "refrigerator", "sheet", "steel"
+  ],
+  "close_neighbours": [
+    "daylight", "fridge", "light", "lighting", "magnetism", "motion", "occupancy",
+    "temperature", "thermostat"
+  ]
+}

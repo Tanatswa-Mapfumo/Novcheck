@@ -200,7 +200,9 @@ async def test_explicit_profile_composes_native_inputs_without_claiming_a_report
         observations = ()
         diagnostics = ()
 
-    provider = RecordedProvider()
+    provider = RecordedProvider(
+        intake_prompts="intake-v2" if profile == "private-alpha-reference-batch-v1" else "intake-v1"
+    )
     monkeypatch.setattr(assessment, "DeepSeekProvider", lambda *args, **kwargs: provider)
     original_understanding = assessment.UnderstandingComponents
     understanding = []
@@ -254,17 +256,26 @@ async def test_explicit_profile_composes_native_inputs_without_claiming_a_report
     assert (step is not None) == reference
     assert call["research"].critic.reask is step
     # ADR-063: the critic is told the provider query contract on the reference profile.
+    # ADR-066: and the idea-context rule (critic v6) on the reference profile only.
     assert call["research"].critic.critic_version == (
-        "search-critic-v5" if reference else "search-critic-v2"
+        "search-critic-v6" if reference else "search-critic-v2"
     )
     # ADR-063 fix 3: plan-wide issues are revised in one call on the reference profile.
     assert call["research"].reviser.plan_wide == reference
+    # ADR-066: planner batch v4 and reviser slice v4 / plan-wide v2 on the reference
+    # profile only; the product path keeps its prompts.
+    assert call["research"].strategist.context_rule == reference
+    assert call["research"].reviser.context_rule == reference
     assert call["phase6"].reask is step
     assert call["phase6"].verifier_prompt_version == (
         "support-verifier-v2" if reference else "support-verifier-v1"
     )
     assert call["phase6"].mapper_prompt_version == (
         "evidence-mapper-v2" if reference else "evidence-mapper-v1"
+    )
+    # ADR-067: only the reference profile ranks each unit's sources by fused rank.
+    assert call["phase6"].source_selection_rule == (
+        "unit-rrf-v1" if reference else "discovery-hash-v1"
     )
     for port in ("prosecutor_rebuttal", "defender_rebuttal", "judge"):
         assert getattr(call["phase7"], port).reask is step
@@ -291,6 +302,8 @@ async def test_explicit_profile_composes_native_inputs_without_claiming_a_report
         assert understanding[0].reconciliation_profile == (
             "mcu-reference-plan-v1" if reference else "legacy-v1"
         )
+        # ADR-071: intake-v2 on the reference profile only; the product stays on v1.
+        assert understanding[0].intake_prompts == ("intake-v2" if reference else "intake-v1")
     elif boundary == "batch":
         ports = call["phase7"]
         if reference:
@@ -383,7 +396,9 @@ async def test_reader_export_failure_leaves_the_accepted_job_with_complete_expor
         return AcceptedResult(
             run_dir=tmp_path,
             record=SimpleNamespace(assessment_id="assessment-1"),
-            report=SimpleNamespace(report_id="report-1"),
+            report=SimpleNamespace(
+                report_id="report-1", scope=SimpleNamespace(adjudication_id="p7frozen_x")
+            ),
         )
 
     def fail_reader(*args, idea_text, **kwargs):
@@ -403,6 +418,7 @@ async def test_reader_export_failure_leaves_the_accepted_job_with_complete_expor
         lambda *a, **k: (complete["json"], complete["yaml"], complete["md"]),
     )
     monkeypatch.setattr(assessment, "export_reader_report", fail_reader)
+    monkeypatch.setattr(assessment, "direct_match_notice", lambda *a: None)
     settings = AlphaSettings.model_validate(
         {
             "DEEPSEEK_API_KEY": "recorded-only-key",
@@ -438,6 +454,105 @@ async def test_reader_export_failure_leaves_the_accepted_job_with_complete_expor
     (record,) = [r for r in caplog.records if r.name == assessment.__name__]
     assert record.exc_info is None and record.exc_text is None
     assert failure.__name__ in record.getMessage()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", [OSError, ValueError, RuntimeError])
+async def test_direct_match_note_failure_still_writes_the_reader_report(
+    tmp_path, monkeypatch, caplog, failure
+):
+    """The direct-match note is optional: if it cannot be built the reader report is
+    written without it, and only the error type is logged."""
+    from types import SimpleNamespace
+
+    from tests.fixtures.phase1 import make_fixture
+    from tests.unit.mcu.test_reference_understanding import ReferenceLLM
+
+    class RecordedProvider(ReferenceLLM):
+        observations = ()
+        diagnostics = ()
+
+    class AcceptedResult(SimpleNamespace):
+        pass
+
+    secret_marker = "IDEA-TEXT-MUST-NOT-BE-LOGGED"
+    request = make_fixture().request
+    request = request.model_copy(update={"input_text": request.input_text + " " + secret_marker})
+    complete = {kind: tmp_path / f"report.{kind}" for kind in ("json", "yaml", "md")}
+    closed = []
+
+    async def accepted(**kwargs):
+        return AcceptedResult(
+            run_dir=tmp_path,
+            record=SimpleNamespace(assessment_id="assessment-1"),
+            report=SimpleNamespace(
+                report_id="report-1", scope=SimpleNamespace(adjudication_id="p7frozen_x")
+            ),
+        )
+
+    seen: list[object] = []
+
+    def good_reader(*args, idea_text, direct_matches, **kwargs):
+        seen.append(direct_matches)
+        return tmp_path / "summary.md", tmp_path / "evidence.md"
+
+    def fail_note(*args):
+        raise failure(f"note failed on {secret_marker}")
+
+    monkeypatch.setattr(assessment, "DeepSeekProvider", lambda *a, **k: RecordedProvider())
+    monkeypatch.setattr(assessment, "run_vertical_slice", accepted)
+    monkeypatch.setattr(assessment, "Phase8VerticalSliceResult", AcceptedResult)
+    monkeypatch.setattr(
+        assessment,
+        "SqlAlchemyEvidenceGraphRepository",
+        lambda path: SimpleNamespace(close=lambda: closed.append(path)),
+    )
+    monkeypatch.setattr(
+        assessment,
+        "export_compiled_report",
+        lambda *a, **k: (complete["json"], complete["yaml"], complete["md"]),
+    )
+    monkeypatch.setattr(assessment, "export_reader_report", good_reader)
+    monkeypatch.setattr(assessment, "direct_match_notice", fail_note)
+    settings = AlphaSettings.model_validate(
+        {
+            "DEEPSEEK_API_KEY": "recorded-only-key",
+            "password": "recorded-owner-password",
+            "execution_profile": "private-alpha-reference-batch-v1",
+            "max_model_calls": 33,
+            "max_report_calls": 0,
+        }
+    )
+    budget = assessment.WireBudget(tmp_path / "model-attempts.jsonl", limit=33, category="model")
+    progress: list[str] = []
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _: pytest.fail("unexpected HTTP dispatch")),
+        event_hooks={"request": [budget.before_request]},
+    ) as client:
+        with caplog.at_level("DEBUG", logger=assessment.__name__):
+            result = await assessment._run_with_clients(
+                request,
+                settings=settings,
+                data_dir=tmp_path,
+                progress=progress.append,
+                model_client=client,
+                research_client=client,
+                model_budget=budget,
+            )
+    assert result.outputs == {
+        "md": complete["md"],
+        "json": complete["json"],
+        "yaml": complete["yaml"],
+        "summary.md": tmp_path / "summary.md",
+        "evidence.md": tmp_path / "evidence.md",
+    }
+    assert seen == [None]
+    assert "Short report unavailable; the full report is ready" not in progress
+    assert closed == [tmp_path / assessment.GRAPH_REF]
+    (record,) = [r for r in caplog.records if r.name == assessment.__name__]
+    assert record.exc_info is None and record.exc_text is None
+    assert failure.__name__ in record.getMessage()
+    assert secret_marker not in record.getMessage()
     logged = record.getMessage() + repr(vars(record))
     for forbidden in (secret_marker, "recorded-only-key", "recorded-owner-password"):
         assert forbidden not in logged
@@ -451,7 +566,15 @@ async def _phase6_composition(tmp_path, monkeypatch, settings):
         observations = ()
         diagnostics = ()
 
-    monkeypatch.setattr(assessment, "DeepSeekProvider", lambda *a, **k: RecordedProvider())
+    monkeypatch.setattr(
+        assessment,
+        "DeepSeekProvider",
+        lambda *a, **k: RecordedProvider(
+            intake_prompts="intake-v2"
+            if settings.execution_profile == "private-alpha-reference-batch-v1"
+            else "intake-v1"
+        ),
+    )
     observed = []
 
     class CompositionObserved(Exception):
@@ -555,7 +678,11 @@ async def test_unreadable_answers_are_journaled_on_the_reference_profile_only(
 
     def capture_kwargs(*args, **kwargs):
         constructed.append(kwargs)
-        return RecordedProvider()
+        return RecordedProvider(
+            intake_prompts="intake-v2"
+            if profile == "private-alpha-reference-batch-v1"
+            else "intake-v1"
+        )
 
     observed = []
 
@@ -595,3 +722,5 @@ async def test_unreadable_answers_are_journaled_on_the_reference_profile_only(
     else:
         assert journal is None
     assert not (tmp_path / "model-unreadable.jsonl").exists()
+    # ADR-085: the one transport resend is on the reference profile only.
+    assert kwargs["transport_retry_wait_seconds"] == (20.0 if kept else None)

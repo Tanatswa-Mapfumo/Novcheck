@@ -9,6 +9,7 @@ import json
 from datetime import UTC, date, datetime
 
 import httpx
+import pytest
 
 from novelty_harness.domain.enums import EvidenceFamily
 from novelty_harness.providers.crossref_pagination import CrossrefRetrievalProvider
@@ -16,7 +17,7 @@ from novelty_harness.providers.http import HTTPRuntime, RetryPolicy
 from novelty_harness.providers.openalex_semantic import OpenAlexRetrievalProvider
 from novelty_harness.providers.registry import ProviderRegistry
 from novelty_harness.research.adaptive.pipeline import run_adaptive_research
-from novelty_harness.research.adaptive.scheduling import UNIT_ROUND_ROBIN_V1
+from novelty_harness.research.adaptive.scheduling import UNIT_ROUND_ROBIN_V1, UNIT_ROUND_ROBIN_V2
 from novelty_harness.research.coverage import CoveragePolicy
 from novelty_harness.research.critique import bind_review
 from novelty_harness.research.models import (
@@ -137,10 +138,16 @@ def many_hits():
 
 
 async def run_five(
-    *, limits=REFERENCE_LIMITS, writer=None, units=UNITS, families=FAMILIES, **scheduling
+    *,
+    limits=REFERENCE_LIMITS,
+    writer=None,
+    units=UNITS,
+    families=FAMILIES,
+    respond=None,
+    **scheduling,
 ):
     requests: list[httpx.Request] = []
-    respond = many_hits()
+    respond = respond or many_hits()
 
     def handler(request: httpx.Request) -> httpx.Response:
         requests.append(request)
@@ -318,3 +325,100 @@ async def test_budget_exhausted_under_round_robin_is_budget_stopped_never_satura
         for c in result.coverage_matrix
         if c.screening.mcu_id in stopped
     )
+
+
+THIRTY_SIX = REFERENCE_LIMITS.model_copy(update={"max_retrieved_documents": 36})
+
+
+async def test_v2_with_36_documents_takes_three_per_request_and_reaches_more_queries(tmp_path):
+    # ADR-068: A = 40 initial actions, D = 36, floor 3: twelve three-document requests,
+    # so 12 query/provider pairs are screened (v1 at 12 documents also sends 12, at
+    # one document each); every request stays within 24 provider calls.
+    result, requests, sink = await run_five(
+        limits=THIRTY_SIX,
+        initial_scheduling=UNIT_ROUND_ROBIN_V2,
+        initial_page_floor=3,
+        writer=RunArtifactWriter(tmp_path),
+    )
+    assert wire_pages(requests) == [3] * 12
+    assert [len(b.candidates) for b in result.batches] == [3] * 12
+    assert result.budget_usage.retrieved_documents == 36
+    assert result.budget_usage.provider_calls == len(requests) <= 24
+    assert screened_pairs(result) == {(u, p) for u in UNITS for p in ("openalex", "crossref")}
+    (schedule,) = [e for e in sink.events if e.reason_code == "RESEARCH_SCHEDULING"]
+    assert schedule.data["artifact"]["scheduling"] == UNIT_ROUND_ROBIN_V2
+    assert "max(3," in schedule.data["artifact"]["page_rule"]
+    stored = json.loads((tmp_path / "asm_research" / "phase4" / "research_result.json").read_text())
+    assert any(UNIT_ROUND_ROBIN_V2 in item and "max(3," in item for item in stored["limitations"])
+
+
+async def test_v1_schedule_record_is_unchanged_by_the_v2_rule():
+    _, _, sink = await run_five(initial_scheduling=UNIT_ROUND_ROBIN_V1)
+    (schedule,) = [e for e in sink.events if e.reason_code == "RESEARCH_SCHEDULING"]
+    assert schedule.data["artifact"]["page_rule"] == (
+        "page = max(1, remaining_documents // remaining_initial_actions)"
+    )
+
+
+@pytest.mark.parametrize(
+    ("scheduling", "floor"),
+    [(None, 3), (UNIT_ROUND_ROBIN_V1, 3), (UNIT_ROUND_ROBIN_V2, None), (UNIT_ROUND_ROBIN_V2, 5)],
+)
+async def test_page_floor_and_schedule_must_agree(scheduling, floor):
+    with pytest.raises(ValueError):
+        await run_five(initial_scheduling=scheduling, initial_page_floor=floor)
+
+
+def short_crossref_pages(hits: int):
+    """OpenAlex fills every page; Crossref returns at most ``hits`` works a request."""
+    full = many_hits()
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "api.openalex.org":
+            return full(request)
+        rows = min(hits, int(request.url.params.get("rows", "20")))
+        items = [
+            {
+                "DOI": f"10.5555/short{request.url.params.get('query', '')}{index}",
+                "title": ["Thermal relay prior work"],
+                "type": "journal-article",
+                "published": {"date-parts": [[2020, 1, 2]]},
+                "URL": "https://doi.org/10.5555/short",
+                "score": 5.0,
+            }
+            for index in range(rows)
+        ]
+        return httpx.Response(200, json={"status": "ok", "message": {"items": items}})
+
+    return respond
+
+
+async def test_v2_documents_not_a_multiple_of_the_floor_end_with_a_smaller_page():
+    # Mac review, 27 Dec: D = 35, k = 3, A = 40: eleven pages of 3, then the
+    # remaining 2; never more than D documents and within 24 provider calls.
+    result, requests, _ = await run_five(
+        limits=REFERENCE_LIMITS.model_copy(update={"max_retrieved_documents": 35}),
+        initial_scheduling=UNIT_ROUND_ROBIN_V2,
+        initial_page_floor=3,
+    )
+    assert wire_pages(requests) == [3] * 11 + [2]
+    assert result.budget_usage.retrieved_documents == 35
+    assert result.budget_usage.provider_calls == len(requests) <= 24
+
+
+async def test_v2_short_pages_leave_documents_for_further_queries():
+    # Mac review, 27 Dec: when Crossref returns one work for a page of 3, only the
+    # documents received are counted, so the remainder reaches further query texts.
+    result, requests, _ = await run_five(
+        limits=THIRTY_SIX,
+        initial_scheduling=UNIT_ROUND_ROBIN_V2,
+        initial_page_floor=3,
+        respond=short_crossref_pages(1),
+    )
+    received = [len(b.candidates) for b in result.batches]
+    assert sum(received) == result.budget_usage.retrieved_documents == 36
+    assert 1 in received  # the short Crossref pages
+    assert len(requests) > 12  # more requests than the twelve full pages would need
+    assert result.budget_usage.provider_calls == len(requests) <= 24
+    assert all(page <= 3 for page in wire_pages(requests))
+    assert screened_pairs(result) == {(u, p) for u in UNITS for p in ("openalex", "crossref")}

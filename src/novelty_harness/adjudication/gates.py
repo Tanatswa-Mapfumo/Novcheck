@@ -27,6 +27,7 @@ from novelty_harness.domain.enums import (
     SupportVerificationState,
 )
 from novelty_harness.domain.mcu import MCUGraph
+from novelty_harness.domain.part_kinds import part_kind_name, part_kind_unknowns, part_named_in
 from novelty_harness.evidence.graph.assessment_view import CommittedComparisonView
 from novelty_harness.evidence.graph.models import GraphEdgeKind
 from novelty_harness.research.adaptive.stopping import StopReason
@@ -37,6 +38,8 @@ from novelty_harness.runtime.tracing.hashing import canonical_hash
 
 if TYPE_CHECKING:
     from novelty_harness.adjudication.judge import JudgeFinding
+    from novelty_harness.domain.idea import CanonicalIdeaRepresentation
+    from novelty_harness.evidence.mapping.dimensions import MCUComparisonProfile
 
 GateBPermission = Literal[
     "CLAIM_SPECIFIC_NEGATIVE_SUPPORTED_BY_DECISIVE_EVIDENCE",
@@ -89,6 +92,36 @@ class GateDFinding(GateFinding):
     counterfactual_id: str | None = None
 
 
+def _unstated_part_kinds(
+    cir: CanonicalIdeaRepresentation, profile: MCUComparisonProfile
+) -> tuple[str, ...]:
+    """ADR-071: the CIR's open part kinds whose part this target's own text names."""
+    unknowns = part_kind_unknowns(cir)
+    if not unknowns:
+        return ()
+    flows = (*profile.relationships, *profile.control_flow, *profile.combination_relationships)
+    text = "\n".join(
+        (
+            profile.label,
+            profile.statement,
+            *(
+                value
+                for value in (
+                    profile.purpose,
+                    profile.object_or_target,
+                    profile.mechanism,
+                    profile.context,
+                    profile.intended_effect,
+                )
+                if value is not None
+            ),
+            *profile.features,
+            *(flow.describe() for flow in flows),
+        )
+    )
+    return tuple(u for u in unknowns if part_named_in(part_kind_name(u) or "", text))
+
+
 def evaluate_gate_a(
     packet: AdjudicationCasePacket, target: TargetRef
 ) -> tuple[GateAFinding, tuple[InputClarificationNeed, ...]]:
@@ -121,6 +154,15 @@ def _evaluate_gate_a_json(
     graph = packet.manifest.mcu_graph
     disagreements = graph.unresolved_disagreements if isinstance(graph, MCUGraph) else ()
     unresolved = " ".join((*packet.manifest.cir.unknowns, *disagreements)).casefold()
+    # ADR-071: a recognised part-kind sentence ("The kind of drive mechanism is not
+    # stated.") is not a statement that the mechanism is unknown, so it is left out of
+    # the mechanism check only. The topology and relationship-direction checks still
+    # read it, so such a sentence can never make Gate A less cautious there (Mac
+    # review, 27 Dec).
+    kinds = set(part_kind_unknowns(packet.manifest.cir))
+    unresolved_mechanism = " ".join(
+        (*(u for u in packet.manifest.cir.unknowns if u not in kinds), *disagreements)
+    ).casefold()
     missing: list[str] = []
     clarification: list[str] = []
     limits: list[str] = []
@@ -138,7 +180,7 @@ def _evaluate_gate_a_json(
             limits.append("unresolved_graph_decomposition")
     else:
         if profile.mechanism is None:
-            if not profile.relationships or "mechanism" in unresolved:
+            if not profile.relationships or "mechanism" in unresolved_mechanism:
                 missing.append("mechanism")
                 limits.append("unknown_material_mechanism")
             else:
@@ -151,6 +193,12 @@ def _evaluate_gate_a_json(
             limits.append("unresolved_relationship_direction")
         if disagreements and not missing:
             limits.append("unresolved_graph_decomposition")
+    # ADR-071: a part whose kind the input leaves open limits only the
+    # targets that name it. A limit and an open question, never a missing field, so
+    # the run is not paused, nothing is asked, and no research is added.
+    open_kinds = _unstated_part_kinds(packet.manifest.cir, profile)
+    if open_kinds:
+        limits.append("unstated_part_kind")
     state: Literal["ASSESSABLE", "LIMITED", "INSUFFICIENT"] = (
         "INSUFFICIENT" if missing else "LIMITED" if limits else "ASSESSABLE"
     )
@@ -186,7 +234,7 @@ def _evaluate_gate_a_json(
         basis_ids=basis_ids,
         limiting_factors=limiting_factors,
         missing_fields=missing_fields,
-        unresolved_questions=missing_fields,
+        unresolved_questions=(*missing_fields, *open_kinds),
         provenance="SEALED_PHASE2_INPUT_AND_TARGET_PROFILE",
     )
     if not missing_fields:
@@ -473,6 +521,9 @@ def _authorized_gate_c_relations(
 
 
 JUDGE_GATE_C_UNPROVED = "judge_gate_c_claim_unproved"
+# ADR-078: a judge's NOT_APPLICABLE_TO_DIRECT on a part whose Gate C is not
+# DIRECT_ESTABLISHED claims direct applicability the checked evidence does not show.
+JUDGE_GATE_D_UNPROVED = "judge_gate_d_claim_unproved"
 
 
 def judge_gate_c_unproved(proposed: GateCState | None, direct: bool, partial: bool) -> bool:
@@ -765,9 +816,12 @@ def evaluate_gate_d(
             else:
                 limits.append("counterfactual_or_judge_basis_unresolved")
         elif judge.proposed_gate_d == "NOT_APPLICABLE_TO_DIRECT":
-            raise ValueError(
-                "Judge cannot declare direct applicability without a Phase 6 direct chain"
-            )
+            # ADR-078: NOT_APPLICABLE_TO_DIRECT without a Phase 6 direct chain (Gate C is
+            # not DIRECT_ESTABLISHED here) is an unproved claim. Gate D stays UNRESOLVED,
+            # nothing is taken from the judge, and the claim is recorded by name, as
+            # ADR-082 records an unproved Gate C claim; the report states it. It no longer
+            # ends the run after the retry guard has pinned the judge's Gate D.
+            limits.append(JUDGE_GATE_D_UNPROVED)
         else:
             limits.append("judge_contribution_unresolved")
     if gate_c.state in {"UNASSESSABLE", "DISPUTED"} and state != "NOT_APPLICABLE_TO_DIRECT":

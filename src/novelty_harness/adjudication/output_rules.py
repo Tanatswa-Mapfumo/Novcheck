@@ -262,11 +262,9 @@ OUTPUT_RULES: tuple[OutputRule, ...] = (
         "version and an authorized "
         "STRONG_PARTIAL_PRECEDENT relation. Otherwise leave them null or use DISPUTED, "
         "UNASSESSABLE or UNRESOLVED.",
-        frozenset(
-            {
-                "Judge cannot declare direct applicability without a Phase 6 direct chain",
-            }
-        ),
+        # ADR-078: this rule's one message is no longer raised (Gate D records an
+        # unproved NOT_APPLICABLE_TO_DIRECT as judge_gate_d_claim_unproved instead).
+        frozenset(),
     ),
     OutputRule(
         "judge-counterfactual",

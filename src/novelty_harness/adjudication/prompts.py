@@ -178,6 +178,18 @@ REBUTTAL_INSTRUCTION_V5 = _v5(REBUTTAL_INSTRUCTION.removesuffix(COMMON_EVIDENCE_
 # instruction is v5's, byte for byte; only the version names the new request shape.
 REBUTTAL_PROMPT_VERSION_V6 = "p7-rebuttal-v6"
 REBUTTAL_INSTRUCTION_V6 = REBUTTAL_INSTRUCTION_V5
+
+# Rebuttal v7 (Proposed, later file): the role and target were only implied (both
+# roles get one instruction; the schema offers PROSECUTOR and DEFENDER, and a wrong
+# role is refused outside the step with no retry). v7 requests carry a rebuttal_scope
+# block naming this rebuttal's role and target_id, and the instruction points to it.
+REBUTTAL_PROMPT_VERSION_V7 = "p7-rebuttal-v7"
+REBUTTAL_SCOPE_SENTENCE = (
+    " The rebuttal_scope block gives this rebuttal's role and target_id: use exactly "
+    "that role and that target_id in the rebuttal and in every input need and research "
+    "gap, and record nothing about any other target."
+)
+REBUTTAL_INSTRUCTION_V7 = REBUTTAL_INSTRUCTION_V6 + REBUTTAL_SCOPE_SENTENCE
 JUDGE_INSTRUCTION_V5 = _v5(JUDGE_ROLE_V5, "JUDGE")
 
 # ADR-100 (19 Dec): the judge-gates rule's last sentence offered proposed_gate_c and

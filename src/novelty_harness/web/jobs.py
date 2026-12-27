@@ -11,7 +11,7 @@ from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import Literal
+from typing import Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator
 
@@ -24,6 +24,14 @@ REPORT_FORMATS = REQUIRED_FORMATS | {
     "evidence.md",
     "search-plan-review-failure.json",
 }
+# ADR-105: a marked live smoke run that stops at the Phase 7 freeze succeeds with this one
+# output alone (its frozen record); the report is written afterwards at no cost.
+FROZEN_OUTPUTS = frozenset({"frozen"})
+
+
+def valid_output_kinds(kinds: set[str]) -> bool:
+    """Either a report (the three exports plus optional extras) or a frozen stop."""
+    return kinds == set(FROZEN_OUTPUTS) or REQUIRED_FORMATS <= kinds <= REPORT_FORMATS
 
 
 class AlphaSubmission(BaseModel):
@@ -223,11 +231,16 @@ class JobStore:
         job_id = record.job_id
         if record.state not in {"queued", "running", "interrupted"}:
             raise ValueError("job already terminated")
-        if not REQUIRED_FORMATS <= set(outputs):
+        frozen = set(outputs) == set(FROZEN_OUTPUTS)
+        if not frozen and not REQUIRED_FORMATS <= set(outputs):
             raise ValueError("all three report formats are required")
+        if frozen and not report_id.startswith("p7frozen_"):
+            raise ValueError("a frozen stop names its frozen adjudication")
+        if frozen and not self._stops_after_freeze(job_id):
+            raise ValueError("only a job run with stop_after_freeze may end at the freeze")
         artifacts: dict[str, ArtifactFile] = {}
         for kind, path in outputs.items():
-            if kind not in REPORT_FORMATS:
+            if kind not in REPORT_FORMATS and not frozen:
                 raise ValueError("unsupported report format")
             checked = self._checked_path(job_id, path)
             artifacts[kind] = ArtifactFile(
@@ -235,7 +248,10 @@ class JobStore:
             )
         if not artifacts or not assessment_id or not report_id:
             raise ValueError("native report outputs and identity required")
-        record.state, record.stage = "succeeded", "Report ready"
+        record.state, record.stage = (
+            "succeeded",
+            "Frozen; report step owed" if frozen else "Report ready",
+        )
         record.error_code = None
         record.assessment_id, record.report_id, record.artifacts = (
             assessment_id,
@@ -243,6 +259,20 @@ class JobStore:
             artifacts,
         )
         self._save(record)
+
+    def _stops_after_freeze(self, job_id: str) -> bool:
+        """ADR-105 (Mac review, 27 Dec): the job's own run settings, as the worker
+        wrote them, must say the run stops at the freeze."""
+        path = self.directory(job_id) / "run-settings.json"
+        if path.is_symlink() or not path.is_file():
+            return False
+        try:
+            settings: object = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return False
+        if not isinstance(settings, dict):
+            return False
+        return cast(dict[str, object], settings).get("stop_after_freeze") is True
 
     def _checked_path(self, job_id: str, path: Path) -> Path:
         directory = self.directory(job_id)

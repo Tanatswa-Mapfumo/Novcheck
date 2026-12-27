@@ -52,7 +52,11 @@ from novelty_harness.runtime.semantic.reask import (
     json_text,
     run_step_reask,
 )
-from novelty_harness.runtime.semantic.structured import SemanticRunner, SemanticTaskSpec
+from novelty_harness.runtime.semantic.structured import (
+    SemanticOutputValidationError,
+    SemanticRunner,
+    SemanticTaskSpec,
+)
 from novelty_harness.runtime.tracing.hashing import canonical_hash, canonical_json
 
 VERIFIER_TASK = "verify_support"
@@ -130,6 +134,23 @@ def _keep_verifier_states(first: dict[str, str], retry: dict[str, str]) -> None:
 
 def _keep_states(known: frozenset[str]) -> StepGuard[dict[str, str]]:
     return StepGuard(_verifier_states(known), _keep_verifier_states)
+
+
+def verifier_answer_rejected(error: BaseException) -> bool:
+    """ADR-086: whether ``error`` rejects the verifier's answer (a model-output
+    rejection that Phase 6 records as FAILED_VERIFICATION) rather than the app's input
+    or state.
+
+    Only these are: a schema rejection of the answer (``INVALID``), a re-ask that
+    changed a finding, and a ``VerificationValidationError`` carrying one of the
+    verifier's fixed answer-rule messages (an allow-list, so a future input check is
+    fatal by default). Passage integrity, provider failures, audit binding and every
+    other error stay fatal."""
+    if isinstance(error, SemanticOutputValidationError):
+        return error.audit.validation_state == "INVALID"
+    if type(error) is StepVerdictChanged:
+        return True
+    return isinstance(error, VerificationValidationError) and str(error) in VERIFY_NOTES
 
 
 class IndependentSupportVerifier:

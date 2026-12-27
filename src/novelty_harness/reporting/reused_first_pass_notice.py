@@ -24,12 +24,22 @@ class ReusedFirstPassNotice:
     # ADR-096: "session" when every earlier answer up to the earlier stop was reused
     # (labels are "NN-task" in walk order); the default keeps ADR-093's bytes.
     scope: str = "first-passes"
+    # The number of requests this run actually sent after the reused answers, when the
+    # tool knows it (the report-only step reads it from the paid summary). None keeps the
+    # earlier bytes; 0 says that no other model step was needed instead of "asked afresh".
+    later_sent: int | None = None
 
 
 def _text(value: str) -> str:
     """Inert one-line text: recorded strings cannot open links, images or markup."""
     flat = " ".join(value.split())
     return re.sub(r"([\\`*_\[\]<>#|!])", r"\\\1", flat)
+
+
+def _later(notice: ReusedFirstPassNotice, asked: str) -> str:
+    if notice.later_sent == 0:
+        return "no other model step was needed, so no model call was made in this run."
+    return asked + "."
 
 
 def statement_lines(notice: ReusedFirstPassNotice) -> list[str]:
@@ -41,14 +51,18 @@ def statement_lines(notice: ReusedFirstPassNotice) -> list[str]:
             f"stopped part-way. Its first {len(notice.requests)} model answers were not "
             "asked again: they were copied from that session's saved answers, after each "
             "request this run built was checked to be byte for byte the earlier one. No "
-            "model call was made for them here; every later step was asked afresh. [G]",
+            "model call was made for them here; "
+            + _later(notice, "every later step was asked afresh")
+            + " [G]",
         ]
     return [
         "**How this run was made.** The prosecution and defence first passes were not "
         "asked of the model again in this run. Their answers were copied from an earlier "
         f"session ({_text(notice.source)}, started {_text(notice.source_started_at)}), "
         "whose requests were byte for byte the same as this run's. No model call was made "
-        "for them here; every later step (rebuttals and judges) was asked afresh. [G]",
+        "for them here; "
+        + _later(notice, "every later step (rebuttals and judges) was asked afresh")
+        + " [G]",
     ]
 
 

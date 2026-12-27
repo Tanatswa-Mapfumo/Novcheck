@@ -1,8 +1,9 @@
 """DeepSeek structured transport. Schema and scientific authority stay in the harness."""
 
+import asyncio
 import json
-from collections.abc import Callable, Iterator, Sequence
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable, Iterator, Sequence
+from dataclasses import asdict, dataclass
 from typing import cast
 
 import httpx
@@ -17,6 +18,7 @@ from novelty_harness.ports.models import (
     ProviderCallMetadata,
     StructuredResult,
 )
+from novelty_harness.runtime.dispatch_identity import current_dispatch_intent
 from novelty_harness.runtime.tracing.hashing import canonical_hash, canonical_json
 
 
@@ -27,6 +29,24 @@ class DeepSeekObservation:
     input_tokens: int | None
     output_tokens: int | None
     outcome: str
+    # Information only (DeepSeek's context cache): the provider's split of
+    # input_tokens into cache hits and misses. Spend stops keep pricing every input
+    # token at the full price. None when the provider did not report them.
+    cache_hit_input_tokens: int | None = None
+    cache_miss_input_tokens: int | None = None
+
+
+_CACHE_FIELDS = ("cache_hit_input_tokens", "cache_miss_input_tokens")
+
+
+def observation_record(observation: DeepSeekObservation) -> dict[str, object]:
+    """The journal row: today's five keys, plus the cache split only when reported,
+    so rows without it keep their exact bytes."""
+    record: dict[str, object] = asdict(observation)
+    for key in _CACHE_FIELDS:
+        if record[key] is None:
+            del record[key]
+    return record
 
 
 @dataclass(frozen=True, slots=True)
@@ -174,6 +194,10 @@ def _stream_completion(data: bytes, secret: str) -> dict[str, object]:
     }
 
 
+# ADR-085: the fixed wait before the one transport resend (reference profile).
+TRANSPORT_RETRY_WAIT_SECONDS = 20.0
+
+
 class DeepSeekProvider:
     name = "deepseek"
 
@@ -187,6 +211,8 @@ class DeepSeekProvider:
         max_output_tokens: int = 8192,
         on_observation: Callable[[DeepSeekObservation], None] | None = None,
         on_unreadable: Callable[[UnreadableAnswer], None] | None = None,
+        transport_retry_wait_seconds: float | None = None,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
         if not api_key.strip() or "\n" in api_key or "\r" in api_key:
             raise ValueError("DEEPSEEK_API_KEY is required and must be a single line")
@@ -208,6 +234,17 @@ class DeepSeekProvider:
         # the credential. Without the observer nothing is kept (unchanged behaviour).
         self._on_unreadable = on_unreadable
         self._unreadable: dict[str, UnreadableAnswer] = {}
+        # ADR-085 (opt-in, reference profile): one resend of the identical payload
+        # after a fixed wait, only for a transport failure (timeout, connection error,
+        # 429 or 5xx, or a 200 whose stream breaks before it is read in full), never after
+        # a fully read 200 and never for a call bound to a native batch
+        # dispatch intent (one wire reservation per invocation). None: no resend.
+        if transport_retry_wait_seconds is not None and not (
+            0 < transport_retry_wait_seconds <= 120
+        ):
+            raise ValueError("transport retry wait must be in (0, 120] seconds")
+        self._retry_wait = transport_retry_wait_seconds
+        self._sleep = sleep
 
     @property
     def observations(self) -> tuple[DeepSeekObservation, ...]:
@@ -367,6 +404,8 @@ class DeepSeekProvider:
         actual_model: str | None = None
         input_tokens: int | None = None
         output_tokens: int | None = None
+        cache_hit_tokens: int | None = None
+        cache_miss_tokens: int | None = None
         finish_reason: str | None = None
         content_characters: int | None = None
         nonwhitespace_characters: int | None = None
@@ -380,7 +419,13 @@ class DeepSeekProvider:
             failure: str | None = None,
         ) -> StructuredResult:
             observation = DeepSeekObservation(
-                request_hash, actual_model, input_tokens, output_tokens, failure or "SUCCESS"
+                request_hash,
+                actual_model,
+                input_tokens,
+                output_tokens,
+                failure or "SUCCESS",
+                cache_hit_input_tokens=cache_hit_tokens,
+                cache_miss_input_tokens=cache_miss_tokens,
             )
             self._observations.append(observation)
             if self._on_observation is not None:
@@ -408,22 +453,37 @@ class DeepSeekProvider:
                 ),
             )
 
-        if self._calls >= self._max_calls:
-            return result(failure="DEEPSEEK_CALL_BUDGET")
-        self._calls += 1  # Count actual dispatch attempts, including failed requests.
-        try:
-            response = await self._client.post(
-                "https://api.deepseek.com/chat/completions",
-                headers={"Authorization": "Bearer " + self._key},
-                json=payload,
-                timeout=httpx.Timeout(180.0, connect=15.0),
-            )
-        except httpx.TimeoutException:
-            return result(failure="DEEPSEEK_TIMEOUT")
-        except httpx.HTTPError:
-            return result(failure="DEEPSEEK_TRANSPORT_FAILURE")
-        if response.status_code != 200:
-            return result(failure=f"DEEPSEEK_HTTP_{response.status_code}")
+        response: httpx.Response | None = None
+        for dispatch in range(2):
+            if self._calls >= self._max_calls:
+                return result(failure="DEEPSEEK_CALL_BUDGET")
+            self._calls += 1  # Count actual dispatch attempts, including failed requests.
+            failure: str | None = None
+            try:
+                response = await self._client.post(
+                    "https://api.deepseek.com/chat/completions",
+                    headers={"Authorization": "Bearer " + self._key},
+                    json=payload,
+                    timeout=httpx.Timeout(180.0, connect=15.0),
+                )
+            except httpx.TimeoutException:
+                failure = "DEEPSEEK_TIMEOUT"
+            except httpx.HTTPError:
+                failure = "DEEPSEEK_TRANSPORT_FAILURE"
+            else:
+                if response.status_code != 200:
+                    failure = f"DEEPSEEK_HTTP_{response.status_code}"
+            if failure is None:
+                break
+            if dispatch or not self._resend(failure):
+                return result(failure=failure)
+            # ADR-085: the failed attempt is observed and journaled as any failed call,
+            # then the identical payload is sent once more after the fixed wait.
+            result(failure=failure)
+            await self._sleep(cast(float, self._retry_wait))
+            started = utc_now()
+        if response is None:  # pragma: no cover - the loop always breaks or returns
+            raise AssertionError("no completed dispatch")
         if self._key in response.text:
             return result(failure="DEEPSEEK_CREDENTIAL_REFLECTION")
         try:
@@ -447,6 +507,8 @@ class DeepSeekProvider:
                 counts = cast(dict[str, object], usage)
                 input_tokens = _tokens(counts.get("prompt_tokens"))
                 output_tokens = _tokens(counts.get("completion_tokens"))
+                cache_hit_tokens = _tokens(counts.get("prompt_cache_hit_tokens"))
+                cache_miss_tokens = _tokens(counts.get("prompt_cache_miss_tokens"))
             choices_value = body.get("choices")
             if not isinstance(choices_value, list):
                 raise ValueError("completion choices must be an array")
@@ -483,6 +545,7 @@ class DeepSeekProvider:
             parsed: object = json.loads(text, object_pairs_hook=_unique_object)
             if _contains_credential(parsed, self._key):
                 actual_model, input_tokens, output_tokens = None, None, None
+                cache_hit_tokens, cache_miss_tokens = None, None
                 finish_reason, content_characters, nonwhitespace_characters = None, None, None
                 return result(failure="DEEPSEEK_CREDENTIAL_REFLECTION")
             if not isinstance(parsed, dict):
@@ -506,6 +569,15 @@ class DeepSeekProvider:
             self._keep_unreadable(request_hash, finish_reason, candidate, unparsable)
             return result(failure="DEEPSEEK_INVALID_RESPONSE")
         return result(content=checked.data, raw=text)
+
+    def _resend(self, failure: str) -> bool:
+        """ADR-085: whether a failed dispatch is resent once (transport failures only)."""
+        if self._retry_wait is None or current_dispatch_intent() is not None:
+            return False
+        if failure in {"DEEPSEEK_TIMEOUT", "DEEPSEEK_TRANSPORT_FAILURE", "DEEPSEEK_HTTP_429"}:
+            return True
+        code = failure.removeprefix("DEEPSEEK_HTTP_")
+        return code.isdigit() and 500 <= int(code) <= 599
 
     def _keep_unreadable(
         self, request_hash: str, finish_reason: str | None, text: str | None, unparsable: bool

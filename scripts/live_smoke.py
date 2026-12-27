@@ -24,7 +24,7 @@ import subprocess
 import sys
 import time
 from dataclasses import asdict, dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 
@@ -37,6 +37,34 @@ REFERENCE_IDEA = (
 )
 REFERENCE_IDEA_SHA256 = "0057e35add18d20a8110b54e6575a20866f48685a70b84f3fced1a0352243e28"
 REFERENCE_AS_OF = "2026-11-29"
+# ADR-104 (Proposed): --idea-file runs another idea. Its exact text (UTF-8, as read) is
+# what is submitted; the approval record names its sha256 under input_sha256 and its
+# cutoff under as_of. The text is never written to preflight, refusal or summary records
+# (the copied job folder holds it, as it holds the reference idea).
+IDEA_FILE_MAX_BYTES = 32000
+
+
+def load_idea(path: Path | None, as_of: str | None) -> tuple[str, str, str]:
+    """The idea text, its sha256 and its as-of date; the reference idea when no file."""
+    if path is None:
+        if as_of is not None:
+            raise ValueError("--as-of is only for --idea-file")
+        return REFERENCE_IDEA, REFERENCE_IDEA_SHA256, REFERENCE_AS_OF
+    if as_of is None:
+        raise ValueError("--idea-file needs --as-of (YYYY-MM-DD)")
+    with path.open("rb") as stream:
+        raw = stream.read(IDEA_FILE_MAX_BYTES + 1)
+    if len(raw) > IDEA_FILE_MAX_BYTES:
+        raise ValueError(f"idea file is over {IDEA_FILE_MAX_BYTES} bytes")
+    text = raw.decode("utf-8")
+    if not text.strip():
+        raise ValueError("idea file is empty")
+    if date.fromisoformat(as_of).isoformat() != as_of:
+        raise ValueError("--as-of must be YYYY-MM-DD")
+    if date.fromisoformat(as_of) > datetime.now(UTC).date():
+        raise ValueError("--as-of cannot be in the future")
+    return text, hashlib.sha256(raw).hexdigest(), as_of
+
 
 PROFILE = "private-alpha-reference-batch-v1"
 MODEL = "deepseek-v4-pro"
@@ -54,6 +82,30 @@ SUPERVISOR_GRACE_SECONDS = 600
 # ADR-059: Phase 6 sources per unit; a per-run value may only tighten this default.
 PHASE6_DEFAULT_MAX_SOURCES_PER_MCU = 3
 PHASE6_SOURCES_KEY = "NOVCHECK_ALPHA_PHASE6_MAX_SOURCES_PER_MCU"
+# ADR-068: owner-approved per-run search documents (13..36) with a page floor (2..3)
+# under unit-round-robin-v2. Both or neither; absent keeps 12 documents and v1 paging.
+SEARCH_DOCUMENTS_RANGE = (13, 36)
+SEARCH_PAGE_FLOOR_RANGE = (2, 3)
+SEARCH_DOCUMENTS_KEY = "NOVCHECK_ALPHA_SEARCH_MAX_DOCUMENTS"
+SEARCH_PAGE_FLOOR_KEY = "NOVCHECK_ALPHA_SEARCH_PAGE_FLOOR"
+# ADR-105: the paid part ends at the Phase 7 freeze; the report step follows at no cost.
+STOP_AFTER_FREEZE_KEY = "NOVCHECK_ALPHA_STOP_AFTER_FREEZE"
+# ADR-068 (Mac review, 27 Dec): every Phase 7 request carries the whole case packet,
+# which grows with the search documents and the Phase 6 comparisons. The spend stop
+# prices each unobserved call at the assumed input, so with per-run search documents
+# that value must cover the largest Phase 7 request the settings allow. Run 15's first
+# Phase 7 request was 220,727 characters (6 targets, 6 comparisons, 12 documents) and
+# 89,563 input tokens, 0.376 tokens a character. The sizes below are at or above the
+# largest item of each kind in it (a target at 1.5 times the average), with Phase 7's
+# limit of 8 targets, every target compared with the full sources per unit, 0.40
+# tokens a character, and one whole earlier answer on top (rebuttal and judge requests
+# also carry earlier arguments). Not measured at 36 documents; see FRESH-RUN-COST.md.
+PHASE7_PACKET_FIXED_CHARS = 36_000
+PHASE7_PACKET_TARGET_CHARS = 14_000
+PHASE7_PACKET_COMPARISON_CHARS = 20_500
+PHASE7_PACKET_DOCUMENT_CHARS = 7_700
+PHASE7_TOKENS_PER_CHAR = 0.40
+PHASE7_MAX_TARGETS = 8
 # ADR-062: the owner's per-run permission to record a failed search-plan review and
 # continue. Absent (the default): a BLOCKED review stops the run as before.
 SEARCH_REVIEW_PERMISSION_KEY = "NOVCHECK_ALPHA_SEARCH_REVIEW_FAILURE_PERMISSION"
@@ -100,6 +152,20 @@ def validate_phase6_sources(value: int) -> None:
         )
 
 
+def validate_search_documents(documents: int | None, page_floor: int | None) -> None:
+    """ADR-068: per-run search documents and their page floor, both or neither."""
+    if documents is None and page_floor is None:
+        return
+    if documents is None or page_floor is None:
+        raise ValueError("search documents and the page floor go together")
+    low, high = SEARCH_DOCUMENTS_RANGE
+    if isinstance(documents, bool) or not low <= documents <= high:
+        raise ValueError(f"search documents must be within {low}..{high}")
+    low, high = SEARCH_PAGE_FLOOR_RANGE
+    if isinstance(page_floor, bool) or not low <= page_floor <= high:
+        raise ValueError(f"search page floor must be within {low}..{high}")
+
+
 def validate_search_review_permission(value: str) -> None:
     """ADR-062: a short non-secret permission identity, matched exactly everywhere."""
     from novelty_harness.research.review_failure import (
@@ -119,6 +185,9 @@ def overrides(
     search_review_failure_permission: str | None = None,
     peak_hours_permission: str | None = None,
     peak_prices: tuple[float, float] | None = None,
+    search_max_documents: int | None = None,
+    search_page_floor: int | None = None,
+    stop_after_freeze: bool = False,
 ) -> dict[str, str]:
     validate_run_bounds(cap, deadline)
     values = {
@@ -133,6 +202,10 @@ def overrides(
     if phase6_max_sources_per_mcu is not None:
         validate_phase6_sources(phase6_max_sources_per_mcu)
         values[PHASE6_SOURCES_KEY] = str(phase6_max_sources_per_mcu)
+    validate_search_documents(search_max_documents, search_page_floor)
+    if search_max_documents is not None and search_page_floor is not None:
+        values[SEARCH_DOCUMENTS_KEY] = str(search_max_documents)
+        values[SEARCH_PAGE_FLOOR_KEY] = str(search_page_floor)
     if search_review_failure_permission is not None:
         validate_search_review_permission(search_review_failure_permission)
         values[SEARCH_REVIEW_PERMISSION_KEY] = search_review_failure_permission
@@ -143,6 +216,8 @@ def overrides(
         values[PEAK_PERMISSION_KEY] = peak_hours_permission
         values[PEAK_PRICE_INPUT_KEY] = str(peak_prices[0])
         values[PEAK_PRICE_OUTPUT_KEY] = str(peak_prices[1])
+    if stop_after_freeze:
+        values[STOP_AFTER_FREEZE_KEY] = "true"
     return values
 
 
@@ -231,11 +306,16 @@ def validate_approval(
     phase6_max_sources_per_mcu: int | None = None,
     search_review_failure_permission: str | None = None,
     peak_hours_permission: str | None = None,
+    search_max_documents: int | None = None,
+    search_page_floor: int | None = None,
+    input_sha256: str = REFERENCE_IDEA_SHA256,
+    as_of: str | None = None,
+    stop_after_freeze: bool = False,
 ) -> list[str]:
     """Return every mismatch between the owner approval record and this run."""
     expected: dict[str, Any] = {
         "status": "EXPLICITLY_APPROVED",
-        "input_sha256": REFERENCE_IDEA_SHA256,
+        "input_sha256": input_sha256,
         "execution_profile": PROFILE,
         "model": MODEL,
         "authorized_submissions": 1,
@@ -244,6 +324,11 @@ def validate_approval(
         "overall_cap": overall_cap,
         "prior_actual_calls": prior_calls,
     }
+    # ADR-104: an --idea-file run's record also names its as-of date exactly.
+    # A record that names as_of must match the run's date, so a file record holding the
+    # reference text cannot authorise a reference run with another date (review F2).
+    if as_of is not None or "as_of" in record:
+        expected["as_of"] = REFERENCE_AS_OF if as_of is None else as_of
     problems = [
         f"{key}: expected {value!r}, found {record.get(key)!r}"
         for key, value in expected.items()
@@ -262,6 +347,15 @@ def validate_approval(
             f"{search_review_failure_permission!r}, "
             f"found {record.get('search_review_failure_permission')!r}"
         )
+    # ADR-068: the record names the per-run search documents and page floor exactly, or
+    # neither.
+    for key, value in (
+        ("search_max_documents", search_max_documents),
+        ("search_page_floor", search_page_floor),
+    ):
+        found = record.get(key)
+        if found != value or type(found) is not type(value):  # no 36.0 or True
+            problems.append(f"{key}: expected {value!r}, found {found!r}")
     # ADR-064: the record names the one-run peak-hours permission exactly, or none,
     # and with it the positive peak prices the run must be priced at.
     if record.get("peak_hours_permission") != peak_hours_permission:
@@ -279,6 +373,10 @@ def validate_approval(
                 or price <= 0
             ):
                 problems.append(f"{key}: a finite positive price is required, found {price!r}")
+    # ADR-105: the record says whether the paid part ends at the freeze; absent means no.
+    found_stop = record.get("stop_after_freeze", False)
+    if found_stop is not stop_after_freeze:
+        problems.append(f"stop_after_freeze: expected {stop_after_freeze!r}, found {found_stop!r}")
     approved_calls = record.get("maximum_new_calls")
     if not isinstance(approved_calls, int) or approved_calls < cap:
         problems.append(f"maximum_new_calls {approved_calls!r} does not cover cap {cap}")
@@ -384,6 +482,19 @@ def peak_permission_uses(jobs_dir: Path, evidence_root: Path, permission: str) -
     return used
 
 
+def safe_assumed_input_tokens(documents: int, sources_per_mcu: int) -> int:
+    """ADR-068: the smallest assumed input per call that covers the largest Phase 7
+    request at these search settings, rounded up to 10,000 tokens."""
+    chars = (
+        PHASE7_PACKET_FIXED_CHARS
+        + PHASE7_MAX_TARGETS * PHASE7_PACKET_TARGET_CHARS
+        + PHASE7_MAX_TARGETS * sources_per_mcu * PHASE7_PACKET_COMPARISON_CHARS
+        + documents * PHASE7_PACKET_DOCUMENT_CHARS
+    )
+    tokens = math.ceil(chars * PHASE7_TOKENS_PER_CHAR) + MAX_OUTPUT_TOKENS
+    return math.ceil(tokens / 10_000) * 10_000
+
+
 def worst_call_cost(input_tokens_per_call: int, price_in: float, price_out: float) -> float:
     return (input_tokens_per_call * price_in + MAX_OUTPUT_TOKENS * price_out) / 1_000_000
 
@@ -454,6 +565,38 @@ def preflight(
         except ValueError as error:
             checks.append(Check("phase6_source_limit", False, str(error)))
             sources = None
+    search_documents: int | None = args.search_max_documents
+    search_floor: int | None = args.search_page_floor
+    if search_documents is not None or search_floor is not None:
+        try:
+            validate_search_documents(search_documents, search_floor)
+            checks.append(
+                Check(
+                    "search_documents",
+                    True,
+                    f"{search_documents} documents, page floor {search_floor} "
+                    "(unit-round-robin-v2; default 12 documents, v1 paging)",
+                )
+            )
+        except ValueError as error:
+            checks.append(Check("search_documents", False, str(error)))
+            search_documents = search_floor = None
+    if search_documents is not None:
+        # ADR-068 (Mac review, 27 Dec): refuse per-run search documents unless the spend
+        # stop's assumed input per call covers the largest Phase 7 request they allow.
+        safe = safe_assumed_input_tokens(
+            search_documents, sources or PHASE6_DEFAULT_MAX_SOURCES_PER_MCU
+        )
+        facts["safe_assumed_input_tokens_per_call"] = safe
+        checks.append(
+            Check(
+                "assumed_input_covers_search",
+                args.assumed_input_tokens_per_call >= safe,
+                f"--assumed-input-tokens-per-call {args.assumed_input_tokens_per_call}; "
+                f"at least {safe} needed for {search_documents} documents and "
+                f"{sources or PHASE6_DEFAULT_MAX_SOURCES_PER_MCU} sources per unit",
+            )
+        )
     permission: str | None = args.search_review_failure_permission
     if permission is not None:
         try:
@@ -477,6 +620,14 @@ def preflight(
         except ValueError as error:
             checks.append(Check("peak_hours_permission", False, str(error)))
             peak = None
+    if args.stop_after_freeze:  # ADR-105
+        checks.append(
+            Check(
+                "stop_after_freeze",
+                True,
+                "the paid part ends at the Phase 7 freeze; the report step follows at 0 calls",
+            )
+        )
     prices: tuple[float, float] | None = None
     if args.price_input_per_mtok is not None and args.price_output_per_mtok is not None:
         prices = (args.price_input_per_mtok, args.price_output_per_mtok)
@@ -489,6 +640,9 @@ def preflight(
             search_review_failure_permission=permission,
             peak_hours_permission=peak if prices is not None else None,
             peak_prices=prices,
+            search_max_documents=search_documents,
+            search_page_floor=search_floor,
+            stop_after_freeze=args.stop_after_freeze,
         ).items()
     }
     checks.append(
@@ -502,8 +656,32 @@ def preflight(
     facts["DEEPSEEK_API_KEY_env_present_informational"] = (
         os.environ.get("DEEPSEEK_API_KEY") is not None
     )
-    idea_ok = hashlib.sha256(REFERENCE_IDEA.encode()).hexdigest() == REFERENCE_IDEA_SHA256
-    checks.append(Check("reference_idea", idea_ok, f"sha256={REFERENCE_IDEA_SHA256}"))
+    idea_sha256 = REFERENCE_IDEA_SHA256
+    idea_as_of: str | None = None
+    if args.idea_file is None and args.as_of is None:
+        idea_ok = hashlib.sha256(REFERENCE_IDEA.encode()).hexdigest() == REFERENCE_IDEA_SHA256
+        checks.append(Check("reference_idea", idea_ok, f"sha256={REFERENCE_IDEA_SHA256}"))
+    else:
+        # ADR-104: only the hash, size and date are recorded, never the text.
+        try:
+            text, idea_sha256, idea_as_of = load_idea(args.idea_file, args.as_of)
+            facts.update(idea_sha256=idea_sha256, idea_bytes=len(text.encode()), as_of=idea_as_of)
+            checks.append(Check("idea_file", True, f"sha256={idea_sha256} as_of={idea_as_of}"))
+        except (OSError, ValueError) as error:
+            checks.append(
+                Check(
+                    "idea_file",
+                    False,
+                    type(error).__name__
+                    + ": "
+                    + (
+                        str(error)
+                        if isinstance(error, ValueError)
+                        and not isinstance(error, UnicodeDecodeError)
+                        else "unreadable"
+                    ),
+                )
+            )
     jobs_dir = args.config.parent / "data" / "jobs"
     if jobs_dir.is_dir():
         total, jobs = ledger_total(jobs_dir)
@@ -605,6 +783,11 @@ def preflight(
                 phase6_max_sources_per_mcu=args.phase6_max_sources_per_mcu,
                 search_review_failure_permission=args.search_review_failure_permission,
                 peak_hours_permission=args.peak_hours_permission,
+                search_max_documents=args.search_max_documents,
+                search_page_floor=args.search_page_floor,
+                input_sha256=idea_sha256,
+                as_of=idea_as_of,
+                stop_after_freeze=args.stop_after_freeze,
             )
             consumed = consumed_approvals(args.evidence_root)
             digest = hashlib.sha256(args.approval_record.read_bytes()).hexdigest()
@@ -701,12 +884,26 @@ def summarize_job(job: Path) -> dict[str, Any]:
         "observed_input_tokens": sum(o.get("input_tokens") or 0 for o in observations),
         "observed_output_tokens": sum(o.get("output_tokens") or 0 for o in observations),
         "unobserved_usage_calls": sum(1 for o in observations if o.get("input_tokens") is None),
+        # Information only: DeepSeek's cache split of the input tokens above, where
+        # reported. Spend is still priced on every input token at the full price.
+        "observed_cache_hit_input_tokens": sum(
+            o.get("cache_hit_input_tokens") or 0 for o in observations
+        ),
+        "observed_cache_miss_input_tokens": sum(
+            o.get("cache_miss_input_tokens") or 0 for o in observations
+        ),
+        "calls_reporting_cache_split": sum(
+            1 for o in observations if o.get("cache_hit_input_tokens") is not None
+        ),
     }
     run_settings = job / "run-settings.json"
     if run_settings.exists():  # ADR-059/062: written only when a per-run setting applied
         recorded = json.loads(run_settings.read_text())
         if "phase6_max_sources_per_mcu" in recorded:
             summary["phase6_max_sources_per_mcu"] = recorded["phase6_max_sources_per_mcu"]
+        for key in ("search_max_documents", "search_page_floor"):  # ADR-068
+            if key in recorded:
+                summary[key] = recorded[key]
         if "search_review_failure_permission" in recorded:
             summary["search_review_failure_permission"] = recorded[
                 "search_review_failure_permission"
@@ -714,6 +911,33 @@ def summarize_job(job: Path) -> dict[str, Any]:
         for key in PEAK_FIELDS:  # ADR-064
             if key in recorded:
                 summary[key] = recorded[key]
+        if recorded.get("stop_after_freeze") is True:  # ADR-105
+            summary["stop_after_freeze"] = True
+    frozen = job / "frozen.json"
+    artifacts: Any = status.get("artifacts")
+    artifact: Any = (
+        cast(dict[str, Any], artifacts).get("frozen") if isinstance(artifacts, dict) else None
+    )
+    if (
+        summary.get("stop_after_freeze")
+        and summary["state"] == "succeeded"
+        and frozen.is_file()
+        and not frozen.is_symlink()
+        and isinstance(artifact, dict)
+    ):
+        frozen_bytes = frozen.read_bytes()
+        # The record the job store accepted at completion, not a later copy.
+        if cast(dict[str, Any], artifact).get("sha256") != hashlib.sha256(frozen_bytes).hexdigest():
+            frozen_bytes = None
+    else:
+        frozen_bytes = None
+    if frozen_bytes is not None:
+        record = json.loads(frozen_bytes)
+        summary["adjudication_id"] = record.get("adjudication_id")
+        summary["frozen_store_sha256"] = record.get("frozen_store_sha256")
+        # Mac review, 27 Dec: printed, so the report step can expect the request too.
+        summary["request_sha256"] = record.get("request_sha256")
+        summary["report_step"] = {"owed": True, "model_calls": 0}
     # ADR-062: a run that continued past a failed search-plan review says so plainly.
     failures = sorted(job.glob("runs/*/phase3/search_plan_review_failure.json"))
     if failures:
@@ -752,6 +976,9 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
         search_review_failure_permission=args.search_review_failure_permission,
         peak_hours_permission=args.peak_hours_permission,
         peak_prices=(args.price_input_per_mtok, args.price_output_per_mtok),
+        search_max_documents=args.search_max_documents,
+        search_page_floor=args.search_page_floor,
+        stop_after_freeze=args.stop_after_freeze,
     )
     write_smoke_overlay(args.config, derived, values)
     settings = read_private_settings(derived)
@@ -767,10 +994,15 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
     }
     if args.phase6_max_sources_per_mcu is not None:
         effective["phase6_max_sources_per_mcu"] = settings.phase6_max_sources_per_mcu
+    if args.search_max_documents is not None:
+        effective["search_max_documents"] = settings.search_max_documents
+        effective["search_page_floor"] = settings.search_page_floor
     if args.search_review_failure_permission is not None:
         effective["search_review_failure_permission"] = settings.search_review_failure_permission
     if args.peak_hours_permission is not None:
         effective |= {key: getattr(settings, key) for key in PEAK_FIELDS}
+    if args.stop_after_freeze:
+        effective["stop_after_freeze"] = settings.stop_after_freeze
     print("effective settings: " + json.dumps(effective))
     wanted = (PROFILE, MODEL, args.cap, MAX_OUTPUT_TOKENS, MAX_REPORT_CALLS, args.deadline_seconds)
     if (
@@ -783,8 +1015,11 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
     ) != wanted or (
         not settings.live_smoke_run
         or settings.phase6_max_sources_per_mcu != args.phase6_max_sources_per_mcu
+        or settings.search_max_documents != args.search_max_documents
+        or settings.search_page_floor != args.search_page_floor
         or settings.search_review_failure_permission != args.search_review_failure_permission
         or settings.peak_hours_permission != args.peak_hours_permission
+        or settings.stop_after_freeze is not args.stop_after_freeze
     ):
         dump(evidence / "refused.json", {"reason": "effective settings mismatch", **effective})
         print("REFUSED: effective settings do not match the approved run")
@@ -797,8 +1032,16 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
         settings.data_dir / "jobs",
         launcher=create_launcher(config=derived, library=library, cwd=ROOT),
     )
+    try:
+        idea, idea_sha256, idea_as_of = load_idea(args.idea_file, args.as_of)
+    except (OSError, ValueError) as error:
+        print(f"REFUSED: the idea file could not be read again ({type(error).__name__})")
+        return 2
+    if idea_sha256 != facts.get("idea_sha256", REFERENCE_IDEA_SHA256):
+        print("REFUSED: the idea file changed after the checks")
+        return 2
     submission = AlphaSubmission.model_validate(
-        {"idea": REFERENCE_IDEA, "as_of": REFERENCE_AS_OF, "consent": True}
+        {"idea": idea, "as_of": idea_as_of, "consent": True}
     )
     reservation = {
         "state": "SUBMITTING",
@@ -807,6 +1050,10 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
         "prior_actual_model_attempts": facts.get("ledger_calls"),
         "max_new_attempts": args.cap,
         "overall_attempt_cap": args.overall_cap,
+        # ADR-104: which idea and date this submission was (hash only, never the text).
+        **(
+            {"input_sha256": idea_sha256, "as_of": idea_as_of} if args.idea_file is not None else {}
+        ),
         "deadline_seconds": args.deadline_seconds,
         "derived_config": str(derived),
         "effective_settings": effective,
@@ -896,10 +1143,24 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     # ADR-059: optional per-run Phase 6 sources per unit (1..3, tighten only); the
     # approval record must name the same value under phase6_max_sources_per_mcu.
     parser.add_argument("--phase6-max-sources-per-mcu", type=int)
+    # ADR-068: optional per-run search documents (13..36) and page floor (2..3), both or
+    # neither; the approval record must name the same values under search_max_documents
+    # and search_page_floor. Absent: 12 documents and unit-round-robin-v1 paging.
+    parser.add_argument("--search-max-documents", type=int)
+    parser.add_argument("--search-page-floor", type=int)
+    # ADR-105: end the paid part at the Phase 7 freeze; the record must name it. The report
+    # is then written at no cost: scripts/job_continuation.py --report-only
+    # --report-from-live-smoke <evidence folder>.
+    parser.add_argument("--stop-after-freeze", action="store_true")
     # ADR-062: optional owner permission identity to record a failed search-plan review
     # and continue; the approval record must name the same value under
     # search_review_failure_permission. Absent: a BLOCKED review stops the run.
     parser.add_argument("--search-review-failure-permission")
+    # ADR-104: optional idea file (UTF-8, at most 32,000 bytes) with its as-of date; the
+    # approval record must name its sha256 under input_sha256 and the date under as_of.
+    # Absent: the built-in reference idea, as before.
+    parser.add_argument("--idea-file", type=Path)
+    parser.add_argument("--as-of")
     # ADR-064: optional owner permission identity for ONE run to start in DeepSeek peak
     # hours; the approval record must name it under peak_hours_permission together with
     # peak_price_input_per_mtok/peak_price_output_per_mtok, and the price flags must equal
