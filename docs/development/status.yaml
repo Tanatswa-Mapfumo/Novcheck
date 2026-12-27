@@ -482,9 +482,9 @@ compatibility_decisions:
   ADR-103:
     status: PROPOSED_NOT_ACCEPTED
     artifact: docs/architecture/decisions/ADR-103-role-and-rebuttal-gap-ids-unique-at-the-join.md
-    branch: claude/v7-role-label-clash (on 6939cb52, unmerged)
+    branch: claude/v7-role-label-clash 60cd8ae9 (on claude/v7-adr102-test-fix 0a362378, unmerged)
     scope: artifact_proposed_needs keeps a gap or need ID clash that involves a role case or a rebuttal as separate suffixed entries (ADR-102's rule for judges); no request, validator, guard, limit or schema change
-    independent_review: PENDING
+    independent_review: CONFORMING WITH FINDINGS (Mac 27 Dec; minors left, the need-gap-ids rule text still says a clashing ID is rejected, which cannot change without changing every Phase 7 request; no store round-trip test of the bare role ID)
     user_approval: REQUIRED_OWNER_DECISION_CARD
     paid_calls: NONE
   ADR-078:
@@ -495,19 +495,27 @@ compatibility_decisions:
     independent_review: CONFORMING (17 Dec); Mac 27 Dec NOT CONFORMING (claim rendered as "could not settle"), fixed 27 Dec; re-review pending
     user_approval: REQUIRED_OWNER_DECISION_CARD
     paid_calls: NONE
+  ADR-108:
+    status: PROPOSED_NOT_ACCEPTED
+    artifact: docs/architecture/decisions/ADR-108-retry-shows-previous-answer.md
+    branch: claude/v7-previous-answer 4d73cd91 (on claude/v7-adr102-test-fix 0a362378, unmerged; record written 27 Dec, code unchanged)
+    scope: phase7_step_previous_answer show-v1 shows attempt 1's answer in a previous_answer block on a whole-answer named retry of a rebuttal or judge; first attempts and patch retries byte-identical; no validator, guard or limit change
+    independent_review: Mac 27 Dec CONFORMING WITH FINDINGS (no ADR record, now written; store accepts the retry text with or without the note; generic-v1 ignores an unknown selector; both left, as check changes)
+    user_approval: REQUIRED_OWNER_DECISION_CARD (the file card that adopts the previous-answer part)
+    paid_calls: NONE
   ADR-104:
     status: PROPOSED_NOT_ACCEPTED
     artifact: docs/architecture/decisions/ADR-104-live-smoke-idea-file.md
-    branch: claude/v8-idea-file (on claude/v7-card, unmerged)
+    branch: claude/v8-idea-file ec5cde14 (on claude/v7-card 4fffcf82, unmerged)
     scope: live_smoke --idea-file/--as-of; approval record names the file's sha256 and as_of; reference idea stays the pinned default; no validator, guard, limit or request change
-    independent_review: CONFORMING WITH FINDINGS (27 Dec; F1 canonical as_of, F2 as_of must match, F3 reservation names hash and date, F4 comment, F5 bounded read: all fixed)
+    independent_review: CONFORMING WITH FINDINGS (27 Dec; F1 canonical as_of, F2 as_of must match, F3 reservation names hash and date, F4 comment, F5 bounded read: all fixed); Mac 27 Dec CONFORMING
     user_approval: WITH_THE_RUN_CARD
     paid_calls: NONE
   ADR-105:
     status: PROPOSED_NOT_ACCEPTED
     artifact: docs/architecture/decisions/ADR-105-live-smoke-stop-after-freeze.md
-    branch: claude/v8-stop-at-freeze (on claude/v7-card, unmerged)
+    branch: claude/v9-stop-at-freeze f21f7bff (claude/v8-stop-at-freeze 2fc5a528 plus the Mac's two minors; on claude/v7-card 4fffcf82, unmerged)
     scope: live_smoke --stop-after-freeze ends the paid job at the Phase 7 freeze (frozen.json, job succeeds with the frozen output alone); job_continuation --report-only --report-from-live-smoke writes the report at 0 calls; no validator, guard, limit or request change
-    independent_review: CONFORMING WITH FINDINGS (27 Dec; folder binding, SQLite side files, links, streaming hash, atomic frozen.json, web page wording, summary digest check: all fixed)
+    independent_review: CONFORMING WITH FINDINGS (27 Dec; folder binding, SQLite side files, links, streaming hash, atomic frozen.json, web page wording, summary digest check: all fixed); Mac 27 Dec CONFORMING WITH FINDINGS (request hash now an expected value, frozen completion only for a stop_after_freeze job, both fixed in f21f7bff, re-review pending)
     user_approval: WITH_THE_RUN_CARD
     paid_calls: NONE

@@ -1,6 +1,6 @@
 # ADR-086: A verifier answer rejected after its re-ask is recorded, not fatal
 
-- Status: **Proposed**. Needs the owner's card, because it changes what a run covers. Branch `claude/p6-failed-verification` on 376b1e7. This is option A of `OPTIONS-ASYMMETRIES.md` §1 (17 Dec).
+- Status: **Proposed**. Needs the owner's card, because it changes what a run covers. Branch `claude/v7-adr086-failed-verification` (on claude/v7-adr102-test-fix 0a362378; first built as `claude/p6-failed-verification` on 376b1e7). The Mac's review of 27 Dec: CONFORMING WITH FINDINGS (minor, left: no end-to-end test that a part whose only source failed verification ends UNRESOLVED). This is option A of `OPTIONS-ASYMMETRIES.md` §1 (17 Dec).
 - Date: 18 December 2026
 
 ## Context

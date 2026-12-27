@@ -1,6 +1,6 @@
 # ADR-085: One resend of the identical request after a transport failure
 
-- Status: **Proposed**. Needs the owner's card. It amends ADR-056, whose card allowed "one retry with the error named" per model step: this adds a separate, transport-level resend. Branch `claude/deepseek-transport-retry` on 376b1e7.
+- Status: **Proposed**. Needs the owner's card. It amends ADR-056, whose card allowed "one retry with the error named" per model step: this adds a separate, transport-level resend. Branch `claude/v7-adr085-transport` (on claude/v7-adr102-test-fix 0a362378; first built as `claude/deepseek-transport-retry` on 376b1e7). The Mac's review of 27 Dec: CONFORMING WITH FINDINGS (at most one resend).
 - Date: 18 December 2026
 
 ## Context
