@@ -149,3 +149,28 @@ async def test_review_folds_and_joined_words_corroborate_nothing() -> None:
         )
         found, _ = await align(left, right, ("mcu_p", "mcu_qa", ()), rule=V2)
         assert set(relations(found).values()) == {"UNRESOLVED"}, mine
+
+
+async def test_a_tie_break_names_its_shared_word_for_the_reader(tmp_path) -> None:
+    import json
+
+    from novelty_harness.mcu.alignment import TIE_WORD_NOTE, TIE_WORD_PREFIX
+    from novelty_harness.reporting import background_notice
+    from novelty_harness.reporting.reader import _wording_lines
+
+    assert background_notice.TIE_WORD_PREFIX == TIE_WORD_PREFIX  # the two copies agree
+    left, right = _tie(("Pump", "Valve", "Pump", "Valve"))
+    found, _ = await align(left, right, *TRUE, rule=V2)
+    note = TIE_WORD_NOTE.format(words="pump")
+    assert note in found[("mcu_p1", "mcu_q1")].relationship_differences
+    pairs = [p.model_dump(mode="json") for p in found.values()]
+    (tmp_path / background_notice.ALIGNMENT_RECORD).write_text(json.dumps({"pairs": pairs}))
+    rows = background_notice._wording(tmp_path)
+    assert ("mcu_p1", "mcu_q1") in {(r[0], r[1]) for r in rows}
+    shown = _wording_lines(background_notice.BackgroundNotice(items=(), wording=rows))
+    assert f"  - {note}" in shown
+    # A strictly best pair (no tie) never carries the note; v1 never does.
+    v1, _ = await align(left, right, *TRUE)
+    assert not any(
+        n.startswith(TIE_WORD_PREFIX) for p in v1.values() for n in p.relationship_differences
+    )

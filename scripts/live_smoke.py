@@ -136,9 +136,11 @@ DISAGREEMENT_SCOPE_KEY = "NOVCHECK_ALPHA_DISAGREEMENT_SCOPE"
 # default; each one must be named by the approval record under verdict_rules.
 VERDICT_RULES = (
     "call-confirmed-v2",
+    "combination-statement-v1",
     "existence-only-mechanism-v1",
     "general-note-new-only-v1",
     "general-note-new-only-v2",
+    "link-differences-to-combination-v1",
     "set-aside-features-v1",
     "stated-unknown-limits-v1",
     "stated-unknown-limits-v2",
@@ -146,6 +148,19 @@ VERDICT_RULES = (
 )
 GENERAL_NOTE_RULES = ("general-note-new-only-v1", "general-note-new-only-v2")  # one at most
 STATED_UNKNOWN_RULES = ("stated-unknown-limits-v1", "stated-unknown-limits-v2")  # one at most
+# ADR-129: the link rule needs Rule 5's link comparison.
+LINK_RULE_NEEDS = ("link-differences-to-combination-v1", "combination-statement-v1")
+
+
+def _rules_conflict(rules: tuple[str, ...] | list[str]) -> bool:
+    """Two versions of one rule, or the ADR-129 link rule without Rule 5."""
+    return (
+        set(GENERAL_NOTE_RULES) <= set(rules)
+        or set(STATED_UNKNOWN_RULES) <= set(rules)
+        or (LINK_RULE_NEEDS[0] in rules and LINK_RULE_NEEDS[1] not in rules)
+    )
+
+
 VERDICT_RULES_KEY = "NOVCHECK_ALPHA_VERDICT_RULES"
 # ADR-062: the owner's per-run permission to record a failed search-plan review and
 # continue. Absent (the default): a BLOCKED review stops the run as before.
@@ -297,8 +312,7 @@ def overrides(
         if (
             disagreement_scope != "scoped-v1"
             or not set(verdict_rules) <= set(VERDICT_RULES)
-            or set(GENERAL_NOTE_RULES) <= set(verdict_rules)
-            or set(STATED_UNKNOWN_RULES) <= set(verdict_rules)
+            or _rules_conflict(verdict_rules)
         ):
             raise ValueError(f"verdict rules need scoped-v1 and must be in {VERDICT_RULES}")
         values[VERDICT_RULES_KEY] = ",".join(sorted(set(verdict_rules)))
@@ -836,8 +850,7 @@ def preflight(
             Check(
                 "verdict_rules",
                 set(rules) <= set(VERDICT_RULES)
-                and not set(GENERAL_NOTE_RULES) <= set(rules)
-                and not set(STATED_UNKNOWN_RULES) <= set(rules)
+                and not _rules_conflict(rules)
                 and getattr(args, "disagreement_scope", DEFAULT_DISAGREEMENT_SCOPE) == "scoped-v1",
                 "research verdict rules: " + ", ".join(rules),
             )
@@ -874,8 +887,7 @@ def preflight(
             and max_targets is not None
             and getattr(args, "disagreement_scope", DEFAULT_DISAGREEMENT_SCOPE) == "scoped-v1"
             and set(rules) <= set(VERDICT_RULES)
-            and not set(GENERAL_NOTE_RULES) <= set(rules)
-            and not set(STATED_UNKNOWN_RULES) <= set(rules)
+            and not _rules_conflict(rules)
             else (),
         ).items()
     }

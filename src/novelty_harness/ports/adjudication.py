@@ -136,4 +136,9 @@ class Phase7Ports:
             raise ValueError("verdict rules name both versions of the general-note rule")
         if {"stated-unknown-limits-v1", "stated-unknown-limits-v2"} <= set(self.verdict_rules):
             raise ValueError("verdict rules name both versions of the stated-unknown rule")
+        if (
+            "link-differences-to-combination-v1" in self.verdict_rules
+            and "combination-statement-v1" not in self.verdict_rules
+        ):
+            raise ValueError("link-differences-to-combination-v1 needs combination-statement-v1")
         object.__setattr__(self, "target_roles", MappingProxyType(dict(self.target_roles)))

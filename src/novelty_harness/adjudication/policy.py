@@ -1,6 +1,7 @@
 """Deterministic per-target verdict and claim-language permissions."""
 
 from novelty_harness.adjudication.disagreement_scope import (
+    COMBINATION_EXISTENCE_ONLY_LIMIT,
     EXISTENCE_ONLY_LIMIT,
     G1_LIMIT,
     STATED_UNKNOWN_LIMIT,
@@ -122,7 +123,11 @@ class VerdictPermissionPolicy:
         )
         # ADR-125 (selected runs only): a part with no stated mechanism may be found to
         # exist only where a source directly shows it as described; never new.
-        existence_only = EXISTENCE_ONLY_LIMIT in gate_a.limiting_factors
+        # ADR-129: the same for a combination with no agreed link and no sentence of
+        # the idea relating its members.
+        existence_only = bool(
+            {EXISTENCE_ONLY_LIMIT, COMBINATION_EXISTENCE_ONLY_LIMIT} & set(gate_a.limiting_factors)
+        )
         if (
             input_ready
             and negative_permission

@@ -42,6 +42,13 @@ CONFIRMED_NOTE = (  # ADR-120 (part-scope-v3)
 )
 SEPARATE_RELATION = "SEPARATE_PARTS_SHARED_TEXT"
 WORDING_PREFIX = "Worded differently ("
+# ADR-120 amendment (call-confirmed-v2): a pair settled through a corroborated tie-break.
+TIE_WORD_PREFIX = "Settled by a tie-break: tied with another match; the name word(s) "
+# ADR-129 (link-differences-to-combination-v1): a settled pair whose links differ.
+LINK_PREFIXES = (
+    "Linked differently (checked on the combinations holding this part): ",
+    "Links worded differently (same linked concepts, overlapping quotes): ",
+)
 SET_ASIDE = "set_aside_as_background"
 OUTCOMES = frozenset(
     {"kept_with_mechanism", "kept", SET_ASIDE, "stated_as_combination", "left_out"}
@@ -428,7 +435,12 @@ def _wording(asm_dir: Path) -> tuple[tuple[str, str, str, tuple[str, ...]], ...]
         if separate:
             found.append((cast(str, left), cast(str, right), SEPARATE_RELATION, ()))
             continue
-        worded = tuple(n for n in notes if isinstance(n, str) and n.startswith(WORDING_PREFIX))
+        worded = tuple(
+            n
+            for n in notes
+            if isinstance(n, str)
+            and n.startswith((WORDING_PREFIX, TIE_WORD_PREFIX, *LINK_PREFIXES))
+        )
         if worded:
             found.append((cast(str, left), cast(str, right), cast(str, relation), worded))
     return tuple(found)

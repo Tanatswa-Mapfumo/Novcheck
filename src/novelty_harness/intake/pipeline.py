@@ -85,6 +85,8 @@ class UnderstandingComponents:
         on_structural_set_aside: Callable[[list[dict[str, str]]], None] | None = None,
         carry_set_aside_features: bool = False,
         keep_shared_steps: bool = False,
+        combination_links_rule5: bool = False,
+        links_to_combination: bool = False,
     ) -> None:
         if reconciliation_profile not in {"legacy-v1", "mcu-reference-plan-v1"}:
             raise ValueError("unsupported reconciliation profile")
@@ -117,6 +119,23 @@ class UnderstandingComponents:
         if keep_shared_steps and not structural_scope:
             raise ValueError("the shared-step guard needs the structural scope")
         self.keep_shared_steps = keep_shared_steps
+        # ADR-129 (research Rule 5 and its link rule): links compared by linked members
+        # and overlapping quotes; a strictly best confirmed pair's link difference goes
+        # to its combinations. The second needs the first.
+        if (combination_links_rule5 or links_to_combination) and (
+            not structural_scope or reconciliation_profile != "mcu-reference-plan-v1"
+        ):
+            raise ValueError("the combination link rules need the structural scope")
+        if links_to_combination and not combination_links_rule5:
+            raise ValueError("moving link differences needs the Rule 5 link comparison")
+        if links_to_combination and alignment_rule not in (
+            "call-confirmed-v1",
+            "call-confirmed-v2",
+        ):
+            # Review m5: refused here, before any paid call.
+            raise ValueError("moving link differences needs call-confirmed alignment")
+        self.combination_links_rule5 = combination_links_rule5
+        self.links_to_combination = links_to_combination
         if intake_prompts not in INTAKE_PROMPTS:
             raise ValueError("unsupported intake prompts")
         # ADR-071: web/assessment.py selects intake-v2 on the reference profile only.
@@ -221,7 +240,11 @@ class UnderstandingComponents:
             )
             self.on_structural_set_aside([row.record() for row in set_aside])
         aligned = await align_decompositions(
-            left, right, runner=self.runner, rule=self.alignment_rule
+            left,
+            right,
+            runner=self.runner,
+            rule=self.alignment_rule,
+            links_to_combination=self.links_to_combination,
         )
         self._pending.append(("mcu_alignment.json", aligned))
         if self.reconciliation_profile == "mcu-reference-plan-v1":
@@ -236,6 +259,7 @@ class UnderstandingComponents:
                 aligned,
                 runner=self.runner,
                 on_artifact=record_reference,
+                combination_links_rule5=self.combination_links_rule5,
             )
         else:
             reconciled = await reconcile_decompositions(
