@@ -576,3 +576,10 @@ compatibility_decisions:
     scope: 'decomposition_scope part-scope-v3 = part-scope-v2 plus S1 (featureless candidates wholly inside their one combination are steps) and S2 (a candidate equal to the other reading''s combination is that combination), by quoted text only; each set-aside written to part-scope-v1.json and listed in the report'
     user_approval: NONE (needs the owner card before any selection or merge)
     paid_calls: NONE
+  ADR-120:
+    status: PROPOSED
+    artifact: docs/architecture/decisions/ADR-120-call-confirmed-pairing.md
+    branch: claude/v10-call-confirmed-pairing (on ADR-119)
+    scope: 'decomposition_scope part-scope-v3 alignment rule call-confirmed-v1: the align call (alignment-v3, pairs_to_check) also sees SUBSUMES and OVERLAPPING pairs; a pair settles only if original EQUIVALENT or mapped one to one and best or tied-best by score; an unmapped UNRESOLVED pair between two otherwise-settled parts is SEPARATE_PARTS_SHARED_TEXT, shown and not counted; nothing dropped'
+    user_approval: NONE (needs the owner card before any selection or merge)
+    paid_calls: NONE
