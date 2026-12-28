@@ -110,6 +110,20 @@ ALL = (PUMP, VALVE, TANK)
         ("The pump turns to the valve.", (PUMP, VALVE), False),
         ("The pump stops on the tank.", (PUMP, TANK), False),
         ("The pump turns off the valve.", (PUMP, VALVE), True),
+        # Review round 7: the first member must open its clause as the subject.
+        (
+            "Unlike a bigger pump that drives the valve, this tank fills slowly.",
+            (PUMP, VALVE),
+            False,
+        ),
+        ("Nothing suggests the pump drives the valve.", (PUMP, VALVE), False),
+        ("It is untrue that the pump drives the valve.", (PUMP, VALVE), False),
+        ("Probably the pump drives the valve.", (PUMP, VALVE), False),
+        ("Imagine the pump drives the valve.", (PUMP, VALVE), False),
+        ("Without a 1.5 bar margin the pump drives the valve.", (PUMP, VALVE), False),
+        ("In older designs the pump drives the valve.", (PUMP, VALVE), False),
+        ("The water pump already drives the valve.", (PUMP, VALVE), True),
+        ("The tank is full, and the same pump then drives the valve.", (PUMP, VALVE), True),
     ],
 )
 def test_a_sentence_relates_two_members_only_with_a_relating_word(text, members, found) -> None:

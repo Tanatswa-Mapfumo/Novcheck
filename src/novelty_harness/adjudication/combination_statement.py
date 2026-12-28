@@ -43,10 +43,11 @@ NOUN_LIKE = frozenset(
     """close control cut drive feed fill move open pass power release reset restart
     send signal start stop supply switch trigger turn""".split()
 )
-LINKING = frozenset("that which then also only directly automatically always".split())
+LINKING = frozenset("that which then also only directly automatically always already".split())
 # Round 6: a member after one of these is compared or excluded, not the subject.
 CONTRAST = frozenset("unlike like besides than as except instead".split())
 DETERMINERS = frozenset("the a an its their this these those each every".split())
+CLAUSE_STARTS = frozenset({",", ";", ":", "and"})
 # Words that may not stand between the verb and its object: conjunctions, copulas
 # and every common preposition (only "on"/"off" after "switch"/"turn" may stand there)
 # (round 5: "starts after the valve", "stops near the valve" state order or place).
@@ -87,7 +88,8 @@ def _verb(word: str) -> bool:
 
 def _sentences(text: str) -> list[str]:
     """Sentences, each with its closing mark; a question is left out."""
-    found = [s for s in re.split(r"(?<=[.!?;\n])", text) if s.strip()]
+    # A mark ends a sentence only before a space or the end ("1.5 bar" stays whole).
+    found = [s for s in re.split(r"(?<=[.!?;])(?=\s|$)|\n", text) if s and s.strip()]
     return [s for s in found if not s.rstrip().endswith("?")]
 
 
@@ -118,8 +120,8 @@ def stated_relation(text: str, members: Iterable[MCU], parts: Iterable[MCU]) -> 
         # a member and the verb, or the verb and the other member, breaks the relation.
         raw = re.findall(r"[a-z0-9]+|[^\sa-z0-9]", sentence.casefold())
         folded = sentence.casefold().replace("\u2019", "'")
-        words = {t for t in raw if t.isalnum()}
-        if NEGATORS & words or BACKGROUND & words or "n't" in folded:
+        plain = {t for t in raw if t.isalnum()}
+        if NEGATORS & plain or BACKGROUND & plain or "n't" in folded:
             continue
         tokens = [plain_word(w) for w in raw]
         mentions = [
@@ -138,11 +140,20 @@ def stated_relation(text: str, members: Iterable[MCU], parts: Iterable[MCU]) -> 
             # most two words (an article, an adjective, "on") and no punctuation or
             # "and", "is", "of" ... between them, so a plural or gerund noun ("pump
             # switches and the valve", "pump supplies, valve spares") is not a verb.
-            before = [t for t in raw[:i] if t not in DETERMINERS][-1:]
+            # Round 7: the first member must open its clause as the subject: only
+            # an article or its own name words ("the water pump") may come before
+            # it since the sentence start or a comma, colon or "and". Word lists of
+            # hedges and negations leak ("probably", "nothing suggests", "unlike a
+            # bigger pump"); a subject opening the clause does not need them.
+            start = max((t for t in range(i) if raw[t] in CLAUSE_STARTS), default=-1)
+            before = raw[start + 1 : i]
             between = set(raw[k + 1 : j])
             if (
                 k < j
-                and not CONTRAST & set(before)
+                and len(before) <= 3
+                and all(
+                    t in DETERMINERS or t == "same" or plain_word(t) in words[first] for t in before
+                )
                 and _verb(raw[k])
                 # "on"/"off" only as the particle of "switch"/"turn" ("switches on").
                 and (not {"on", "off"} & between or raw[k].startswith(("switch", "turn")))
