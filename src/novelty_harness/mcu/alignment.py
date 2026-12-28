@@ -58,6 +58,20 @@ TIE_CORROBORATED_NOTE = (
     "Tied with another match by excerpts and feature concepts; the call's choice is "
     "corroborated by a name word the two parts share and no rival shares"
 )
+# Shown to the reader beside the pair's wordings (call-confirmed-v2 only).
+TIE_WORD_NOTE = (
+    "Settled by a tie-break: tied with another match; the name word(s) {words} are "
+    "shared by these two parts and by no rival"
+)
+TIE_WORD_PREFIX = TIE_WORD_NOTE.split("{", 1)[0]
+# ADR-129 (research rule link-differences-to-combination-v1 only): a call-confirmed pair
+# that is strictly best for both parts and has no twin in either reading is one part
+# even when its links differ. Links that differ by more than wording are moved to the
+# combinations holding the part (reconciliation; with none, the pair keeps its item on
+# its parts); both notes are shown to the reader beside the pair.
+LINK_DIFFERENCE_PREFIX = "Linked differently (checked on the combinations holding this part): "
+LINK_WORDING_PREFIX = "Links worded differently (same linked concepts, overlapping quotes): "
+SIGNATURE_DIFFERS = "Directed relationship signatures differ"
 
 ALIGNMENT_INSTRUCTION = (
     "Map equivalent feature concepts for unresolved MCU pairs. "
@@ -135,7 +149,14 @@ ALIGNMENT_V3_NOTES: dict[str, tuple[str, str]] = {
     for message, (category, note) in ALIGNMENT_NOTES.items()
 }
 # Not re-asked; under ADR-123's call-confirmed-v1 a version mismatch settles nothing.
-ALIGNMENT_TERMINAL = frozenset({"alignment version mismatch", "unsupported alignment rule"})
+ALIGNMENT_TERMINAL = frozenset(
+    {
+        "alignment version mismatch",
+        "unsupported alignment rule",
+        # ADR-129: a settings error, raised before any call.
+        "moving link differences needs call-confirmed alignment",
+    }
+)
 # ADR-123: under call-confirmed-v1 these refusals of the call's answer leave the pairs as
 # the deterministic rule judged them (as a call that maps nothing does), never end the run.
 CALL_REFUSALS = frozenset({"invalid semantic alignment references", "alignment version mismatch"})
@@ -232,7 +253,7 @@ def _relation_without_scope(
     if fa == fb and sa == sb and (bool(sa) or normalized(a.statement) == normalized(b.statement)):
         return "EQUIVALENT", ()
     if fa == fb and sa != sb:
-        return "DISTINCT", ("Directed relationship signatures differ",)
+        return "DISTINCT", (SIGNATURE_DIFFERS,)
     if fb < fa and sb <= sa:
         return "LEFT_SUBSUMES_RIGHT", (
             "Left graph contains more structure; merge/split disagreement",
@@ -242,6 +263,73 @@ def _relation_without_scope(
             "Right graph contains more structure; merge/split disagreement",
         )
     return "OVERLAPPING", ("Partially overlapping features or relationships",)
+
+
+def _link_text(link: tuple[str, str, str]) -> str:
+    return f"{link[0]} {link[1]} {link[2]}"
+
+
+def quotes_overlap(left: tuple[str, ...], right: tuple[str, ...]) -> bool:
+    """Rule 5: two quotes overlap when they are the same or one holds the other as
+    whole words; the shorter must have four words or more (review: a one-word quote is
+    inside almost anything, and "tank" is not inside "tanker")."""
+
+    def words(text: str) -> str:
+        return (
+            " "
+            + " ".join("".join(c if c.isalnum() else " " for c in text.casefold()).split())
+            + " "
+        )
+
+    return any(
+        (wx in wy or wy in wx) and len(min(wx, wy, key=len).split()) >= 4
+        for wx in map(words, left)
+        for wy in map(words, right)
+    )
+
+
+def _quotes_overlap(left: MCUCandidate, right: MCUCandidate) -> bool:
+    return quotes_overlap(left.source_support, right.source_support)
+
+
+def _moved_links(left: MCUCandidate, right: MCUCandidate) -> tuple[str, ...]:
+    """ADR-129 (link-differences-to-combination-v1): the note for a pair whose only
+    difference is its links. ``right`` has the call's mapped concepts named as the
+    left's. Rule 5 link matching: links agree when they join the same two concepts in
+    the same direction and the parts' quotes overlap, whatever the relation's wording;
+    then the note only shows the wording. Otherwise the links that differ are listed
+    under LINK_DIFFERENCE_PREFIX, which reconciliation turns into an item on each
+    combination holding the part."""
+    sa, sb = signature(left.mcu), signature(right.mcu)
+    # Review m2: the same linked concepts the same number of times.
+    if sorted((x, y) for x, _, y in sa) == sorted((x, y) for x, _, y in sb) and _quotes_overlap(
+        left, right
+    ):
+        return (
+            LINK_WORDING_PREFIX
+            + "A: "
+            + "; ".join(sorted(map(_link_text, sa - sb)))
+            + "; B: "
+            + "; ".join(sorted(map(_link_text, sb - sa))),
+        )
+    return (
+        LINK_DIFFERENCE_PREFIX
+        + "A: "
+        + ("; ".join(sorted(map(_link_text, sa - sb))) or "none")
+        + "; B: "
+        + ("; ".join(sorted(map(_link_text, sb - sa))) or "none"),
+    )
+
+
+def _twinned(candidate: MCUCandidate, reading: MCUDecomposition) -> bool:
+    """ADR-129 twin guard: another part of the same reading has the same feature
+    concepts, so only the links tell the two apart; the links must then stay decisive."""
+    own = frozenset(normalized(f.concept) for f in candidate.mcu.features)
+    return any(
+        c.mcu.mcu_id != candidate.mcu.mcu_id
+        and frozenset(normalized(f.concept) for f in c.mcu.features) == own
+        for c in reading.candidates
+    )
 
 
 def match_score(left: MCUCandidate, right: MCUCandidate) -> int:
@@ -421,8 +509,11 @@ def apply_call_confirmed(
     mappings: dict[tuple[str, str], SemanticMapping],
     *,
     corroborate: bool = False,
+    links_to_combination: bool = False,
 ) -> list[MCUAlignmentPair]:
     """ADR-120: the call decides which parts are one; the score only guards.
+
+    With ``links_to_combination`` (ADR-129): see ``_moved_links``.
 
     With ``corroborate`` (call-confirmed-v2): a mapped pair that is best for both parts
     by a strict margin settles as below. A pair that is only tied-best settles only when
@@ -478,7 +569,7 @@ def apply_call_confirmed(
         and scores[key(p)] == best_right[p.right_mcu_id]
         and _names_features(mappings[key(p)], a_by_id[p.left_mcu_id], b_by_id[p.right_mcu_id])
     }
-    tied: set[tuple[str, str]] = set()
+    tied: dict[tuple[str, str], frozenset[str]] = {}
     if corroborate:
         for a, b in sorted(confirmed):
             rivals_of_a = {
@@ -488,24 +579,44 @@ def apply_call_confirmed(
                 x for (x, y), v in scores.items() if y == b and x != a and v == scores[(a, b)]
             }
             if rivals_of_a or rivals_of_b:
-                tied.add((a, b))
-                if not _corroborated(
+                tied[(a, b)] = _corroborated(
                     a_by_id[a].mcu,
                     b_by_id[b].mcu,
                     [b_by_id[y].mcu for y in sorted(rivals_of_a)],
                     [a_by_id[x].mcu for x in sorted(rivals_of_b)],
-                ):
+                )
+                if not tied[(a, b)]:
                     confirmed.discard((a, b))
     settled = [*exact, *confirmed]
+    strict = {
+        (a, b)
+        for a, b in confirmed
+        if not any(v == scores[(a, b)] and ((x == a) != (y == b)) for (x, y), v in scores.items())
+    }
     result: list[MCUAlignmentPair] = []
     for pair in pairs:
         a, b = key(pair)
         if (a, b) in confirmed:
             # Review M3: the call's feature pairs say which concepts are the same, so
             # the relation is judged with B's mapped concepts named as A's.
-            relation, differences = _relation_without_scope(
-                a_by_id[a], _renamed(b_by_id[b], a_by_id[a], mappings[(a, b)])
-            )
+            renamed = _renamed(b_by_id[b], a_by_id[a], mappings[(a, b)])
+            relation, differences = _relation_without_scope(a_by_id[a], renamed)
+            if (
+                links_to_combination
+                and relation == "DISTINCT"
+                and differences == (SIGNATURE_DIFFERS,)
+                and (a, b) in strict
+                and not _twinned(a_by_id[a], left)
+                and not _twinned(b_by_id[b], right)
+                # Review M1 (rounds 1 to 3): when either part also scores with some
+                # other part (any pair the original rule formed, mapped or not), the
+                # links may be what tells the right partner from a wrong one, so they
+                # stay decisive.
+                # Round 4: any formed pair counts, scored or not (two parts with the
+                # same statement form a pair that scores 0).
+                and not any((x == a) != (y == b) for x, y in scores)
+            ):
+                relation, differences = "EQUIVALENT", _moved_links(a_by_id[a], renamed)
             result.append(
                 MCUAlignmentPair(
                     left_mcu_id=a,
@@ -519,6 +630,11 @@ def apply_call_confirmed(
                     relationship_differences=(
                         *differences,
                         *_wording_notes(a_by_id[a].mcu, b_by_id[b].mcu),
+                        *(
+                            (TIE_WORD_NOTE.format(words=", ".join(sorted(tied[(a, b)]))),)
+                            if (a, b) in tied
+                            else ()
+                        ),
                     ),
                 )
             )
@@ -566,15 +682,30 @@ _NAME_STOP = frozenset(
 )
 
 
+def plain_word(word: str) -> str:
+    """A cased-folded word with only a plural "s" dropped, from five letters up."""
+    if len(word) >= 5 and word.endswith("s") and not word.endswith("ss"):
+        return word[:-1]
+    return word
+
+
 def _plain_words(text: str) -> set[str]:
     flat = "".join(ch if ch.isalnum() else " " for ch in text.casefold())
     found: set[str] = set()
-    for word in flat.split():
-        if len(word) >= 5 and word.endswith("s") and not word.endswith("ss"):
-            word = word[:-1]
+    for word in map(plain_word, flat.split()):
         if len(word) >= 3 and word not in _NAME_STOP and not word.isdigit():
             found.add(word)
     return found
+
+
+def generic_word(word: str) -> bool:
+    """True for a function word or generic noun that names no particular part."""
+    return word in _NAME_STOP
+
+
+def name_words(mcu: MCU) -> set[str]:
+    """Public view of ``_name_words`` (ADR-129 uses it to find members in a sentence)."""
+    return _name_words(mcu)
 
 
 def _name_words(mcu: MCU) -> set[str]:
@@ -591,12 +722,13 @@ def _name_words(mcu: MCU) -> set[str]:
 
 def _corroborated(
     left: MCU, right: MCU, rivals_of_left: list[MCU], rivals_of_right: list[MCU]
-) -> bool:
+) -> frozenset[str]:
     """ADR-120 amendment: in a tie the score says nothing, so the call is never the only
     signal. The pair's own names (``_name_words``: words as written, less function
     words and a fixed list of generic nouns) must share a word that no tied rival of
     either part shares, and on each side no rival may have such a word of its own with
-    the part it competes for. Residual risk: a descriptive word missing from the list,
+    the part it competes for. Returns the corroborating words (empty: not
+    corroborated). Residual risk: a descriptive word missing from the list,
     or a synonym, can still point the wrong way; names alone can mislead."""
 
     def unique_shared(part: MCU, candidates: list[MCU]) -> list[set[str]]:
@@ -611,10 +743,9 @@ def _corroborated(
         found = unique_shared(part, [partner, *rivals])
         # Also no rival on the other side may share the corroborating words.
         if not found[0] or any(found[1:]):
-            return False
+            return frozenset()
     others = [_name_words(m) for m in (*rivals_of_left, *rivals_of_right)]
-    shared = (_name_words(left) & _name_words(right)) - set().union(*others)
-    return bool(shared)
+    return frozenset((_name_words(left) & _name_words(right)) - set().union(*others))
 
 
 def _names_features(mapping: SemanticMapping, left: MCUCandidate, right: MCUCandidate) -> bool:
@@ -754,9 +885,12 @@ async def align_decompositions(
     *,
     runner: SemanticRunner | None = None,
     rule: AlignmentRule = "exact-scope-v1",
+    links_to_combination: bool = False,
 ) -> DecompositionAlignment:
     if rule not in ALIGNMENT_RULES:
         raise ValueError("unsupported alignment rule")
+    if links_to_combination and rule not in CALL_CONFIRMED_RULES:
+        raise ValueError("moving link differences needs call-confirmed alignment")
     pairs = candidate_pairs(left, right)
     mappings: dict[tuple[str, str], SemanticMapping] = {}
     a_by_id = {c.mcu.mcu_id: c for c in left.candidates}
@@ -797,7 +931,12 @@ async def align_decompositions(
         pairs = apply_mutual_best(pairs, left, right, mappings)
     if confirmed:
         pairs = apply_call_confirmed(
-            pairs, left, right, mappings, corroborate=rule == "call-confirmed-v2"
+            pairs,
+            left,
+            right,
+            mappings,
+            corroborate=rule == "call-confirmed-v2",
+            links_to_combination=links_to_combination,
         )
     equivalent_pairs = tuple(p for p in pairs if p.relation == "EQUIVALENT")
     for index, pair in enumerate(pairs):

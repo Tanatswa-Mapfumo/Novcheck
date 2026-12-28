@@ -24,6 +24,8 @@ from novelty_harness.adjudication.compact_display import (
 )
 from novelty_harness.adjudication.disagreement_scope import (
     CALL_CONFIRMED_V2,
+    COMBINATION_STATEMENT,
+    LINKS_TO_COMBINATION,
     SET_ASIDE_FEATURES,
     STRUCTURAL_SCOPE_V2,
 )
@@ -1092,6 +1094,14 @@ async def _run_with_clients(
                 keep_shared_steps=reference_profile
                 and settings.decomposition_scope == "part-scope-v3"
                 and STRUCTURAL_SCOPE_V2 in settings.verdict_rule_names,
+                # ADR-129 (research rules combination-statement-v1 and
+                # link-differences-to-combination-v1 only).
+                combination_links_rule5=reference_profile
+                and settings.decomposition_scope == "part-scope-v3"
+                and COMBINATION_STATEMENT in settings.verdict_rule_names,
+                links_to_combination=reference_profile
+                and settings.decomposition_scope == "part-scope-v3"
+                and LINKS_TO_COMBINATION in settings.verdict_rule_names,
             ),
             failure_dir=data_dir / "preparation",
         )

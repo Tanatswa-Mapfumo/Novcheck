@@ -126,7 +126,9 @@ class AlphaSettings(BaseSettings):
             # ADR-121: only with the v3 part rules and the finish check (stricter floor).
             raise ValueError("scoped disagreement rule needs part-scope-v3 and the finish check")
         from novelty_harness.adjudication.disagreement_scope import (
+            COMBINATION_STATEMENT,
             GENERAL_NOTE_RULES,
+            LINKS_TO_COMBINATION,
             STATED_UNKNOWN_RULES,
             VERDICT_RULES,
         )
@@ -136,6 +138,10 @@ class AlphaSettings(BaseSettings):
             or not set(self.verdict_rule_names) <= set(VERDICT_RULES)
             or set(GENERAL_NOTE_RULES) <= set(self.verdict_rule_names)
             or set(STATED_UNKNOWN_RULES) <= set(self.verdict_rule_names)
+            or (
+                LINKS_TO_COMBINATION in self.verdict_rule_names
+                and COMBINATION_STATEMENT not in self.verdict_rule_names
+            )
         ):
             raise ValueError("research verdict rules need scoped-v1 and known rule names")
         return self

@@ -39,8 +39,13 @@ from pydantic import (
 from novelty_harness.domain.base import ContractModel
 from novelty_harness.domain.idea import CanonicalIdeaRepresentation
 from novelty_harness.domain.mcu import MCUCombination, MCUGraph
+from novelty_harness.mcu.alignment import LINK_DIFFERENCE_PREFIX
 from novelty_harness.mcu.overrides import MCUVersion
-from novelty_harness.mcu.reconciliation import COMBINATION_DISAGREEMENT, ReconciliationResult
+from novelty_harness.mcu.reconciliation import (
+    COMBINATION_DISAGREEMENT,
+    ReconciliationResult,
+    links_differ_text,
+)
 from novelty_harness.mcu.reference_critic import ReconciliationResultV2, StructuralReviewV2
 from novelty_harness.mcu.reference_models import ReconciliationConstructionV1
 from novelty_harness.runtime.tracing.hashing import canonical_hash
@@ -93,11 +98,22 @@ CALL_CONFIRMED_V2 = "call-confirmed-v2"
 # - structural-scope-v2 (ADR-119 amendment): S1 never sets aside, in both readings, a
 #   candidate both readings list as a step for the same text; applied before alignment.
 STRUCTURAL_SCOPE_V2 = "structural-scope-v2"
+# - combination-statement-v1 (ADR-129, research Rule 5): a combination with no agreed
+#   link is assessable when one sentence of the idea relates two of its members;
+#   otherwise it may only be found to exist. Links are compared by linked members and
+#   overlapping quotes. Applied at reconciliation and at Gate A.
+COMBINATION_STATEMENT = "combination-statement-v1"
+# - link-differences-to-combination-v1 (ADR-129): a strictly best call-confirmed pair
+#   whose links differ is one part; the difference is an item on its combinations.
+#   Needs combination-statement-v1. Applied at alignment and reconciliation.
+LINKS_TO_COMBINATION = "link-differences-to-combination-v1"
 VERDICT_RULES = (
     CALL_CONFIRMED_V2,
+    COMBINATION_STATEMENT,
     EXISTENCE_ONLY_MECHANISM,
     GENERAL_NOTE_NEW_ONLY,
     GENERAL_NOTE_NEW_ONLY_V2,
+    LINKS_TO_COMBINATION,
     SET_ASIDE_FEATURES,
     STATED_UNKNOWN_LIMITS,
     STATED_UNKNOWN_LIMITS_V2,
@@ -105,9 +121,11 @@ VERDICT_RULES = (
 )
 VerdictRule = Literal[
     "call-confirmed-v2",
+    "combination-statement-v1",
     "existence-only-mechanism-v1",
     "general-note-new-only-v1",
     "general-note-new-only-v2",
+    "link-differences-to-combination-v1",
     "set-aside-features-v1",
     "stated-unknown-limits-v1",
     "stated-unknown-limits-v2",
@@ -115,6 +133,10 @@ VerdictRule = Literal[
 ]
 STATED_UNKNOWN_LIMIT = "stated_unknown_new_verdict_withheld"
 EXISTENCE_ONLY_LIMIT = "mechanism_unstated_existence_only"
+# ADR-129: a combination with no agreed link and no sentence relating its members.
+COMBINATION_EXISTENCE_ONLY_LIMIT = "combination_links_unstated_existence_only"
+# ADR-129: a combination with no agreed link, assessed from a sentence of the idea.
+COMBINATION_STATED_LIMIT = "combination_links_from_statement"
 
 # ADR-126: words too common to tie a note to a part. Matching more words only ever
 # scopes a note to more parts (each blocked outright), never fewer.
@@ -281,6 +303,8 @@ class DisagreementScope(ContractModel):
             raise ValueError("verdict rules name both versions of the general-note rule")
         if set(STATED_UNKNOWN_RULES) <= set(value):
             raise ValueError("verdict rules name both versions of the stated-unknown rule")
+        if LINKS_TO_COMBINATION in value and COMBINATION_STATEMENT not in value:
+            raise ValueError("link-differences-to-combination-v1 needs combination-statement-v1")
         return value
 
     @model_serializer(mode="wrap")
@@ -426,11 +450,17 @@ def derive_disagreement_scope(
         sources.setdefault(text, []).append((reach, ids))
 
     for pair in reconciliation.alignment.pairs:
-        if pair.relation not in ("DISTINCT", "UNRESOLVED"):
+        moved = [n for n in pair.relationship_differences if n.startswith(LINK_DIFFERENCE_PREFIX)]
+        if moved and pair.relation == "EQUIVALENT":
+            # ADR-129: the item of a settled pair whose links no combination holds
+            # reaches the pair's parts, as the DISTINCT pair it replaces did.
+            text = links_differ_text(pair.left_mcu_id, pair.right_mcu_id, moved)
+        elif pair.relation not in ("DISTINCT", "UNRESOLVED"):
             continue
-        text = f"{pair.left_mcu_id}/{pair.right_mcu_id}: {pair.relation}; " + "; ".join(
-            pair.relationship_differences
-        )
+        else:
+            text = f"{pair.left_mcu_id}/{pair.right_mcu_id}: {pair.relation}; " + "; ".join(
+                pair.relationship_differences
+            )
         left = resolved.get(("INDEPENDENCE_FOCUSED", pair.left_mcu_id))
         right = resolved.get(("RELATIONSHIP_FOCUSED", pair.right_mcu_id))
         ids = (*(left or ()), *(right or ()))

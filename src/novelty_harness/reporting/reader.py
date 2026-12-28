@@ -164,6 +164,16 @@ LIMITATION_WORDS: dict[str, str] = {
         "The description does not say how this part works, so it could only be found "
         "to exist already, never to be new."
     ),
+    # ADR-129 (research Rule 5, selected runs only).
+    "combination_links_from_statement": (
+        "The two readings of your idea agreed on no link between these parts, so they "
+        "were compared using a sentence of your idea that says how two of them work "
+        "together."
+    ),
+    "combination_links_unstated_existence_only": (
+        "Your idea does not say how these parts work together, so this combination "
+        "could only be found to exist already, never to be new."
+    ),
     "unknown_material_mechanism": "An important part of how it works is not described.",
     "no_new_yield_is_not_saturation": (
         "Later searches found nothing new, which is not proof that nothing exists."
@@ -820,6 +830,17 @@ _VERDICT_RULE_WORDS = {
         "no part held back only a 'new' verdict on every part, never an 'already "
         "exists' one; a question that names a part, or shares a phrase with its "
         "description, held back that part."
+    ),
+    "combination-statement-v1": (
+        "Research rule combination-statement-v1 (ADR-129): a combination the two readings "
+        "linked in no agreed way was compared only where one sentence of your idea "
+        "relates two of its parts; otherwise it could only be found to exist already. "
+        "Links were compared by which parts they join, not their wording."
+    ),
+    "link-differences-to-combination-v1": (
+        "Research rule link-differences-to-combination-v1 (ADR-129): a part both readings "
+        "clearly found, but linked differently inside, counted as one part; the "
+        "difference was checked on the combinations holding it and is shown beside it."
     ),
     "set-aside-features-v1": (
         "Research rule set-aside-features-v1 (ADR-128): the features of anything set "

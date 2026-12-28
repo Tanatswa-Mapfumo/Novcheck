@@ -595,6 +595,13 @@ compatibility_decisions:
     scope: 'alignment rule call-confirmed-v1 only (part-scope-v3): an alignment-call answer still refused after its one re-ask (reference check, step guard, or version echo) leaves every pair as the deterministic rule judged it, exactly as a call that maps nothing; recorded as call_refused in mcu_alignment.json (key left out when unset); provider failures and budget denials still end the run; other rules unchanged'
     user_approval: NONE (needs the owner card before any selection or merge)
     paid_calls: NONE
+  ADR-129:
+    status: PROPOSED
+    artifact: docs/architecture/decisions/ADR-129-combination-statement-and-link-differences.md
+    branch: claude/v10-research-rules (after the ADR-120 amendment)
+    scope: 'research items c and f, opt-in verdict rules combination-statement-v1 (a link-less combination is assessable from a sentence of the idea relating two members by head noun, else already-exists only; links compared by linked members and overlapping quotes) and link-differences-to-combination-v1 (needs the first; a strictly best call-confirmed pair with no twin whose links differ is one part, the difference an item on its combinations); plus the call-confirmed-v2 tie-break note naming its shared word; unset byte-identical'
+    user_approval: NONE (needs its own owner card)
+    paid_calls: NONE
   ADR-128:
     status: PROPOSED
     artifact: docs/architecture/decisions/ADR-128-set-aside-features-carried.md

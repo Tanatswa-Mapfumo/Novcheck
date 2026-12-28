@@ -7,11 +7,15 @@ from typing import TYPE_CHECKING, Literal, cast
 
 from pydantic import JsonValue
 
+from novelty_harness.adjudication.combination_statement import stated_relation
 from novelty_harness.adjudication.counterfactual import (
     CounterfactualLocalization,
     validate_counterfactual,
 )
 from novelty_harness.adjudication.disagreement_scope import (
+    COMBINATION_EXISTENCE_ONLY_LIMIT,
+    COMBINATION_STATED_LIMIT,
+    COMBINATION_STATEMENT,
     EXISTENCE_ONLY_LIMIT,
     EXISTENCE_ONLY_MECHANISM,
     G1_LIMIT,
@@ -231,7 +235,24 @@ def _evaluate_gate_a_json(
         # ADR-126: any note (its rule only) withholds every new verdict on every target.
         general = any(item.note for item in scope.items)
     if profile.target_kind == "COMBINATION":
-        if not profile.combination_relationships or "topology" in unresolved:
+        if (
+            scope is not None
+            and COMBINATION_STATEMENT in scope.rules
+            and isinstance(graph, MCUGraph)
+            and not profile.combination_relationships
+            and "topology" not in unresolved
+        ):
+            # ADR-129 (research Rule 5, selected runs only): with no agreed link, a
+            # sentence of the idea relating two members makes the combination
+            # assessable; without one it may only be found to exist, never new. The
+            # topology keyword check stays as it was.
+            parts = {m.mcu_id: m for m in graph.mcus}
+            members = [parts[i] for i in profile.combination_members if i in parts]
+            if stated_relation(packet.manifest.cir.original_input, members, graph.mcus):
+                limits.append(COMBINATION_STATED_LIMIT)
+            else:
+                limits.extend(("unknown_combination_topology", COMBINATION_EXISTENCE_ONLY_LIMIT))
+        elif not profile.combination_relationships or "topology" in unresolved:
             missing.append("combination_topology")
             limits.append("unknown_combination_topology")
         if blocked:
