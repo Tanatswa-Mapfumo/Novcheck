@@ -1,7 +1,5 @@
 """ADR-120 (Proposed): the alignment call confirms which parts are one; the score guards."""
 
-import pytest
-
 from novelty_harness.mcu.alignment import (
     ALIGNMENT_V3_VERSION,
     CONFIRMED_NOTE,
@@ -133,8 +131,9 @@ async def test_a_tie_is_broken_only_by_the_call() -> None:
 
 async def test_a_mapping_of_an_unlisted_pair_is_refused() -> None:
     left, right = readings(LEFT, RIGHT)
-    with pytest.raises(ValueError, match="invalid semantic alignment references"):
-        await align(left, right, ("mcu_w", "mcu_bg"))  # no shared text or concept
+    # ADR-123: refused, so the call settles nothing (the run is not ended).
+    found, _ = await align(left, right, ("mcu_w", "mcu_bg"))  # no shared text or concept
+    assert set(relations(found).values()) == {"UNRESOLVED"}
 
 
 async def test_an_original_equivalent_pair_is_never_re_paired() -> None:

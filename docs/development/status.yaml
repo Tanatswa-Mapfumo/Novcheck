@@ -588,6 +588,13 @@ compatibility_decisions:
     scope: 'run setting disagreement_scope scoped-v1 (needs part-scope-v3 and max targets; record must name it): the run''s own ADR-117 scope (g0 only) is sealed in the Phase 7 manifest, so Gate A, roles, needs, neutral reviews, judges and store checks use it during the run; unset is byte-identical; report names the rule and lists every item; finish floor counts judges on every target'
     user_approval: NONE (needs the owner card before any selection or merge)
     paid_calls: NONE
+  ADR-123:
+    status: PROPOSED
+    artifact: docs/architecture/decisions/ADR-123-refused-alignment-answer-settles-nothing.md
+    branch: claude/v10-run18-sweep (one commit on claude/v10-run18-stack-v3)
+    scope: 'alignment rule call-confirmed-v1 only (part-scope-v3): an alignment-call answer still refused after its one re-ask (reference check, step guard, or version echo) leaves every pair as the deterministic rule judged it, exactly as a call that maps nothing; recorded as call_refused in mcu_alignment.json (key left out when unset); provider failures and budget denials still end the run; other rules unchanged'
+    user_approval: NONE (needs the owner card before any selection or merge)
+    paid_calls: NONE
   ADR-117:
     status: PROPOSED
     artifact: docs/architecture/decisions/ADR-117-disagreements-block-only-what-they-concern.md
