@@ -148,6 +148,11 @@ LIMITATION_WORDS: dict[str, str] = {
         "evidence does not show, so that claim was not used."
     ),
     "mechanism_unspecified": "The description does not say how it works.",
+    # ADR-125 (research Rule 7, selected runs only).
+    "mechanism_unstated_existence_only": (
+        "The description does not say how this part works, so it could only be found "
+        "to exist already, never to be new."
+    ),
     "unknown_material_mechanism": "An important part of how it works is not described.",
     "no_new_yield_is_not_saturation": (
         "Later searches found nothing new, which is not proof that nothing exists."
@@ -728,6 +733,33 @@ def _disagreement_rule_lines(notice: BackgroundNotice | None) -> list[str]:
         "your idea held back only the parts it concerns (rule scoped-v1, ADR-121), not "
         "every part as in the default rule. The list near the end of this summary shows "
         "each question and what it held back.",
+        *_verdict_rule_lines(notice),
+    ]
+
+
+# ADR-125 onward: one sentence per research verdict rule a run named.
+_VERDICT_RULE_WORDS = {
+    "existence-only-mechanism-v1": (
+        "Research rule existence-only-mechanism-v1 (ADR-125): a part whose working your "
+        "idea does not describe was still compared. It could be found to exist already "
+        "where a source shows it as you describe it, but never called new."
+    ),
+    "(unreadable)": (
+        "This run named research verdict rules, but their record could not be read; "
+        "treat every finding below with care."
+    ),
+}
+
+
+def _verdict_rule_lines(notice: BackgroundNotice) -> list[str]:
+    if not notice.verdict_rules:
+        return []
+    return [
+        "",
+        *(
+            _VERDICT_RULE_WORDS.get(rule, f"Research rule {_text(rule)} was in use.")
+            for rule in notice.verdict_rules
+        ),
     ]
 
 

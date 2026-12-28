@@ -942,6 +942,8 @@ async def _run_with_clients(
             "disagreement_global_mode": "g0",
             "disagreement_scope_source": "live-smoke per-run owner approval (ADR-121)",
         }
+        if settings.verdict_rule_names:  # ADR-125 onward
+            run_settings["verdict_rules"] = list(settings.verdict_rule_names)
     if per_run_sources is not None:
         run_settings |= {
             "phase6_max_sources_per_mcu": per_run_sources,
@@ -1178,6 +1180,9 @@ async def _run_with_clients(
             disagreement_scope="scoped-v1"
             if reference_profile and settings.disagreement_scope == "scoped-v1"
             else "every-target",
+            verdict_rules=settings.verdict_rule_names
+            if reference_profile and settings.disagreement_scope == "scoped-v1"
+            else (),
             batch_roles_factory=_ReferenceBatchRolesFactory(
                 lambda: runner(batch=True), wire_budget, step_reask
             )

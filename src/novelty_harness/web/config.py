@@ -102,6 +102,13 @@ class AlphaSettings(BaseSettings):
     # Phase 7 manifest, so a disagreement blocks only the targets it concerns during the
     # run itself. "every-target" (the default) leaves every request byte unchanged.
     disagreement_scope: Literal["every-target", "scoped-v1"] = "every-target"
+    # ADR-125 onward (Proposed): research verdict rules, comma-separated, each named by
+    # the approval record; only with scoped-v1. Empty (the default) changes nothing.
+    verdict_rules: str = ""
+
+    @property
+    def verdict_rule_names(self) -> tuple[str, ...]:
+        return tuple(sorted({r.strip() for r in self.verdict_rules.split(",") if r.strip()}))
 
     @model_validator(mode="after")
     def bound_decomposition_scope(self) -> "AlphaSettings":
@@ -118,6 +125,13 @@ class AlphaSettings(BaseSettings):
         ):
             # ADR-121: only with the v3 part rules and the finish check (stricter floor).
             raise ValueError("scoped disagreement rule needs part-scope-v3 and the finish check")
+        from novelty_harness.adjudication.disagreement_scope import VERDICT_RULES
+
+        if self.verdict_rule_names and (
+            self.disagreement_scope != "scoped-v1"
+            or not set(self.verdict_rule_names) <= set(VERDICT_RULES)
+        ):
+            raise ValueError("research verdict rules need scoped-v1 and known rule names")
         return self
 
     @model_validator(mode="after")
@@ -273,6 +287,7 @@ _OVERLAY_FIELDS = frozenset(
         "stop_after_decomposition",
         "decomposition_scope",
         "disagreement_scope",
+        "verdict_rules",
         "probe_full_run_calls",
     }
 )

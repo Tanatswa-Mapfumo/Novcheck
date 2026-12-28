@@ -28,7 +28,13 @@ itself is unchanged, so every Phase 7 request stays byte-identical.
 from collections.abc import Iterable
 from typing import Literal
 
-from pydantic import ConfigDict
+from pydantic import (
+    ConfigDict,
+    SerializationInfo,
+    SerializerFunctionWrapHandler,
+    field_validator,
+    model_serializer,
+)
 
 from novelty_harness.domain.base import ContractModel
 from novelty_harness.domain.idea import CanonicalIdeaRepresentation
@@ -50,6 +56,17 @@ G2_LIMIT = "unresolved_global_item_shown"
 DISAGREEMENT_SCOPES = ("every-target", SCOPED_V1)
 DEFAULT_DISAGREEMENT_SCOPE = "every-target"
 
+# ADR-125 onward (Proposed): research verdict rules, each named by the run's record
+# (verdict_rules) and sealed with the scope. None is on by default; with none named the
+# scope serializes exactly as before, so every gate id and manifest stays byte-identical.
+# - existence-only-mechanism-v1 (ADR-125, research Rule 7): a part with no mechanism is
+#   LIMITED, not INSUFFICIENT; "already exists" stays possible where a source directly
+#   shows the part as described, never "potentially novel".
+EXISTENCE_ONLY_MECHANISM = "existence-only-mechanism-v1"
+VERDICT_RULES = (EXISTENCE_ONLY_MECHANISM,)
+VerdictRule = Literal["existence-only-mechanism-v1"]
+EXISTENCE_ONLY_LIMIT = "mechanism_unstated_existence_only"
+
 # COMBINATION (correction of 28 Dec 2026): a combination-links disagreement reaches only
 # the graph combination(s) whose members it names, never those members as parts.
 Reach = Literal["STATED_UNKNOWN", "COMBINATION", "PARTS", "EVERY_TARGET"]
@@ -69,6 +86,23 @@ class DisagreementScope(ContractModel):
     global_mode: GlobalMode = "g0"
     graph_digest: str
     items: tuple[ScopedDisagreement, ...]
+    rules: tuple[VerdictRule, ...] = ()
+
+    @field_validator("rules")
+    @classmethod
+    def _sorted_rules(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        if list(value) != sorted(set(value)):
+            raise ValueError("verdict rules must be named once each, in sorted order")
+        return value
+
+    @model_serializer(mode="wrap")
+    def _omit_no_rules(
+        self, handler: SerializerFunctionWrapHandler, info: SerializationInfo
+    ) -> dict[str, object]:
+        data = handler(self)
+        if not self.rules:
+            data.pop("rules", None)  # ADR-125: unchanged bytes without a research rule
+        return data
 
     def reaching(
         self, target_id: str, members: tuple[str, ...], combination_id: str | None = None
@@ -161,6 +195,7 @@ def derive_disagreement_scope(
     global_mode: GlobalMode = "g0",
     construction: ReconciliationConstructionV1 | None = None,
     review: StructuralReviewV2 | None = None,
+    rules: tuple[str, ...] = (),
 ) -> DisagreementScope:
     """Trace every unresolved item of ``graph`` to its source in ``reconciliation``.
 
@@ -235,8 +270,13 @@ def derive_disagreement_scope(
                 combination_ids=ids if reach == "COMBINATION" else (),
             )
         )
-    return DisagreementScope(
-        global_mode=global_mode, graph_digest=canonical_hash(graph), items=tuple(items)
+    return DisagreementScope.model_validate(
+        {
+            "global_mode": global_mode,
+            "graph_digest": canonical_hash(graph),
+            "items": tuple(items),
+            "rules": tuple(sorted(set(rules))),
+        }
     )
 
 

@@ -113,6 +113,8 @@ class Phase7Ports:
     # ADR-121: "scoped-v1" seals the run's own disagreement scope (g0) into the Phase 7
     # manifest; the default "every-target" leaves the manifest as before.
     disagreement_scope: Literal["every-target", "scoped-v1"] = "every-target"
+    # ADR-125 onward: research verdict rules sealed with that scope (scoped-v1 only).
+    verdict_rules: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if (
@@ -128,4 +130,6 @@ class Phase7Ports:
             raise ValueError(
                 "Batch factory, direct batch and target-role composition cannot be mixed"
             )
+        if self.verdict_rules and self.disagreement_scope != "scoped-v1":
+            raise ValueError("research verdict rules need the scoped disagreement rule")
         object.__setattr__(self, "target_roles", MappingProxyType(dict(self.target_roles)))

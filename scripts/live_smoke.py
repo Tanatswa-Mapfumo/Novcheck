@@ -132,6 +132,10 @@ DECOMPOSITION_SCOPE_KEY = "NOVCHECK_ALPHA_DECOMPOSITION_SCOPE"
 DISAGREEMENT_SCOPES = ("every-target", "scoped-v1")
 DEFAULT_DISAGREEMENT_SCOPE = "every-target"
 DISAGREEMENT_SCOPE_KEY = "NOVCHECK_ALPHA_DISAGREEMENT_SCOPE"
+# ADR-125 onward (Proposed): research verdict rules sealed with the scoped rule. None by
+# default; each one must be named by the approval record under verdict_rules.
+VERDICT_RULES = ("existence-only-mechanism-v1",)
+VERDICT_RULES_KEY = "NOVCHECK_ALPHA_VERDICT_RULES"
 # ADR-062: the owner's per-run permission to record a failed search-plan review and
 # continue. Absent (the default): a BLOCKED review stops the run as before.
 SEARCH_REVIEW_PERMISSION_KEY = "NOVCHECK_ALPHA_SEARCH_REVIEW_FAILURE_PERMISSION"
@@ -220,6 +224,7 @@ def overrides(
     decomposition_scope: str = "original",
     probe_full_run_cap: int | None = None,
     disagreement_scope: str = DEFAULT_DISAGREEMENT_SCOPE,
+    verdict_rules: tuple[str, ...] = (),
 ) -> dict[str, str]:
     validate_run_bounds(cap, deadline)
     values = {
@@ -277,6 +282,10 @@ def overrides(
         if decomposition_scope != "part-scope-v3" or max_targets is None:
             raise ValueError("the scoped disagreement rule needs part-scope-v3 and max targets")
         values[DISAGREEMENT_SCOPE_KEY] = disagreement_scope
+    if verdict_rules:  # ADR-125 onward
+        if disagreement_scope != "scoped-v1" or not set(verdict_rules) <= set(VERDICT_RULES):
+            raise ValueError(f"verdict rules need scoped-v1 and must be in {VERDICT_RULES}")
+        values[VERDICT_RULES_KEY] = ",".join(sorted(set(verdict_rules)))
     return values
 
 
@@ -381,6 +390,7 @@ def validate_approval(
     decomposition_scope: str | None = None,
     probe_full_run_cap: int | None = None,
     disagreement_scope: str = DEFAULT_DISAGREEMENT_SCOPE,
+    verdict_rules: tuple[str, ...] = (),
 ) -> list[str]:
     """Return every mismatch between the owner approval record and this run."""
     expected: dict[str, Any] = {
@@ -473,6 +483,12 @@ def validate_approval(
     if found_disagreement != disagreement_scope:
         problems.append(
             f"disagreement_scope: expected {disagreement_scope!r}, found {found_disagreement!r}"
+        )
+    # ADR-125 onward: absent means none; each rule must be named, in sorted order.
+    found_rules = record.get("verdict_rules", [])
+    if found_rules != sorted(set(verdict_rules)):
+        problems.append(
+            f"verdict_rules: expected {sorted(set(verdict_rules))!r}, found {found_rules!r}"
         )
     found_full = record.get("probe_full_run_cap")  # with the probe: named exactly
     if found_full != probe_full_run_cap or (found_full is not None and type(found_full) is not int):
@@ -785,6 +801,16 @@ def preflight(
             "finish floor counts judges on every target",
         )
     )
+    rules = tuple(sorted(set(getattr(args, "verdict_rule", None) or ())))
+    if rules:  # ADR-125 onward; no check line by default, so the preflight is unchanged
+        checks.append(
+            Check(
+                "verdict_rules",
+                set(rules) <= set(VERDICT_RULES)
+                and getattr(args, "disagreement_scope", DEFAULT_DISAGREEMENT_SCOPE) == "scoped-v1",
+                "research verdict rules: " + ", ".join(rules),
+            )
+        )
     prices: tuple[float, float] | None = None
     if args.price_input_per_mtok is not None and args.price_output_per_mtok is not None:
         prices = (args.price_input_per_mtok, args.price_output_per_mtok)
@@ -812,6 +838,12 @@ def preflight(
             disagreement_scope=getattr(args, "disagreement_scope", DEFAULT_DISAGREEMENT_SCOPE)
             if args.decomposition_scope == "part-scope-v3" and max_targets is not None
             else DEFAULT_DISAGREEMENT_SCOPE,
+            verdict_rules=rules
+            if args.decomposition_scope == "part-scope-v3"
+            and max_targets is not None
+            and getattr(args, "disagreement_scope", DEFAULT_DISAGREEMENT_SCOPE) == "scoped-v1"
+            and set(rules) <= set(VERDICT_RULES)
+            else (),
         ).items()
     }
     checks.append(
@@ -962,6 +994,7 @@ def preflight(
                 decomposition_scope=args.decomposition_scope,
                 probe_full_run_cap=args.probe_full_run_cap,
                 disagreement_scope=getattr(args, "disagreement_scope", DEFAULT_DISAGREEMENT_SCOPE),
+                verdict_rules=tuple(getattr(args, "verdict_rule", None) or ()),
             )
             consumed = consumed_approvals(args.evidence_root)
             digest = hashlib.sha256(args.approval_record.read_bytes()).hexdigest()
@@ -1093,8 +1126,9 @@ def summarize_job(job: Path) -> dict[str, Any]:
             "probe_full_run_calls",
             "decomposition_scope",
             "disagreement_scope",
+            "verdict_rules",
         ):
-            if key in recorded:  # ADR-113, ADR-114, ADR-121
+            if key in recorded:  # ADR-113, ADR-114, ADR-121, ADR-125
                 summary[key] = recorded[key]
     finish = job / "finish-check-v1.json"
     if finish.is_file() and not finish.is_symlink():  # ADR-113: passed or refused
@@ -1191,6 +1225,7 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
         decomposition_scope=args.decomposition_scope,
         probe_full_run_cap=args.probe_full_run_cap,
         disagreement_scope=getattr(args, "disagreement_scope", DEFAULT_DISAGREEMENT_SCOPE),
+        verdict_rules=tuple(getattr(args, "verdict_rule", None) or ()),
     )
     write_smoke_overlay(args.config, derived, values)
     settings = read_private_settings(derived)
@@ -1223,6 +1258,8 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
         "probe_full_run_calls": settings.probe_full_run_calls,
         "disagreement_scope": settings.disagreement_scope,  # ADR-121
     }
+    if settings.verdict_rule_names:  # ADR-125 onward; absent by default
+        effective["verdict_rules"] = list(settings.verdict_rule_names)
     print("effective settings: " + json.dumps(effective))
     wanted = (PROFILE, MODEL, args.cap, MAX_OUTPUT_TOKENS, MAX_REPORT_CALLS, args.deadline_seconds)
     if (
@@ -1247,6 +1284,8 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
         or settings.probe_full_run_calls != args.probe_full_run_cap
         or settings.disagreement_scope
         != getattr(args, "disagreement_scope", DEFAULT_DISAGREEMENT_SCOPE)
+        or settings.verdict_rule_names
+        != tuple(sorted(set(getattr(args, "verdict_rule", None) or ())))
     ):
         dump(evidence / "refused.json", {"reason": "effective settings mismatch", **effective})
         print("REFUSED: effective settings do not match the approved run")
@@ -1400,6 +1439,9 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument(
         "--disagreement-scope", choices=DISAGREEMENT_SCOPES, default=DEFAULT_DISAGREEMENT_SCOPE
     )
+    # ADR-125 onward (Proposed): a research verdict rule (repeatable); needs scoped-v1, and
+    # the approval record must name every one under verdict_rules.
+    parser.add_argument("--verdict-rule", action="append", choices=VERDICT_RULES, default=None)
     # ADR-062: optional owner permission identity to record a failed search-plan review
     # and continue; the approval record must name the same value under
     # search_review_failure_permission. Absent: a BLOCKED review stops the run.

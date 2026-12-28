@@ -595,6 +595,13 @@ compatibility_decisions:
     scope: 'alignment rule call-confirmed-v1 only (part-scope-v3): an alignment-call answer still refused after its one re-ask (reference check, step guard, or version echo) leaves every pair as the deterministic rule judged it, exactly as a call that maps nothing; recorded as call_refused in mcu_alignment.json (key left out when unset); provider failures and budget denials still end the run; other rules unchanged'
     user_approval: NONE (needs the owner card before any selection or merge)
     paid_calls: NONE
+  ADR-125:
+    status: PROPOSED
+    artifact: docs/architecture/decisions/ADR-125-no-mechanism-allows-already-exists.md
+    branch: claude/v10-research-rules (on claude/v10-run18-sweep 66756754)
+    scope: 'research Rule 7, opt-in record key verdict_rules existence-only-mechanism-v1 (needs scoped-v1): a part with no mechanism is LIMITED, may be found to exist by a direct match only, never partial negative or new; unset byte-identical'
+    user_approval: NONE (needs its own owner card)
+    paid_calls: NONE
   ADR-124:
     status: PROPOSED
     artifact: docs/architecture/decisions/ADR-124-candidate-questions-reach-their-part.md
