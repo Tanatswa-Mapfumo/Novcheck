@@ -793,3 +793,18 @@ def test_a_record_naming_another_date_cannot_authorise_a_reference_run():
     run = {"cap": 33, "deadline": 5400, "prior_calls": 136}
     assert live_smoke.validate_approval(approval(as_of="2026-12-20"), **run)
     assert live_smoke.validate_approval(approval(as_of=live_smoke.REFERENCE_AS_OF), **run) == []
+
+
+def test_a_scoped_run_must_name_a_stated_unknown_rule(tmp_path):
+    """Mac review, 28 Dec: under scoped-v1 a stated unknown blocks nothing, so a scoped
+    run must name one version of Rule 4 (ADR-127)."""
+    scoped = {"decomposition_scope": "part-scope-v3", "max_targets": 8}
+    plain, _ = live_smoke.preflight(namespace(tmp_path))
+    assert "stated_unknown_rule" not in by_name(plain)
+    checks, _ = live_smoke.preflight(namespace(tmp_path, disagreement_scope="scoped-v1", **scoped))
+    assert not by_name(checks)["stated_unknown_rule"].ok
+    for rule in ("stated-unknown-limits-v1", "stated-unknown-limits-v2"):
+        checks, _ = live_smoke.preflight(
+            namespace(tmp_path, disagreement_scope="scoped-v1", verdict_rule=[rule], **scoped)
+        )
+        assert by_name(checks)["stated_unknown_rule"].ok

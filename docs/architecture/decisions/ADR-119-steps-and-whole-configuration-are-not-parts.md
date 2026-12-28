@@ -57,3 +57,35 @@ Under `part-scope-v3` only, after both decompositions are accepted and before al
 - (e) A run stopped after decomposition never reaches this step; its report would say the list could not be read.
 - (c) The plan and review are model calls, so the target count after this change is a projection until a paid run.
 - No call, prompt, validator, store or limit change. The finish check (ADR-113) still stops a run above 8 targets.
+
+## Amendment: structural-scope-v2, a part both readings list never leaves both (28 Dec 2026, 21:09 UTC ruling)
+
+The Mac's review found a no-loss gap. S1 looks at one reading at a time, so a featureless candidate inside its combination counts as a step even when it is a real part. If both readings list such a part as a member of their combination, and no link names it, S1 sets it aside in both. The part is then judged only inside the combination. The Mac's counterfactual on run 17: make the switch a member of A's combination with its sentence quoted. The test `test_v1_drops_a_part_both_readings_list_from_both` shows the drop.
+
+Rule `structural-scope-v2` is named as a research rule in `verdict_rules` and passed to the understanding step. v1 stays selectable and the default is byte-identical.
+
+1. The scope is applied, then its outcome is checked. Suppose S1 set aside, as steps, a reading-A candidate and a reading-B candidate that share text: one excerpt holds or lies inside the other's, or the two quote a common sentence. Then the A candidate is kept as a part (a member of its combination) and the scope is applied again. This repeats until no such pair has left both readings. Kept candidates only grow, so it ends. The check is on the outcome, so a chain is caught too: for example, a kept step that gives a combination back its second member, which then holds the other reading's steps (review F1). Reading B's step usually still folds, so the part is counted once. If B's step combination has nothing to hold it, B keeps its steps too, and the part is counted in both readings. That is the safe direction (review F3).
+2. A step that only one reading lists still folds, even where it shares text with a part of the other reading. That part is already kept.
+
+Why "shares text" and not label words: S1 itself works on quoted text, labels are worded freely, and a wider test only keeps more parts, which is the safe direction. The cost is that two readings that both list a step sequence keep reading A's steps as parts, which means more targets.
+
+What separates a step from a featureless component: neither the candidate kind nor the mechanism does. The candidate model has no kind field. On run 17 all five of A's steps state a mechanism, the supply part (a component) states one too, and the switch states none. The cross-reading check is the only signal the saved data supports.
+
+Replays at 0 calls on runs 11, 13, 15, 16 and 17: each is identical to v1. Run 17 still folds A's five steps and its step combination, because reading B lists no step: A has 6 parts and B has 5, with 7 set-aside records, so the target count stays 7 to 8. Runs 11 to 16 set nothing aside.
+
+The preflight also gains a check: a live run with scoped-v1 must name `stated-unknown-limits-v1` or `-v2`. Under scoped-v1 a stated unknown blocks nothing (ADR-117 V1), so without Rule 4 a part could be called new although a stated unknown concerns it. Runs without scoped-v1 have no such line.
+
+Tests: `tests/unit/mcu/test_structural_scope_v2.py` and a preflight test in `tests/unit/web/test_live_smoke_kit.py`.
+
+Review of the amendment (cloud, adversarial): NOT CONFORMING in its first form, fixed.
+- Material F1: a kept step could give a combination back its second member. That combination could then hold the other reading's steps, and a part quoted with a partly overlapping excerpt then left both readings; v1 had no such loss. Fixed by checking the outcome and repeating.
+- Material F2: containment missed quotes that only partly overlap. Fixed: a common sentence counts as shared text.
+- Minors: "counted once" is not always true (stated above). The report sentence is now conditional. The stated-unknown requirement is enforced only in the kit's preflight, not in the web settings or Phase 7 ports (stated here).
+- Second round: NOT CONFORMING, fixed.
+  - Material F4: a guarded A candidate could become eligible for S2, so the pair still left both readings. Fixed: an A candidate that S2 sets aside counts as dropped in the check, and a guarded candidate is out of S2 too.
+  - Minor F5 fixed: sentences are compared without their closing punctuation.
+  - Stated limits:
+    - A paraphrased step that shares no sentence with its counterpart is still dropped from both readings, as in v1.
+    - An overlap inside one sentence is not seen.
+    - An abbreviation that splits a sentence, or a very short shared sentence, can guard unrelated text. That is the safe direction but adds targets.
+  - Termination, the default path being byte-identical, and independence from candidate order (144 permutations) were confirmed.

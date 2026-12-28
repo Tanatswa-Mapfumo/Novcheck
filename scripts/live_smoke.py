@@ -141,6 +141,7 @@ VERDICT_RULES = (
     "set-aside-features-v1",
     "stated-unknown-limits-v1",
     "stated-unknown-limits-v2",
+    "structural-scope-v2",
 )
 GENERAL_NOTE_RULES = ("general-note-new-only-v1", "general-note-new-only-v2")  # one at most
 STATED_UNKNOWN_RULES = ("stated-unknown-limits-v1", "stated-unknown-limits-v2")  # one at most
@@ -816,6 +817,19 @@ def preflight(
         )
     )
     rules = tuple(sorted(set(getattr(args, "verdict_rule", None) or ())))
+    if getattr(args, "disagreement_scope", DEFAULT_DISAGREEMENT_SCOPE) == "scoped-v1":
+        # Mac review, 28 Dec: under scoped-v1 a stated unknown blocks nothing (ADR-117
+        # V1), so a part could be called new although a stated unknown concerns it.
+        # A scoped run must name one version of Rule 4 (ADR-127). Default runs have no
+        # such line.
+        checks.append(
+            Check(
+                "stated_unknown_rule",
+                bool(set(rules) & set(STATED_UNKNOWN_RULES)),
+                "scoped-v1 names a stated-unknown rule: "
+                + (", ".join(sorted(set(rules) & set(STATED_UNKNOWN_RULES))) or "none (refused)"),
+            )
+        )
     if rules:  # ADR-125 onward; no check line by default, so the preflight is unchanged
         checks.append(
             Check(
