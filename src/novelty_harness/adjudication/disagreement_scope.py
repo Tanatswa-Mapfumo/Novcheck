@@ -87,10 +87,14 @@ STATED_UNKNOWN_RULES = (STATED_UNKNOWN_LIMITS, STATED_UNKNOWN_LIMITS_V2)
 #   features carried onto the combination holding its text, so the comparison checks
 #   them; applied when the readings are reconciled, sealed here like the others.
 SET_ASIDE_FEATURES = "set-aside-features-v1"
+# - call-confirmed-v2 (ADR-120 amendment): the alignment call settles a tied pair only
+#   when the parts' names corroborate it; applied at alignment, sealed here.
+CALL_CONFIRMED_V2 = "call-confirmed-v2"
 # - structural-scope-v2 (ADR-119 amendment): S1 never sets aside, in both readings, a
 #   candidate both readings list as a step for the same text; applied before alignment.
 STRUCTURAL_SCOPE_V2 = "structural-scope-v2"
 VERDICT_RULES = (
+    CALL_CONFIRMED_V2,
     EXISTENCE_ONLY_MECHANISM,
     GENERAL_NOTE_NEW_ONLY,
     GENERAL_NOTE_NEW_ONLY_V2,
@@ -100,6 +104,7 @@ VERDICT_RULES = (
     STRUCTURAL_SCOPE_V2,
 )
 VerdictRule = Literal[
+    "call-confirmed-v2",
     "existence-only-mechanism-v1",
     "general-note-new-only-v1",
     "general-note-new-only-v2",

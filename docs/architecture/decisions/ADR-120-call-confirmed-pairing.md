@@ -55,3 +55,46 @@ Under `part-scope-v3` only (alignment rule `call-confirmed-v1`, `apply_call_conf
 - (b) SUBSUMES or OVERLAPPING pairs the call confirms are still "related, not the same part" for reconciliation. Settling decides only which cross pairs are separate.
 - (c) The request changes under part-scope-v3, so this cannot be replayed exactly at 0 calls for pairs the v2 call was never shown.
 - No validator, store or limit change beyond the alignment check's listed set for `alignment-v3`.
+
+## Notes: research guards tested and not adopted (28 Dec 2026)
+
+The owner's research (Rule 2) proposed three guards on top of this rule. Each was scored at 0 calls against the gold pairs that the cloud and the Mac labelled independently and agreed for runs 15, 16 and 17 (16 true pairs). Per the build thread's ruling of 18:53 UTC, this rule is kept as built: the call breaks ties. None of the three guards is adopted.
+
+| Rule | True pairs settled (saved call) | Projected (call maps the gold pairs) | Wrong pairs settled |
+|---|---|---|---|
+| main | 5 | 5 | 0 |
+| ADR-120 | 9 | 12 | 0 |
+| ADR-120 plus the three guards | 7 | 10 | 0 |
+
+- **Tie guard** (a tie stays UNRESOLVED): not adopted. It loses run 17's switch pair, which only the call can settle.
+- **Mechanism-sentence guard** (mechanisms quoted from different sentences block): not adopted. It loses run 17's timer pair.
+- **Composite guard** (a composite pairs only with a composite): not adopted. The quote-containment test finds no composite in any of the three runs, so it neither allows nor stops anything there. Run 16's composite pair is lost for another reason, its link signatures (see the later rule on links).
+
+Precision was 1.0 for every rule, so these runs cannot tell the guards' safety value apart.
+
+**Adversarial pass (one false merge found).** Two left parts with no features and two right parts, all quoting one shared sentence, tie on every pair. If the call maps them swapped, this rule settles both swapped pairs. The two true pairs then become SEPARATE_PARTS_SHARED_TEXT, which is shown but not counted. The tie guard would have kept all four UNRESOLVED. A wrong mapping of pairs that do not tie settles nothing, because a pair that is not best is never settled. This is risk (a) above in its sharpest form: where the text cannot tell the parts apart, the call alone decides, and a wrong call settles silently, though the report lists every SEPARATE pair. The mechanism and composite guards would not stop this case: the left parts state no mechanism, and none is a composite.
+
+## Amendment: call-confirmed-v2, a tie needs corroboration (28 Dec 2026, 21:04 UTC ruling)
+
+In a tie the score says nothing, so under v1 the call alone decides, against this project's rule that a partner is never settled on one signal alone. Rule `call-confirmed-v2` is named as a research rule in `verdict_rules` and selects alignment rule `call-confirmed-v2` under part-scope-v3. v1 stays selectable and the default is byte-identical.
+
+1. A mapped pair that is best for both parts by a strict margin settles as under v1.
+2. A mapped pair that is only tied-best settles only when the parts' own names corroborate the call. Names are the ids, less the generated prefix and hash, plus the labels. Their words are taken as written: function words and a fixed list of generic nouns ("part", "unit", "device", "module", "system", "component", "element", "assembly", "mechanism", "control" and similar) are left out. Only a plural "s" is dropped, from words of five letters or more. No stem folds and no joined neighbours are used, because here more matching would settle more pairs (review M2). The pair must share a name word that no tied rival of either part shares. On each side, no rival may have a name word of its own that it shares with the part it competes for. So a label that names the other part, a listed generic word, or a word every name has corroborates nothing. Without corroboration, every pair in the tie stays as the original rule judged it, and is counted.
+3. A pair settled through a corroborated tie carries the note "Tied with another match ... corroborated by a name word ...". The links rule being built next (link differences of a call-confirmed pair become a combination item) will read this note: such a pair keeps today's behaviour and stays DISTINCT when its link signatures differ.
+
+Checks (0 calls):
+- Gold: unchanged at 9 true pairs settled with the saved call and 12 projected, still with no wrong pair. Run 17's switch pair still settles, corroborated by its name. It is the only tie-settled pair in the three runs.
+- Run 16's three link misses (timer, lamp, sensor) were each strictly best, not ties.
+- The swapped-tie case above now leaves all four pairs UNRESOLVED.
+- Review (cloud, adversarial) of the first form: NOT CONFORMING. It used the ADR-126 word rules, and generic words ("device", "unit") that a rival lacked, "-er" folds ("corner"/"corn") and joined words ("sea lion"/"seal ion") corroborated wrong pairs. Fixed by the word rules above. The words are no longer shared with ADR-126.
+- Attack cases in `tests/unit/mcu/test_alignment_tie_corroboration.py`, including the review's cases:
+  - equal labels on all four parts;
+  - generic shared words ("unit", "part");
+  - a label naming the other part;
+  - ids with prefix and hash;
+  - a strictly best pair unchanged from v1.
+
+Second review of the amendment: CONFORMING WITH FINDINGS. v1 is unchanged, and v2 can only settle fewer pairs than v1, never more.
+- Material: descriptive words that are not on the list still corroborate a wrong call on a tie. Examples: "signal", "circuit", "input", "housing", "board" in a swapped call where both readings use such words for different parts. Any closed list leaks, so this is a residual risk of name corroboration, not a code fault. The words named in the review were added to the list.
+- Minors: a synonym ("intake" and "inlet") cannot corroborate the true pair, and a label can name a part that is not a tied rival. Both mean the same thing: names alone can mislead.
+- A stricter form, two corroborating words, would close more of this, but run 17's switch pair has a single name word and would no longer settle. Left for the build thread.

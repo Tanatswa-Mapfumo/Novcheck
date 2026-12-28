@@ -23,6 +23,7 @@ from novelty_harness.adjudication.compact_display import (
     ROLE_PACKET_PROJECTION_KEY,
 )
 from novelty_harness.adjudication.disagreement_scope import (
+    CALL_CONFIRMED_V2,
     SET_ASIDE_FEATURES,
     STRUCTURAL_SCOPE_V2,
 )
@@ -1068,6 +1069,11 @@ async def _run_with_clients(
                 # ADR-120: part-scope-v3 pairs them as the alignment call confirms.
                 alignment_rule="mutual-best-v1"
                 if reference_profile and settings.decomposition_scope == "part-scope-v2"
+                # ADR-120 amendment: research rule call-confirmed-v2 (tie corroboration).
+                else "call-confirmed-v2"
+                if reference_profile
+                and settings.decomposition_scope == "part-scope-v3"
+                and CALL_CONFIRMED_V2 in settings.verdict_rule_names
                 else "call-confirmed-v1"
                 if reference_profile and settings.decomposition_scope == "part-scope-v3"
                 else "exact-scope-v1",
