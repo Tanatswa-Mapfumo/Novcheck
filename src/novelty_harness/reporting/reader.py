@@ -795,6 +795,11 @@ def _disagreement_rule_lines(notice: BackgroundNotice | None) -> list[str]:
 
 # ADR-125 onward: one sentence per research verdict rule a run named.
 _VERDICT_RULE_WORDS = {
+    "call-confirmed-v2": (
+        "Research rule call-confirmed-v2 (ADR-120 amendment): where two parts matched "
+        "another part equally well, the matching check's choice was used only when the "
+        "parts' own names agreed with it; otherwise the pair stayed an open question."
+    ),
     "structural-scope-v2": (
         "Research rule structural-scope-v2 (ADR-119 amendment): had both readings "
         "listed something as a step quoting the same words or sentence, it was kept as "

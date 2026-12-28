@@ -135,6 +135,7 @@ DISAGREEMENT_SCOPE_KEY = "NOVCHECK_ALPHA_DISAGREEMENT_SCOPE"
 # ADR-125 onward (Proposed): research verdict rules sealed with the scoped rule. None by
 # default; each one must be named by the approval record under verdict_rules.
 VERDICT_RULES = (
+    "call-confirmed-v2",
     "existence-only-mechanism-v1",
     "general-note-new-only-v1",
     "general-note-new-only-v2",

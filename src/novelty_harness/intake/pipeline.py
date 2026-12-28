@@ -101,7 +101,8 @@ class UnderstandingComponents:
         # ADR-119: steps and the whole configuration are set aside before alignment,
         # each written down through on_structural_set_aside.
         if structural_scope and (
-            alignment_rule != "call-confirmed-v1" or on_structural_set_aside is None
+            alignment_rule not in ("call-confirmed-v1", "call-confirmed-v2")
+            or on_structural_set_aside is None
         ):
             raise ValueError("structural scope needs call-confirmed alignment and a record")
         self.structural_scope = structural_scope

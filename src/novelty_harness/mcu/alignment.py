@@ -20,12 +20,16 @@ from novelty_harness.runtime.semantic.structured import SemanticRunner, Semantic
 ALIGNMENT_VERSION = "alignment-v2"
 # ADR-118 (Proposed): how cross-reading pairs are judged. "exact-scope-v1" is the
 # original rule; "mutual-best-v1" pairs each part only with its mutual best match.
-AlignmentRule = Literal["exact-scope-v1", "mutual-best-v1", "call-confirmed-v1"]
+AlignmentRule = Literal[
+    "exact-scope-v1", "mutual-best-v1", "call-confirmed-v1", "call-confirmed-v2"
+]
 ALIGNMENT_RULES: tuple[AlignmentRule, ...] = (
     "exact-scope-v1",
     "mutual-best-v1",
     "call-confirmed-v1",
+    "call-confirmed-v2",
 )
+CALL_CONFIRMED_RULES = ("call-confirmed-v1", "call-confirmed-v2")
 SCOPE_FIELDS = ("mechanism", "purpose", "object_or_target", "intended_effect", "context")
 MUTUAL_BEST_NOTE = "Paired as each other's only best match by excerpts and feature concepts"
 WORDING_NOTE = "Worded differently ({field}): A: {left}; B: {right}"
@@ -48,6 +52,12 @@ CONFIRMED_NOTE = (
     "excerpts and feature concepts"
 )
 SEPARATE_NOTE = "Both parts have another confirmed partner; this pair only shares text or concepts"
+# ADR-120 amendment (call-confirmed-v2 only): a pair that is only tied-best settles only
+# when the parts' own names corroborate the call; this note marks such a pair.
+TIE_CORROBORATED_NOTE = (
+    "Tied with another match by excerpts and feature concepts; the call's choice is "
+    "corroborated by a name word the two parts share and no rival shares"
+)
 
 ALIGNMENT_INSTRUCTION = (
     "Map equivalent feature concepts for unresolved MCU pairs. "
@@ -409,8 +419,14 @@ def apply_call_confirmed(
     left: MCUDecomposition,
     right: MCUDecomposition,
     mappings: dict[tuple[str, str], SemanticMapping],
+    *,
+    corroborate: bool = False,
 ) -> list[MCUAlignmentPair]:
     """ADR-120: the call decides which parts are one; the score only guards.
+
+    With ``corroborate`` (call-confirmed-v2): a mapped pair that is best for both parts
+    by a strict margin settles as below. A pair that is only tied-best settles only when
+    ``_corroborated`` holds; otherwise it stays as the original rule judged it.
 
     - A pair is settled when the original rule judged it EQUIVALENT, or when the call
       mapped it one to one (neither part mapped in any other pair), neither part is in
@@ -462,6 +478,24 @@ def apply_call_confirmed(
         and scores[key(p)] == best_right[p.right_mcu_id]
         and _names_features(mappings[key(p)], a_by_id[p.left_mcu_id], b_by_id[p.right_mcu_id])
     }
+    tied: set[tuple[str, str]] = set()
+    if corroborate:
+        for a, b in sorted(confirmed):
+            rivals_of_a = {
+                y for (x, y), v in scores.items() if x == a and y != b and v == scores[(a, b)]
+            }
+            rivals_of_b = {
+                x for (x, y), v in scores.items() if y == b and x != a and v == scores[(a, b)]
+            }
+            if rivals_of_a or rivals_of_b:
+                tied.add((a, b))
+                if not _corroborated(
+                    a_by_id[a].mcu,
+                    b_by_id[b].mcu,
+                    [b_by_id[y].mcu for y in sorted(rivals_of_a)],
+                    [a_by_id[x].mcu for x in sorted(rivals_of_b)],
+                ):
+                    confirmed.discard((a, b))
     settled = [*exact, *confirmed]
     result: list[MCUAlignmentPair] = []
     for pair in pairs:
@@ -477,7 +511,11 @@ def apply_call_confirmed(
                     left_mcu_id=a,
                     right_mcu_id=b,
                     relation=relation,
-                    structural_reasons=(REBUILT_REASON, CONFIRMED_NOTE),
+                    structural_reasons=(
+                        REBUILT_REASON,
+                        CONFIRMED_NOTE,
+                        *((TIE_CORROBORATED_NOTE,) if (a, b) in tied else ()),
+                    ),
                     relationship_differences=(
                         *differences,
                         *_wording_notes(a_by_id[a].mcu, b_by_id[b].mcu),
@@ -505,6 +543,78 @@ def apply_call_confirmed(
         else:
             result.append(pair)
     return result
+
+
+# ADR-120 amendment: words that name no particular part, so they corroborate nothing,
+# plus short function words. Here more matching would settle more pairs (the unsafe
+# direction), so words are taken as written: no stem folds, no joined neighbours; only
+# a plural "s" is dropped from words of five letters or more (review M2).
+_NAME_STOP = frozenset(
+    """about after also and are been before being between both but can could does
+    each for from had has have how into its may more most not only other over same
+    should some such than that the their them then there these they this those very
+    was were what when where which while who why will with would you your
+    part parts unit units device devices module modules system systems component
+    components element elements assembly assemblies mechanism mechanisms apparatus
+    means block blocks stage stages section sections subsystem subsystems arrangement
+    item items piece pieces body main whole overall general control controller
+    configuration structure feature features idea new novel circuit circuits board
+    boards housing housings input inputs output outputs signal signals power interface
+    interfaces connector connectors port ports frame frames case cases enclosure
+    enclosures link links line lines path paths channel channels layer layers level
+    levels side sides end ends first second third primary secondary""".split()
+)
+
+
+def _plain_words(text: str) -> set[str]:
+    flat = "".join(ch if ch.isalnum() else " " for ch in text.casefold())
+    found: set[str] = set()
+    for word in flat.split():
+        if len(word) >= 5 and word.endswith("s") and not word.endswith("ss"):
+            word = word[:-1]
+        if len(word) >= 3 and word not in _NAME_STOP and not word.isdigit():
+            found.add(word)
+    return found
+
+
+def _name_words(mcu: MCU) -> set[str]:
+    """The part's own name words: its id less the generated ``mcu``/``ref`` prefix and
+    any hash, and its label."""
+    kept = [
+        w
+        for w in mcu.mcu_id.casefold().split("_")
+        if w not in ("mcu", "ref")
+        and not (len(w) >= 16 and all(c in "0123456789abcdef" for c in w))
+    ]
+    return _plain_words(" ".join(kept)) | _plain_words(mcu.label)
+
+
+def _corroborated(
+    left: MCU, right: MCU, rivals_of_left: list[MCU], rivals_of_right: list[MCU]
+) -> bool:
+    """ADR-120 amendment: in a tie the score says nothing, so the call is never the only
+    signal. The pair's own names (``_name_words``: words as written, less function
+    words and a fixed list of generic nouns) must share a word that no tied rival of
+    either part shares, and on each side no rival may have such a word of its own with
+    the part it competes for. Residual risk: a descriptive word missing from the list,
+    or a synonym, can still point the wrong way; names alone can mislead."""
+
+    def unique_shared(part: MCU, candidates: list[MCU]) -> list[set[str]]:
+        own = _name_words(part)
+        named = [_name_words(c) for c in candidates]
+        return [
+            (own & words) - set().union(*(o for j, o in enumerate(named) if j != i))
+            for i, words in enumerate(named)
+        ]
+
+    for part, partner, rivals in ((left, right, rivals_of_left), (right, left, rivals_of_right)):
+        found = unique_shared(part, [partner, *rivals])
+        # Also no rival on the other side may share the corroborating words.
+        if not found[0] or any(found[1:]):
+            return False
+    others = [_name_words(m) for m in (*rivals_of_left, *rivals_of_right)]
+    shared = (_name_words(left) & _name_words(right)) - set().union(*others)
+    return bool(shared)
 
 
 def _names_features(mapping: SemanticMapping, left: MCUCandidate, right: MCUCandidate) -> bool:
@@ -651,7 +761,7 @@ async def align_decompositions(
     mappings: dict[tuple[str, str], SemanticMapping] = {}
     a_by_id = {c.mcu.mcu_id: c for c in left.candidates}
     b_by_id = {c.mcu.mcu_id: c for c in right.candidates}
-    confirmed = rule == "call-confirmed-v1"
+    confirmed = rule in CALL_CONFIRMED_RULES
     version = ALIGNMENT_V3_VERSION if confirmed else ALIGNMENT_VERSION
     unresolved = [
         (p.left_mcu_id, p.right_mcu_id) for p in pairs if p.relation in listed_relations(version)
@@ -686,7 +796,9 @@ async def align_decompositions(
     if rule == "mutual-best-v1":
         pairs = apply_mutual_best(pairs, left, right, mappings)
     if confirmed:
-        pairs = apply_call_confirmed(pairs, left, right, mappings)
+        pairs = apply_call_confirmed(
+            pairs, left, right, mappings, corroborate=rule == "call-confirmed-v2"
+        )
     equivalent_pairs = tuple(p for p in pairs if p.relation == "EQUIVALENT")
     for index, pair in enumerate(pairs):
         if pair.relation == "EQUIVALENT" and (
