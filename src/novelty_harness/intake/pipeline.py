@@ -99,9 +99,9 @@ class UnderstandingComponents:
         # ADR-119: steps and the whole configuration are set aside before alignment,
         # each written down through on_structural_set_aside.
         if structural_scope and (
-            alignment_rule != "mutual-best-v1" or on_structural_set_aside is None
+            alignment_rule != "call-confirmed-v1" or on_structural_set_aside is None
         ):
-            raise ValueError("structural scope needs mutual-best alignment and a record")
+            raise ValueError("structural scope needs call-confirmed alignment and a record")
         self.structural_scope = structural_scope
         self.on_structural_set_aside = on_structural_set_aside
         if intake_prompts not in INTAKE_PROMPTS:

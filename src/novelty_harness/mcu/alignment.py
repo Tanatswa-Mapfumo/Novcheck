@@ -14,11 +14,35 @@ from novelty_harness.runtime.semantic.structured import SemanticRunner, Semantic
 ALIGNMENT_VERSION = "alignment-v2"
 # ADR-118 (Proposed): how cross-reading pairs are judged. "exact-scope-v1" is the
 # original rule; "mutual-best-v1" pairs each part only with its mutual best match.
-AlignmentRule = Literal["exact-scope-v1", "mutual-best-v1"]
-ALIGNMENT_RULES: tuple[AlignmentRule, ...] = ("exact-scope-v1", "mutual-best-v1")
+AlignmentRule = Literal["exact-scope-v1", "mutual-best-v1", "call-confirmed-v1"]
+ALIGNMENT_RULES: tuple[AlignmentRule, ...] = (
+    "exact-scope-v1",
+    "mutual-best-v1",
+    "call-confirmed-v1",
+)
 SCOPE_FIELDS = ("mechanism", "purpose", "object_or_target", "intended_effect", "context")
 MUTUAL_BEST_NOTE = "Paired as each other's only best match by excerpts and feature concepts"
 WORDING_NOTE = "Worded differently ({field}): A: {left}; B: {right}"
+# ADR-120 (call-confirmed-v1 only): the call also checks the pairs the deterministic
+# rule judged SUBSUMES or OVERLAPPING, so it can confirm one-to-one which are one part.
+ALIGNMENT_V3_VERSION = "alignment-v3"
+V3_CHECKED = frozenset({"UNRESOLVED", "OVERLAPPING", "LEFT_SUBSUMES_RIGHT", "RIGHT_SUBSUMES_LEFT"})
+ALIGNMENT_V3_INSTRUCTION = (
+    "Map equivalent feature concepts for MCU pairs that may describe the same part. "
+    "Return mappings only for pairs listed in pairs_to_check, at most one mapping per "
+    "listed pair; never return a mapping for a pair that is not listed. Map a pair only "
+    "when both MCUs describe the same part of the idea; map each MCU in at most one pair. "
+    "Omit a listed pair when its concepts are not equivalent or the two MCUs are different "
+    "parts that only share some text. Never infer equivalence from text similarity or "
+    "topology alone; preserve directed predicates. prompt_version: " + ALIGNMENT_V3_VERSION
+)
+SEPARATE_RELATION = "SEPARATE_PARTS_SHARED_TEXT"
+CONFIRMED_NOTE = (
+    "Paired by the alignment call one to one, among each part's best matches by "
+    "excerpts and feature concepts"
+)
+SEPARATE_NOTE = "Both parts have another confirmed partner; this pair only shares text or concepts"
+
 ALIGNMENT_INSTRUCTION = (
     "Map equivalent feature concepts for unresolved MCU pairs. "
     "Return mappings only for pairs listed in unresolved_pairs, "
@@ -40,6 +64,7 @@ class MCUAlignmentPair(ContractModel):
         "RIGHT_SUBSUMES_LEFT",
         "DISTINCT",
         "UNRESOLVED",
+        "SEPARATE_PARTS_SHARED_TEXT",
     ]
     structural_reasons: tuple[NonBlankText, ...]
     relationship_differences: tuple[NonBlankText, ...]
@@ -74,6 +99,11 @@ ALIGNMENT_NOTES: dict[str, tuple[str, str]] = {
         "Give at most one mapping per (left_mcu_id, right_mcu_id) pair, and map only pairs "
         "listed in the unresolved_pairs block; never use another MCU ID or pair.",
     ),
+}
+# ADR-120: the same messages, worded for the alignment-v3 request's block.
+ALIGNMENT_V3_NOTES: dict[str, tuple[str, str]] = {
+    message: (category, note.replace("unresolved_pairs", "pairs_to_check"))
+    for message, (category, note) in ALIGNMENT_NOTES.items()
 }
 ALIGNMENT_TERMINAL = frozenset({"alignment version mismatch", "unsupported alignment rule"})
 
@@ -348,6 +378,151 @@ def apply_mutual_best(
     return result
 
 
+def apply_call_confirmed(
+    pairs: list[MCUAlignmentPair],
+    left: MCUDecomposition,
+    right: MCUDecomposition,
+    mappings: dict[tuple[str, str], SemanticMapping],
+) -> list[MCUAlignmentPair]:
+    """ADR-120: the call decides which parts are one; the score only guards.
+
+    - A pair is settled when the original rule judged it EQUIVALENT, or when the call
+      mapped it one to one (neither part mapped in any other pair), neither part is in
+      an original EQUIVALENT pair with another part, and it is best or tied-best by
+      ``match_score`` among all original pairs of each of its parts. A call-settled
+      pair's relation comes from features and links alone, and each field worded
+      apart becomes a note keeping both wordings.
+    - An UNRESOLVED pair the call did not map, whose two parts each have a settled
+      partner other than each other, is SEPARATE_PARTS_SHARED_TEXT: shown to the
+      reader, not counted as a disagreement.
+    - Every other pair stays exactly as the original rule judged it; nothing is dropped.
+      A call that maps nothing settles nothing."""
+    a_by_id = {c.mcu.mcu_id: c for c in left.candidates}
+    b_by_id = {c.mcu.mcu_id: c for c in right.candidates}
+
+    def key(p: MCUAlignmentPair) -> tuple[str, str]:
+        return (p.left_mcu_id, p.right_mcu_id)
+
+    scores = {key(p): match_score(a_by_id[p.left_mcu_id], b_by_id[p.right_mcu_id]) for p in pairs}
+    best_left: dict[str, int] = {}
+    best_right: dict[str, int] = {}
+    for (a, b), value in scores.items():
+        best_left[a] = max(best_left.get(a, 0), value)
+        best_right[b] = max(best_right.get(b, 0), value)
+    called_left: dict[str, set[str]] = {}
+    called_right: dict[str, set[str]] = {}
+    for a, b in mappings:
+        called_left.setdefault(a, set()).add(b)
+        called_right.setdefault(b, set()).add(a)
+    # Review M2: an EQUIVALENT pair that the later step marks ambiguous settles nothing.
+    equivalent = [key(p) for p in pairs if p.relation == "EQUIVALENT"]
+    exact = [
+        (a, b)
+        for a, b in equivalent
+        if sum(x == a for x, _ in equivalent) == 1 and sum(y == b for _, y in equivalent) == 1
+    ]
+    exact_left = {a for a, _ in equivalent}
+    exact_right = {b for _, b in equivalent}
+    confirmed = {
+        key(p)
+        for p in pairs
+        if key(p) in mappings
+        and p.relation in V3_CHECKED
+        and called_left[p.left_mcu_id] == {p.right_mcu_id}
+        and called_right[p.right_mcu_id] == {p.left_mcu_id}
+        and p.left_mcu_id not in exact_left
+        and p.right_mcu_id not in exact_right
+        and scores[key(p)] == best_left[p.left_mcu_id]
+        and scores[key(p)] == best_right[p.right_mcu_id]
+        and _names_features(mappings[key(p)], a_by_id[p.left_mcu_id], b_by_id[p.right_mcu_id])
+    }
+    settled = [*exact, *confirmed]
+    result: list[MCUAlignmentPair] = []
+    for pair in pairs:
+        a, b = key(pair)
+        if (a, b) in confirmed:
+            # Review M3: the call's feature pairs say which concepts are the same, so
+            # the relation is judged with B's mapped concepts named as A's.
+            relation, differences = _relation_without_scope(
+                a_by_id[a], _renamed(b_by_id[b], a_by_id[a], mappings[(a, b)])
+            )
+            result.append(
+                MCUAlignmentPair(
+                    left_mcu_id=a,
+                    right_mcu_id=b,
+                    relation=relation,
+                    structural_reasons=(REBUILT_REASON, CONFIRMED_NOTE),
+                    relationship_differences=(
+                        *differences,
+                        *_wording_notes(a_by_id[a].mcu, b_by_id[b].mcu),
+                    ),
+                )
+            )
+        elif (
+            pair.relation == "UNRESOLVED"
+            and (a, b) not in mappings
+            and any(x == a and y != b for x, y in settled)
+            and any(y == b and x != a for x, y in settled)
+            # Review M1: only where the call settled a partner, so a silent call
+            # changes nothing.
+            and any((x == a and y != b) or (y == b and x != a) for x, y in confirmed)
+        ):
+            result.append(
+                MCUAlignmentPair(
+                    left_mcu_id=a,
+                    right_mcu_id=b,
+                    relation=SEPARATE_RELATION,
+                    structural_reasons=(*pair.structural_reasons, SEPARATE_NOTE),
+                    relationship_differences=pair.relationship_differences,
+                )
+            )
+        else:
+            result.append(pair)
+    return result
+
+
+def _names_features(mapping: SemanticMapping, left: MCUCandidate, right: MCUCandidate) -> bool:
+    """Review M3: a mapping confirms a pair only when its feature pairs name real
+    features of both parts, at least one when both parts have features, and none
+    when either has none."""
+    left_ids = {f.feature_id for f in left.mcu.features}
+    right_ids = {f.feature_id for f in right.mcu.features}
+    named = [(f.left_feature_id, f.right_feature_id) for f in mapping.feature_pairs]
+    if not left_ids or not right_ids:
+        return not named
+    one_to_one = len({x for x, _ in named}) == len(named) == len({y for _, y in named})
+    if not (named and one_to_one and all(x in left_ids and y in right_ids for x, y in named)):
+        return False
+    # Third review: one to one by name too, so two A features with one concept name
+    # can never fold two B features into one.
+    concept = {f.feature_id: normalized(f.concept) for f in left.mcu.features}
+    return len({concept[x] for x, _ in named}) == len(named)
+
+
+def _renamed(right: MCUCandidate, left: MCUCandidate, mapping: SemanticMapping) -> MCUCandidate:
+    """B's candidate with each feature the call mapped carrying A's concept, except where
+    the names already settle it: a B concept that A also has is never renamed, and no
+    B feature takes an A concept that B already has (second review N1), so a mapping
+    can never cross-wire concepts both readings name."""
+    concept = {f.feature_id: f.concept for f in left.mcu.features}
+    a_names = {normalized(c) for c in concept.values()}
+    b_names = {normalized(f.concept) for f in right.mcu.features}
+    b_concept = {f.feature_id: f.concept for f in right.mcu.features}
+    to_left = {
+        p.right_feature_id: concept[p.left_feature_id]
+        for p in mapping.feature_pairs
+        if normalized(b_concept[p.right_feature_id]) not in a_names
+        and normalized(concept[p.left_feature_id]) not in b_names
+    }
+    features = [
+        f.model_copy(update={"concept": to_left.get(f.feature_id, f.concept)})
+        for f in right.mcu.features
+    ]
+    return right.model_copy(
+        update={"mcu": right.mcu.model_copy(update={"features": tuple(features)})}
+    )
+
+
 def _consistent_mapping(mapping: SemanticMapping, left: MCU, right: MCU) -> bool:
     ids = {p.left_feature_id: p.right_feature_id for p in mapping.feature_pairs}
     if len(ids) != len(mapping.feature_pairs) or len(set(ids.values())) != len(ids):
@@ -391,13 +566,20 @@ def candidate_pairs(left: MCUDecomposition, right: MCUDecomposition) -> list[MCU
     return pairs
 
 
+def listed_relations(prompt_version: str) -> frozenset[str]:
+    """The pair relations the call is shown: UNRESOLVED only, or ADR-120's set."""
+    return V3_CHECKED if prompt_version == ALIGNMENT_V3_VERSION else frozenset({"UNRESOLVED"})
+
+
 def check_alignment_references(
     proposal: AlignmentProposal, pairs: list[MCUAlignmentPair]
 ) -> dict[tuple[str, str], SemanticMapping]:
-    """The unchanged reference check: at most one mapping per UNRESOLVED pair."""
+    """The unchanged reference check: at most one mapping per listed pair (UNRESOLVED
+    pairs, or under ADR-120's alignment-v3 also SUBSUMES and OVERLAPPING pairs)."""
+    listed = listed_relations(proposal.prompt_version)
     mappings = {(m.left_mcu_id, m.right_mcu_id): m for m in proposal.mappings}
     if len(mappings) != len(proposal.mappings) or not set(mappings) <= {
-        (p.left_mcu_id, p.right_mcu_id) for p in pairs if p.relation == "UNRESOLVED"
+        (p.left_mcu_id, p.right_mcu_id) for p in pairs if p.relation in listed
     }:
         raise ValueError("invalid semantic alignment references")
     return mappings
@@ -416,23 +598,32 @@ async def align_decompositions(
     mappings: dict[tuple[str, str], SemanticMapping] = {}
     a_by_id = {c.mcu.mcu_id: c for c in left.candidates}
     b_by_id = {c.mcu.mcu_id: c for c in right.candidates}
-    unresolved = [(p.left_mcu_id, p.right_mcu_id) for p in pairs if p.relation == "UNRESOLVED"]
+    confirmed = rule == "call-confirmed-v1"
+    version = ALIGNMENT_V3_VERSION if confirmed else ALIGNMENT_VERSION
+    unresolved = [
+        (p.left_mcu_id, p.right_mcu_id) for p in pairs if p.relation in listed_relations(version)
+    ]
     if runner is not None and unresolved:
         listed = [{"left_mcu_id": a, "right_mcu_id": b} for a, b in unresolved]
         proposal = await runner.run(
-            SemanticTaskSpec("align_mcus", ALIGNMENT_VERSION, AlignmentProposal),
-            ALIGNMENT_INSTRUCTION,
+            SemanticTaskSpec("align_mcus", version, AlignmentProposal),
+            ALIGNMENT_V3_INSTRUCTION if confirmed else ALIGNMENT_INSTRUCTION,
             [
-                ContextBlock(label="unresolved_pairs", text=json.dumps(listed)),
+                ContextBlock(
+                    label="pairs_to_check" if confirmed else "unresolved_pairs",
+                    text=json.dumps(listed),
+                ),
                 ContextBlock(label="left", text=left.model_dump_json()),
                 ContextBlock(label="right", text=right.model_dump_json()),
             ],
         )
-        if proposal.prompt_version != ALIGNMENT_VERSION:
+        if proposal.prompt_version != version:
             raise ValueError("alignment version mismatch")
         mappings = check_alignment_references(proposal, pairs)
         for index, pair in enumerate(pairs):
             mapping = mappings.get((pair.left_mcu_id, pair.right_mcu_id))
+            if pair.relation != "UNRESOLVED":
+                continue  # ADR-120: the original upgrade applies to UNRESOLVED pairs only
             if mapping is not None and _consistent_mapping(
                 mapping, a_by_id[pair.left_mcu_id].mcu, b_by_id[pair.right_mcu_id].mcu
             ):
@@ -446,6 +637,8 @@ async def align_decompositions(
                 )
     if rule == "mutual-best-v1":
         pairs = apply_mutual_best(pairs, left, right, mappings)
+    if confirmed:
+        pairs = apply_call_confirmed(pairs, left, right, mappings)
     equivalent_pairs = tuple(p for p in pairs if p.relation == "EQUIVALENT")
     for index, pair in enumerate(pairs):
         if pair.relation == "EQUIVALENT" and (
@@ -460,6 +653,7 @@ async def align_decompositions(
                 }
             )
     return DecompositionAlignment(
+        prompt_version=version,
         pairs=tuple(pairs),
         unmatched_left=tuple(
             c.mcu.mcu_id

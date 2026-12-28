@@ -26,6 +26,8 @@ from novelty_harness.intake.sufficiency_faults import RULE as SUFFICIENCY_RULE
 from novelty_harness.intake.sufficiency_faults import sufficiency_faults
 from novelty_harness.mcu.alignment import (
     ALIGNMENT_NOTES,
+    ALIGNMENT_V3_NOTES,
+    ALIGNMENT_V3_VERSION,
     ALIGNMENT_VERSION,
     AlignmentProposal,
     candidate_pairs,
@@ -510,7 +512,10 @@ def _check_native_grounding(
                 raise _SufficiencyRejection(str(error)) from error
             raise
     elif task == "align_mcus" and step_guards and type(model) is AlignmentProposal:
-        if model.prompt_version != ALIGNMENT_VERSION:
+        if model.prompt_version != prompt_version or prompt_version not in (
+            ALIGNMENT_VERSION,
+            ALIGNMENT_V3_VERSION,
+        ):
             return  # align_decompositions owns its terminal version check.
         sides: list[MCUDecomposition] = []
         for label in ("left", "right"):
@@ -881,6 +886,9 @@ class AlphaSemanticRunner(SemanticRunner):
                     if isinstance(error, _SufficiencyRejection)
                     else _CRITIC_NOTES
                     if isinstance(error, _CriticRejection)
+                    else ALIGNMENT_V3_NOTES
+                    if isinstance(error, _AlignmentRejection)
+                    and spec.prompt_version == ALIGNMENT_V3_VERSION
                     else ALIGNMENT_NOTES
                     if isinstance(error, _AlignmentRejection)
                     else _GROUNDING_NOTES

@@ -32,6 +32,11 @@ STRUCTURAL_RULES = frozenset({"step", "whole-configuration"})
 STRUCTURAL_KINDS = frozenset({"candidate", "combination"})
 ALIGNMENT_RECORD = "mcu_alignment.json"
 MUTUAL_BEST_NOTE = "Paired as each other's only best match by excerpts and feature concepts"
+CONFIRMED_NOTE = (  # ADR-120 (part-scope-v3)
+    "Paired by the alignment call one to one, among each part's best matches by "
+    "excerpts and feature concepts"
+)
+SEPARATE_RELATION = "SEPARATE_PARTS_SHARED_TEXT"
 WORDING_PREFIX = "Worded differently ("
 SET_ASIDE = "set_aside_as_background"
 OUTCOMES = frozenset(
@@ -305,13 +310,17 @@ def _wording(asm_dir: Path) -> tuple[tuple[str, str, str, tuple[str, ...]], ...]
         notes = _list(pair.get("relationship_differences")) if pair is not None else None
         if pair is None or reasons is None or notes is None:
             raise _Unreadable("alignment pair malformed")
-        if MUTUAL_BEST_NOTE not in reasons:
+        separate = pair.get("relation") == SEPARATE_RELATION  # ADR-120: shown, not counted
+        if not separate and MUTUAL_BEST_NOTE not in reasons and CONFIRMED_NOTE not in reasons:
             continue
-        worded = tuple(n for n in notes if isinstance(n, str) and n.startswith(WORDING_PREFIX))
         left, right = pair.get("left_mcu_id"), pair.get("right_mcu_id")
         relation = pair.get("relation")
         if not all(isinstance(v, str) for v in (left, right, relation)):
             raise _Unreadable("alignment pair ids malformed")
+        if separate:
+            found.append((cast(str, left), cast(str, right), SEPARATE_RELATION, ()))
+            continue
+        worded = tuple(n for n in notes if isinstance(n, str) and n.startswith(WORDING_PREFIX))
         if worded:
             found.append((cast(str, left), cast(str, right), cast(str, relation), worded))
     return tuple(found)

@@ -1053,9 +1053,11 @@ async def _run_with_clients(
                 # ADR-114: parts are only what the idea is and does (selected runs only).
                 part_scope=reference_profile and settings.decomposition_scope in PART_SCOPES,
                 # ADR-118: part-scope-v2 pairs the two readings by mutual best match.
+                # ADR-120: part-scope-v3 pairs them as the alignment call confirms.
                 alignment_rule="mutual-best-v1"
-                if reference_profile
-                and settings.decomposition_scope in ("part-scope-v2", "part-scope-v3")
+                if reference_profile and settings.decomposition_scope == "part-scope-v2"
+                else "call-confirmed-v1"
+                if reference_profile and settings.decomposition_scope == "part-scope-v3"
                 else "exact-scope-v1",
                 # ADR-119: part-scope-v3 also sets aside steps and the whole
                 # configuration, each written to part-scope-v1.json.

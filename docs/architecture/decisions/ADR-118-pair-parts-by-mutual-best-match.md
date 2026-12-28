@@ -4,6 +4,7 @@
 - Branch: `claude/v10-alignment-mutual-best`, one commit on main 2784c68.
 - Amends: ADR-114 (a new selector value only; every part-scope rule is unchanged). ADR-115 (the report adds one list for this selector).
 - Date: 28 December 2026.
+- Superseded in part: under `part-scope-v3`, ADR-120 (call-confirmed pairing) replaces this ADR's acceptance, drop and veto rules. The wording notes and report lines stay. `part-scope-v2` is unchanged.
 
 ## Context
 

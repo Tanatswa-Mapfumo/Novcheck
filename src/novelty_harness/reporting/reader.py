@@ -635,16 +635,34 @@ def _wording_lines(notice: BackgroundNotice | None) -> list[str]:
         return [*lines, "- The record of these parts could not be read."]
     if not notice.wording:
         return [*lines, "- none"]
-    for left, right, relation, notes in notice.wording:
+    worded = [w for w in notice.wording if w[2] != SEPARATE]
+    separate = [w for w in notice.wording if w[2] == SEPARATE]
+    for left, right, relation, notes in worded:
         lines.append(
             f"- Reading A's part {_text(left)} and reading B's part {_text(right)}: "
             + _RELATION_WORDS.get(relation, "matched")
             + "."
         )
         lines += [f"  - {_text(note)}" for note in notes]
+    if not worded:
+        lines.append("- none")
+    if separate:  # ADR-120 (part-scope-v3 only)
+        lines += [
+            "",
+            "These pairs share some words but were kept as two different parts, because "
+            "each part was matched with another part, at least one of those matches "
+            "confirmed by the checker's comparison step. They are not counted as a "
+            "disagreement.",
+            "",
+        ]
+        lines += [
+            f"- Reading A's part {_text(left)} and reading B's part {_text(right)}."
+            for left, right, _, _ in separate
+        ]
     return lines
 
 
+SEPARATE = "SEPARATE_PARTS_SHARED_TEXT"
 _RELATION_WORDS = {
     "EQUIVALENT": "treated as the same part",
     "LEFT_SUBSUMES_RIGHT": "matched as related parts; reading A's description holds more, "
