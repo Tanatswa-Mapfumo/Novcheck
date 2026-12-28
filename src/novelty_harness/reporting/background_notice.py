@@ -128,6 +128,8 @@ def _items(record: object, idea: object) -> tuple[list[BackgroundItem], dict[str
     if decompositions is None or ideas is None or top.get("stopped") != []:
         raise _Unreadable("no decompositions, no binding, or a stopped task")
     bound = _binding(cir)
+    if set(decompositions) != set(_READINGS):  # both readings, each bound (review m-a)
+        raise _Unreadable("a reading is missing")
     items: list[BackgroundItem] = []
     counts: dict[str, int] = {}
     for task, value in sorted(decompositions.items()):
@@ -202,8 +204,8 @@ def _load(job_dir: Path, asm_dir: Path) -> BackgroundNotice | None:
     if finish is None or settings is None:
         raise _Unreadable("finish check or run settings not an object")
     scope = settings.get("decomposition_scope")
-    if not _exists(record_path) and "part_scope" not in finish and scope is None:
-        return None  # older runs, and decomposition_scope "original"
+    if not _exists(record_path) and "part_scope" not in finish and scope in (None, "original"):
+        return None  # older runs, and decomposition_scope "original" (named or not)
     # From here the run claims the part-scope check: every piece must be there and agree.
     if scope != PART_SCOPE:
         raise _Unreadable("run settings do not name the part-scope check")
@@ -211,6 +213,8 @@ def _load(job_dir: Path, asm_dir: Path) -> BackgroundNotice | None:
     if counted is None:
         raise _Unreadable("finish check has no part-scope counts")
     items, counts = _items(_read(record_path), _read(asm_dir / "canonical_idea.json"))
+    if set(counted) != set(_READINGS):
+        raise _Unreadable("a reading is not counted")
     for task in set(counts) | set(counted):
         entry = _object(counted.get(task))
         if entry is None or task not in counts:

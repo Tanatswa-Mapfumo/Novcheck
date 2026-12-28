@@ -102,6 +102,10 @@ class AlphaSettings(BaseSettings):
             self.live_smoke_run and self.execution_profile == "private-alpha-reference-batch-v1"
         ):
             raise ValueError("part scope requires a marked reference-profile live smoke run")
+        if self.decomposition_scope != "original" and self.max_targets is None:
+            # ADR-115 follow-up: the part-scope counts are written with the finish check,
+            # and the report list needs them, so the two go together.
+            raise ValueError("part scope needs the finish check's maximum")
         return self
 
     @model_validator(mode="after")

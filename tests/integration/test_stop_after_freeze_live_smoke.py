@@ -356,6 +356,10 @@ def test_the_report_step_lists_what_the_part_scope_check_set_aside(frozen_workfl
     asm = evidence / "job" / "runs" / world.result.assessment_id
     idea = json.loads((asm / "canonical_idea.json").read_text())
     assert idea["constraints"]  # the reference idea states a limit
+    bound = {
+        "idea_id": idea["idea_id"],
+        "original_input_sha256": hashlib.sha256(idea["original_input"].encode()).hexdigest(),
+    }
     record = {
         "contract_kind": "part-scope-v1",
         "decompositions": {
@@ -371,16 +375,10 @@ def test_the_report_step_lists_what_the_part_scope_check_set_aside(frozen_workfl
                     "features_carried_by_kept_candidates": 0,
                     "features_in_matched_framing": 0,
                 }
-            ]
+            ],
+            "decompose_b": [],
         },
-        "ideas": {
-            "decompose_a": {
-                "idea_id": idea["idea_id"],
-                "original_input_sha256": hashlib.sha256(
-                    idea["original_input"].encode()
-                ).hexdigest(),
-            }
-        },
+        "ideas": dict.fromkeys(("decompose_a", "decompose_b"), bound),
         "stopped": [],
     }
     job = evidence / "job"
@@ -391,7 +389,10 @@ def test_the_report_step_lists_what_the_part_scope_check_set_aside(frozen_workfl
         (
             "finish-check-v1.json",
             "part_scope",
-            {"decompose_a": {"named": 1, "set_aside_as_background": 1}},
+            {
+                "decompose_a": {"named": 1, "set_aside_as_background": 1},
+                "decompose_b": {"named": 0},
+            },
         ),
         ("run-settings.json", "decomposition_scope", "part-scope-v1"),
     ):

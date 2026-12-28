@@ -20,9 +20,17 @@ def test_the_kit_selects_part_scope_by_default() -> None:
 def test_the_overlay_carries_the_scope(tmp_path) -> None:
     base = private(tmp_path / "alpha.env", BASE_TEXT)
     overlay = tmp_path / "overlay.env"
-    values = live_smoke.overrides(33, 5400, decomposition_scope="part-scope-v1")
+    values = live_smoke.overrides(33, 5400, max_targets=8, decomposition_scope="part-scope-v1")
     live_smoke.write_smoke_overlay(base, overlay, values)
     assert read_private_settings(overlay).decomposition_scope == "part-scope-v1"
+    # ADR-115 follow-up: the part-scope counts are written with the finish check, so
+    # part scope without its maximum is refused (the kit always passes it).
+    alone = tmp_path / "alone.env"
+    live_smoke.write_smoke_overlay(
+        base, alone, live_smoke.overrides(33, 5400, decomposition_scope="part-scope-v1")
+    )
+    with pytest.raises(ValueError, match="settings:value_error"):
+        read_private_settings(alone)
     plain = tmp_path / "plain.env"
     live_smoke.write_smoke_overlay(base, plain, live_smoke.overrides(33, 5400))
     assert "DECOMPOSITION_SCOPE" not in plain.read_text()
@@ -95,3 +103,20 @@ def test_the_job_summary_shows_the_scope_and_the_finish_check(tmp_path) -> None:
     assert summary["finish_check"]["finish_floor"] == 126
     (job / "finish-check-v1.json").write_text("not json")
     assert live_smoke.summarize_job(job)["finish_check"] == "unreadable"
+
+
+def test_part_scope_and_the_finish_check_maximum_go_together() -> None:
+    """ADR-115 follow-up (Mac review m-b): the counts the report list checks are written
+    with the finish check, so part scope without its maximum is refused."""
+    from novelty_harness.web.config import AlphaSettings
+
+    base = {
+        "DEEPSEEK_API_KEY": "recorded-only-key",
+        "password": "recorded-only-owner-password",
+        "execution_profile": "private-alpha-reference-batch-v1",
+        "live_smoke_run": True,
+        "decomposition_scope": "part-scope-v1",
+    }
+    with pytest.raises(ValueError, match="part scope needs the finish check's maximum"):
+        AlphaSettings.model_validate(base)
+    assert AlphaSettings.model_validate(base | {"max_targets": 8}).max_targets == 8

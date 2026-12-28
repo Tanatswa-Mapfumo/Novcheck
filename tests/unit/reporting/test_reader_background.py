@@ -177,6 +177,9 @@ def test_older_runs_and_original_scope_get_no_notice(tmp_path):
     assert load_background_notice(*_job(tmp_path / "a")) is None
     assert load_background_notice(*_job(tmp_path / "b", finish={"targets": 3})) is None
     assert load_background_notice(*_job(tmp_path / "c", settings={"max_targets": 8})) is None
+    # Follow-up review m-c: "original" named explicitly is still a run without the check.
+    original = {"decomposition_scope": "original"}
+    assert load_background_notice(*_job(tmp_path / "d", settings=original)) is None
 
 
 def test_scoped_run_record_is_read_with_the_runs_idea_record(tmp_path):
@@ -211,6 +214,21 @@ def test_every_piece_of_a_scoped_run_must_be_there_and_agree(tmp_path):
         _scoped_job(tmp_path / "k", record, idea=False),
         _scoped_job(tmp_path / "l", "{not json", finish=counted),
         _job(tmp_path / "m", record=record, finish=counted),  # no run settings
+        # Follow-up review m-a: both readings, each bound and counted.
+        _scoped_job(tmp_path / "n", _record(decompositions={}), finish={"part_scope": {}}),
+        _scoped_job(
+            tmp_path / "o",
+            only_a := _record(
+                decompositions={"decompose_a": [_row(0, ["constraints[0]"])]},
+                ideas={"decompose_a": BOUND},
+            ),
+            finish={"part_scope": _counts(only_a)},
+        ),
+        _scoped_job(
+            tmp_path / "p",
+            record,
+            finish={"part_scope": {"decompose_a": _counts(record)["decompose_a"]}},
+        ),
     ]
     for job in jobs:
         assert load_background_notice(*job) == UNREADABLE, job

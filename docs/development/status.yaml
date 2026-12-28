@@ -552,4 +552,5 @@ compatibility_decisions:
     scope: 'reader report only: a "Treated as background, not searched" list from the job''s part-scope-v1.json and the run''s canonical_idea.json; none / unreadable stated; absent for runs without the part-scope check (no byte change); live path and zero-call report step'
     user_approval: OWNER_CARD_20261227T214830Z build, review, merge after the Mac's review
     mac_review_v2: CONFORMING WITH FINDINGS (no material; minors m-a whole reading omitted consistently, m-b no counts without max_targets, m-c explicit original scope reads unreadable)
+    amendment_20261228: 'claude/v10-background-list-followup on bdb56f8: both readings required (m-a), part-scope-v1 requires max_targets (m-b), explicit original gets no section (m-c)'
     paid_calls: NONE
