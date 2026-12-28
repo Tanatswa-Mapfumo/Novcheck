@@ -709,6 +709,53 @@ def _structural_lines(notice: BackgroundNotice | None) -> list[str]:
     return lines
 
 
+_REACH_WORDS = {
+    "STATED_UNKNOWN": "not counted: your idea states this as unknown",
+    "PARTS": "counted only for these parts and the combinations that include them: {ids}",
+    "COMBINATION": "counted only for this combination of parts: {ids}",
+    "EVERY_TARGET": "counted for every part, because it names no part",
+}
+
+
+def _disagreement_rule_lines(notice: BackgroundNotice | None) -> list[str]:
+    """ADR-121: said before any finding, so no reader takes a verdict made under the
+    scoped rule for one made under the default rule."""
+    if notice is None or notice.disagreements is None:
+        return []
+    return [
+        "",
+        "How open questions were counted: in this run an open question about how to read "
+        "your idea held back only the parts it concerns (rule scoped-v1, ADR-121), not "
+        "every part as in the default rule. The list near the end of this summary shows "
+        "each question and what it held back.",
+    ]
+
+
+def _disagreement_lines(notice: BackgroundNotice | None) -> list[str]:
+    """ADR-121 (scoped-v1 runs only): every open question and how far it reached."""
+    if notice is None or notice.disagreements is None:
+        return []
+    lines = [
+        "",
+        "## Open questions about how to read your idea, and what each held back",
+        "",
+        "Under the default rule every one of these would have held back every part. "
+        "In this run each held back only what it concerns; a part held back shows no "
+        "verdict.",
+        "",
+    ]
+    if notice.disagreements_unreadable:
+        return [*lines, "- The record of these questions could not be read."]
+    if not notice.disagreements:
+        return [*lines, "- none"]
+    for text, reach, ids in notice.disagreements:
+        words = _REACH_WORDS.get(reach, "counted for every part")
+        lines.append(
+            f"- {_quote(text)}: " + words.format(ids=", ".join(_text(i) for i in ids)) + "."
+        )
+    return lines
+
+
 def _background_lines(notice: BackgroundNotice | None) -> list[str]:
     """ADR-115: candidates the part-scope check kept as context and did not search."""
     if notice is None:
@@ -770,6 +817,7 @@ def _summary(
         else "not recorded"
     )
     lines += [f"Checked against public sources up to {view.as_of}. Search providers: {searched}."]
+    lines += _disagreement_rule_lines(background)
     codes = view.all_codes()
     caveats = [
         LIMITATION_WORDS[c] for c in ("budget_stopped", "provider_or_access_blocked") if c in codes
@@ -816,6 +864,7 @@ def _summary(
     lines += _background_lines(background)
     lines += _structural_lines(background)
     lines += _wording_lines(background)
+    lines += _disagreement_lines(background)
     lines += ["", *_questions(view, sources_per_unit)]
     lines += [
         "",

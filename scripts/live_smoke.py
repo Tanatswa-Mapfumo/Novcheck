@@ -127,6 +127,11 @@ PROBE_FULL_RUN_KEY = "NOVCHECK_ALPHA_PROBE_FULL_RUN_CALLS"
 DECOMPOSITION_SCOPES = ("part-scope-v1", "part-scope-v2", "part-scope-v3", "original")
 DEFAULT_DECOMPOSITION_SCOPE = "part-scope-v1"
 DECOMPOSITION_SCOPE_KEY = "NOVCHECK_ALPHA_DECOMPOSITION_SCOPE"
+# ADR-121 (Proposed): the scoped disagreement rule (ADR-117 scoped-v1 at g0) during the
+# run itself. Default every-target; a record names scoped-v1 to select it.
+DISAGREEMENT_SCOPES = ("every-target", "scoped-v1")
+DEFAULT_DISAGREEMENT_SCOPE = "every-target"
+DISAGREEMENT_SCOPE_KEY = "NOVCHECK_ALPHA_DISAGREEMENT_SCOPE"
 # ADR-062: the owner's per-run permission to record a failed search-plan review and
 # continue. Absent (the default): a BLOCKED review stops the run as before.
 SEARCH_REVIEW_PERMISSION_KEY = "NOVCHECK_ALPHA_SEARCH_REVIEW_FAILURE_PERMISSION"
@@ -214,6 +219,7 @@ def overrides(
     stop_after_decomposition: bool = False,
     decomposition_scope: str = "original",
     probe_full_run_cap: int | None = None,
+    disagreement_scope: str = DEFAULT_DISAGREEMENT_SCOPE,
 ) -> dict[str, str]:
     validate_run_bounds(cap, deadline)
     values = {
@@ -265,6 +271,12 @@ def overrides(
         raise ValueError(f"decomposition scope must be one of {DECOMPOSITION_SCOPES}")
     if decomposition_scope != "original":
         values[DECOMPOSITION_SCOPE_KEY] = decomposition_scope
+    if disagreement_scope not in DISAGREEMENT_SCOPES:  # ADR-121
+        raise ValueError(f"disagreement scope must be one of {DISAGREEMENT_SCOPES}")
+    if disagreement_scope != DEFAULT_DISAGREEMENT_SCOPE:
+        if decomposition_scope != "part-scope-v3" or max_targets is None:
+            raise ValueError("the scoped disagreement rule needs part-scope-v3 and max targets")
+        values[DISAGREEMENT_SCOPE_KEY] = disagreement_scope
     return values
 
 
@@ -368,6 +380,7 @@ def validate_approval(
     stop_after_decomposition: bool = False,
     decomposition_scope: str | None = None,
     probe_full_run_cap: int | None = None,
+    disagreement_scope: str = DEFAULT_DISAGREEMENT_SCOPE,
 ) -> list[str]:
     """Return every mismatch between the owner approval record and this run."""
     expected: dict[str, Any] = {
@@ -455,6 +468,12 @@ def validate_approval(
             problems.append(
                 f"decomposition_scope: expected {decomposition_scope!r}, found {found_scope!r}"
             )
+    # ADR-121: absent means every-target; scoped-v1 must be named.
+    found_disagreement = record.get("disagreement_scope", DEFAULT_DISAGREEMENT_SCOPE)
+    if found_disagreement != disagreement_scope:
+        problems.append(
+            f"disagreement_scope: expected {disagreement_scope!r}, found {found_disagreement!r}"
+        )
     found_full = record.get("probe_full_run_cap")  # with the probe: named exactly
     if found_full != probe_full_run_cap or (found_full is not None and type(found_full) is not int):
         problems.append(
@@ -749,6 +768,21 @@ def preflight(
             else f"decomposition scope {args.decomposition_scope!r}",
         )
     )
+    checks.append(  # ADR-121
+        Check(
+            "disagreement_scope",
+            args.disagreement_scope in DISAGREEMENT_SCOPES
+            and (
+                args.disagreement_scope == DEFAULT_DISAGREEMENT_SCOPE
+                or (args.decomposition_scope == "part-scope-v3" and max_targets is not None)
+            ),
+            "every disagreement blocks every target (default)"
+            if args.disagreement_scope == DEFAULT_DISAGREEMENT_SCOPE
+            else "a disagreement blocks only the targets it concerns, during the run; "
+            "global items block all (ADR-117 scoped-v1 at g0, ADR-121); "
+            "finish floor counts judges on every target",
+        )
+    )
     prices: tuple[float, float] | None = None
     if args.price_input_per_mtok is not None and args.price_output_per_mtok is not None:
         prices = (args.price_input_per_mtok, args.price_output_per_mtok)
@@ -773,6 +807,9 @@ def preflight(
             probe_full_run_cap=args.probe_full_run_cap
             if args.stop_after_decomposition and max_targets is not None
             else None,
+            disagreement_scope=args.disagreement_scope
+            if args.decomposition_scope == "part-scope-v3" and max_targets is not None
+            else DEFAULT_DISAGREEMENT_SCOPE,
         ).items()
     }
     checks.append(
@@ -922,6 +959,7 @@ def preflight(
                 stop_after_decomposition=args.stop_after_decomposition,
                 decomposition_scope=args.decomposition_scope,
                 probe_full_run_cap=args.probe_full_run_cap,
+                disagreement_scope=args.disagreement_scope,
             )
             consumed = consumed_approvals(args.evidence_root)
             digest = hashlib.sha256(args.approval_record.read_bytes()).hexdigest()
@@ -1052,8 +1090,9 @@ def summarize_job(job: Path) -> dict[str, Any]:
             "stop_after_decomposition",
             "probe_full_run_calls",
             "decomposition_scope",
+            "disagreement_scope",
         ):
-            if key in recorded:  # ADR-113, ADR-114
+            if key in recorded:  # ADR-113, ADR-114, ADR-121
                 summary[key] = recorded[key]
     finish = job / "finish-check-v1.json"
     if finish.is_file() and not finish.is_symlink():  # ADR-113: passed or refused
@@ -1149,6 +1188,7 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
         stop_after_decomposition=args.stop_after_decomposition,
         decomposition_scope=args.decomposition_scope,
         probe_full_run_cap=args.probe_full_run_cap,
+        disagreement_scope=args.disagreement_scope,
     )
     write_smoke_overlay(args.config, derived, values)
     settings = read_private_settings(derived)
@@ -1179,6 +1219,7 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
         "stop_after_decomposition": settings.stop_after_decomposition,
         "decomposition_scope": settings.decomposition_scope,  # ADR-114
         "probe_full_run_calls": settings.probe_full_run_calls,
+        "disagreement_scope": settings.disagreement_scope,  # ADR-121
     }
     print("effective settings: " + json.dumps(effective))
     wanted = (PROFILE, MODEL, args.cap, MAX_OUTPUT_TOKENS, MAX_REPORT_CALLS, args.deadline_seconds)
@@ -1202,6 +1243,7 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
         or settings.stop_after_decomposition is not args.stop_after_decomposition
         or settings.decomposition_scope != args.decomposition_scope
         or settings.probe_full_run_calls != args.probe_full_run_cap
+        or settings.disagreement_scope != args.disagreement_scope
     ):
         dump(evidence / "refused.json", {"reason": "effective settings mismatch", **effective})
         print("REFUSED: effective settings do not match the approved run")
@@ -1348,6 +1390,12 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     # earlier decomposition and plan requests and must be named in the approval record.
     parser.add_argument(
         "--decomposition-scope", choices=DECOMPOSITION_SCOPES, default=DEFAULT_DECOMPOSITION_SCOPE
+    )
+    # ADR-121 (Proposed): scoped-v1 lets a disagreement block only the targets it
+    # concerns during the run (g0); needs part-scope-v3 and --max-targets, and the
+    # approval record must name it.
+    parser.add_argument(
+        "--disagreement-scope", choices=DISAGREEMENT_SCOPES, default=DEFAULT_DISAGREEMENT_SCOPE
     )
     # ADR-062: optional owner permission identity to record a failed search-plan review
     # and continue; the approval record must name the same value under

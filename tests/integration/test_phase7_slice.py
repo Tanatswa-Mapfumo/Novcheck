@@ -1612,3 +1612,41 @@ def test_agreed_substantive_partial_still_receives_neutral_adjudication(
 
     monkeypatch.setattr(phase7, "run_phase7", reviewed)
     test_real_phase7_slice_supports_direct_partial_and_combination(tmp_path, "PARTIAL_POTENTIAL")
+
+
+@pytest.mark.parametrize("scoped", [False, True])
+def test_real_phase7_runs_and_freezes_under_a_sealed_disagreement_scope(tmp_path, scoped) -> None:
+    """ADR-121: a scope sealed in the manifest rules Gate A, the roles, the judges and
+    the store's checks through the whole run, and the frozen record carries it."""
+    from novelty_harness.adjudication.disagreement_scope import DisagreementScope
+    from novelty_harness.adjudication.frozen import FrozenAdjudication
+    from novelty_harness.application.phase7 import run_phase7
+    from novelty_harness.runtime.tracing.hashing import canonical_hash
+    from tests.unit.adjudication.test_disagreement_scope import DISPUTED, _disputed, _item
+    from tests.unit.adjudication.test_gates import _reseal
+
+    packet = _disputed(tmp_path)
+    if scoped:
+        scope = DisagreementScope(
+            graph_digest=canonical_hash(packet.manifest.mcu_graph),
+            items=(_item(DISPUTED[0], "STATED_UNKNOWN"), _item(DISPUTED[1], "STATED_UNKNOWN")),
+        )
+        packet = _reseal(packet, tmp_path, disagreement_scope=scope)
+    repository = SqlAlchemyEvidenceGraphRepository(graph_database(tmp_path))
+    try:
+        frozen = asyncio.run(
+            run_phase7(
+                packet.assessment_id,
+                context_id=packet.assessment_context_id,
+                repository=repository,
+                ports=_real_ports(packet),
+            )
+        )
+        assert isinstance(frozen, FrozenAdjudication)
+        assert frozen == repository.load_frozen_adjudication(
+            packet.assessment_id, adjudication_id=frozen.adjudication_id
+        )
+        limits = {f.target_id: f.limiting_factors for f in frozen.target_findings}
+        assert ("unresolved_graph_decomposition" in limits["mcu_control"]) is not scoped
+    finally:
+        repository.close()
