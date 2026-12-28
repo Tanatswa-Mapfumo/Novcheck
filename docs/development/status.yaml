@@ -573,7 +573,7 @@ compatibility_decisions:
     status: PROPOSED
     artifact: docs/architecture/decisions/ADR-119-steps-and-whole-configuration-are-not-parts.md
     branch: claude/v10-structural-set-aside (on ADR-118 c49ba9af)
-    scope: 'decomposition_scope part-scope-v3 = part-scope-v2 plus S1 (featureless candidates wholly inside their one combination are steps) and S2 (a candidate equal to the other reading''s combination is that combination), by quoted text only; each set-aside written to part-scope-v1.json and listed in the report'
+    scope: 'decomposition_scope part-scope-v3 = part-scope-v2 plus S1 (featureless candidates wholly inside their one combination are steps) and S2 (a candidate equal to the other reading''s combination is that combination), by quoted text only; each set-aside written to part-scope-v1.json and listed in the report; amendment structural-scope-v2 (research rule): a step both readings list for the same text stays a part in reading A; preflight: a scoped-v1 run must name a stated-unknown rule'
     user_approval: NONE (needs the owner card before any selection or merge)
     paid_calls: NONE
   ADR-120:

@@ -795,6 +795,11 @@ def _disagreement_rule_lines(notice: BackgroundNotice | None) -> list[str]:
 
 # ADR-125 onward: one sentence per research verdict rule a run named.
 _VERDICT_RULE_WORDS = {
+    "structural-scope-v2": (
+        "Research rule structural-scope-v2 (ADR-119 amendment): had both readings "
+        "listed something as a step quoting the same words or sentence, it was kept as "
+        "a part in one reading rather than dropped from both."
+    ),
     "existence-only-mechanism-v1": (
         "Research rule existence-only-mechanism-v1 (ADR-125): a part whose working your "
         "idea does not describe was still compared. It could be found to exist already "

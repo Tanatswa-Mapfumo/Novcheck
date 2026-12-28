@@ -22,7 +22,10 @@ from novelty_harness.adjudication.compact_display import (
     COMPACT_DISPLAY_VERSION,
     ROLE_PACKET_PROJECTION_KEY,
 )
-from novelty_harness.adjudication.disagreement_scope import SET_ASIDE_FEATURES
+from novelty_harness.adjudication.disagreement_scope import (
+    SET_ASIDE_FEATURES,
+    STRUCTURAL_SCOPE_V2,
+)
 from novelty_harness.adjudication.judge_no_decision import JUDGE_NO_DECISION_KEY, RECORD_NOTE
 from novelty_harness.adjudication.packet import AdjudicationCasePacket
 from novelty_harness.adjudication.prompts import RECOVERY_INSTRUCTION as PHASE7_RECOVERY_INSTRUCTION
@@ -1079,6 +1082,10 @@ async def _run_with_clients(
                 carry_set_aside_features=reference_profile
                 and settings.decomposition_scope == "part-scope-v3"
                 and SET_ASIDE_FEATURES in settings.verdict_rule_names,
+                # ADR-119 amendment (research rule structural-scope-v2 only).
+                keep_shared_steps=reference_profile
+                and settings.decomposition_scope == "part-scope-v3"
+                and STRUCTURAL_SCOPE_V2 in settings.verdict_rule_names,
             ),
             failure_dir=data_dir / "preparation",
         )

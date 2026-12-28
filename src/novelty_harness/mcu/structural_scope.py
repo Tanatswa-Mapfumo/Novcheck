@@ -130,11 +130,88 @@ def carried_features(
     return carried
 
 
+def _shares_text(c: MCUCandidate, d: MCUCandidate) -> bool:
+    """One candidate's excerpt holds, or lies inside, one of the other's."""
+    return any(t in u or u in t for t in c.source_support for u in d.source_support)
+
+
+def _sentences(text: str) -> set[str]:
+    flat = " ".join(text.split())
+    for mark in ".!?;":
+        flat = flat.replace(mark + " ", mark + "\n")
+    # Review F5: compared without closing punctuation, so a quote cut before its
+    # period still matches.
+    return {
+        part.strip().rstrip(".!?;").strip()
+        for part in flat.split("\n")
+        if part.strip().rstrip(".!?;").strip()
+    }
+
+
+def _shares_sentence(c: MCUCandidate, d: MCUCandidate) -> bool:
+    """ADR-119 amendment (review F2): one excerpt holds or lies inside the other's, or
+    the two quote a common sentence (partly overlapping quotes)."""
+    if _shares_text(c, d):
+        return True
+    mine: set[str] = set()
+    for t in c.source_support:
+        mine |= _sentences(t)
+    return any(mine & _sentences(t) for t in d.source_support)
+
+
 def apply_structural_scope(
-    left: MCUDecomposition, right: MCUDecomposition, *, carry_features: bool = False
+    left: MCUDecomposition,
+    right: MCUDecomposition,
+    *,
+    carry_features: bool = False,
+    keep_shared_steps: bool = False,
+) -> tuple[MCUDecomposition, MCUDecomposition, tuple[StructuralSetAside, ...]]:
+    """S1 and S2 as described above. With ``keep_shared_steps`` (structural-scope-v2,
+    ADR-119 amendment): whenever the outcome sets aside, as steps in both readings, a
+    candidate of A (or S2 sets the A one aside) and one of B that share text or a
+    sentence, the A candidate is kept, out of S1 and S2,
+    as a part and the whole scope is applied again. Kept candidates only grow, so this
+    ends; at the end no such pair has left both readings (review F1: the check is on
+    the outcome, so a chain through a newly kept combination is caught too)."""
+    if not keep_shared_steps:
+        return _apply(left, right, carry_features, frozenset())
+    guarded: frozenset[str] = frozenset()
+    while True:
+        result = _apply(left, right, carry_features, guarded)
+        b_by_id = {c.mcu.mcu_id: c for c in right.candidates}
+        dropped = {
+            name: [
+                r.item_id
+                for r in result[2]
+                if r.reading == name
+                and r.kind == "candidate"
+                # Review F4: an A candidate S2 sets aside counts as dropped too, and
+                # once guarded it is no longer eligible for S2 either.
+                and (r.rule == STEP or name == "A")
+            ]
+            for name in ("A", "B")
+        }
+        lost = {
+            a.mcu.mcu_id
+            for a in left.candidates
+            if a.mcu.mcu_id in dropped["A"]
+            and any(_shares_sentence(a, b_by_id[b]) for b in dropped["B"])
+        }
+        if not lost:
+            return result
+        guarded = guarded | lost
+
+
+def _apply(
+    left: MCUDecomposition,
+    right: MCUDecomposition,
+    carry_features: bool,
+    guarded: frozenset[str],
 ) -> tuple[MCUDecomposition, MCUDecomposition, tuple[StructuralSetAside, ...]]:
     readings: dict[Reading, MCUDecomposition] = {"A": left, "B": right}
     steps = {name: _steps(d) for name, d in readings.items()}
+    if guarded:  # ADR-119 amendment, structural-scope-v2
+        steps["A"] = {k: ids - guarded for k, ids in steps["A"].items() if ids - guarded}
     # Combinations that keep two or more members after their steps leave.
     kept: dict[Reading, list[CombinationCandidate]] = {
         name: [
@@ -198,7 +275,11 @@ def apply_structural_scope(
         eligible[name] = {}
         for c in d.candidates:
             mcu_id = c.mcu.mcu_id
-            if mcu_id in drop_c[name] or c.unresolved_questions:
+            if (
+                mcu_id in drop_c[name]
+                or c.unresolved_questions
+                or (name == "A" and mcu_id in guarded)
+            ):
                 continue
             # Reviews M2, R1 and R1'': never when any candidate of the other reading, a
             # step S1 sets aside included, shares text with it (a possible counterpart),

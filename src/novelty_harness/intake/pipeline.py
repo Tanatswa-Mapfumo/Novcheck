@@ -84,6 +84,7 @@ class UnderstandingComponents:
         structural_scope: bool = False,
         on_structural_set_aside: Callable[[list[dict[str, str]]], None] | None = None,
         carry_set_aside_features: bool = False,
+        keep_shared_steps: bool = False,
     ) -> None:
         if reconciliation_profile not in {"legacy-v1", "mcu-reference-plan-v1"}:
             raise ValueError("unsupported reconciliation profile")
@@ -111,6 +112,10 @@ class UnderstandingComponents:
         ):
             raise ValueError("carried features need the structural scope")
         self.carry_set_aside_features = carry_set_aside_features
+        # ADR-119 amendment: a step both readings list stays a part in reading A.
+        if keep_shared_steps and not structural_scope:
+            raise ValueError("the shared-step guard needs the structural scope")
+        self.keep_shared_steps = keep_shared_steps
         if intake_prompts not in INTAKE_PROMPTS:
             raise ValueError("unsupported intake prompts")
         # ADR-071: web/assessment.py selects intake-v2 on the reference profile only.
@@ -208,7 +213,10 @@ class UnderstandingComponents:
             raise ValueError("reconciliation candidate snapshot mismatch")
         if self.structural_scope and self.on_structural_set_aside is not None:
             left, right, set_aside = apply_structural_scope(
-                left, right, carry_features=self.carry_set_aside_features
+                left,
+                right,
+                carry_features=self.carry_set_aside_features,
+                keep_shared_steps=self.keep_shared_steps,
             )
             self.on_structural_set_aside([row.record() for row in set_aside])
         aligned = await align_decompositions(

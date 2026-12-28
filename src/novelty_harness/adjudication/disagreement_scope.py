@@ -87,6 +87,9 @@ STATED_UNKNOWN_RULES = (STATED_UNKNOWN_LIMITS, STATED_UNKNOWN_LIMITS_V2)
 #   features carried onto the combination holding its text, so the comparison checks
 #   them; applied when the readings are reconciled, sealed here like the others.
 SET_ASIDE_FEATURES = "set-aside-features-v1"
+# - structural-scope-v2 (ADR-119 amendment): S1 never sets aside, in both readings, a
+#   candidate both readings list as a step for the same text; applied before alignment.
+STRUCTURAL_SCOPE_V2 = "structural-scope-v2"
 VERDICT_RULES = (
     EXISTENCE_ONLY_MECHANISM,
     GENERAL_NOTE_NEW_ONLY,
@@ -94,6 +97,7 @@ VERDICT_RULES = (
     SET_ASIDE_FEATURES,
     STATED_UNKNOWN_LIMITS,
     STATED_UNKNOWN_LIMITS_V2,
+    STRUCTURAL_SCOPE_V2,
 )
 VerdictRule = Literal[
     "existence-only-mechanism-v1",
@@ -102,6 +106,7 @@ VerdictRule = Literal[
     "set-aside-features-v1",
     "stated-unknown-limits-v1",
     "stated-unknown-limits-v2",
+    "structural-scope-v2",
 ]
 STATED_UNKNOWN_LIMIT = "stated_unknown_new_verdict_withheld"
 EXISTENCE_ONLY_LIMIT = "mechanism_unstated_existence_only"
