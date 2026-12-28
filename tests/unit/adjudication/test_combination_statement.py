@@ -124,6 +124,11 @@ ALL = (PUMP, VALVE, TANK)
         ("In older designs the pump drives the valve.", (PUMP, VALVE), False),
         ("The water pump already drives the valve.", (PUMP, VALVE), True),
         ("The tank is full, and the same pump then drives the valve.", (PUMP, VALVE), True),
+        # Review round 8: a comma or colon does not open a fresh clause.
+        ("Probably, the pump drives the valve.", (PUMP, VALVE), False),
+        ("It is untrue: the pump drives the valve.", (PUMP, VALVE), False),
+        ("Nothing suggests that, in use, the pump drives the valve.", (PUMP, VALVE), False),
+        ("Hypothesis: the pump drives the valve.", (PUMP, VALVE), False),
     ],
 )
 def test_a_sentence_relates_two_members_only_with_a_relating_word(text, members, found) -> None:

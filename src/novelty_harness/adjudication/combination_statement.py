@@ -47,7 +47,9 @@ LINKING = frozenset("that which then also only directly automatically always alr
 # Round 6: a member after one of these is compared or excluded, not the subject.
 CONTRAST = frozenset("unlike like besides than as except instead".split())
 DETERMINERS = frozenset("the a an its their this these those each every".split())
-CLAUSE_STARTS = frozenset({",", ";", ":", "and"})
+# Round 8: a comma or colon does not start a clause here, so "Probably, the pump ..."
+# or "Hypothesis: the pump ..." keeps its hedge in front of the subject.
+CLAUSE_STARTS = frozenset({";", "and"})
 # Words that may not stand between the verb and its object: conjunctions, copulas
 # and every common preposition (only "on"/"off" after "switch"/"turn" may stand there)
 # (round 5: "starts after the valve", "stops near the valve" state order or place).
@@ -142,7 +144,7 @@ def stated_relation(text: str, members: Iterable[MCU], parts: Iterable[MCU]) -> 
             # switches and the valve", "pump supplies, valve spares") is not a verb.
             # Round 7: the first member must open its clause as the subject: only
             # an article or its own name words ("the water pump") may come before
-            # it since the sentence start or a comma, colon or "and". Word lists of
+            # it since the sentence start, ";" or "and". Word lists of
             # hedges and negations leak ("probably", "nothing suggests", "unlike a
             # bigger pump"); a subject opening the clause does not need them.
             start = max((t for t in range(i) if raw[t] in CLAUSE_STARTS), default=-1)
