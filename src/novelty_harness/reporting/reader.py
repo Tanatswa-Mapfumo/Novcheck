@@ -618,6 +618,45 @@ def _direct_match_evidence(view: _View, target_id: str) -> list[str]:
     ]
 
 
+def _wording_lines(notice: BackgroundNotice | None) -> list[str]:
+    """ADR-118: parts both readings found but described in different words."""
+    if notice is None or notice.wording is None:
+        return []
+    lines = [
+        "",
+        "## Parts the two readings described differently",
+        "",
+        "Each line is a part that both readings of your idea found but described in "
+        "different words. Both wordings are shown so you can check that it really is one "
+        "part.",
+        "",
+    ]
+    if notice.wording_unreadable:
+        return [*lines, "- The record of these parts could not be read."]
+    if not notice.wording:
+        return [*lines, "- none"]
+    for left, right, relation, notes in notice.wording:
+        lines.append(
+            f"- Reading A's part {_text(left)} and reading B's part {_text(right)}: "
+            + _RELATION_WORDS.get(relation, "matched")
+            + "."
+        )
+        lines += [f"  - {_text(note)}" for note in notes]
+    return lines
+
+
+_RELATION_WORDS = {
+    "EQUIVALENT": "treated as the same part",
+    "LEFT_SUBSUMES_RIGHT": "matched as related parts; reading A's description holds more, "
+    "so they are not counted as the same part",
+    "RIGHT_SUBSUMES_LEFT": "matched as related parts; reading B's description holds more, "
+    "so they are not counted as the same part",
+    "OVERLAPPING": "matched as related parts that only partly overlap, so they are not "
+    "counted as the same part",
+    "DISTINCT": "matched, but the readings link it differently; this stays an open disagreement",
+}
+
+
 def _background_lines(notice: BackgroundNotice | None) -> list[str]:
     """ADR-115: candidates the part-scope check kept as context and did not search."""
     if notice is None:
@@ -723,6 +762,7 @@ def _summary(
         )
     lines += _direct_match_lines(view)
     lines += _background_lines(background)
+    lines += _wording_lines(background)
     lines += ["", *_questions(view, sources_per_unit)]
     lines += [
         "",

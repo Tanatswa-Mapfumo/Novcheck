@@ -17,7 +17,7 @@ from novelty_harness.intake.models import NormalizationResult
 from novelty_harness.intake.normalization import FaithfulIdeaNormalizer
 from novelty_harness.intake.prompts import INTAKE_PROMPTS, IntakePrompts
 from novelty_harness.intake.sufficiency import StructuralSufficiencyAnalyzer, lower_resolution
-from novelty_harness.mcu.alignment import align_decompositions
+from novelty_harness.mcu.alignment import ALIGNMENT_RULES, AlignmentRule, align_decompositions
 from novelty_harness.mcu.context_retention import validate_context_retention
 from novelty_harness.mcu.decomposition import (
     IndependenceFocusedDecomposer,
@@ -79,6 +79,7 @@ class UnderstandingComponents:
         reconciliation_profile: Literal["legacy-v1", "mcu-reference-plan-v1"] = "legacy-v1",
         intake_prompts: IntakePrompts = "intake-v1",
         part_scope: bool = False,
+        alignment_rule: AlignmentRule = "exact-scope-v1",
     ) -> None:
         if reconciliation_profile not in {"legacy-v1", "mcu-reference-plan-v1"}:
             raise ValueError("unsupported reconciliation profile")
@@ -86,6 +87,12 @@ class UnderstandingComponents:
             raise ValueError("part scope requires the reference reconciliation profile")
         # ADR-114: parts are only what the idea is and does (decompositions v3).
         self.part_scope = part_scope
+        if alignment_rule not in ALIGNMENT_RULES:
+            raise ValueError("unsupported alignment rule")
+        if alignment_rule != "exact-scope-v1" and not part_scope:
+            raise ValueError("an alignment rule other than the original needs part scope")
+        # ADR-118: how the two readings' parts are paired.
+        self.alignment_rule: AlignmentRule = alignment_rule
         if intake_prompts not in INTAKE_PROMPTS:
             raise ValueError("unsupported intake prompts")
         # ADR-071: web/assessment.py selects intake-v2 on the reference profile only.
@@ -181,7 +188,9 @@ class UnderstandingComponents:
             raise ValueError("reconciliation requires both independent decompositions")
         if tuple(candidates) != tuple(c.mcu for c in left.candidates):
             raise ValueError("reconciliation candidate snapshot mismatch")
-        aligned = await align_decompositions(left, right, runner=self.runner)
+        aligned = await align_decompositions(
+            left, right, runner=self.runner, rule=self.alignment_rule
+        )
         self._pending.append(("mcu_alignment.json", aligned))
         if self.reconciliation_profile == "mcu-reference-plan-v1":
 
