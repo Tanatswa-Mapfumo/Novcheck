@@ -93,6 +93,74 @@ def test_part_item_blocks_its_part_and_combinations_with_it(tmp_path) -> None:
     assert ("stable_decomposition" in combined.missing_fields) == ("mcu_control" in members)
 
 
+def _linked(tmp_path):
+    """A packet whose first disagreement is reconciliation's combination-links text
+    for the packet's combination."""
+    from novelty_harness.mcu.reconciliation import COMBINATION_DISAGREEMENT
+
+    base = build_packet(tmp_path)
+    combination = base.manifest.mcu_graph.combinations[0]
+    text = COMBINATION_DISAGREEMENT + ", ".join(sorted(combination.member_ids))
+    disputed = (text, DISPUTED[1])
+    graph = base.manifest.mcu_graph.model_copy(update={"unresolved_disagreements": disputed})
+    cir = base.manifest.cir.model_copy(
+        update={"unknowns": (*base.manifest.cir.unknowns, DISPUTED[1])}
+    )
+    return _reseal(base, tmp_path, graph=graph, cir=cir), text, combination
+
+
+def test_combination_item_blocks_only_that_combination(tmp_path) -> None:
+    packet, text, graph_combination = _linked(tmp_path)
+    combination = _target(packet, kind="COMBINATION")
+    profile = next(p for p in packet.target_profiles if p.target_id == combination.id)
+    assert profile.combination_id == graph_combination.combination_id
+    scope = _scope(
+        packet,
+        ScopedDisagreement(
+            text=text, reach="COMBINATION", combination_ids=(profile.combination_id,)
+        ),
+        _item(DISPUTED[1], "STATED_UNKNOWN"),
+    )
+    combined, _ = evaluate_gate_a(packet, combination, disagreement_scope=scope)
+    assert "stable_decomposition" in combined.missing_fields
+    for member in profile.combination_members:
+        part, _ = evaluate_gate_a(
+            packet, TargetRef(kind="MCU", id=member), disagreement_scope=scope
+        )
+        assert "unresolved_graph_decomposition" not in part.limiting_factors
+
+
+@pytest.mark.parametrize(
+    ("reach", "combinations", "parts", "message"),
+    [
+        ("COMBINATION", ("c_none",), (), "text does not"),
+        ("COMBINATION", (), (), "text does not"),
+        ("PARTS", ("own",), (), "reach takes none"),
+        ("COMBINATION", ("own",), ("mcu_control",), "reach takes none"),
+    ],
+)
+def test_combination_ids_must_be_those_the_text_names(
+    tmp_path, reach, combinations, parts, message
+) -> None:
+    packet, text, graph_combination = _linked(tmp_path)
+    ids = tuple(graph_combination.combination_id if c == "own" else c for c in combinations)
+    item = ScopedDisagreement(text=text, reach=reach, combination_ids=ids, part_ids=parts)
+    scope = _scope(packet, item, _item(DISPUTED[1], "STATED_UNKNOWN"))
+    with pytest.raises(ValueError, match=message):
+        evaluate_gate_a(packet, CONTROL, disagreement_scope=scope)
+
+
+def test_combination_id_on_another_text_is_refused(tmp_path) -> None:
+    packet, _, graph_combination = _linked(tmp_path)
+    packet = _disputed(tmp_path / "other")
+    item = ScopedDisagreement(
+        text=DISPUTED[0], reach="COMBINATION", combination_ids=(graph_combination.combination_id,)
+    )
+    scope = _scope(packet, item, _item(DISPUTED[1], "STATED_UNKNOWN"))
+    with pytest.raises(ValueError, match="text does not"):
+        evaluate_gate_a(packet, CONTROL, disagreement_scope=scope)
+
+
 @pytest.mark.parametrize(
     ("mode", "blocked", "limit"),
     [("g0", True, None), ("g1", False, G1_LIMIT), ("g2", False, G2_LIMIT)],
@@ -353,7 +421,13 @@ def test_derive_traces_each_item_to_its_source() -> None:
 
     graph, idea, reconciliation, version, texts = _reconciled(unknown_text="said by both")
     scope = derive_disagreement_scope(graph, idea, reconciliation, version, global_mode="g2")
-    reach = {item.text: (item.reach, item.part_ids) for item in scope.items}
+    combination_ids = [
+        c.combination_id
+        for c in graph.combinations
+        if tuple(sorted(c.member_ids)) == ("mcu_control", "mcu_status")
+    ]
+    assert combination_ids
+    reach = {item.text: (item.reach, item.part_ids or item.combination_ids) for item in scope.items}
     assert reach == {
         texts["pair"]: ("PARTS", ("mcu_control",)),
         texts["pair_lost"]: ("EVERY_TARGET", ()),
@@ -363,7 +437,8 @@ def test_derive_traces_each_item_to_its_source() -> None:
         # Stated by the idea and also a failed test naming a part: the wider scope wins.
         texts["stated_and_test"]: ("PARTS", ("mcu_status",)),
         texts["review"]: ("EVERY_TARGET", ()),
-        texts["combination"]: ("PARTS", ("mcu_control", "mcu_status")),
+        # Correction: it reaches only the combination, never its members as parts.
+        texts["combination"]: ("COMBINATION", tuple(combination_ids)),
         texts["combination_lost"]: ("EVERY_TARGET", ()),
     }
     assert scope.global_mode == "g2"

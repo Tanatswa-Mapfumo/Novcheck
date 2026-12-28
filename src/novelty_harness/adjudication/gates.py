@@ -15,6 +15,7 @@ from novelty_harness.adjudication.disagreement_scope import (
     G1_LIMIT,
     G2_LIMIT,
     DisagreementScope,
+    combinations_named,
 )
 from novelty_harness.adjudication.models import TargetRef, TargetScoped
 from novelty_harness.adjudication.needs import (
@@ -195,11 +196,28 @@ def _evaluate_gate_a_json(
         for item in scope.items
     ):
         raise ValueError("Disagreement scope names an unknown the sealed idea does not state")
+    if scope is not None and any(
+        (item.reach != "PARTS" and item.part_ids)
+        or (item.reach != "COMBINATION" and item.combination_ids)
+        for item in scope.items
+    ):
+        raise ValueError("Disagreement scope gives ids to an item whose reach takes none")
+    if scope is not None and any(
+        item.reach == "COMBINATION"
+        and (
+            not item.combination_ids
+            or item.combination_ids != combinations_named(item.text, graph.combinations)
+        )
+        for item in scope.items
+    ):
+        raise ValueError("Disagreement scope names a combination the item's text does not")
     if scope is None:
         blocked, shown_global = bool(disagreements), False
     else:
         parts_reach, global_reach = scope.reaching(
-            profile.target_id, tuple(profile.combination_members)
+            profile.target_id,
+            tuple(profile.combination_members),
+            profile.combination_id if profile.target_kind == "COMBINATION" else None,
         )
         blocked = parts_reach or (global_reach and scope.global_mode == "g0")
         shown_global = global_reach and scope.global_mode != "g0"

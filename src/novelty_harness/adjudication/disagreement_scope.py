@@ -19,13 +19,14 @@ packet's graph through the MCU version's ``source_reconciliation_hash``. The pac
 itself is unchanged, so every Phase 7 request stays byte-identical.
 """
 
+from collections.abc import Iterable
 from typing import Literal
 
 from pydantic import ConfigDict
 
 from novelty_harness.domain.base import ContractModel
 from novelty_harness.domain.idea import CanonicalIdeaRepresentation
-from novelty_harness.domain.mcu import MCUGraph
+from novelty_harness.domain.mcu import MCUCombination, MCUGraph
 from novelty_harness.mcu.overrides import MCUVersion
 from novelty_harness.mcu.reconciliation import COMBINATION_DISAGREEMENT, ReconciliationResult
 from novelty_harness.runtime.tracing.hashing import canonical_hash
@@ -41,7 +42,9 @@ G2_LIMIT = "unresolved_global_item_shown"
 DISAGREEMENT_SCOPES = ("every-target", SCOPED_V1)
 DEFAULT_DISAGREEMENT_SCOPE = "every-target"
 
-Reach = Literal["STATED_UNKNOWN", "PARTS", "EVERY_TARGET"]
+# COMBINATION (correction of 28 Dec 2026): a combination-links disagreement reaches only
+# the graph combination(s) whose members it names, never those members as parts.
+Reach = Literal["STATED_UNKNOWN", "COMBINATION", "PARTS", "EVERY_TARGET"]
 
 
 class ScopedDisagreement(ContractModel):
@@ -49,6 +52,7 @@ class ScopedDisagreement(ContractModel):
     text: str
     reach: Reach
     part_ids: tuple[str, ...] = ()
+    combination_ids: tuple[str, ...] = ()
 
 
 class DisagreementScope(ContractModel):
@@ -58,20 +62,49 @@ class DisagreementScope(ContractModel):
     graph_digest: str
     items: tuple[ScopedDisagreement, ...]
 
-    def reaching(self, target_id: str, members: tuple[str, ...]) -> tuple[bool, bool]:
+    def reaching(
+        self, target_id: str, members: tuple[str, ...], combination_id: str | None = None
+    ) -> tuple[bool, bool]:
         """(an item tied to this target's parts, a global item) for a part, or a
-        combination with these members."""
+        combination with these members; ``combination_id`` is the graph id of a
+        combination target (its target id is derived from it)."""
         touched = {target_id, *members}
-        parts = any(i.reach == "PARTS" and touched & set(i.part_ids) for i in self.items)
+        parts = any(
+            (i.reach == "PARTS" and touched & set(i.part_ids))
+            or (
+                i.reach == "COMBINATION"
+                and combination_id is not None
+                and combination_id in i.combination_ids
+            )
+            for i in self.items
+        )
         return parts, any(i.reach == "EVERY_TARGET" for i in self.items)
 
 
+def combinations_named(text: str, combinations: Iterable[MCUCombination]) -> tuple[str, ...]:
+    """The graph ids of the combinations whose sorted members are exactly the members
+    a combination-links text names (as reconciliation writes it), else ()."""
+    if not text.startswith(COMBINATION_DISAGREEMENT):
+        return ()
+    members = tuple(text.removeprefix(COMBINATION_DISAGREEMENT).split(", "))
+    return tuple(
+        sorted(c.combination_id for c in combinations if tuple(sorted(c.member_ids)) == members)
+    )
+
+
 def _widest(found: list[tuple[Reach, tuple[str, ...]]]) -> tuple[Reach, tuple[str, ...]]:
+    """The widest reach among an item's sources: EVERY_TARGET, then PARTS (which also
+    reaches every combination holding those parts), then COMBINATION, then
+    STATED_UNKNOWN. The ids are part ids for PARTS and combination ids for
+    COMBINATION."""
     if not found or any(reach == "EVERY_TARGET" for reach, _ in found):
         return "EVERY_TARGET", ()
     parts = sorted({p for reach, ids in found if reach == "PARTS" for p in ids})
     if parts:
         return "PARTS", tuple(parts)
+    combinations = sorted({c for reach, ids in found if reach == "COMBINATION" for c in ids})
+    if combinations:
+        return "COMBINATION", tuple(combinations)
     return "STATED_UNKNOWN", ()
 
 
@@ -127,7 +160,6 @@ def derive_disagreement_scope(
         else:
             add(text, "EVERY_TARGET")
     stated = set(idea.unknowns)
-    combination_members = {tuple(sorted(c.member_ids)) for c in graph.combinations}
     items: list[ScopedDisagreement] = []
     for text in dict.fromkeys(graph.unresolved_disagreements):
         found = list(sources.get(text, []))
@@ -138,11 +170,18 @@ def derive_disagreement_scope(
             # Only a text that names exactly a graph combination's members, as
             # reconciliation writes it, is narrowed; any other text with this
             # opening (a model-written note) blocks every target.
-            members = tuple(text.removeprefix(COMBINATION_DISAGREEMENT).split(", "))
-            known = members in combination_members
-            found.append(("PARTS", members) if known else ("EVERY_TARGET", ()))
+            # It reaches only those combinations, never their members as parts.
+            known = combinations_named(text, graph.combinations)
+            found.append(("COMBINATION", known) if known else ("EVERY_TARGET", ()))
         reach, ids = _widest(found)
-        items.append(ScopedDisagreement(text=text, reach=reach, part_ids=ids))
+        items.append(
+            ScopedDisagreement(
+                text=text,
+                reach=reach,
+                part_ids=ids if reach == "PARTS" else (),
+                combination_ids=ids if reach == "COMBINATION" else (),
+            )
+        )
     return DisagreementScope(
         global_mode=global_mode, graph_digest=canonical_hash(graph), items=tuple(items)
     )
