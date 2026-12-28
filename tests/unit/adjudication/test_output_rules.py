@@ -57,6 +57,9 @@ SYSTEM_INPUT_LITERALS = frozenset(
         # ADR-117: a re-adjudication's scope, built by the system, never by a model.
         "Disagreement scope is not bound to this packet's graph",
         "Disagreement scope names an unknown the sealed idea does not state",
+        # ADR-117 correction: the same system-built scope.
+        "Disagreement scope gives ids to an item whose reach takes none",
+        "Disagreement scope names a combination the item's text does not",
         "Gate B target is absent from the sealed packet",
         "Gate C target is absent from the sealed packet",
         "GUARD_REJECTED requires a rejected outcome and its difference",

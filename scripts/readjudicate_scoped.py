@@ -44,6 +44,7 @@ from novelty_harness.runtime.tracing.hashing import canonical_json
 REACH_TEXT = {
     "STATED_UNKNOWN": "your own stated unknown; not counted as a disagreement",
     "PARTS": "blocks only these parts and the combinations that include them: {parts}",
+    "COMBINATION": "blocks only this combination, not its parts as targets: {combinations}",
     "EVERY_TARGET": {
         "g0": "names no part; blocks every target",
         "g1": "names no part; withholds every new verdict, never an 'already exists' one",
@@ -90,7 +91,14 @@ def summary(result: RescopedAdjudication) -> str:
         reach = REACH_TEXT[item.reach]
         if isinstance(reach, dict):
             reach = reach[scope.global_mode]
-        lines.append(f"- {item.text}: {reach.format(parts=', '.join(item.part_ids))}")
+        lines.append(
+            f"- {item.text}: {
+                reach.format(
+                    parts=', '.join(item.part_ids),
+                    combinations=', '.join(item.combination_ids),
+                )
+            }"
+        )
     return "\n".join(lines) + "\n"
 
 
