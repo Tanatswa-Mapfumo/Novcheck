@@ -3,7 +3,7 @@
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Literal, Protocol
 
 from novelty_harness.adjudication.context import SealedAssessmentContext
 from novelty_harness.adjudication.judge import JudgeFinding
@@ -110,6 +110,9 @@ class Phase7Ports:
     batch_roles: Phase7BatchRoles | None = None
     batch_roles_factory: Phase7BatchRolesFactory | None = None
     execution_budget: ExecutionBudgetPlanSink | None = None
+    # ADR-121: "scoped-v1" seals the run's own disagreement scope (g0) into the Phase 7
+    # manifest; the default "every-target" leaves the manifest as before.
+    disagreement_scope: Literal["every-target", "scoped-v1"] = "every-target"
 
     def __post_init__(self) -> None:
         if (

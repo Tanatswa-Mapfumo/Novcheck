@@ -98,6 +98,10 @@ class AlphaSettings(BaseSettings):
     decomposition_scope: Literal["original", "part-scope-v1", "part-scope-v2", "part-scope-v3"] = (
         "original"
     )
+    # ADR-121 (Proposed): "scoped-v1" seals the run's own ADR-117 scope (g0) into the
+    # Phase 7 manifest, so a disagreement blocks only the targets it concerns during the
+    # run itself. "every-target" (the default) leaves every request byte unchanged.
+    disagreement_scope: Literal["every-target", "scoped-v1"] = "every-target"
 
     @model_validator(mode="after")
     def bound_decomposition_scope(self) -> "AlphaSettings":
@@ -109,6 +113,11 @@ class AlphaSettings(BaseSettings):
             # ADR-115 follow-up: the part-scope counts are written with the finish check,
             # and the report list needs them, so the two go together.
             raise ValueError("part scope needs the finish check's maximum")
+        if self.disagreement_scope != "every-target" and (
+            self.decomposition_scope != "part-scope-v3" or self.max_targets is None
+        ):
+            # ADR-121: only with the v3 part rules and the finish check (stricter floor).
+            raise ValueError("scoped disagreement rule needs part-scope-v3 and the finish check")
         return self
 
     @model_validator(mode="after")
@@ -263,6 +272,7 @@ _OVERLAY_FIELDS = frozenset(
         "assumed_input_tokens_per_call",
         "stop_after_decomposition",
         "decomposition_scope",
+        "disagreement_scope",
         "probe_full_run_calls",
     }
 )

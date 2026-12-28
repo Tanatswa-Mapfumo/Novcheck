@@ -358,16 +358,22 @@ def finish_check(
     max_targets: int,
     assumed_input_tokens_per_call: int | None,
     full_run_calls: int | None = None,
+    every_target_judged: bool = False,
 ) -> FinishCheck:
     """``full_run_calls`` (a probe only): count the calls left against the cap of the
-    full run the probe stands in for, not the probe's own small cap."""
+    full run the probe stands in for, not the probe's own small cap.
+
+    ``every_target_judged`` (ADR-121, scoped disagreement rule): a target freed from the
+    disagreement check can open a neutral review even where both roles agree, so the
+    floor counts the judges' two calls for every target, not two in three. Stricter
+    only."""
     if parts < 1 or sources_per_part < 1 or documents < 1 or max_targets < 1:
         raise ValueError("finish check needs positive parts, sources, documents and maximum")
     targets = len(plan.partition.target_ids)
     revisions = -(-parts * PLANNING_REVISIONS_SEEN // PLANNING_PARTS_SEEN)
     phase6 = 2 * parts * sources_per_part
     rebuttals = 2
-    judges = 2 * (-(-2 * targets // 3))
+    judges = 2 * targets if every_target_judged else 2 * (-(-2 * targets // 3))
     floor = plan.known_mandatory_calls + revisions + phase6 + rebuttals + judges
     remaining = (
         plan.snapshot.remaining

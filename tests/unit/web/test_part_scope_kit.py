@@ -141,3 +141,52 @@ def test_part_scope_and_the_finish_check_maximum_go_together() -> None:
     with pytest.raises(ValueError, match="part scope needs the finish check's maximum"):
         AlphaSettings.model_validate(base)
     assert AlphaSettings.model_validate(base | {"max_targets": 8}).max_targets == 8
+
+
+def test_the_scoped_disagreement_rule_is_named_and_needs_part_scope_v3(tmp_path) -> None:
+    # ADR-121: default every-target, nothing written; scoped-v1 only with v3 and the
+    # finish check, and the record must name it.
+    assert live_smoke.parse(["--dry-run"]).disagreement_scope == "every-target"
+    base = private(tmp_path / "alpha.env", BASE_TEXT)
+    plain = tmp_path / "plain.env"
+    live_smoke.write_smoke_overlay(
+        base,
+        plain,
+        live_smoke.overrides(33, 5400, max_targets=8, decomposition_scope="part-scope-v3"),
+    )
+    assert "DISAGREEMENT_SCOPE" not in plain.read_text()
+    assert read_private_settings(plain).disagreement_scope == "every-target"
+    scoped = tmp_path / "scoped.env"
+    live_smoke.write_smoke_overlay(
+        base,
+        scoped,
+        live_smoke.overrides(
+            33,
+            5400,
+            max_targets=8,
+            decomposition_scope="part-scope-v3",
+            disagreement_scope="scoped-v1",
+        ),
+    )
+    assert read_private_settings(scoped).disagreement_scope == "scoped-v1"
+    for scope in ("part-scope-v1", "part-scope-v2"):
+        with pytest.raises(ValueError, match="part-scope-v3"):
+            live_smoke.overrides(
+                33, 5400, max_targets=8, decomposition_scope=scope, disagreement_scope="scoped-v1"
+            )
+    with pytest.raises(ValueError, match="disagreement scope"):
+        live_smoke.overrides(33, 5400, disagreement_scope="scoped-v9")
+    hand = BASE_TEXT + (
+        "\nNOVCHECK_ALPHA_LIVE_SMOKE_RUN=true\nNOVCHECK_ALPHA_MAX_TARGETS=8\n"
+        "NOVCHECK_ALPHA_DECOMPOSITION_SCOPE=part-scope-v1\n"
+        "NOVCHECK_ALPHA_DISAGREEMENT_SCOPE=scoped-v1\n"
+    )
+    with pytest.raises(ValueError):
+        read_private_settings(private(tmp_path / "hand.env", hand))
+    check = live_smoke.validate_approval
+    run = {"cap": 33, "deadline": 5400, "prior_calls": 136}
+    assert check(approval(), **run) == []
+    assert check(approval(), **run, disagreement_scope="scoped-v1")  # must be named
+    named = approval(disagreement_scope="scoped-v1")
+    assert check(named, **run, disagreement_scope="scoped-v1") == []
+    assert check(named, **run)  # a record naming it cannot run without it

@@ -81,6 +81,42 @@ class DisagreementScope(ContractModel):
         return parts, any(i.reach == "EVERY_TARGET" for i in self.items)
 
 
+def check_scope_binding(
+    scope: "DisagreementScope", graph: MCUGraph, unknowns: tuple[str, ...]
+) -> None:
+    """Refuse a scope that is not exactly this graph's: its digest, its items in order,
+    every stated-unknown item one of the idea's own unknowns, ids only where the reach
+    takes them, and combination ids exactly those the item's own text names. Gate A and
+    the sealed Phase 7 manifest (ADR-121) both check this."""
+    if scope.graph_digest != canonical_hash(graph) or [item.text for item in scope.items] != list(
+        dict.fromkeys(graph.unresolved_disagreements)
+    ):
+        raise ValueError("Disagreement scope is not bound to this packet's graph")
+    if any(item.reach == "STATED_UNKNOWN" and item.text not in unknowns for item in scope.items):
+        raise ValueError("Disagreement scope names an unknown the sealed idea does not state")
+    if any(
+        (item.reach != "PARTS" and item.part_ids)
+        or (item.reach != "COMBINATION" and item.combination_ids)
+        for item in scope.items
+    ):
+        raise ValueError("Disagreement scope gives ids to an item whose reach takes none")
+    parts = {m.mcu_id for m in graph.mcus}
+    if any(
+        item.reach == "PARTS" and (not item.part_ids or not set(item.part_ids) <= parts)
+        for item in scope.items
+    ):
+        raise ValueError("Disagreement scope names parts the graph does not have")
+    if any(
+        item.reach == "COMBINATION"
+        and (
+            not item.combination_ids
+            or item.combination_ids != combinations_named(item.text, graph.combinations)
+        )
+        for item in scope.items
+    ):
+        raise ValueError("Disagreement scope names a combination the item's text does not")
+
+
 def combinations_named(text: str, combinations: Iterable[MCUCombination]) -> tuple[str, ...]:
     """The graph ids of the combinations whose sorted members are exactly the members
     a combination-links text names (as reconciliation writes it), else ()."""

@@ -60,6 +60,8 @@ SYSTEM_INPUT_LITERALS = frozenset(
         # ADR-117 correction: the same system-built scope.
         "Disagreement scope gives ids to an item whose reach takes none",
         "Disagreement scope names a combination the item's text does not",
+        # ADR-121: a run's own scope is sealed by the system, never by a model.
+        "The sealed packet already carries a disagreement scope",
         "Gate B target is absent from the sealed packet",
         "Gate C target is absent from the sealed packet",
         "GUARD_REJECTED requires a rejected outcome and its difference",

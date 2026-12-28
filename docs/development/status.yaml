@@ -581,6 +581,13 @@ compatibility_decisions:
     artifact: docs/architecture/decisions/ADR-120-call-confirmed-pairing.md
     branch: claude/v10-call-confirmed-pairing (on ADR-119)
     scope: 'decomposition_scope part-scope-v3 alignment rule call-confirmed-v1: the align call (alignment-v3, pairs_to_check) also sees SUBSUMES and OVERLAPPING pairs; a pair settles only if original EQUIVALENT or mapped one to one and best or tied-best by score; an unmapped UNRESOLVED pair between two otherwise-settled parts is SEPARATE_PARTS_SHARED_TEXT, shown and not counted; nothing dropped'
+  ADR-121:
+    status: PROPOSED
+    artifact: docs/architecture/decisions/ADR-121-scoped-disagreement-during-the-run.md
+    branch: claude/v10-run18-stack-v3 (last commit)
+    scope: 'run setting disagreement_scope scoped-v1 (needs part-scope-v3 and max targets; record must name it): the run''s own ADR-117 scope (g0 only) is sealed in the Phase 7 manifest, so Gate A, roles, needs, neutral reviews, judges and store checks use it during the run; unset is byte-identical; report names the rule and lists every item; finish floor counts judges on every target'
+    user_approval: NONE (needs the owner card before any selection or merge)
+    paid_calls: NONE
   ADR-117:
     status: PROPOSED
     artifact: docs/architecture/decisions/ADR-117-disagreements-block-only-what-they-concern.md
