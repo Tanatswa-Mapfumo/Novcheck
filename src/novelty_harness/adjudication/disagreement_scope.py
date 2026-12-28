@@ -83,10 +83,15 @@ STATED_UNKNOWN_LIMITS = "stated-unknown-limits-v1"
 #   part withholds nothing; the report lists it as tied to no part.
 STATED_UNKNOWN_LIMITS_V2 = "stated-unknown-limits-v2"
 STATED_UNKNOWN_RULES = (STATED_UNKNOWN_LIMITS, STATED_UNKNOWN_LIMITS_V2)
+# - set-aside-features-v1 (ADR-128): a candidate the structural scope sets aside has its
+#   features carried onto the combination holding its text, so the comparison checks
+#   them; applied when the readings are reconciled, sealed here like the others.
+SET_ASIDE_FEATURES = "set-aside-features-v1"
 VERDICT_RULES = (
     EXISTENCE_ONLY_MECHANISM,
     GENERAL_NOTE_NEW_ONLY,
     GENERAL_NOTE_NEW_ONLY_V2,
+    SET_ASIDE_FEATURES,
     STATED_UNKNOWN_LIMITS,
     STATED_UNKNOWN_LIMITS_V2,
 )
@@ -94,6 +99,7 @@ VerdictRule = Literal[
     "existence-only-mechanism-v1",
     "general-note-new-only-v1",
     "general-note-new-only-v2",
+    "set-aside-features-v1",
     "stated-unknown-limits-v1",
     "stated-unknown-limits-v2",
 ]

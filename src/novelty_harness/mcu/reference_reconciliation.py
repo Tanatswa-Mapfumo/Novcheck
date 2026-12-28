@@ -442,13 +442,23 @@ def _combinations(
         identity = "comb_ref_" + key[:32]
         if key in result:
             old = result[key]
-            result[key] = old.model_copy(
-                update={
-                    "source_support": tuple(
-                        dict.fromkeys((*old.source_support, *original.source_support))
-                    )
-                }
-            )
+            update: dict[str, object] = {
+                "source_support": tuple(
+                    dict.fromkeys((*old.source_support, *original.source_support))
+                )
+            }
+            if combo.features:  # ADR-128: carried features of both copies are kept
+                # Equal features once; re-validated, so two different features under
+                # one id are refused, never one silently dropped (review m3).
+                update["combination"] = MCUCombination.model_validate(
+                    {
+                        **old.combination.model_dump(),
+                        "features": tuple(
+                            dict.fromkeys((*old.combination.features, *combo.features))
+                        ),
+                    }
+                )
+            result[key] = old.model_copy(update=update)
         else:
             result[key] = CombinationCandidate(
                 combination=MCUCombination(
@@ -460,6 +470,7 @@ def _combinations(
                         MCURelationship(subject=s, relation=r, object=o) for s, r, o in links
                     ),
                     provenance=provenance,
+                    features=combo.features,  # ADR-128; empty unless carried
                 ),
                 source_support=original.source_support,
             )

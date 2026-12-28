@@ -83,6 +83,7 @@ class UnderstandingComponents:
         alignment_rule: AlignmentRule = "exact-scope-v1",
         structural_scope: bool = False,
         on_structural_set_aside: Callable[[list[dict[str, str]]], None] | None = None,
+        carry_set_aside_features: bool = False,
     ) -> None:
         if reconciliation_profile not in {"legacy-v1", "mcu-reference-plan-v1"}:
             raise ValueError("unsupported reconciliation profile")
@@ -104,6 +105,12 @@ class UnderstandingComponents:
             raise ValueError("structural scope needs call-confirmed alignment and a record")
         self.structural_scope = structural_scope
         self.on_structural_set_aside = on_structural_set_aside
+        # ADR-128: a set-aside candidate's features go onto its holding combination.
+        if carry_set_aside_features and (
+            not structural_scope or reconciliation_profile != "mcu-reference-plan-v1"
+        ):
+            raise ValueError("carried features need the structural scope")
+        self.carry_set_aside_features = carry_set_aside_features
         if intake_prompts not in INTAKE_PROMPTS:
             raise ValueError("unsupported intake prompts")
         # ADR-071: web/assessment.py selects intake-v2 on the reference profile only.
@@ -200,7 +207,9 @@ class UnderstandingComponents:
         if tuple(candidates) != tuple(c.mcu for c in left.candidates):
             raise ValueError("reconciliation candidate snapshot mismatch")
         if self.structural_scope and self.on_structural_set_aside is not None:
-            left, right, set_aside = apply_structural_scope(left, right)
+            left, right, set_aside = apply_structural_scope(
+                left, right, carry_features=self.carry_set_aside_features
+            )
             self.on_structural_set_aside([row.record() for row in set_aside])
         aligned = await align_decompositions(
             left, right, runner=self.runner, rule=self.alignment_rule

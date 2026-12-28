@@ -1,9 +1,10 @@
 import re
+from collections.abc import Sequence
 
 from novelty_harness.domain.idea import ArtifactProvenance, CanonicalIdeaRepresentation
 from novelty_harness.domain.mcu import MCU, MCUCombination
 from novelty_harness.intake.normalization import GroundingError
-from novelty_harness.mcu.models import MCUCandidate, MCUDecomposition
+from novelty_harness.mcu.models import CombinationCandidate, MCUCandidate, MCUDecomposition
 from novelty_harness.mcu.part_scope import validate_part_scope
 from novelty_harness.mcu.prompts import (
     DECOMPOSITION_A_INSTRUCTION,
@@ -23,6 +24,15 @@ from novelty_harness.mcu.reference_prompts import (
 )
 from novelty_harness.ports.models import ContextBlock
 from novelty_harness.runtime.semantic.structured import SemanticRunner, SemanticTaskSpec
+
+ANSWERED_COMBINATION_FEATURES = "combination features are not part of an answer"
+
+
+def refuse_answered_combination_features(combinations: Sequence[CombinationCandidate]) -> None:
+    """ADR-128: a combination's features are carried only by the structural scope, never
+    taken from a model's answer (the answer schemas do not offer them)."""
+    if any(item.combination.features for item in combinations):
+        raise ValueError(ANSWERED_COMBINATION_FEATURES)
 
 
 def validate_graph(mcus: tuple[MCU, ...], combinations: tuple[MCUCombination, ...]) -> None:
@@ -203,6 +213,7 @@ async def _decompose(
     expected = "INDEPENDENCE_FOCUSED" if strategy == "a" else "RELATIONSHIP_FOCUSED"
     if result.strategy != expected or result.prompt_version != version:
         raise ValueError("decomposition strategy or prompt mismatch")
+    refuse_answered_combination_features(result.combinations)
     validate_decomposition(result, idea.original_input)
     if part_scope:
         validate_part_scope(result, idea)

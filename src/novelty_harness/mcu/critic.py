@@ -6,7 +6,10 @@ from novelty_harness.domain.base import ContractModel
 from novelty_harness.domain.idea import CanonicalIdeaRepresentation, NonBlankText
 from novelty_harness.domain.ids import MCUId
 from novelty_harness.mcu.alignment import DecompositionAlignment, normalized, signature
-from novelty_harness.mcu.decomposition import validate_decomposition
+from novelty_harness.mcu.decomposition import (
+    refuse_answered_combination_features,
+    validate_decomposition,
+)
 from novelty_harness.mcu.models import CombinationCandidate, MCUCandidate, MCUDecomposition
 from novelty_harness.mcu.prompts import CRITIC_INSTRUCTION, CRITIC_VERSION
 from novelty_harness.ports.models import ContextBlock
@@ -155,6 +158,8 @@ def validate_criticism(
                 and c.combination.statement == original.combination.statement
                 and expected_links
                 <= {(r.subject, r.relation, r.object) for r in c.combination.relationships}
+                # ADR-128: features carried onto a combination are never lost.
+                and set(original.combination.features) <= set(c.combination.features)
                 for c in proposal.combinations
             ):
                 raise ValueError("meaningful combination relationship lost during reconciliation")
@@ -178,5 +183,6 @@ async def criticize_structure(
             ContextBlock(label="alignment", text=alignment.model_dump_json()),
         ],
     )
+    refuse_answered_combination_features(proposal.combinations)  # ADR-128
     validate_criticism(proposal, idea, left, right)
     return proposal

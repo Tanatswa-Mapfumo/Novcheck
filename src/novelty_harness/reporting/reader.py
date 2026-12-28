@@ -691,6 +691,33 @@ _RELATION_WORDS = {
 }
 
 
+def _carried_lines(notice: BackgroundNotice | None) -> list[str]:
+    """ADR-128 (research rule set-aside-features-v1 only): features of a set-aside
+    candidate that the comparison checked as part of the combination holding it."""
+    if notice is None or notice.carried is None:
+        return []
+    lines = [
+        "",
+        "## Features of set-aside items, checked with their combination",
+        "",
+        "Each line is a feature of something set aside above. It was not dropped: the "
+        "comparison checked it as part of the combination that holds its words.",
+        "",
+    ]
+    if notice.carried_unreadable:
+        return [*lines, "- The record of these features could not be read."]
+    if not notice.carried:
+        return [*lines, "- none"]
+    for combination, label, features in notice.carried:
+        for source, concept in features:
+            reading, _, item = source.partition(":")
+            lines.append(
+                f"- Combination {_text(combination)} ({_text(label)}) was also checked "
+                f"for {_text(concept)}, from reading {_text(reading)}'s {_text(item)}."
+            )
+    return lines
+
+
 def _structural_lines(notice: BackgroundNotice | None) -> list[str]:
     """ADR-119 (part-scope-v3 only): steps and whole-configuration items set aside."""
     if notice is None or notice.structural is None:
@@ -783,6 +810,11 @@ _VERDICT_RULE_WORDS = {
         "no part held back only a 'new' verdict on every part, never an 'already "
         "exists' one; a question that names a part, or shares a phrase with its "
         "description, held back that part."
+    ),
+    "set-aside-features-v1": (
+        "Research rule set-aside-features-v1 (ADR-128): the features of anything set "
+        "aside as a step or as the whole arrangement were checked as part of the "
+        "combination holding it; they are listed near the end."
     ),
     "stated-unknown-limits-v1": (
         "Research rule stated-unknown-limits-v1 (ADR-127): something your idea says is "
@@ -945,6 +977,7 @@ def _summary(
     lines += _direct_match_lines(view)
     lines += _background_lines(background)
     lines += _structural_lines(background)
+    lines += _carried_lines(background)
     lines += _wording_lines(background)
     lines += _disagreement_lines(background)
     lines += ["", *_questions(view, sources_per_unit)]

@@ -31,6 +31,7 @@ STRUCTURAL_KEY = "structural_set_asides"
 UNREADABLE_RULES = "(unreadable)"  # ADR-125 onward: a malformed verdict_rules value
 DISAGREEMENT_SCOPE_RECORD = "disagreement_scope.json"  # ADR-121, in the assessment folder
 SCOPED_V1 = "scoped-v1"
+SET_ASIDE_FEATURES = "set-aside-features-v1"  # ADR-128; the same name as the scope's
 STRUCTURAL_RULES = frozenset({"step", "whole-configuration"})
 STRUCTURAL_KINDS = frozenset({"candidate", "combination"})
 ALIGNMENT_RECORD = "mcu_alignment.json"
@@ -95,6 +96,11 @@ class BackgroundNotice:
     # ADR-125 onward: the research verdict rules the run's settings name (scoped-v1 runs
     # only). Empty for every other run, so no report byte changes there.
     verdict_rules: tuple[str, ...] = ()
+    # ADR-128 (research rule set-aside-features-v1 only): per combination of the case
+    # graph that holds carried features, (combination id, label, ((source, concept),
+    # ...)) where source is "reading:candidate". None for every other run.
+    carried: tuple[tuple[str, str, tuple[tuple[str, str], ...]], ...] | None = None
+    carried_unreadable: bool = False
 
 
 class _Unreadable(ValueError):
@@ -278,10 +284,33 @@ def _load(job_dir: Path, asm_dir: Path) -> BackgroundNotice | None:
             else (UNREADABLE_RULES,)
         )
         notice = replace(notice, verdict_rules=rules)
+    if SET_ASIDE_FEATURES in notice.verdict_rules:
+        try:  # ADR-128: its own list
+            notice = replace(notice, carried=_carried(asm_dir))
+        except Exception:
+            notice = replace(notice, carried=(), carried_unreadable=True)
     try:  # ADR-121: its own list; the rule is named even when the list is unreadable
         return replace(notice, disagreements=_disagreements(asm_dir))
     except Exception:
         return replace(notice, disagreements=(), disagreements_unreadable=True)
+
+
+def _carried(asm_dir: Path) -> tuple[tuple[str, str, tuple[tuple[str, str], ...]], ...]:
+    from novelty_harness.domain.mcu import MCUGraph
+
+    graph = MCUGraph.model_validate_json((asm_dir / "mcu_graph.json").read_text(encoding="utf-8"))
+    rows: list[tuple[str, str, tuple[tuple[str, str], ...]]] = []
+    for combination in graph.combinations:
+        if not combination.features:
+            continue
+        features: list[tuple[str, str]] = []
+        for feature in combination.features:
+            parts = feature.feature_id.split(":")
+            if len(parts) < 4 or parts[0] != "carried":
+                raise _Unreadable("a combination feature that was not carried")
+            features.append((f"{parts[1]}:{parts[2]}", feature.concept))
+        rows.append((combination.combination_id, combination.label, tuple(features)))
+    return tuple(rows)
 
 
 def _disagreements(asm_dir: Path) -> tuple[tuple[str, str, tuple[str, ...]], ...]:
