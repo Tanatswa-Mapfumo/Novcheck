@@ -55,3 +55,21 @@ Under `part-scope-v3` only (alignment rule `call-confirmed-v1`, `apply_call_conf
 - (b) SUBSUMES or OVERLAPPING pairs the call confirms are still "related, not the same part" for reconciliation. Settling decides only which cross pairs are separate.
 - (c) The request changes under part-scope-v3, so this cannot be replayed exactly at 0 calls for pairs the v2 call was never shown.
 - No validator, store or limit change beyond the alignment check's listed set for `alignment-v3`.
+
+## Notes: research guards tested and not adopted (28 Dec 2026)
+
+The owner's research (Rule 2) proposed three guards on top of this rule. Each was scored at 0 calls against the gold pairs that the cloud and the Mac labelled independently and agreed for runs 15, 16 and 17 (16 true pairs). Per the build thread's ruling of 18:53 UTC, this rule is kept as built: the call breaks ties. None of the three guards is adopted.
+
+| Rule | True pairs settled (saved call) | Projected (call maps the gold pairs) | Wrong pairs settled |
+|---|---|---|---|
+| main | 5 | 5 | 0 |
+| ADR-120 | 9 | 12 | 0 |
+| ADR-120 plus the three guards | 7 | 10 | 0 |
+
+- **Tie guard** (a tie stays UNRESOLVED): not adopted. It loses run 17's switch pair, which only the call can settle.
+- **Mechanism-sentence guard** (mechanisms quoted from different sentences block): not adopted. It loses run 17's timer pair.
+- **Composite guard** (a composite pairs only with a composite): not adopted. The quote-containment test finds no composite in any of the three runs, so it neither allows nor stops anything there. Run 16's composite pair is lost for another reason, its link signatures (see the later rule on links).
+
+Precision was 1.0 for every rule, so these runs cannot tell the guards' safety value apart.
+
+**Adversarial pass (one false merge found).** Two left parts with no features and two right parts, all quoting one shared sentence, tie on every pair. If the call maps them swapped, this rule settles both swapped pairs. The two true pairs then become SEPARATE_PARTS_SHARED_TEXT, which is shown but not counted. The tie guard would have kept all four UNRESOLVED. A wrong mapping of pairs that do not tie settles nothing, because a pair that is not best is never settled. This is risk (a) above in its sharpest form: where the text cannot tell the parts apart, the call alone decides, and a wrong call settles silently, though the report lists every SEPARATE pair. The mechanism and composite guards would not stop this case: the left parts state no mechanism, and none is a composite.
