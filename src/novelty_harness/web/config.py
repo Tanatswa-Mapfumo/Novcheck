@@ -127,6 +127,7 @@ class AlphaSettings(BaseSettings):
             raise ValueError("scoped disagreement rule needs part-scope-v3 and the finish check")
         from novelty_harness.adjudication.disagreement_scope import (
             GENERAL_NOTE_RULES,
+            STATED_UNKNOWN_RULES,
             VERDICT_RULES,
         )
 
@@ -134,6 +135,7 @@ class AlphaSettings(BaseSettings):
             self.disagreement_scope != "scoped-v1"
             or not set(self.verdict_rule_names) <= set(VERDICT_RULES)
             or set(GENERAL_NOTE_RULES) <= set(self.verdict_rule_names)
+            or set(STATED_UNKNOWN_RULES) <= set(self.verdict_rule_names)
         ):
             raise ValueError("research verdict rules need scoped-v1 and known rule names")
         return self

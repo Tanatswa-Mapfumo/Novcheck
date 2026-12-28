@@ -67,6 +67,9 @@ DEFAULT_DISAGREEMENT_SCOPE = "every-target"
 #   if it shares a word or a five-word run with any, it reaches exactly those parts.
 #   An item that overlaps no part is a general note: it withholds every new verdict
 #   (G1_LIMIT), never an "already exists" one.
+# - stated-unknown-limits-v1 (ADR-127, research Rule 4): a stated unknown is read at
+#   Gate A only for the parts it overlaps (``parts_overlapped``; every target when it
+#   overlaps none), where it withholds every new verdict, never "already exists".
 EXISTENCE_ONLY_MECHANISM = "existence-only-mechanism-v1"
 GENERAL_NOTE_NEW_ONLY = "general-note-new-only-v1"
 # - general-note-new-only-v2 (ADR-126 amendment): as v1, but a single word matches only
@@ -75,10 +78,26 @@ GENERAL_NOTE_NEW_ONLY = "general-note-new-only-v1"
 #   of two consecutive content words. v1 stays selectable for comparison.
 GENERAL_NOTE_NEW_ONLY_V2 = "general-note-new-only-v2"
 GENERAL_NOTE_RULES = (GENERAL_NOTE_NEW_ONLY, GENERAL_NOTE_NEW_ONLY_V2)
-VERDICT_RULES = (EXISTENCE_ONLY_MECHANISM, GENERAL_NOTE_NEW_ONLY, GENERAL_NOTE_NEW_ONLY_V2)
+STATED_UNKNOWN_LIMITS = "stated-unknown-limits-v1"
+# - stated-unknown-limits-v2 (ADR-127 amendment): as v1, but an unknown that matches no
+#   part withholds nothing; the report lists it as tied to no part.
+STATED_UNKNOWN_LIMITS_V2 = "stated-unknown-limits-v2"
+STATED_UNKNOWN_RULES = (STATED_UNKNOWN_LIMITS, STATED_UNKNOWN_LIMITS_V2)
+VERDICT_RULES = (
+    EXISTENCE_ONLY_MECHANISM,
+    GENERAL_NOTE_NEW_ONLY,
+    GENERAL_NOTE_NEW_ONLY_V2,
+    STATED_UNKNOWN_LIMITS,
+    STATED_UNKNOWN_LIMITS_V2,
+)
 VerdictRule = Literal[
-    "existence-only-mechanism-v1", "general-note-new-only-v1", "general-note-new-only-v2"
+    "existence-only-mechanism-v1",
+    "general-note-new-only-v1",
+    "general-note-new-only-v2",
+    "stated-unknown-limits-v1",
+    "stated-unknown-limits-v2",
 ]
+STATED_UNKNOWN_LIMIT = "stated_unknown_new_verdict_withheld"
 EXISTENCE_ONLY_LIMIT = "mechanism_unstated_existence_only"
 
 # ADR-126: words too common to tie a note to a part. Matching more words only ever
@@ -244,6 +263,8 @@ class DisagreementScope(ContractModel):
             raise ValueError("verdict rules must be named once each, in sorted order")
         if set(GENERAL_NOTE_RULES) <= set(value):
             raise ValueError("verdict rules name both versions of the general-note rule")
+        if set(STATED_UNKNOWN_RULES) <= set(value):
+            raise ValueError("verdict rules name both versions of the stated-unknown rule")
         return value
 
     @model_serializer(mode="wrap")

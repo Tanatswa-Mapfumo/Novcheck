@@ -16,8 +16,12 @@ from novelty_harness.adjudication.disagreement_scope import (
     EXISTENCE_ONLY_MECHANISM,
     G1_LIMIT,
     G2_LIMIT,
+    STATED_UNKNOWN_LIMIT,
+    STATED_UNKNOWN_LIMITS,
+    STATED_UNKNOWN_RULES,
     DisagreementScope,
     check_scope_binding,
+    parts_overlapped_v2,
 )
 from novelty_harness.adjudication.models import TargetRef, TargetScoped
 from novelty_harness.adjudication.needs import (
@@ -168,16 +172,6 @@ def _evaluate_gate_a_json(
     sufficiency = packet.manifest.sufficiency
     graph = packet.manifest.mcu_graph
     disagreements = graph.unresolved_disagreements if isinstance(graph, MCUGraph) else ()
-    unresolved = " ".join((*packet.manifest.cir.unknowns, *disagreements)).casefold()
-    # ADR-071: a recognised part-kind sentence ("The kind of drive mechanism is not
-    # stated.") is not a statement that the mechanism is unknown, so it is left out of
-    # the mechanism check only. The topology and relationship-direction checks still
-    # read it, so such a sentence can never make Gate A less cautious there (Mac
-    # review, 27 Dec).
-    kinds = set(part_kind_unknowns(packet.manifest.cir))
-    unresolved_mechanism = " ".join(
-        (*(u for u in packet.manifest.cir.unknowns if u not in kinds), *disagreements)
-    ).casefold()
     missing: list[str] = []
     clarification: list[str] = []
     limits: list[str] = []
@@ -197,6 +191,33 @@ def _evaluate_gate_a_json(
         if not isinstance(graph, MCUGraph):
             raise ValueError("Disagreement scope is not bound to this packet's graph")
         check_scope_binding(scope, graph, packet.manifest.cir.unknowns)
+    unknowns = packet.manifest.cir.unknowns
+    stated_limit = False
+    stated_rules = set(STATED_UNKNOWN_RULES) & set(scope.rules if scope is not None else ())
+    if stated_rules and isinstance(graph, MCUGraph):
+        # ADR-127 (research Rule 4, selected runs only): a stated unknown withholds every
+        # new verdict on the parts it matches (on every target when it matches none).
+        # Only a limit is added: the keyword checks below still read every unknown, so
+        # a wrongly matched unknown can never free a missing field (review finding).
+        touched = {profile.target_id, *profile.combination_members}
+        # v2 (ADR-127 amendment): an unknown that matches no part withholds nothing.
+        unmatched_limits = STATED_UNKNOWN_LIMITS in stated_rules
+        stated_limit = any(
+            bool(touched & set(found))
+            if (found := parts_overlapped_v2(u, graph))
+            else unmatched_limits
+            for u in unknowns
+        )
+    unresolved = " ".join((*unknowns, *disagreements)).casefold()
+    # ADR-071: a recognised part-kind sentence ("The kind of drive mechanism is not
+    # stated.") is not a statement that the mechanism is unknown, so it is left out of
+    # the mechanism check only. The topology and relationship-direction checks still
+    # read it, so such a sentence can never make Gate A less cautious there (Mac
+    # review, 27 Dec).
+    kinds = set(part_kind_unknowns(packet.manifest.cir))
+    unresolved_mechanism = " ".join(
+        (*(u for u in unknowns if u not in kinds), *disagreements)
+    ).casefold()
     if scope is None:
         blocked, shown_global, general = bool(disagreements), False, False
     else:
@@ -240,6 +261,8 @@ def _evaluate_gate_a_json(
         limits.append(G1_LIMIT if scope.global_mode == "g1" else G2_LIMIT)
     if general and G1_LIMIT not in limits:
         limits.append(G1_LIMIT)
+    if stated_limit:
+        limits.append(STATED_UNKNOWN_LIMIT)
     # ADR-071: a part whose kind the input leaves open limits only the
     # targets that name it. A limit and an open question, never a missing field, so
     # the run is not paused, nothing is asked, and no research is added.
