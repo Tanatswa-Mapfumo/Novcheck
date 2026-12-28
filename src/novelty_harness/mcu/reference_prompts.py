@@ -53,8 +53,8 @@ unclear scope.
 """
 # ADR-114 (selector part-scope-v1, off unless selected): parts are only what the idea
 # is and does. The v2 decomposition texts above stay byte-identical; the plan is unchanged.
-PART_SCOPE_A_VERSION = "decomposition-a-v3"
-PART_SCOPE_B_VERSION = "decomposition-b-v3"
+PART_SCOPE_A_VERSION = "decomposition-a-v4"  # ADR-116 (v3: ADR-114)
+PART_SCOPE_B_VERSION = "decomposition-b-v4"
 _PART_SCOPE = """
 Part scope (ADR-114): a candidate is something the idea is or does: a component, a
 mechanism, a step of its operation, or a combination of these. Never drop one of those.
@@ -65,8 +65,14 @@ known. Those facts already sit in the CIR and stay there as context. A sentence 
 input can be both: when a sentence the CIR also holds as framing states what the idea is
 or does, keep the candidate and give its mechanism in the input's own words. A section
 heading is layout. A summary of other candidates (a section restating them, or a
-sequence of steps) is a combination of those candidates, with its statement and its
-steps as relationships, never a candidate beside them.
+sequence of steps) is a combination of those candidates, never a candidate beside them.
+Its statement keeps the steps in the input's own words; do not turn the steps into
+combination relationships. Give a combination relationship only where one excerpt of
+the combination's source_support contains a feature concept of each endpoint member and
+the relation words; when that excerpt names a part by a shorter name, add that name,
+exactly as written, as a feature of the member (it must occur in the member's own
+source_support). A combination relationship an earlier answer gave stays unless a
+re-ask names it.
 Native checks: a candidate with no mechanism whose statement only restates grounded CIR
 framing sentence by sentence is rejected, and so is a candidate with no mechanism whose
 sentences are spread over two or more smaller candidates, none holding them all. After

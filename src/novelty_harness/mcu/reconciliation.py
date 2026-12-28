@@ -18,6 +18,10 @@ from novelty_harness.mcu.models import MCUDecomposition
 from novelty_harness.mcu.prompts import CRITIC_VERSION
 from novelty_harness.runtime.semantic.structured import SemanticRunner
 
+# ADR-116: the fixed opening of a combination-links disagreement, counted by the
+# finish check.
+COMBINATION_DISAGREEMENT = "combination directed interpretations disagree: "
+
 
 class ReconciliationResult(ContractModel):
     model_config = ConfigDict(frozen=True)
@@ -90,9 +94,7 @@ def derive_reconciliation_result(
     left_combinations, right_combinations = combination_graphs(left), combination_graphs(right)
     for members in left_combinations.keys() & right_combinations.keys():
         if left_combinations[members] != right_combinations[members]:
-            unresolved.append(
-                "combination directed interpretations disagree: " + ", ".join(sorted(members))
-            )
+            unresolved.append(COMBINATION_DISAGREEMENT + ", ".join(sorted(members)))
             affected.update(members)
     for test in proposal.structural_tests:
         if test.passed is not True:

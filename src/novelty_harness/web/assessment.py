@@ -85,6 +85,7 @@ from novelty_harness.evidence.verification.prompts import (
 )
 from novelty_harness.intake.pipeline import UnderstandingComponents
 from novelty_harness.mcu.overrides import MCUVersion
+from novelty_harness.mcu.reconciliation import COMBINATION_DISAGREEMENT
 from novelty_harness.ports.adjudication import Phase7BatchRoles, Phase7Ports, Phase7TargetRoles
 from novelty_harness.ports.execution_budget import (
     BatchDispatchJournalPort,
@@ -1098,6 +1099,15 @@ async def _run_with_clients(
                 # ADR-114: what became of every candidate a part-scope re-ask named
                 # (counts only; per candidate in part-scope-v1.json).
                 record["part_scope"] = cast(JsonValue, understanding_runner.part_scope_summary())
+                # ADR-116: a reconciliation disagreement caps every output at exploratory;
+                # shown here (counts only) so it never passes silently. Refuses nothing.
+                disagreements = prepared.graph.unresolved_disagreements
+                record["decomposition_disagreements"] = {
+                    "unresolved": len(disagreements),
+                    "combination_links": sum(
+                        d.startswith(COMBINATION_DISAGREEMENT) for d in disagreements
+                    ),
+                }
             atomic_json(data_dir / "finish-check-v1.json", record)
             require_finishable(budget_plan, check)
             if settings.stop_after_decomposition:

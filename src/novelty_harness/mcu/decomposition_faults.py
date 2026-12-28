@@ -30,6 +30,34 @@ RULE = (
 )
 
 
+# ADR-116: every rule ``validate_decomposition`` applies, in its own order, so one
+# re-ask can name the items of every rule at once instead of only the first rule raised.
+VALIDATOR_ORDER = (
+    "candidate support absent from original",
+    "unsupported material MCU field",
+    "unsupported feature concept",
+    "duplicate feature IDs",
+    "dangling feature relationship",
+    "duplicate relationship",
+    "relationship predicate lacks input support",
+    "unsupported combination",
+    "duplicate MCU IDs",
+    "duplicate or colliding combination IDs",
+    "dangling combination member",
+    "dangling combination relationship",
+    "combination relationship predicate lacks input support",
+)
+COMBINATION_RELATION_RULE = (
+    " A combination relationship's endpoints are its member candidates' feature concepts "
+    "(a member's statement when it has none): one excerpt of the combination's "
+    "source_support must contain a feature concept of each endpoint member and the "
+    "relation words. When that excerpt names a part by a shorter name, add that name, "
+    "exactly as the excerpt writes it, as a feature of the member (it must occur in the "
+    "member's own source_support), or keep that step in the combination's statement and "
+    "give it no relationship."
+)
+
+
 def _excerpts(path: str, support: tuple[str, ...], original: str) -> list[str]:
     found: list[str] = []
     for j, excerpt in enumerate(support):
@@ -169,3 +197,21 @@ def decomposition_faults(message: str, result: MCUDecomposition, original: str) 
                         + _relation_reason(support, left, right)
                     )
     return tuple(found)
+
+
+def all_decomposition_faults(
+    result: MCUDecomposition, original: str
+) -> tuple[tuple[str, ...], str]:
+    """ADR-116: the items of every rule at fault, in the validator's rule order, and the
+    fixed rule text for them (the combination-endpoint sentence only when a combination
+    relationship is named for its endpoints or relation words). Each item text is named
+    once; one relationship can be named under two rules."""
+    found: list[str] = []
+    for message in VALIDATOR_ORDER:
+        for item in decomposition_faults(message, result, original):
+            if item not in found:
+                found.append(item)
+    combination = any(
+        ".combination.relationships[" in item and "endpoints" in item for item in found
+    )
+    return tuple(found), RULE + (COMBINATION_RELATION_RULE if combination else "")

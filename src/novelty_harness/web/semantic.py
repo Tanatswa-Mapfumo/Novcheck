@@ -36,7 +36,10 @@ from novelty_harness.mcu.alignment_faults import alignment_faults
 from novelty_harness.mcu.critic import ReconciliationProposal, validate_criticism
 from novelty_harness.mcu.decomposition import validate_decomposition
 from novelty_harness.mcu.decomposition_faults import RULE as DECOMPOSITION_RULE
-from novelty_harness.mcu.decomposition_faults import decomposition_faults
+from novelty_harness.mcu.decomposition_faults import (
+    VALIDATOR_ORDER as DECOMPOSITION_RULE_ORDER,
+)
+from novelty_harness.mcu.decomposition_faults import all_decomposition_faults, decomposition_faults
 from novelty_harness.mcu.models import MCUDecomposition
 from novelty_harness.mcu.part_scope import (
     FRAMING_MESSAGE,
@@ -347,6 +350,12 @@ def _native_detail(
                 )
             if message == SUMMARY_MESSAGE:
                 return describe_faults(summary_faults(result, idea), DECOMPOSITION_RULE, limit=None)
+            if message in DECOMPOSITION_RULE_ORDER and result.prompt_version in {
+                PART_SCOPE_A_VERSION,
+                PART_SCOPE_B_VERSION,
+            }:  # ADR-116: one re-ask names the items of every rule, not only the first
+                items, rule = all_decomposition_faults(result, idea.original_input)
+                return describe_faults(items, rule, limit=None)
             return describe_faults(
                 decomposition_faults(message, result, idea.original_input), DECOMPOSITION_RULE
             )

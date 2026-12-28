@@ -48,7 +48,7 @@ async def run(tmp_path, version: str, answers: list[dict[str, object]]):
 
 @pytest.mark.asyncio
 async def test_framing_candidates_are_named_and_the_trimmed_answer_is_accepted(tmp_path):
-    version = "decomposition-a-v3"
+    version = "decomposition-a-v4"
     result, texts = await run(
         tmp_path, version, [answer(version, trimmed=False), answer(version, trimmed=True)]
     )
@@ -84,7 +84,7 @@ def side(name: str, version: str, *, trimmed: bool) -> dict[str, object]:
 
 @pytest.mark.asyncio
 async def test_decomposition_b_gets_the_same_named_reask(tmp_path):
-    version = "decomposition-b-v3"
+    version = "decomposition-b-v4"
     provider = SequentialProvider(
         [side("B", version, trimmed=False), side("B", version, trimmed=True)]
     )
@@ -116,13 +116,13 @@ async def test_the_native_decomposer_applies_the_same_check():
         ReferenceRelationshipFocusedDecomposer,
     )
 
-    framing = _Fixed(answer("decomposition-a-v3", trimmed=False))
+    framing = _Fixed(answer("decomposition-a-v4", trimmed=False))
     with pytest.raises(ValueError, match="candidate restates idea framing"):
         await ReferenceIndependenceFocusedDecomposer(framing, part_scope=True).decompose_result(
             idea()
         )
-    assert framing.specs[0].prompt_version == "decomposition-a-v3"
-    trimmed = _Fixed(side("B", "decomposition-b-v3", trimmed=True))
+    assert framing.specs[0].prompt_version == "decomposition-a-v4"
+    trimmed = _Fixed(side("B", "decomposition-b-v4", trimmed=True))
     result = await ReferenceRelationshipFocusedDecomposer(
         trimmed, part_scope=True
     ).decompose_result(idea())
@@ -159,7 +159,7 @@ def summary_answer(version: str) -> dict[str, object]:
 
 @pytest.mark.asyncio
 async def test_a_summary_candidate_is_reasked_as_a_combination(tmp_path):
-    version = "decomposition-a-v3"
+    version = "decomposition-a-v4"
     fixed = summary_answer(version)
     candidates = fixed["candidates"]
     assert isinstance(candidates, list)
@@ -184,7 +184,7 @@ async def test_a_summary_candidate_is_reasked_as_a_combination(tmp_path):
 async def test_unfixed_framing_stops_after_the_attempt_limit_and_names_it_each_time(tmp_path):
     """Mac review F5: a decomposition that keeps its framing candidates stops at the
     attempt limit (one first request and two re-asks); it never continues."""
-    version = "decomposition-a-v3"
+    version = "decomposition-a-v4"
     provider = SequentialProvider([answer(version, trimmed=False) for _ in range(4)])
     runner = AlphaSemanticRunner(provider, recovery_dir=tmp_path, step_guards=True)
     with pytest.raises(ValueError, match="^candidate restates idea framing$"):
@@ -227,7 +227,7 @@ def _edit(data: dict[str, object], keep: set[int], **mcu: dict[str, object]) -> 
 async def test_a_set_aside_candidate_may_not_take_a_feature_with_it(tmp_path):
     """Mac review of ea284515: a named candidate may be left out only if each of its
     features is carried by a kept candidate or is in the framing it matched."""
-    version = "decomposition-a-v3"
+    version = "decomposition-a-v4"
     energy = cast(list[dict[str, Any]], answer(version, trimmed=False)["candidates"])[4]
     lamp = {"features": [*energy["mcu"]["features"], {"feature_id": "f_lamp", "concept": "lamp"}]}
     support = ["Timer controls lamp.", "The relay controller uses less energy than a fixed timer."]
@@ -259,7 +259,7 @@ async def test_a_set_aside_candidate_may_not_take_a_feature_with_it(tmp_path):
 
 @pytest.mark.asyncio
 async def test_background_set_aside_is_recorded_per_candidate(tmp_path):
-    version = "decomposition-a-v3"
+    version = "decomposition-a-v4"
     result, _ = await run(
         tmp_path, version, [answer(version, trimmed=False), answer(version, trimmed=True)]
     )
@@ -277,7 +277,7 @@ async def test_background_set_aside_is_recorded_per_candidate(tmp_path):
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("task", "name", "version"),
-    [("decompose_a", "A", "decomposition-a-v3"), ("decompose_b", "B", "decomposition-b-v3")],
+    [("decompose_a", "A", "decomposition-a-v4"), ("decompose_b", "B", "decomposition-b-v4")],
 )
 async def test_the_retention_reask_shows_the_answer_its_positions_refer_to(
     tmp_path, task, name, version
@@ -337,7 +337,7 @@ async def test_a_reask_that_loses_an_unnamed_part_or_steals_its_id_is_reasked(tm
     """Mac review of v3, MAT-2, through the runner: (b) the framing re-ask also drops an
     unnamed real part; (a) another candidate takes its id. Both are re-asked, and the
     answer that keeps the part is accepted."""
-    version = "decomposition-a-v3"
+    version = "decomposition-a-v4"
     result, texts = await run(
         tmp_path,
         version,
@@ -356,7 +356,7 @@ async def test_a_reask_that_loses_an_unnamed_part_or_steals_its_id_is_reasked(tm
 async def test_retention_that_is_never_fixed_ends_in_the_typed_stop_and_is_recorded(tmp_path):
     """Mac minors 5 and 7: exhausted retention re-asks stop the step, and the record is
     written with the stop."""
-    version = "decomposition-a-v3"
+    version = "decomposition-a-v4"
     provider = SequentialProvider(
         [answer(version, trimmed=False), _dropped(version), _dropped(version)]
     )
@@ -400,7 +400,7 @@ def test_part_scope_summary_counts_per_task_and_outcome(tmp_path):
 async def test_a_reask_that_drops_a_part_whose_concepts_live_elsewhere_is_reasked(tmp_path):
     """Fourth-round review (material), through the runner: dropping "Sensor enables
     Timer." (concepts carried elsewhere), its relationship and the combination."""
-    version = "decomposition-a-v3"
+    version = "decomposition-a-v4"
     dropped = _edit(answer(version, trimmed=False), {0, 1})
     result, texts = await run(
         tmp_path, version, [answer(version, trimmed=False), dropped, answer(version, trimmed=True)]
@@ -437,7 +437,7 @@ async def test_a_summary_left_out_keeps_its_own_relationship(tmp_path, combinati
     """Mac review of v4, MAT-A (its probe), and m1: the framing re-ask also names the
     summary; leaving the summary out loses its relationship and is re-asked. Mac review
     of v5, m-a: also with no combination left in the answer."""
-    version = "decomposition-a-v3"
+    version = "decomposition-a-v4"
     first = _with_summary(version, trimmed=False)
     left_out = answer(version, trimmed=True)
     if not combination:
@@ -468,7 +468,7 @@ async def test_a_later_rejected_answer_is_not_a_baseline(tmp_path):
     """Mac review of v4, m2: answer 2 (rejected again) adds an unnamed candidate that
     answer 1 did not have as one; answer 3 may leave it out, since answer 1 is the
     baseline."""
-    version = "decomposition-a-v3"
+    version = "decomposition-a-v4"
     statement = "The relay controller uses less energy than a fixed timer."
     second = _edit(answer(version, trimmed=False), {0, 1, 2, 3, 4}, c4={"mechanism": statement})
     result, texts = await run(
@@ -506,7 +506,7 @@ def _with_lookalike(version: str, *, combination: bool) -> dict[str, object]:
 async def test_a_lookalike_relationship_does_not_hold_a_summary_relationship(tmp_path, combination):
     """Mac review of v5, MAT-B: "Sensor housing controls lamp holder" does not stand in
     for the left-out summary's "Sensor controls lamp"; re-asked, then the typed stop."""
-    version = "decomposition-a-v3"
+    version = "decomposition-a-v4"
     # The lookalike part is quoted from the input, so only retention can refuse it.
     base = idea()
     grounded = base.model_copy(
@@ -554,7 +554,7 @@ def _reused_id_answers(version: str, *, keep_first: bool) -> list[dict[str, obje
 async def test_a_reused_id_gives_each_named_statement_its_own_row(tmp_path, keep_first):
     """Mac review of ADR-115, M1: rows are keyed by rule and statement, never by id, so
     both set-asides are recorded, and a kept first statement does not hide the second."""
-    version = "decomposition-a-v3"
+    version = "decomposition-a-v4"
     result, texts = await run(tmp_path, version, _reused_id_answers(version, keep_first=keep_first))
     assert len(texts) == 3
     record = json.loads((tmp_path / "part-scope-v1.json").read_text())

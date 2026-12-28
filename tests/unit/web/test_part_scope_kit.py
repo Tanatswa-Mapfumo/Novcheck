@@ -101,6 +101,12 @@ def test_the_job_summary_shows_the_scope_and_the_finish_check(tmp_path) -> None:
     assert summary["decomposition_scope"] == "part-scope-v1" and summary["max_targets"] == 8
     assert summary["finish_check"]["refusals"] == ["TARGETS_ABOVE_MAXIMUM"]
     assert summary["finish_check"]["finish_floor"] == 126
+    assert "decomposition_disagreements" not in summary["finish_check"]  # only when recorded
+    checked = json.loads((job / "finish-check-v1.json").read_text())
+    checked["decomposition_disagreements"] = {"unresolved": 2, "combination_links": 1}
+    (job / "finish-check-v1.json").write_text(json.dumps(checked))
+    shown = live_smoke.summarize_job(job)["finish_check"]["decomposition_disagreements"]
+    assert shown == {"unresolved": 2, "combination_links": 1}  # ADR-116
     (job / "finish-check-v1.json").write_text("not json")
     assert live_smoke.summarize_job(job)["finish_check"] == "unreadable"
 

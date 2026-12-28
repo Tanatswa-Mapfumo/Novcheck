@@ -232,8 +232,8 @@ def test_the_summary_fault_names_positions_and_asks_for_a_combination() -> None:
 def test_versions_and_texts_extend_the_earlier_ones_byte_for_byte() -> None:
     assert REFERENCE_A_VERSION == "decomposition-a-v2"
     assert (PART_SCOPE_A_VERSION, PART_SCOPE_B_VERSION) == (
-        "decomposition-a-v3",
-        "decomposition-b-v3",
+        "decomposition-a-v4",
+        "decomposition-b-v4",
     )
     assert PART_SCOPE_A_INSTRUCTION.startswith(REFERENCE_A_INSTRUCTION)
     assert PART_SCOPE_B_INSTRUCTION.startswith(REFERENCE_B_INSTRUCTION)
