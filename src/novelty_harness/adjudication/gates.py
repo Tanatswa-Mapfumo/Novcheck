@@ -12,6 +12,8 @@ from novelty_harness.adjudication.counterfactual import (
     validate_counterfactual,
 )
 from novelty_harness.adjudication.disagreement_scope import (
+    EXISTENCE_ONLY_LIMIT,
+    EXISTENCE_ONLY_MECHANISM,
     G1_LIMIT,
     G2_LIMIT,
     DisagreementScope,
@@ -214,7 +216,12 @@ def _evaluate_gate_a_json(
             limits.append("unresolved_graph_decomposition")
     else:
         if profile.mechanism is None:
-            if not profile.relationships or "mechanism" in unresolved_mechanism:
+            if scope is not None and EXISTENCE_ONLY_MECHANISM in scope.rules:
+                # ADR-125 (research Rule 7, selected runs only): no stated mechanism
+                # limits the part to an "already exists" answer; it neither blocks it
+                # nor asks for input.
+                limits.append(EXISTENCE_ONLY_LIMIT)
+            elif not profile.relationships or "mechanism" in unresolved_mechanism:
                 missing.append("mechanism")
                 limits.append("unknown_material_mechanism")
             else:

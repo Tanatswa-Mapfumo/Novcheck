@@ -1,6 +1,6 @@
 """Deterministic per-target verdict and claim-language permissions."""
 
-from novelty_harness.adjudication.disagreement_scope import G1_LIMIT
+from novelty_harness.adjudication.disagreement_scope import EXISTENCE_ONLY_LIMIT, G1_LIMIT
 from novelty_harness.adjudication.frozen import LanguagePermissionClass, TargetFinding
 from novelty_harness.adjudication.gates import (
     GateAFinding,
@@ -116,14 +116,28 @@ class VerdictPermissionPolicy:
                 )
             )
         )
-        if input_ready and negative_permission and stable and (direct_negative or partial_negative):
+        # ADR-125 (selected runs only): a part with no stated mechanism may be found to
+        # exist only where a source directly shows it as described; never new.
+        existence_only = EXISTENCE_ONLY_LIMIT in gate_a.limiting_factors
+        if (
+            input_ready
+            and negative_permission
+            and stable
+            and (direct_negative or (partial_negative and not existence_only))
+        ):
             verdict = VerdictState.NOT_NOVEL_AT_CLAIMED_LEVEL
             language = (LanguagePermissionClass.CLAIM_SPECIFIC_NEGATIVE,)
             decisive = gate_c.comparison_ids
             supporting = gate_c.passage_ids
         # ADR-117 g1 (selected runs only): a global disagreement withholds every new
         # verdict but never an "already exists" one. The limit is absent by default.
-        elif input_ready and stable and potential and G1_LIMIT not in gate_a.limiting_factors:
+        elif (
+            input_ready
+            and stable
+            and potential
+            and G1_LIMIT not in gate_a.limiting_factors
+            and not existence_only
+        ):
             verdict = (
                 VerdictState.STRONG_EVIDENCE_OF_NOVELTY
                 if gate_a.state == "ASSESSABLE"

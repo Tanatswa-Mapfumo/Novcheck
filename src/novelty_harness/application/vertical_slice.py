@@ -119,6 +119,7 @@ def _live_disagreement_scope(
     idea: CanonicalIdeaRepresentation,
     graph: MCUGraph,
     artifacts: dict[str, ContractModel],
+    rules: tuple[str, ...] = (),
 ) -> DisagreementScope:
     """ADR-121: the run's own scope (scoped-v1, g0), derived from the reconciliation and
     MCU version this run's reconciler just produced; refused unless both are there and
@@ -141,6 +142,7 @@ def _live_disagreement_scope(
         if isinstance(construction, ReconciliationConstructionV1)
         else None,
         review=review if isinstance(review, StructuralReviewV2) else None,
+        rules=rules,  # ADR-125 onward: the record's research verdict rules
     )
 
 
@@ -970,7 +972,9 @@ async def run_vertical_slice(
             )
             artifact_writer.write_json(record.assessment_id, "canonical_idea.json", idea)
             scope = (
-                _live_disagreement_scope(idea, graph, reconciled_artifacts)
+                _live_disagreement_scope(
+                    idea, graph, reconciled_artifacts, tuple(phase7.verdict_rules)
+                )
                 if phase7.disagreement_scope == "scoped-v1"
                 else None
             )

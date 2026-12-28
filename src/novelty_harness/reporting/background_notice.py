@@ -28,6 +28,7 @@ PART_SCOPE = "part-scope-v1"
 PART_SCOPE_V2 = "part-scope-v2"  # ADR-118: part-scope-v1 plus mutual-best alignment
 PART_SCOPE_V3 = "part-scope-v3"  # ADR-119: v2 plus steps and whole configuration
 STRUCTURAL_KEY = "structural_set_asides"
+UNREADABLE_RULES = "(unreadable)"  # ADR-125 onward: a malformed verdict_rules value
 DISAGREEMENT_SCOPE_RECORD = "disagreement_scope.json"  # ADR-121, in the assessment folder
 SCOPED_V1 = "scoped-v1"
 STRUCTURAL_RULES = frozenset({"step", "whole-configuration"})
@@ -91,6 +92,9 @@ class BackgroundNotice:
     # changes there.
     disagreements: tuple[tuple[str, str, tuple[str, ...]], ...] | None = None
     disagreements_unreadable: bool = False
+    # ADR-125 onward: the research verdict rules the run's settings name (scoped-v1 runs
+    # only). Empty for every other run, so no report byte changes there.
+    verdict_rules: tuple[str, ...] = ()
 
 
 class _Unreadable(ValueError):
@@ -264,6 +268,16 @@ def _load(job_dir: Path, asm_dir: Path) -> BackgroundNotice | None:
         return notice
     if rule != SCOPED_V1:
         return replace(notice, disagreements=(), disagreements_unreadable=True)
+    if "verdict_rules" in settings:  # ADR-125 onward: never omitted silently
+        named = settings["verdict_rules"]
+        rules = (
+            tuple(str(r) for r in cast(list[object], named))
+            if isinstance(named, list)
+            and named
+            and all(isinstance(r, str) for r in cast(list[object], named))
+            else (UNREADABLE_RULES,)
+        )
+        notice = replace(notice, verdict_rules=rules)
     try:  # ADR-121: its own list; the rule is named even when the list is unreadable
         return replace(notice, disagreements=_disagreements(asm_dir))
     except Exception:
