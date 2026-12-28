@@ -1,7 +1,12 @@
 import json
 from typing import Literal
 
-from pydantic import ConfigDict
+from pydantic import (
+    ConfigDict,
+    SerializationInfo,
+    SerializerFunctionWrapHandler,
+    model_serializer,
+)
 
 from novelty_harness.domain.base import ContractModel
 from novelty_harness.domain.idea import NonBlankText
@@ -9,6 +14,7 @@ from novelty_harness.domain.ids import MCUId
 from novelty_harness.domain.mcu import MCU
 from novelty_harness.mcu.models import MCUCandidate, MCUDecomposition
 from novelty_harness.ports.models import ContextBlock
+from novelty_harness.runtime.semantic.reask import StepVerdictChanged
 from novelty_harness.runtime.semantic.structured import SemanticRunner, SemanticTaskSpec
 
 ALIGNMENT_VERSION = "alignment-v2"
@@ -76,6 +82,19 @@ class DecompositionAlignment(ContractModel):
     unmatched_left: tuple[MCUId, ...]
     unmatched_right: tuple[MCUId, ...]
     prompt_version: NonBlankText = ALIGNMENT_VERSION
+    # ADR-123 (call-confirmed-v1 only): set when the alignment call's answer was still
+    # refused after its re-ask, so the run went on with no mapping. Left out when unset,
+    # so every other alignment record stays byte-identical.
+    call_refused: NonBlankText | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_unset_refusal(
+        self, handler: SerializerFunctionWrapHandler, info: SerializationInfo
+    ) -> dict[str, object]:
+        data = handler(self)
+        if self.call_refused is None:
+            data.pop("call_refused", None)
+        return data
 
 
 class FeaturePair(ContractModel):
@@ -105,7 +124,14 @@ ALIGNMENT_V3_NOTES: dict[str, tuple[str, str]] = {
     message: (category, note.replace("unresolved_pairs", "pairs_to_check"))
     for message, (category, note) in ALIGNMENT_NOTES.items()
 }
+# Not re-asked; under ADR-123's call-confirmed-v1 a version mismatch settles nothing.
 ALIGNMENT_TERMINAL = frozenset({"alignment version mismatch", "unsupported alignment rule"})
+# ADR-123: under call-confirmed-v1 these refusals of the call's answer leave the pairs as
+# the deterministic rule judged them (as a call that maps nothing does), never end the run.
+CALL_REFUSALS = frozenset({"invalid semantic alignment references", "alignment version mismatch"})
+CALL_REFUSED_NOTE = (
+    "The alignment call's answer was refused ({reason}); no pair was settled by the call"
+)
 
 
 class AlignmentProposal(ContractModel):
@@ -585,6 +611,33 @@ def check_alignment_references(
     return mappings
 
 
+async def _call(
+    runner: SemanticRunner,
+    left: MCUDecomposition,
+    right: MCUDecomposition,
+    pairs: list[MCUAlignmentPair],
+    unresolved: list[tuple[str, str]],
+    version: str,
+    confirmed: bool,
+) -> dict[tuple[str, str], SemanticMapping]:
+    listed = [{"left_mcu_id": a, "right_mcu_id": b} for a, b in unresolved]
+    proposal = await runner.run(
+        SemanticTaskSpec("align_mcus", version, AlignmentProposal),
+        ALIGNMENT_V3_INSTRUCTION if confirmed else ALIGNMENT_INSTRUCTION,
+        [
+            ContextBlock(
+                label="pairs_to_check" if confirmed else "unresolved_pairs",
+                text=json.dumps(listed),
+            ),
+            ContextBlock(label="left", text=left.model_dump_json()),
+            ContextBlock(label="right", text=right.model_dump_json()),
+        ],
+    )
+    if proposal.prompt_version != version:
+        raise ValueError("alignment version mismatch")
+    return check_alignment_references(proposal, pairs)
+
+
 async def align_decompositions(
     left: MCUDecomposition,
     right: MCUDecomposition,
@@ -603,23 +656,18 @@ async def align_decompositions(
     unresolved = [
         (p.left_mcu_id, p.right_mcu_id) for p in pairs if p.relation in listed_relations(version)
     ]
+    refused: str | None = None
     if runner is not None and unresolved:
-        listed = [{"left_mcu_id": a, "right_mcu_id": b} for a, b in unresolved]
-        proposal = await runner.run(
-            SemanticTaskSpec("align_mcus", version, AlignmentProposal),
-            ALIGNMENT_V3_INSTRUCTION if confirmed else ALIGNMENT_INSTRUCTION,
-            [
-                ContextBlock(
-                    label="pairs_to_check" if confirmed else "unresolved_pairs",
-                    text=json.dumps(listed),
-                ),
-                ContextBlock(label="left", text=left.model_dump_json()),
-                ContextBlock(label="right", text=right.model_dump_json()),
-            ],
-        )
-        if proposal.prompt_version != version:
-            raise ValueError("alignment version mismatch")
-        mappings = check_alignment_references(proposal, pairs)
+        try:
+            mappings = await _call(runner, left, right, pairs, unresolved, version, confirmed)
+        except StepVerdictChanged as error:
+            if not confirmed:
+                raise
+            refused = str(error)
+        except ValueError as error:
+            if not confirmed or str(error) not in CALL_REFUSALS:
+                raise
+            refused = str(error)
         for index, pair in enumerate(pairs):
             mapping = mappings.get((pair.left_mcu_id, pair.right_mcu_id))
             if pair.relation != "UNRESOLVED":
@@ -654,6 +702,7 @@ async def align_decompositions(
             )
     return DecompositionAlignment(
         prompt_version=version,
+        call_refused=None if refused is None else CALL_REFUSED_NOTE.format(reason=refused),
         pairs=tuple(pairs),
         unmatched_left=tuple(
             c.mcu.mcu_id
