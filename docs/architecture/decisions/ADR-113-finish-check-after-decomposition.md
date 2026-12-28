@@ -65,7 +65,7 @@ Tests: `tests/integration/test_finish_check_live_smoke.py` (a 15-call probe judg
 
 ## Amendment (28 Dec 2026, Mac review minors 1 to 4 of 10e789ca)
 
-On `claude/v10-finish-check-minors`, one commit on main bdb56f8. Refuses at most one call earlier; nothing else changes.
+On `claude/v10-finish-check-minors`, one commit on main bdb56f8. Refuses at most one call earlier; nothing else changes. Accepted under the owner card cmsg_013vPvbKqECnSwXDG4Wp1FhmUrREipdqHXiLGHkf29Y9cN, 27 Dec 2026 17:09:20 UTC, "Yes, build both fixes", after the Mac review of eb82caf8 (CONFORMING WITH FINDINGS, minors only). Correction from that review: "at most one call earlier" holds for 1 to 24 parts; the floor rises by up to 2 calls from 28 parts and up to 3 from 52 parts (checked over 76,032 cases: never lower, no refusal lost). The worker tests for minor 4 guard existing behaviour (they pass on the old code); the re-ask rate tests fail on it.
 - Minor 1: planning re-asks are counted at run 16's rate, 7 per 24 parts rounded up, so run 16's own numbers give its 7 (one per four parts gave 6). For 1 to 24 parts this adds at most one call to the floor.
 - Minor 2: report calls stay out of the floor, and the docstring says why: a live smoke run allows none (`MAX_REPORT_CALLS` 0) and the report's full fallback needs none, so the least a finishing run spends on its report is 0.
 - Minor 3: `tests/unit/application/test_finish_check.py` builds a real plan (graph, partition, pending work with the live path's Phase 3 tail) and checks that the known calls are the planner's own count.
