@@ -315,3 +315,63 @@ def test_empty_and_unreadable_lists_are_stated(report_shape):
         report_shape, background=BackgroundNotice(items=(), unreadable=True)
     )
     assert "- The record of these candidates could not be read." in unreadable.summary
+
+
+# ADR-119 (part-scope-v3): steps and the whole configuration, set aside before alignment.
+STRUCTURAL_ROW = {
+    "reading": "A",
+    "rule": "step",
+    "kind": "candidate",
+    "item_id": "mcu_s1",
+    "label": "First step",
+    "held_by_reading": "B",
+    "held_by_combination": "comb_b",
+}
+
+
+def _v3_job(tmp_path: Path, rows, alignment=None):
+    record = _record() if rows is None else _record(structural_set_asides=rows)
+    job, asm = _scoped_job(tmp_path, record, settings={"decomposition_scope": "part-scope-v3"})
+    (asm / "mcu_alignment.json").write_text(json.dumps(alignment or {"pairs": []}))
+    return job, asm
+
+
+def test_a_v3_run_lists_its_structural_set_asides_beside_the_background(tmp_path):
+    notice = load_background_notice(*_v3_job(tmp_path / "a", [STRUCTURAL_ROW]))
+    assert notice is not None and notice.items == () and notice.wording == ()
+    assert notice.structural == (("A", "step", "candidate", "mcu_s1", "First step", "B", "comb_b"),)
+    lines = reader._structural_lines(notice)
+    assert lines[1] == "## Steps and the whole arrangement, not counted as parts"
+    assert "kept as a step of reading B's combination comb\\_b" in lines[-1]
+    empty = load_background_notice(*_v3_job(tmp_path / "b", []))
+    assert empty is not None and reader._structural_lines(empty)[-1] == "- none"
+
+
+def test_a_missing_or_malformed_structural_list_is_unreadable_and_hides_nothing(tmp_path):
+    for name, rows in (("a", None), ("b", [STRUCTURAL_ROW | {"rule": "framing"}])):
+        notice = load_background_notice(*_v3_job(tmp_path / name, rows))
+        assert notice is not None and notice.structural_unreadable and not notice.unreadable
+        assert reader._structural_lines(notice)[-1] == (
+            "- The record of these items could not be read."
+        )
+
+
+def test_other_runs_get_no_structural_section(tmp_path):
+    notice = load_background_notice(*_scoped_job(tmp_path, _record()))
+    assert notice is not None and notice.structural is None
+    assert reader._structural_lines(notice) == []
+
+
+def test_an_unreadable_background_record_never_hides_the_structural_list(tmp_path):
+    # ADR-119 review M1.
+    record = _record(stopped=["decompose_a"], structural_set_asides=[STRUCTURAL_ROW])
+    job, asm = _job(
+        tmp_path,
+        record=record,
+        finish={"part_scope": {}},
+        settings={"decomposition_scope": "part-scope-v3"},
+    )
+    (asm / "mcu_alignment.json").write_text(json.dumps({"pairs": []}))
+    notice = load_background_notice(job, asm)
+    assert notice is not None and notice.unreadable
+    assert notice.structural == (("A", "step", "candidate", "mcu_s1", "First step", "B", "comb_b"),)

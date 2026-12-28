@@ -578,6 +578,13 @@ class AlphaSemanticRunner(SemanticRunner):
         # ADR-115: which idea each decomposition's rows belong to (its id and the
         # sha256 of its original input), so a record is bound to its own job.
         self.part_scope_ideas: dict[str, dict[str, str]] = {}
+        # ADR-119 (part-scope-v3 only): steps and whole-configuration candidates set
+        # aside before alignment. None until recorded, so other runs write no key.
+        self.structural_set_asides: list[dict[str, str]] | None = None
+
+    def record_structural_set_asides(self, rows: list[dict[str, str]]) -> None:
+        self.structural_set_asides = list(rows)
+        self._write_part_scope()
 
     def _record_part_scope(
         self, task: str, rows: list[dict[str, object]], *, stopped: bool = False
@@ -585,20 +592,26 @@ class AlphaSemanticRunner(SemanticRunner):
         self.part_scope_records[task] = rows
         if stopped:
             self.part_scope_stopped.add(task)
+        self._write_part_scope()
+
+    def _write_part_scope(self) -> None:
+        record: dict[str, object] = {
+            "contract_kind": "part-scope-v1",
+            "decompositions": self.part_scope_records,
+            "ideas": self.part_scope_ideas,
+            # Tasks that ended in the typed stop: their rows describe the last
+            # rejected answer, not an accepted one.
+            "stopped": sorted(self.part_scope_stopped),
+        }
+        if self.structural_set_asides is not None:
+            record["structural_set_asides"] = self.structural_set_asides
         self.recovery_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         path = self.recovery_dir / "part-scope-v1.json"
         temporary = path.with_name(path.name + ".tmp")
         fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, "w") as stream:
             json.dump(
-                {
-                    "contract_kind": "part-scope-v1",
-                    "decompositions": self.part_scope_records,
-                    "ideas": self.part_scope_ideas,
-                    # Tasks that ended in the typed stop: their rows describe the last
-                    # rejected answer, not an accepted one.
-                    "stopped": sorted(self.part_scope_stopped),
-                },
+                record,
                 stream,
                 indent=2,
                 sort_keys=True,

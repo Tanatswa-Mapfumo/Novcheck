@@ -124,7 +124,7 @@ PROBE_FULL_RUN_KEY = "NOVCHECK_ALPHA_PROBE_FULL_RUN_CALLS"
 # ADR-114: parts are only what the idea is and does. The kit selects it by default; an
 # approval record names any other choice ("original") as decomposition_scope.
 # ADR-118 (Proposed): part-scope-v2 adds alignment by mutual best match; a record names it.
-DECOMPOSITION_SCOPES = ("part-scope-v1", "part-scope-v2", "original")
+DECOMPOSITION_SCOPES = ("part-scope-v1", "part-scope-v2", "part-scope-v3", "original")
 DEFAULT_DECOMPOSITION_SCOPE = "part-scope-v1"
 DECOMPOSITION_SCOPE_KEY = "NOVCHECK_ALPHA_DECOMPOSITION_SCOPE"
 # ADR-062: the owner's per-run permission to record a failed search-plan review and
@@ -744,6 +744,8 @@ def preflight(
             if args.decomposition_scope == "part-scope-v1"
             else "part scope, and parts paired by mutual best match (ADR-118)"
             if args.decomposition_scope == "part-scope-v2"
+            else "part scope, mutual best pairs, steps and whole configuration set aside (ADR-119)"
+            if args.decomposition_scope == "part-scope-v3"
             else f"decomposition scope {args.decomposition_scope!r}",
         )
     )

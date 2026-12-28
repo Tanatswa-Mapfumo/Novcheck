@@ -1054,8 +1054,16 @@ async def _run_with_clients(
                 part_scope=reference_profile and settings.decomposition_scope in PART_SCOPES,
                 # ADR-118: part-scope-v2 pairs the two readings by mutual best match.
                 alignment_rule="mutual-best-v1"
-                if reference_profile and settings.decomposition_scope == "part-scope-v2"
+                if reference_profile
+                and settings.decomposition_scope in ("part-scope-v2", "part-scope-v3")
                 else "exact-scope-v1",
+                # ADR-119: part-scope-v3 also sets aside steps and the whole
+                # configuration, each written to part-scope-v1.json.
+                structural_scope=reference_profile
+                and settings.decomposition_scope == "part-scope-v3",
+                on_structural_set_aside=understanding_runner.record_structural_set_asides
+                if reference_profile and settings.decomposition_scope == "part-scope-v3"
+                else None,
             ),
             failure_dir=data_dir / "preparation",
         )

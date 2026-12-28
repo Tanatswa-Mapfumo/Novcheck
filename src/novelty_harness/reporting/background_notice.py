@@ -17,7 +17,7 @@ to the reader as unreadable, never as a shorter list or as "none".
 import hashlib
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import cast
 
@@ -26,6 +26,10 @@ FINISH_CHECK_RECORD = "finish-check-v1.json"
 RUN_SETTINGS_RECORD = "run-settings.json"
 PART_SCOPE = "part-scope-v1"
 PART_SCOPE_V2 = "part-scope-v2"  # ADR-118: part-scope-v1 plus mutual-best alignment
+PART_SCOPE_V3 = "part-scope-v3"  # ADR-119: v2 plus steps and whole configuration
+STRUCTURAL_KEY = "structural_set_asides"
+STRUCTURAL_RULES = frozenset({"step", "whole-configuration"})
+STRUCTURAL_KINDS = frozenset({"candidate", "combination"})
 ALIGNMENT_RECORD = "mcu_alignment.json"
 MUTUAL_BEST_NOTE = "Paired as each other's only best match by excerpts and feature concepts"
 WORDING_PREFIX = "Worded differently ("
@@ -70,6 +74,11 @@ class BackgroundNotice:
     # there; an empty tuple is a part-scope-v2 run with no such part.
     wording: tuple[tuple[str, str, str, tuple[str, ...]], ...] | None = None
     wording_unreadable: bool = False
+    # ADR-119 (part-scope-v3 only): each step or whole-configuration item set aside
+    # before alignment, as recorded (reading, rule, kind, id, label, holding reading,
+    # holding combination). None for every other run.
+    structural: tuple[tuple[str, str, str, str, str, str, str], ...] | None = None
+    structural_unreadable: bool = False
 
 
 class _Unreadable(ValueError):
@@ -217,8 +226,32 @@ def _load(job_dir: Path, asm_dir: Path) -> BackgroundNotice | None:
     if not _exists(record_path) and "part_scope" not in finish and scope in (None, "original"):
         return None  # older runs, and decomposition_scope "original" (named or not)
     # From here the run claims the part-scope check: every piece must be there and agree.
-    if scope not in (PART_SCOPE, PART_SCOPE_V2):
+    if scope not in (PART_SCOPE, PART_SCOPE_V2, PART_SCOPE_V3):
         raise _Unreadable("run settings do not name the part-scope check")
+    if scope != PART_SCOPE_V3:  # unchanged for part-scope-v1 and v2 (review R3)
+        notice = BackgroundNotice(items=_background(finish, record_path, asm_dir))
+    else:
+        try:  # ADR-115's list; its failure never hides the list below (review M1)
+            notice = BackgroundNotice(items=_background(finish, record_path, asm_dir))
+        except Exception:
+            notice = BackgroundNotice(items=(), unreadable=True)
+    if scope == PART_SCOPE:
+        return notice
+    try:  # its own list: an unreadable alignment record never hides another list
+        notice = replace(notice, wording=_wording(asm_dir))
+    except Exception:
+        notice = replace(notice, wording=(), wording_unreadable=True)
+    if scope != PART_SCOPE_V3:
+        return notice
+    try:  # its own list too
+        return replace(notice, structural=_structural(_read(record_path)))
+    except Exception:
+        return replace(notice, structural=(), structural_unreadable=True)
+
+
+def _background(
+    finish: dict[str, object], record_path: Path, asm_dir: Path
+) -> tuple[BackgroundItem, ...]:
     counted = _object(finish.get("part_scope"))
     if counted is None:
         raise _Unreadable("finish check has no part-scope counts")
@@ -231,12 +264,32 @@ def _load(job_dir: Path, asm_dir: Path) -> BackgroundNotice | None:
             raise _Unreadable("counted decompositions differ")
         if _count(entry.get(SET_ASIDE, 0)) != counts[task]:
             raise _Unreadable("set-aside counts differ")
-    if scope != PART_SCOPE_V2:
-        return BackgroundNotice(items=tuple(items))
-    try:  # its own list: an unreadable alignment record never hides the list above
-        return BackgroundNotice(items=tuple(items), wording=_wording(asm_dir))
-    except Exception:
-        return BackgroundNotice(items=tuple(items), wording=(), wording_unreadable=True)
+    return tuple(items)
+
+
+def _structural(record: object) -> tuple[tuple[str, str, str, str, str, str, str], ...]:
+    """ADR-119: every step or whole-configuration item set aside, as recorded."""
+    root = _object(record)
+    rows = _list(root.get(STRUCTURAL_KEY)) if root is not None else None
+    if rows is None:
+        raise _Unreadable("no structural set-aside list")
+    keys = ("reading", "rule", "kind", "item_id", "label", "held_by_reading")
+    found: list[tuple[str, str, str, str, str, str, str]] = []
+    for value in rows:
+        row = _object(value)
+        if row is None:
+            raise _Unreadable("structural row malformed")
+        fields = [row.get(k) for k in (*keys, "held_by_combination")]
+        if (
+            not all(isinstance(f, str) and f for f in fields)
+            or row.get("reading") not in ("A", "B")
+            or row.get("held_by_reading") not in ("A", "B")
+            or row.get("rule") not in STRUCTURAL_RULES
+            or row.get("kind") not in STRUCTURAL_KINDS
+        ):
+            raise _Unreadable("structural row malformed")
+        found.append(cast(tuple[str, str, str, str, str, str, str], tuple(fields)))
+    return tuple(found)
 
 
 def _wording(asm_dir: Path) -> tuple[tuple[str, str, str, tuple[str, ...]], ...]:

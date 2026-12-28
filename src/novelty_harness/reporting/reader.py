@@ -657,6 +657,40 @@ _RELATION_WORDS = {
 }
 
 
+def _structural_lines(notice: BackgroundNotice | None) -> list[str]:
+    """ADR-119 (part-scope-v3 only): steps and whole-configuration items set aside."""
+    if notice is None or notice.structural is None:
+        return []
+    lines = [
+        "",
+        "## Steps and the whole arrangement, not counted as parts",
+        "",
+        "Each line is something one reading listed as a part that was instead kept as a "
+        "step of a combination, or as the whole arrangement, because its words are all "
+        "inside that combination's words. If one of them is a part of its own, describe "
+        "what it does and how, and check the idea again.",
+        "",
+    ]
+    if notice.structural_unreadable:
+        return [*lines, "- The record of these items could not be read."]
+    if not notice.structural:
+        return [*lines, "- none"]
+    for reading, rule, kind, item, label, held_reading, held in notice.structural:
+        what = "combination" if kind == "combination" else "part"
+        why = (
+            "kept as steps inside"
+            if rule == "step" and kind == "combination"
+            else "kept as a step of"
+            if rule == "step"
+            else "not checked as a part of its own; its words are exactly the words of"
+        )
+        lines.append(
+            f"- Reading {reading}'s {what} {_text(item)} ({_text(label)}): {why} reading "
+            f"{held_reading}'s combination {_text(held)}."
+        )
+    return lines
+
+
 def _background_lines(notice: BackgroundNotice | None) -> list[str]:
     """ADR-115: candidates the part-scope check kept as context and did not search."""
     if notice is None:
@@ -762,6 +796,7 @@ def _summary(
         )
     lines += _direct_match_lines(view)
     lines += _background_lines(background)
+    lines += _structural_lines(background)
     lines += _wording_lines(background)
     lines += ["", *_questions(view, sources_per_unit)]
     lines += [

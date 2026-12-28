@@ -45,6 +45,13 @@ def test_the_overlay_carries_the_scope(tmp_path) -> None:
         live_smoke.overrides(33, 5400, max_targets=8, decomposition_scope="part-scope-v2"),
     )
     assert read_private_settings(second).decomposition_scope == "part-scope-v2"
+    third = tmp_path / "third.env"
+    live_smoke.write_smoke_overlay(
+        base,
+        third,
+        live_smoke.overrides(33, 5400, max_targets=8, decomposition_scope="part-scope-v3"),
+    )
+    assert read_private_settings(third).decomposition_scope == "part-scope-v3"
 
 
 def test_only_a_marked_reference_live_smoke_run_may_select_it(tmp_path) -> None:

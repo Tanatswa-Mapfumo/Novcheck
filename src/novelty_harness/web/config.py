@@ -95,7 +95,9 @@ class AlphaSettings(BaseSettings):
     # leaves every request byte unchanged; only a marked reference-profile live smoke
     # run may select part-scope-v1.
     # ADR-118 (Proposed): part-scope-v2 is part-scope-v1 plus alignment by mutual best match.
-    decomposition_scope: Literal["original", "part-scope-v1", "part-scope-v2"] = "original"
+    decomposition_scope: Literal["original", "part-scope-v1", "part-scope-v2", "part-scope-v3"] = (
+        "original"
+    )
 
     @model_validator(mode="after")
     def bound_decomposition_scope(self) -> "AlphaSettings":
