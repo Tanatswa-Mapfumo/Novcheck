@@ -54,6 +54,9 @@ SYSTEM_INPUT_LITERALS = frozenset(
         "Unknown packet target",
         "max_chars must be nonnegative",
         "Gate A target is absent from the sealed packet",
+        # ADR-117: a re-adjudication's scope, built by the system, never by a model.
+        "Disagreement scope is not bound to this packet's graph",
+        "Disagreement scope names an unknown the sealed idea does not state",
         "Gate B target is absent from the sealed packet",
         "Gate C target is absent from the sealed packet",
         "GUARD_REJECTED requires a rejected outcome and its difference",

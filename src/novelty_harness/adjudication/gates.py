@@ -11,6 +11,11 @@ from novelty_harness.adjudication.counterfactual import (
     CounterfactualLocalization,
     validate_counterfactual,
 )
+from novelty_harness.adjudication.disagreement_scope import (
+    G1_LIMIT,
+    G2_LIMIT,
+    DisagreementScope,
+)
 from novelty_harness.adjudication.models import TargetRef, TargetScoped
 from novelty_harness.adjudication.needs import (
     GateDExternalEvidenceBasis,
@@ -123,7 +128,10 @@ def _unstated_part_kinds(
 
 
 def evaluate_gate_a(
-    packet: AdjudicationCasePacket, target: TargetRef
+    packet: AdjudicationCasePacket,
+    target: TargetRef,
+    *,
+    disagreement_scope: DisagreementScope | None = None,
 ) -> tuple[GateAFinding, tuple[InputClarificationNeed, ...]]:
     """Determine claim-input comparison permission without dispatching research.
 
@@ -131,12 +139,16 @@ def evaluate_gate_a(
     kept for repeated identical inputs within a process. Every distinct input is still
     validated in full (the packet is re-parsed from its JSON as before); a refusal is
     never kept, so it is raised again each time. The returned models are frozen."""
-    return _evaluate_gate_a_json(packet.model_dump_json(), target.model_dump_json())
+    return _evaluate_gate_a_json(
+        packet.model_dump_json(),
+        target.model_dump_json(),
+        None if disagreement_scope is None else disagreement_scope.model_dump_json(),
+    )
 
 
 @functools.lru_cache(maxsize=GATE_A_MEMO_SIZE)
 def _evaluate_gate_a_json(
-    packet_json: str, target_json: str
+    packet_json: str, target_json: str, scope_json: str | None = None
 ) -> tuple[GateAFinding, tuple[InputClarificationNeed, ...]]:
     packet = AdjudicationCasePacket.model_validate_json(packet_json)
     target = TargetRef.model_validate_json(target_json)
@@ -171,11 +183,31 @@ def _evaluate_gate_a_json(
         limits.append("phase2_insufficient")
     elif sufficiency.state == SufficiencyState.EXPLORATORY:
         limits.append("phase2_exploratory")
+    # ADR-117 (selected runs only): which disagreements reach this target.
+    scope = None if scope_json is None else DisagreementScope.model_validate_json(scope_json)
+    if scope is not None and (
+        scope.graph_digest != canonical_hash(graph)
+        or [item.text for item in scope.items] != list(dict.fromkeys(disagreements))
+    ):
+        raise ValueError("Disagreement scope is not bound to this packet's graph")
+    if scope is not None and any(
+        item.reach == "STATED_UNKNOWN" and item.text not in packet.manifest.cir.unknowns
+        for item in scope.items
+    ):
+        raise ValueError("Disagreement scope names an unknown the sealed idea does not state")
+    if scope is None:
+        blocked, shown_global = bool(disagreements), False
+    else:
+        parts_reach, global_reach = scope.reaching(
+            profile.target_id, tuple(profile.combination_members)
+        )
+        blocked = parts_reach or (global_reach and scope.global_mode == "g0")
+        shown_global = global_reach and scope.global_mode != "g0"
     if profile.target_kind == "COMBINATION":
         if not profile.combination_relationships or "topology" in unresolved:
             missing.append("combination_topology")
             limits.append("unknown_combination_topology")
-        if disagreements:
+        if blocked:
             missing.append("stable_decomposition")
             limits.append("unresolved_graph_decomposition")
     else:
@@ -191,8 +223,10 @@ def _evaluate_gate_a_json(
         ):
             missing.append("relationship_direction")
             limits.append("unresolved_relationship_direction")
-        if disagreements and not missing:
+        if blocked and not missing:
             limits.append("unresolved_graph_decomposition")
+    if shown_global and scope is not None:
+        limits.append(G1_LIMIT if scope.global_mode == "g1" else G2_LIMIT)
     # ADR-071: a part whose kind the input leaves open limits only the
     # targets that name it. A limit and an open question, never a missing field, so
     # the run is not paused, nothing is asked, and no research is added.
@@ -221,6 +255,8 @@ def _evaluate_gate_a_json(
                 "missing_fields": missing_fields,
                 "limiting_factors": limiting_factors,
                 "method_version": "phase7-gates-v2",
+                # ADR-117: named only when selected, so default gate IDs are unchanged.
+                **({} if scope is None else {"disagreement_scope": canonical_hash(scope)}),
             },
         )
     )
@@ -758,6 +794,8 @@ def evaluate_gate_d(
     target: TargetRef,
     judge: JudgeFinding | None,
     localization: CounterfactualLocalization | None,
+    *,
+    disagreement_scope: DisagreementScope | None = None,
 ) -> GateDFinding:
     """Localize the surviving claim difference without using value claims."""
 
@@ -765,7 +803,7 @@ def evaluate_gate_d(
 
     packet = AdjudicationCasePacket.model_validate_json(packet.model_dump_json())
     target = TargetRef.model_validate_json(target.model_dump_json())
-    gate_a, input_needs = evaluate_gate_a(packet, target)
+    gate_a, input_needs = evaluate_gate_a(packet, target, disagreement_scope=disagreement_scope)
     gate_c = evaluate_gate_c(packet, target, judge)
     limits: list[str] = []
     state: GateDState = "UNRESOLVED"
@@ -936,11 +974,13 @@ def evaluate_gate_a_with_needs(
     packet: AdjudicationCasePacket,
     target: TargetRef,
     proposed_needs: tuple[InputClarificationNeed, ...],
+    *,
+    disagreement_scope: DisagreementScope | None = None,
 ) -> tuple[GateAFinding, tuple[InputClarificationNeed, ...]]:
     """Semantic claim ambiguity can only reduce the sealed input permission."""
     from novelty_harness.adjudication.needs import validate_input_clarification_need
 
-    gate, deterministic = evaluate_gate_a(packet, target)
+    gate, deterministic = evaluate_gate_a(packet, target, disagreement_scope=disagreement_scope)
     all_needs = {n.need_id: n for n in deterministic}
     for need in proposed_needs:
         validate_input_clarification_need(need, packet)

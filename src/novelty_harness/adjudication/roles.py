@@ -26,6 +26,7 @@ from novelty_harness.adjudication.prompts import (
 from novelty_harness.runtime.tracing.hashing import canonical_hash
 
 if TYPE_CHECKING:
+    from novelty_harness.adjudication.disagreement_scope import DisagreementScope
     from novelty_harness.adjudication.packet import AdjudicationCasePacket
 
 ChallengeEffect = Literal[
@@ -608,8 +609,11 @@ def neutral_review_issues(
     *,
     rebuttals: tuple[RebuttalCase, ...] = (),
     frozen: bool = False,
+    disagreement_scope: "DisagreementScope | None" = None,
 ) -> tuple[Dispute, ...]:
-    """Retain neutral target adjudication even when both independent roles agree."""
+    """Retain neutral target adjudication even when both independent roles agree.
+
+    ``disagreement_scope`` (ADR-117) is passed only by a frozen run's re-adjudication."""
     material = material_disputes(prosecution, defense, packet, rebuttals=rebuttals, frozen=frozen)
     if material:
         return material
@@ -617,7 +621,11 @@ def neutral_review_issues(
     from novelty_harness.adjudication.models import TargetRef
 
     profile = next(p for p in packet.target_profiles if p.target_id == prosecution.target_id)
-    gate, needs = evaluate_gate_a(packet, TargetRef(kind=profile.target_kind, id=profile.target_id))
+    gate, needs = evaluate_gate_a(
+        packet,
+        TargetRef(kind=profile.target_kind, id=profile.target_id),
+        disagreement_scope=disagreement_scope,
+    )
     if gate.state == "INSUFFICIENT" or needs:
         return ()
     argument_ids = (

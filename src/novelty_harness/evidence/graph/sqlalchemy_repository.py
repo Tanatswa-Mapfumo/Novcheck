@@ -25,6 +25,7 @@ from novelty_harness.adjudication.batch_models import (
     RoleBatchConfigurationV1,
 )
 from novelty_harness.adjudication.context import Phase7InputManifest, SealedAssessmentContext
+from novelty_harness.adjudication.disagreement_scope import DisagreementScope
 from novelty_harness.adjudication.models import (
     Phase7Artifact,
     Phase7RunRecord,
@@ -34,6 +35,7 @@ from novelty_harness.adjudication.models import (
 )
 from novelty_harness.adjudication.needs import ResearchContinuation, ResearchEscalationOutcome
 from novelty_harness.adjudication.qualifications import DomainQualification, RobustnessQualification
+from novelty_harness.adjudication.readjudication import RescopedAdjudication
 from novelty_harness.domain.enums import PrecedentState
 from novelty_harness.domain.ids import AssessmentId, SourceId
 from novelty_harness.evidence.graph import phase7_batch_store as batch_store
@@ -91,6 +93,9 @@ from novelty_harness.evidence.graph.phase7_store import (
 )
 from novelty_harness.evidence.graph.phase7_store import (
     load_phase7_superseded_contexts as _load_phase7_superseded_contexts,
+)
+from novelty_harness.evidence.graph.phase7_store import (
+    readjudicate_frozen_adjudication as _readjudicate_frozen_adjudication,
 )
 from novelty_harness.evidence.graph.phase7_store import (
     record_phase7_artifact as _record_phase7_artifact,
@@ -502,6 +507,18 @@ class SqlAlchemyEvidenceGraphRepository:
             self._load_phase6_assessment_in_session,
             assessment_id,
             adjudication_id=adjudication_id,
+        )
+
+    def readjudicate_frozen_adjudication(
+        self, assessment_id: AssessmentId, *, adjudication_id: str, scope: DisagreementScope
+    ) -> RescopedAdjudication:
+        """ADR-117: a marked, read-only re-run of a frozen run's gates (no model call)."""
+        return _readjudicate_frozen_adjudication(
+            self._engine,
+            self._load_phase6_assessment_in_session,
+            assessment_id,
+            adjudication_id=adjudication_id,
+            scope=scope,
         )
 
     def freeze_phase7_adjudication(self, run_id: str, proposed: AnyFrozenAdjudication) -> str:

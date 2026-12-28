@@ -1,0 +1,148 @@
+"""ADR-117 (Proposed): which targets each reconciliation disagreement blocks at Gate A.
+
+Off by default. Without a scope, Gate A blocks every target on any unresolved
+disagreement, as before. With the ``scoped-v1`` selector:
+
+- V1: an item whose text is one of the idea's own stated unknowns (the CIR's
+  ``unknowns``) is not a disagreement between the two readings. It blocks nothing at
+  the disagreement check; the CIR keeps it, and Gate A's text checks still read it.
+- V2: an item tied to parts blocks only those parts and every combination with one of
+  them as a member: an alignment pair judged DISTINCT or UNRESOLVED (the outputs of
+  both inputs), a failed structural test that names parts, a combination-links
+  disagreement (its members).
+- Everything else (plan and review items, candidate questions, unknowns the CIR does
+  not state, a failed test naming no part, any text that cannot be traced) blocks every
+  target, as before. Where an item matches more than one source, the widest scope wins.
+
+The scope is derived only from the run's own reconciliation result, bound to the case
+packet's graph through the MCU version's ``source_reconciliation_hash``. The packet
+itself is unchanged, so every Phase 7 request stays byte-identical.
+"""
+
+from typing import Literal
+
+from pydantic import ConfigDict
+
+from novelty_harness.domain.base import ContractModel
+from novelty_harness.domain.idea import CanonicalIdeaRepresentation
+from novelty_harness.domain.mcu import MCUGraph
+from novelty_harness.mcu.overrides import MCUVersion
+from novelty_harness.mcu.reconciliation import COMBINATION_DISAGREEMENT, ReconciliationResult
+from novelty_harness.runtime.tracing.hashing import canonical_hash
+
+SCOPED_V1 = "scoped-v1"
+# Global items (no part named): g0 blocks every target (as without a scope); g1 keeps
+# them from every "new" verdict but never from an "already exists" verdict; g2 blocks
+# nothing. g1 and g2 always show the item to the reader. Evidence for the owner's card
+# only: the ADR recommends nothing beyond V1 + V2.
+GlobalMode = Literal["g0", "g1", "g2"]
+G1_LIMIT = "unresolved_global_item_new_verdict_withheld"
+G2_LIMIT = "unresolved_global_item_shown"
+DISAGREEMENT_SCOPES = ("every-target", SCOPED_V1)
+DEFAULT_DISAGREEMENT_SCOPE = "every-target"
+
+Reach = Literal["STATED_UNKNOWN", "PARTS", "EVERY_TARGET"]
+
+
+class ScopedDisagreement(ContractModel):
+    model_config = ConfigDict(frozen=True)
+    text: str
+    reach: Reach
+    part_ids: tuple[str, ...] = ()
+
+
+class DisagreementScope(ContractModel):
+    model_config = ConfigDict(frozen=True)
+    selector: Literal["scoped-v1"] = SCOPED_V1
+    global_mode: GlobalMode = "g0"
+    graph_digest: str
+    items: tuple[ScopedDisagreement, ...]
+
+    def reaching(self, target_id: str, members: tuple[str, ...]) -> tuple[bool, bool]:
+        """(an item tied to this target's parts, a global item) for a part, or a
+        combination with these members."""
+        touched = {target_id, *members}
+        parts = any(i.reach == "PARTS" and touched & set(i.part_ids) for i in self.items)
+        return parts, any(i.reach == "EVERY_TARGET" for i in self.items)
+
+
+def _widest(found: list[tuple[Reach, tuple[str, ...]]]) -> tuple[Reach, tuple[str, ...]]:
+    if not found or any(reach == "EVERY_TARGET" for reach, _ in found):
+        return "EVERY_TARGET", ()
+    parts = sorted({p for reach, ids in found if reach == "PARTS" for p in ids})
+    if parts:
+        return "PARTS", tuple(parts)
+    return "STATED_UNKNOWN", ()
+
+
+def derive_disagreement_scope(
+    graph: MCUGraph,
+    idea: CanonicalIdeaRepresentation,
+    reconciliation: ReconciliationResult,
+    version: MCUVersion,
+    *,
+    global_mode: GlobalMode = "g0",
+) -> DisagreementScope:
+    """Trace every unresolved item of ``graph`` to its source in ``reconciliation``.
+
+    Refuses unless the reconciliation is the one the graph was built from."""
+    if canonical_hash(reconciliation) != version.source_reconciliation_hash:
+        raise ValueError("reconciliation is not the MCU version's source")
+    if version.mcus != graph.mcus or version.combinations != graph.combinations:
+        raise ValueError("MCU version differs from the case graph")
+    if tuple(graph.unresolved_disagreements) != tuple(reconciliation.unresolved_disagreements):
+        raise ValueError("graph disagreements differ from the reconciliation's")
+    if version.overrides:
+        # An override can split a part and keep its id; its trace would be wrong.
+        raise ValueError("MCU version has overrides; disagreements cannot be traced")
+    outputs = {m.mcu_id for m in graph.mcus}
+    resolved: dict[tuple[str, str], tuple[str, ...]] = {
+        (r.strategy, r.input_mcu_id): tuple(r.output_mcu_ids) for r in reconciliation.resolutions
+    }
+    sources: dict[str, list[tuple[Reach, tuple[str, ...]]]] = {}
+
+    def add(text: str, reach: Reach, ids: tuple[str, ...] = ()) -> None:
+        sources.setdefault(text, []).append((reach, ids))
+
+    for pair in reconciliation.alignment.pairs:
+        if pair.relation not in ("DISTINCT", "UNRESOLVED"):
+            continue
+        text = f"{pair.left_mcu_id}/{pair.right_mcu_id}: {pair.relation}; " + "; ".join(
+            pair.relationship_differences
+        )
+        left = resolved.get(("INDEPENDENCE_FOCUSED", pair.left_mcu_id))
+        right = resolved.get(("RELATIONSHIP_FOCUSED", pair.right_mcu_id))
+        ids = (*(left or ()), *(right or ()))
+        if left is None or right is None or not ids or not set(ids) <= outputs:
+            add(text, "EVERY_TARGET")
+        else:
+            add(text, "PARTS", ids)
+    for test in reconciliation.structural_tests:
+        if test.passed is True:
+            continue
+        text = f"{test.test_name}: {test.explanation}"
+        ids = tuple(test.mcu_ids or ())
+        if ids and set(ids) <= outputs:
+            add(text, "PARTS", ids)
+        else:
+            add(text, "EVERY_TARGET")
+    stated = set(idea.unknowns)
+    combination_members = {tuple(sorted(c.member_ids)) for c in graph.combinations}
+    items: list[ScopedDisagreement] = []
+    for text in dict.fromkeys(graph.unresolved_disagreements):
+        found = list(sources.get(text, []))
+        if text in stated:
+            found.append(("STATED_UNKNOWN", ()))
+        if text.startswith(COMBINATION_DISAGREEMENT):
+            # Reconciliation names the members (resolved part ids, sorted, ", ").
+            # Only a text that names exactly a graph combination's members, as
+            # reconciliation writes it, is narrowed; any other text with this
+            # opening (a model-written note) blocks every target.
+            members = tuple(text.removeprefix(COMBINATION_DISAGREEMENT).split(", "))
+            known = members in combination_members
+            found.append(("PARTS", members) if known else ("EVERY_TARGET", ()))
+        reach, ids = _widest(found)
+        items.append(ScopedDisagreement(text=text, reach=reach, part_ids=ids))
+    return DisagreementScope(
+        global_mode=global_mode, graph_digest=canonical_hash(graph), items=tuple(items)
+    )
