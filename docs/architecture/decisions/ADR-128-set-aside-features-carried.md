@@ -1,6 +1,6 @@
 # ADR-128: A set-aside candidate's features are checked with the combination holding it
 
-- Status: **Proposed**. Built at 0 paid calls on the build thread's ruling of 28 Dec 2026 (18:53 UTC, item g). NOT approved. It needs its own owner card.
+- Status: **Accepted** after the Mac's independent review (CONFORMING WITH FINDINGS, no material finding open) and the owner card cmsg_013vPvbKqECnSwXDG4Wp1FhmFMspJyVJpyJDXxQcamXjo5, answer cmsg_013vPvbKqECnSwXDG4Wp1FhmFhMALWK5RTVS9V2jJeQEgX at 2026-12-28T23:00:15Z, option "Yes, adopt the rules, then run"; merged squashed on main. Earlier: Built at 0 paid calls on the build thread's ruling of 28 Dec 2026 (18:53 UTC, item g). NOT approved. It needs its own owner card.
 - Branch: `claude/v10-research-rules`, one commit after ADR-127 v2.
 - Amends: ADR-119 (S1 and S2), the reference reconciliation constructor, the combination comparison profile. Uses ADR-125's `verdict_rules` as its selector.
 - Date: 28 December 2026.

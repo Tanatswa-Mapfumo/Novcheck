@@ -1,6 +1,6 @@
 # ADR-123: A refused alignment answer settles nothing instead of ending the run (call-confirmed-v1 only)
 
-- Status: **Proposed**. Built at 0 paid calls during a run-ender sweep of the steps that run live for the first time under part-scope-v3; NOT approved. Needs the owner's own card before any merge or use.
+- Status: **Accepted** after the Mac's independent review (CONFORMING WITH FINDINGS, no material finding open) and the owner card cmsg_013vPvbKqECnSwXDG4Wp1FhmFMspJyVJpyJDXxQcamXjo5, answer cmsg_013vPvbKqECnSwXDG4Wp1FhmFhMALWK5RTVS9V2jJeQEgX at 2026-12-28T23:00:15Z, option "Yes, adopt the rules, then run"; merged squashed on main. Earlier: Built at 0 paid calls during a run-ender sweep of the steps that run live for the first time under part-scope-v3; NOT approved. Needs the owner's own card before any merge or use.
 - Branch: `claude/v10-run18-sweep`, one commit on the stack ref `claude/v10-run18-stack-v3` (b8ec37ad).
 - Amends: ADR-120 (call-confirmed pairing), ADR-056 (the alignment re-ask).
 - Date: 28 December 2026.

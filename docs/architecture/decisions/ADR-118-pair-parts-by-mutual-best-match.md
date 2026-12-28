@@ -1,6 +1,6 @@
 # ADR-118: Pair the two readings' parts by mutual best match (selector part-scope-v2)
 
-- Status: **Proposed**. Built at 0 paid calls on the build thread's request after run 17 stopped. NOT approved: selecting `part-scope-v2` in a run, and merging, need the owner's own card.
+- Status: **Accepted** after the Mac's independent review (CONFORMING WITH FINDINGS, no material finding open) and the owner card cmsg_013vPvbKqECnSwXDG4Wp1FhmFMspJyVJpyJDXxQcamXjo5, answer cmsg_013vPvbKqECnSwXDG4Wp1FhmFhMALWK5RTVS9V2jJeQEgX at 2026-12-28T23:00:15Z, option "Yes, adopt the rules, then run"; merged squashed on main. Earlier: Built at 0 paid calls on the build thread's request after run 17 stopped. NOT approved: selecting `part-scope-v2` in a run, and merging, need the owner's own card.
 - Branch: `claude/v10-alignment-mutual-best`, one commit on main 2784c68.
 - Amends: ADR-114 (a new selector value only; every part-scope rule is unchanged). ADR-115 (the report adds one list for this selector).
 - Date: 28 December 2026.

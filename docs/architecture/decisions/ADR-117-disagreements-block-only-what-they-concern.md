@@ -1,6 +1,6 @@
 # ADR-117: A decomposition disagreement blocks only the targets it concerns (selectable, off by default)
 
-- Status: **Proposed**. Built on request of the build thread at 0 paid calls; NOT approved. Selecting it in any run, or reading a re-adjudicated result as the report's verdict, needs the owner's own card. No owner card exists for this change.
+- Status: **Accepted** after the Mac's independent review (CONFORMING WITH FINDINGS, no material finding open) and the owner card cmsg_013vPvbKqECnSwXDG4Wp1FhmFMspJyVJpyJDXxQcamXjo5, answer cmsg_013vPvbKqECnSwXDG4Wp1FhmFhMALWK5RTVS9V2jJeQEgX at 2026-12-28T23:00:15Z, option "Yes, adopt the rules, then run"; merged squashed on main. Earlier: Built on request of the build thread at 0 paid calls; NOT approved. Selecting it in any run, or reading a re-adjudicated result as the report's verdict, needs the owner's own card. No owner card exists for this change.
 - Branch: `claude/v10-scoped-disagreement`, one commit on main 2784c68 (ADR-116 Accepted); local, not pushed.
 - Amends: Gate A (`adjudication/gates.py`, the unresolved-decomposition check) and the verdict policy (`adjudication/policy.py`), both only when a scope is passed. Adds a read-only re-adjudication of a frozen run.
 - Date: 28 December 2026.

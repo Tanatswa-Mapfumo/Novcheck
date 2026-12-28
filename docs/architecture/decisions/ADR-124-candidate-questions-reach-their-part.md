@@ -1,6 +1,6 @@
 # ADR-124: Under the scoped rule, a candidate's own question holds back only its part
 
-- Status: **Proposed**. Built at 0 paid calls on the build thread's ruling of 28 Dec 2026 (18:00 UTC); NOT approved. It belongs to the scoped rule ("a question blocks only its parts") on the open owner card; the Mac reviews it with the stack.
+- Status: **Accepted** after the Mac's independent review (CONFORMING WITH FINDINGS, no material finding open) and the owner card cmsg_013vPvbKqECnSwXDG4Wp1FhmFMspJyVJpyJDXxQcamXjo5, answer cmsg_013vPvbKqECnSwXDG4Wp1FhmFhMALWK5RTVS9V2jJeQEgX at 2026-12-28T23:00:15Z, option "Yes, adopt the rules, then run"; merged squashed on main. Earlier: Built at 0 paid calls on the build thread's ruling of 28 Dec 2026 (18:00 UTC); NOT approved. It belongs to the scoped rule ("a question blocks only its parts") on the open owner card; the Mac reviews it with the stack.
 - Branch: `claude/v10-run18-sweep`, one commit after ADR-123 on the stack ref `claude/v10-run18-stack-v3` (b8ec37ad).
 - Amends: ADR-117 (which left candidate questions blocking every target), ADR-121 (the live scope).
 - Date: 28 December 2026.

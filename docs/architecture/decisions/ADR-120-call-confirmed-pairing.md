@@ -1,6 +1,6 @@
 # ADR-120: Call-confirmed pairing (selector part-scope-v3)
 
-- Status: **Proposed**. Built at 0 paid calls on the build thread's ruling of 28 Dec 2026 14:15 UTC. NOT approved: selecting `part-scope-v3` in a run, and merging, need the owner's own card.
+- Status: **Accepted** after the Mac's independent review (CONFORMING WITH FINDINGS, no material finding open) and the owner card cmsg_013vPvbKqECnSwXDG4Wp1FhmFMspJyVJpyJDXxQcamXjo5, answer cmsg_013vPvbKqECnSwXDG4Wp1FhmFhMALWK5RTVS9V2jJeQEgX at 2026-12-28T23:00:15Z, option "Yes, adopt the rules, then run"; merged squashed on main. Earlier: Built at 0 paid calls on the build thread's ruling of 28 Dec 2026 14:15 UTC. NOT approved: selecting `part-scope-v3` in a run, and merging, need the owner's own card.
 - Branch: `claude/v10-call-confirmed-pairing`, one commit on ADR-119 (`claude/v10-structural-set-aside`).
 - Supersedes, for part-scope-v3: ADR-118's acceptance, drop and veto rules. ADR-118's wording notes and report lines are kept. Part-scope-v2 keeps ADR-118 exactly as reviewed.
 - Date: 28 December 2026.

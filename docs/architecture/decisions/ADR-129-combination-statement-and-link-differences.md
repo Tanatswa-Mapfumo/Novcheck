@@ -1,6 +1,6 @@
 # ADR-129: Combinations judged from the idea's own sentence; a confirmed part's link difference goes to its combination
 
-- Status: **Proposed**. Built at 0 paid calls on the build thread's rulings of 28 Dec 2026 (18:53 UTC items c and f; 21:04 UTC rule 3; 21:34 UTC go). NOT approved. It needs its own owner card.
+- Status: **Accepted** after the Mac's independent review (CONFORMING WITH FINDINGS, no material finding open) and the owner card cmsg_013vPvbKqECnSwXDG4Wp1FhmFMspJyVJpyJDXxQcamXjo5, answer cmsg_013vPvbKqECnSwXDG4Wp1FhmFhMALWK5RTVS9V2jJeQEgX at 2026-12-28T23:00:15Z, option "Yes, adopt the rules, then run"; merged squashed on main. Earlier: Built at 0 paid calls on the build thread's rulings of 28 Dec 2026 (18:53 UTC items c and f; 21:04 UTC rule 3; 21:34 UTC go). NOT approved. It needs its own owner card.
 - Branch: `claude/v10-research-rules`, one commit after the ADR-120 amendment (call-confirmed-v2).
 - Amends: Gate A's combination check, reconciliation's combination-links comparison, ADR-120's relation for call-confirmed pairs. Uses ADR-125's `verdict_rules` as its selector. Also adds, under call-confirmed-v2 only, the reader note asked for at 21:34 UTC (a tie-break names its shared word).
 - Date: 28 December 2026.

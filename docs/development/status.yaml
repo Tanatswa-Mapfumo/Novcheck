@@ -563,68 +563,88 @@ compatibility_decisions:
     mac_review: 'CONFORMING WITH FINDINGS (77841ec2; no material; minors m1 no hold on a combination under a grounding re-ask, m2 prefix count, m3 short-name advice needs the name in the member support)'
     paid_calls: NONE
   ADR-118:
-    status: PROPOSED
+    status: ACCEPTED
+    user_approval: OWNER_CARD_20261228T230015Z adopt the researched rules, then one run (cmsg_013vPvbKqECnSwXDG4Wp1FhmFMspJyVJpyJDXxQcamXjo5 / cmsg_013vPvbKqECnSwXDG4Wp1FhmFhMALWK5RTVS9V2jJeQEgX)
+    mac_review_merge: 'CONFORMING WITH FINDINGS at 357de037 (round-1 findings R119-1 and R117-1 closed by structural-scope-v2 and stated-unknown-limits-v2 with the preflight; minors m1 spatial verbs pass the statement test, m2 two pyright notes in readjudicate_scoped.py)'
     artifact: docs/architecture/decisions/ADR-118-pair-parts-by-mutual-best-match.md
     branch: claude/v10-alignment-mutual-best (one commit on main 2784c68)
     scope: 'decomposition_scope part-scope-v2 = part-scope-v1 plus alignment by mutual best match (excerpts and concepts, labels never; ties and contradicted matches stay UNRESOLVED; DISTINCT stays); differing free text kept as notes with both wordings and listed in the report; part-scope-v1 and original unchanged'
     user_approval: NONE (needs the owner card before any selection or merge)
     paid_calls: NONE
   ADR-119:
-    status: PROPOSED
+    status: ACCEPTED
+    user_approval: OWNER_CARD_20261228T230015Z adopt the researched rules, then one run (cmsg_013vPvbKqECnSwXDG4Wp1FhmFMspJyVJpyJDXxQcamXjo5 / cmsg_013vPvbKqECnSwXDG4Wp1FhmFhMALWK5RTVS9V2jJeQEgX)
+    mac_review_merge: 'CONFORMING WITH FINDINGS at 357de037 (round-1 findings R119-1 and R117-1 closed by structural-scope-v2 and stated-unknown-limits-v2 with the preflight; minors m1 spatial verbs pass the statement test, m2 two pyright notes in readjudicate_scoped.py)'
     artifact: docs/architecture/decisions/ADR-119-steps-and-whole-configuration-are-not-parts.md
     branch: claude/v10-structural-set-aside (on ADR-118 c49ba9af)
     scope: 'decomposition_scope part-scope-v3 = part-scope-v2 plus S1 (featureless candidates wholly inside their one combination are steps) and S2 (a candidate equal to the other reading''s combination is that combination), by quoted text only; each set-aside written to part-scope-v1.json and listed in the report; amendment structural-scope-v2 (research rule): a step both readings list for the same text stays a part in reading A; preflight: a scoped-v1 run must name a stated-unknown rule'
     user_approval: NONE (needs the owner card before any selection or merge)
     paid_calls: NONE
   ADR-120:
-    status: PROPOSED
+    status: ACCEPTED
+    user_approval: OWNER_CARD_20261228T230015Z adopt the researched rules, then one run (cmsg_013vPvbKqECnSwXDG4Wp1FhmFMspJyVJpyJDXxQcamXjo5 / cmsg_013vPvbKqECnSwXDG4Wp1FhmFhMALWK5RTVS9V2jJeQEgX)
+    mac_review_merge: 'CONFORMING WITH FINDINGS at 357de037 (round-1 findings R119-1 and R117-1 closed by structural-scope-v2 and stated-unknown-limits-v2 with the preflight; minors m1 spatial verbs pass the statement test, m2 two pyright notes in readjudicate_scoped.py)'
     artifact: docs/architecture/decisions/ADR-120-call-confirmed-pairing.md
     branch: claude/v10-call-confirmed-pairing (on ADR-119)
     scope: 'decomposition_scope part-scope-v3 alignment rule call-confirmed-v1: the align call (alignment-v3, pairs_to_check) also sees SUBSUMES and OVERLAPPING pairs; a pair settles only if original EQUIVALENT or mapped one to one and best or tied-best by score; an unmapped UNRESOLVED pair between two otherwise-settled parts is SEPARATE_PARTS_SHARED_TEXT, shown and not counted; nothing dropped'
   ADR-121:
-    status: PROPOSED
+    status: ACCEPTED
+    user_approval: OWNER_CARD_20261228T230015Z adopt the researched rules, then one run (cmsg_013vPvbKqECnSwXDG4Wp1FhmFMspJyVJpyJDXxQcamXjo5 / cmsg_013vPvbKqECnSwXDG4Wp1FhmFhMALWK5RTVS9V2jJeQEgX)
+    mac_review_merge: 'CONFORMING WITH FINDINGS at 357de037 (round-1 findings R119-1 and R117-1 closed by structural-scope-v2 and stated-unknown-limits-v2 with the preflight; minors m1 spatial verbs pass the statement test, m2 two pyright notes in readjudicate_scoped.py)'
     artifact: docs/architecture/decisions/ADR-121-scoped-disagreement-during-the-run.md
     branch: claude/v10-run18-stack-v3 (last commit)
     scope: 'run setting disagreement_scope scoped-v1 (needs part-scope-v3 and max targets; record must name it): the run''s own ADR-117 scope (g0 only) is sealed in the Phase 7 manifest, so Gate A, roles, needs, neutral reviews, judges and store checks use it during the run; unset is byte-identical; report names the rule and lists every item; finish floor counts judges on every target'
     user_approval: NONE (needs the owner card before any selection or merge)
     paid_calls: NONE
   ADR-123:
-    status: PROPOSED
+    status: ACCEPTED
+    user_approval: OWNER_CARD_20261228T230015Z adopt the researched rules, then one run (cmsg_013vPvbKqECnSwXDG4Wp1FhmFMspJyVJpyJDXxQcamXjo5 / cmsg_013vPvbKqECnSwXDG4Wp1FhmFhMALWK5RTVS9V2jJeQEgX)
+    mac_review_merge: 'CONFORMING WITH FINDINGS at 357de037 (round-1 findings R119-1 and R117-1 closed by structural-scope-v2 and stated-unknown-limits-v2 with the preflight; minors m1 spatial verbs pass the statement test, m2 two pyright notes in readjudicate_scoped.py)'
     artifact: docs/architecture/decisions/ADR-123-refused-alignment-answer-settles-nothing.md
     branch: claude/v10-run18-sweep (one commit on claude/v10-run18-stack-v3)
     scope: 'alignment rule call-confirmed-v1 only (part-scope-v3): an alignment-call answer still refused after its one re-ask (reference check, step guard, or version echo) leaves every pair as the deterministic rule judged it, exactly as a call that maps nothing; recorded as call_refused in mcu_alignment.json (key left out when unset); provider failures and budget denials still end the run; other rules unchanged'
     user_approval: NONE (needs the owner card before any selection or merge)
     paid_calls: NONE
   ADR-129:
-    status: PROPOSED
+    status: ACCEPTED
+    user_approval: OWNER_CARD_20261228T230015Z adopt the researched rules, then one run (cmsg_013vPvbKqECnSwXDG4Wp1FhmFMspJyVJpyJDXxQcamXjo5 / cmsg_013vPvbKqECnSwXDG4Wp1FhmFhMALWK5RTVS9V2jJeQEgX)
+    mac_review_merge: 'CONFORMING WITH FINDINGS at 357de037 (round-1 findings R119-1 and R117-1 closed by structural-scope-v2 and stated-unknown-limits-v2 with the preflight; minors m1 spatial verbs pass the statement test, m2 two pyright notes in readjudicate_scoped.py)'
     artifact: docs/architecture/decisions/ADR-129-combination-statement-and-link-differences.md
     branch: claude/v10-research-rules (after the ADR-120 amendment)
     scope: 'research items c and f, opt-in verdict rules combination-statement-v1 (a link-less combination is assessable from a sentence of the idea relating two members by head noun, else already-exists only; links compared by linked members and overlapping quotes) and link-differences-to-combination-v1 (needs the first; a strictly best call-confirmed pair with no twin whose links differ is one part, the difference an item on its combinations); plus the call-confirmed-v2 tie-break note naming its shared word; unset byte-identical'
     user_approval: NONE (needs its own owner card)
     paid_calls: NONE
   ADR-128:
-    status: PROPOSED
+    status: ACCEPTED
+    user_approval: OWNER_CARD_20261228T230015Z adopt the researched rules, then one run (cmsg_013vPvbKqECnSwXDG4Wp1FhmFMspJyVJpyJDXxQcamXjo5 / cmsg_013vPvbKqECnSwXDG4Wp1FhmFhMALWK5RTVS9V2jJeQEgX)
+    mac_review_merge: 'CONFORMING WITH FINDINGS at 357de037 (round-1 findings R119-1 and R117-1 closed by structural-scope-v2 and stated-unknown-limits-v2 with the preflight; minors m1 spatial verbs pass the statement test, m2 two pyright notes in readjudicate_scoped.py)'
     artifact: docs/architecture/decisions/ADR-128-set-aside-features-carried.md
     branch: claude/v10-research-rules (after ADR-127 v2)
     scope: 'research item g, opt-in verdict rule set-aside-features-v1: features of a candidate set aside by ADR-119 are carried onto the holding combination (left out of answer schemas, refused in answers, omitted when empty), kept by the constructor, checked as feat commitments in Phase 6 and 7, listed in the report; unset byte-identical'
     user_approval: NONE (needs its own owner card)
     paid_calls: NONE
   ADR-127:
-    status: PROPOSED
+    status: ACCEPTED
+    user_approval: OWNER_CARD_20261228T230015Z adopt the researched rules, then one run (cmsg_013vPvbKqECnSwXDG4Wp1FhmFMspJyVJpyJDXxQcamXjo5 / cmsg_013vPvbKqECnSwXDG4Wp1FhmFhMALWK5RTVS9V2jJeQEgX)
+    mac_review_merge: 'CONFORMING WITH FINDINGS at 357de037 (round-1 findings R119-1 and R117-1 closed by structural-scope-v2 and stated-unknown-limits-v2 with the preflight; minors m1 spatial verbs pass the statement test, m2 two pyright notes in readjudicate_scoped.py)'
     artifact: docs/architecture/decisions/ADR-127-stated-unknown-limits-its-parts.md
     branch: claude/v10-research-rules (after ADR-126 v2)
     scope: 'research Rule 4, opt-in verdict rule stated-unknown-limits-v1: each stated unknown is read only for the parts it matches (ADR-126 v2 matching; every target when it matches none), where it withholds new verdicts; adds a limit only, keyword checks unchanged; unset byte-identical. v2 stated-unknown-limits-v2 (amendment): an unknown matching no part withholds nothing and is listed as general; naming both refused'
     user_approval: NONE (needs its own owner card)
     paid_calls: NONE
   ADR-126:
-    status: PROPOSED
+    status: ACCEPTED
+    user_approval: OWNER_CARD_20261228T230015Z adopt the researched rules, then one run (cmsg_013vPvbKqECnSwXDG4Wp1FhmFMspJyVJpyJDXxQcamXjo5 / cmsg_013vPvbKqECnSwXDG4Wp1FhmFhMALWK5RTVS9V2jJeQEgX)
+    mac_review_merge: 'CONFORMING WITH FINDINGS at 357de037 (round-1 findings R119-1 and R117-1 closed by structural-scope-v2 and stated-unknown-limits-v2 with the preflight; minors m1 spatial verbs pass the statement test, m2 two pyright notes in readjudicate_scoped.py)'
     artifact: docs/architecture/decisions/ADR-126-general-note-withholds-only-new.md
     branch: claude/v10-research-rules (after ADR-125)
     scope: 'research Rule 6, opt-in verdict rule general-note-new-only-v1 (v2 amendment: single words only on id/label/features, statements by two-word phrase; v1 kept for comparison): a note (not a pair, failed test or combination item) that reaches every target is scoped to the parts it overlaps by word or statement run; else a general note that withholds only new verdicts (g1 limit); unset byte-identical'
     user_approval: NONE (needs its own owner card)
     paid_calls: NONE
   ADR-125:
-    status: PROPOSED
+    status: ACCEPTED
+    user_approval: OWNER_CARD_20261228T230015Z adopt the researched rules, then one run (cmsg_013vPvbKqECnSwXDG4Wp1FhmFMspJyVJpyJDXxQcamXjo5 / cmsg_013vPvbKqECnSwXDG4Wp1FhmFhMALWK5RTVS9V2jJeQEgX)
+    mac_review_merge: 'CONFORMING WITH FINDINGS at 357de037 (round-1 findings R119-1 and R117-1 closed by structural-scope-v2 and stated-unknown-limits-v2 with the preflight; minors m1 spatial verbs pass the statement test, m2 two pyright notes in readjudicate_scoped.py)'
     artifact: docs/architecture/decisions/ADR-125-no-mechanism-allows-already-exists.md
     branch: claude/v10-research-rules (on claude/v10-run18-sweep 66756754)
     scope: 'research Rule 7, opt-in record key verdict_rules existence-only-mechanism-v1 (needs scoped-v1): a part with no mechanism is LIMITED, may be found to exist by a direct match only, never partial negative or new; unset byte-identical'

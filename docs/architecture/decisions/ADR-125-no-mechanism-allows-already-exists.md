@@ -1,6 +1,6 @@
 # ADR-125: A part with no stated mechanism may still be found to exist already (research Rule 7)
 
-- Status: **Proposed**. Built at 0 paid calls on the build thread's ruling of 28 Dec 2026 (18:53 UTC), after the owner's own research on verdict rules (Rule 7). NOT approved. It needs its own owner card.
+- Status: **Accepted** after the Mac's independent review (CONFORMING WITH FINDINGS, no material finding open) and the owner card cmsg_013vPvbKqECnSwXDG4Wp1FhmFMspJyVJpyJDXxQcamXjo5, answer cmsg_013vPvbKqECnSwXDG4Wp1FhmFhMALWK5RTVS9V2jJeQEgX at 2026-12-28T23:00:15Z, option "Yes, adopt the rules, then run"; merged squashed on main. Earlier: Built at 0 paid calls on the build thread's ruling of 28 Dec 2026 (18:53 UTC), after the owner's own research on verdict rules (Rule 7). NOT approved. It needs its own owner card.
 - Branch: `claude/v10-research-rules`, one commit on `claude/v10-run18-sweep` (66756754).
 - Amends: ADR-117 and ADR-121 (the scope sealed in the Phase 7 manifest now also carries the run's research verdict rules).
 - Date: 28 December 2026.

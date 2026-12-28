@@ -1,6 +1,6 @@
 # ADR-119: Steps and the whole configuration are not parts (selector part-scope-v3)
 
-- Status: **Proposed**. Built at 0 paid calls on the build thread's request after run 17 stopped. NOT approved: selecting `part-scope-v3` in a run, and merging, need the owner's own card.
+- Status: **Accepted** after the Mac's independent review (CONFORMING WITH FINDINGS, no material finding open) and the owner card cmsg_013vPvbKqECnSwXDG4Wp1FhmFMspJyVJpyJDXxQcamXjo5, answer cmsg_013vPvbKqECnSwXDG4Wp1FhmFhMALWK5RTVS9V2jJeQEgX at 2026-12-28T23:00:15Z, option "Yes, adopt the rules, then run"; merged squashed on main. Earlier: Built at 0 paid calls on the build thread's request after run 17 stopped. NOT approved: selecting `part-scope-v3` in a run, and merging, need the owner's own card.
 - Branch: `claude/v10-structural-set-aside`, on ADR-118 (`claude/v10-alignment-mutual-best`, c49ba9af).
 - Amends: ADR-118 (a new selector value: everything in part-scope-v2, plus this). ADR-115 (the report adds one list for this selector). ADR-114's part-scope record gains one key for this selector.
 - Date: 28 December 2026.

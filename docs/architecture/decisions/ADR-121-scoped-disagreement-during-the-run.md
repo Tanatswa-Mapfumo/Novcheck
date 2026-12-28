@@ -1,6 +1,6 @@
 # ADR-121: The scoped disagreement rule during the run (selectable, off by default)
 
-- Status: **Proposed**. Built at 0 paid calls on the build thread's request; NOT approved. Selecting it in any run needs the owner's own card.
+- Status: **Accepted** after the Mac's independent review (CONFORMING WITH FINDINGS, no material finding open) and the owner card cmsg_013vPvbKqECnSwXDG4Wp1FhmFMspJyVJpyJDXxQcamXjo5, answer cmsg_013vPvbKqECnSwXDG4Wp1FhmFhMALWK5RTVS9V2jJeQEgX at 2026-12-28T23:00:15Z, option "Yes, adopt the rules, then run"; merged squashed on main. Earlier: Built at 0 paid calls on the build thread's request; NOT approved. Selecting it in any run needs the owner's own card.
 - Branch: the stack ref `claude/v10-run18-stack-v3`, one commit after main 2784c68 + ADR-118 + ADR-119 + ADR-120 + ADR-117 + the ADR-117 correction.
 - Amends: ADR-117 (which applied the scoped rule only to a frozen run, after the freeze), ADR-113 (finish floor, stricter only, under this rule).
 - Date: 28 December 2026.
