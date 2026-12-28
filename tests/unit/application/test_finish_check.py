@@ -37,8 +37,9 @@ def test_run_16_is_refused_right_after_decomposition() -> None:
         max_targets=8,
         assumed_input_tokens_per_call=270_000,
     )
-    # 34 known + 6 planning re-asks + 48 Phase 6 + 2 rebuttals + 36 judge calls.
-    assert check.finish_floor == 34 + 6 + 48 + 2 + 36
+    # 34 known + 7 planning re-asks (as run 16 had) + 48 Phase 6 + 2 rebuttals + 36 judges.
+    assert check.planning_revisions == 7
+    assert check.finish_floor == 34 + 7 + 48 + 2 + 36
     assert check.refusals == (
         "TARGETS_ABOVE_MAXIMUM",
         "FINISH_FLOOR_ABOVE_CALLS_LEFT",
@@ -107,3 +108,65 @@ def test_nonsense_counts_are_refused() -> None:
             max_targets=8,
             assumed_input_tokens_per_call=None,
         )
+
+
+def test_planning_re_asks_are_counted_at_run_16s_rate() -> None:
+    """Mac review of 10e789ca, minor 1: run 16 had 7 planning re-asks for 24 parts."""
+
+    def revisions(parts: int) -> int:
+        return finish_check(
+            _plan(6, 9, 54),
+            parts=parts,
+            sources_per_part=1,
+            documents=12,
+            max_targets=8,
+            assumed_input_tokens_per_call=None,
+        ).planning_revisions
+
+    assert [revisions(n) for n in (1, 4, 5, 8, 12, 24, 25)] == [1, 2, 2, 3, 4, 7, 8]
+
+
+def test_the_known_calls_come_from_a_real_plan(tmp_path) -> None:
+    """Mac review of 10e789ca, minor 3: the known calls are the real planner's count, as
+    the live path builds it (two first passes per group plus the known Phase 3 tail:
+    family, one planner per part, critic), not a number fed in by hand."""
+    from novelty_harness.application.execution_budget import (
+        graph_target_ids,
+        initial_pending_work,
+        partition_targets,
+        plan_execution_budget,
+    )
+    from novelty_harness.domain.mcu import MCUGraph
+    from novelty_harness.web.assessment import WireBudget, phase3_known_tail
+    from tests.fixtures.reference_batch import reference_inputs
+
+    idea, decomposition, _ = reference_inputs()
+    graph = MCUGraph(
+        idea_id=idea.idea_id,
+        mcus=tuple(c.mcu for c in decomposition.candidates),
+        combinations=tuple(c.combination for c in decomposition.combinations),
+        provenance=idea.provenance,
+    )
+    parts = len(graph.mcus)
+    partition = partition_targets(graph_target_ids(graph))
+    plan = plan_execution_budget(
+        graph=graph,
+        snapshot=WireBudget(tmp_path / "attempts.jsonl", limit=54, category="model").snapshot(),
+        partition=partition,
+        pending=initial_pending_work(
+            graph, partition, known_tail=phase3_known_tail(parts, per_mcu_planning=True)
+        ),
+    )
+    check = finish_check(
+        plan,
+        parts=parts,
+        sources_per_part=1,
+        documents=12,
+        max_targets=8,
+        assumed_input_tokens_per_call=160_000,
+    )
+    assert (parts, check.targets) == (2, 3)  # two parts and their combination
+    assert check.known_calls == plan.known_mandatory_calls == 2 + 1 + parts + 1
+    assert check.remaining_calls == 54
+    assert check.finish_floor == check.known_calls + 1 + 2 * parts + 2 + 2 * 2
+    assert check.refusals == ()
