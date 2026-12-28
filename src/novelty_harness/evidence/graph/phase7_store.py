@@ -33,6 +33,7 @@ from novelty_harness.adjudication.counterfactual import (
     resolve_counterfactual_choice,
     validate_counterfactual,
 )
+from novelty_harness.adjudication.disagreement_scope import DisagreementScope
 from novelty_harness.adjudication.execution import (
     configured_method_set,
     phase7_artifact_id,
@@ -111,6 +112,7 @@ from novelty_harness.adjudication.packet import AdjudicationCasePacket, build_ad
 from novelty_harness.adjudication.policy import POLICY_VERSION, VerdictPermissionPolicy
 from novelty_harness.adjudication.prompts import JUDGE_RUBRIC_VERSION_V7
 from novelty_harness.adjudication.qualifications import DomainQualification, RobustnessQualification
+from novelty_harness.adjudication.readjudication import RescopedAdjudication, RescopedTarget
 from novelty_harness.adjudication.repository import Phase7AuthorityError
 from novelty_harness.adjudication.roles import (
     DefenseCase,
@@ -1921,10 +1923,17 @@ def _validate_phase7_freeze_in_session(
     proposed: AnyFrozenAdjudication,
     *,
     frozen: bool,
+    rescope: "_Rescope | None" = None,
 ) -> tuple[Phase7RunRecord, tuple[AnyPhase7Artifact, ...]]:
     """``frozen`` is True only when re-verifying an already frozen run on load: each
     record is then checked under its own registered method. Freezing a run is new work
-    (False) and requires the current methods of the run's own method set."""
+    (False) and requires the current methods of the run's own method set.
+
+    ADR-117: with ``rescope`` (load only), every check still runs under the default
+    rules; beside them Gate A, Gate D and the policy are re-run under the scope with the
+    same validated judge answers, and collected in ``rescope``. Nothing is written."""
+    if rescope is not None and not frozen:
+        raise Phase7AuthorityError("A disagreement scope only re-reads a frozen run")
     run = load_phase7_run_in_session(session, run_id)
     if run.state not in {Phase7RunState.JUDGING, Phase7RunState.FROZEN, Phase7RunState.ABSTAINED}:
         raise Phase7AuthorityError(
@@ -2215,6 +2224,26 @@ def _validate_phase7_freeze_in_session(
         proposed_needs, proposed_gaps = artifact_proposed_needs(artifacts, target.id, packet=packet)
         gate_a, input_needs = evaluate_gate_a_with_needs(packet, target, proposed_needs)
         gate_b = evaluate_gate_b_with_gaps(packet, target, proposed_gaps)
+        rescoped_gate_a = (
+            None
+            if rescope is None
+            else evaluate_gate_a_with_needs(
+                packet, target, proposed_needs, disagreement_scope=rescope.scope
+            )[0]
+        )
+        if rescope is not None and current != neutral_review_issues(
+            prosecution,
+            defense,
+            packet,
+            rebuttals=target_rebuttals,
+            frozen=frozen,
+            disagreement_scope=rescope.scope,
+        ):
+            # A target freed by the scope may need a neutral review (and its judges)
+            # that the frozen run never had: refuse rather than decide without it.
+            raise Phase7AuthorityError(
+                "Disagreement scope changes a target's disputes; judges would be needed"
+            )
         expected_needs.extend(input_needs)
         if (
             session.scalar(
@@ -2268,6 +2297,29 @@ def _validate_phase7_freeze_in_session(
                 frozen=frozen,
             )
             arguments = dispute_arguments(dispute, prosecution, defense, rebuttals=target_rebuttals)
+            if rescope is not None:
+                rescoped_impact = classify_dispute_impact(
+                    dispute,
+                    packet,
+                    facts.model_copy(
+                        update={
+                            "gate_a": rescoped_gate_a,
+                            "undisputed_d": evaluate_gate_d(
+                                packet, target, None, None, disagreement_scope=rescope.scope
+                            ),
+                        }
+                    ),
+                    prosecution=prosecution,
+                    defense=defense,
+                    rebuttals=target_rebuttals,
+                    frozen=frozen,
+                )
+                if rescoped_impact.level != impact.level:
+                    # Judges were asked by the default impact; a changed impact would
+                    # need judge answers this run does not hold.
+                    raise Phase7AuthorityError(
+                        "Disagreement scope changes a dispute's impact; judges would be needed"
+                    )
             dispute_runs = tuple(r for r in judge_runs if r.dispute_id == dispute.dispute_id)
             dispute_none = tuple(r for r in no_decisions if r.dispute_id == dispute.dispute_id)
             if dispute_none:
@@ -2458,6 +2510,25 @@ def _validate_phase7_freeze_in_session(
             target_no_decisions,
         )
         actual_findings.append(finding)
+        if rescope is not None:
+            assert rescoped_gate_a is not None
+            rescope.findings.append(
+                with_no_judge_decisions(
+                    VerdictPermissionPolicy().evaluate(
+                        packet=packet,
+                        gate_a=rescoped_gate_a,
+                        gate_b=gate_b,
+                        gate_c=gate_c,
+                        gate_d=evaluate_gate_d(
+                            packet, target, witness, localization, disagreement_scope=rescope.scope
+                        ),
+                        stability=stability,
+                        robustness=robustness,
+                        domain=domain,
+                    ),
+                    target_no_decisions,
+                )
+            )
     if (
         set(used_no_decisions) != {r.record_id for r in no_decisions}
         or len(used_no_decisions) != len(no_decisions)
@@ -2474,6 +2545,8 @@ def _validate_phase7_freeze_in_session(
         raise Phase7AuthorityError(
             "Frozen whole-assessment permission differs from scoped composition"
         )
+    if rescope is not None:
+        rescope.expected_targets = expected_targets
     required_limits = {
         *proposed.overall_finding.limiting_factors,
         *(limit for case in prosecutions for limit in case.limitations),
@@ -2655,12 +2728,22 @@ def freeze_phase7_adjudication(
     return proposed.adjudication_id
 
 
+class _Rescope:
+    """Collects the ADR-117 re-run beside a frozen run's load (never stored)."""
+
+    def __init__(self, scope: DisagreementScope) -> None:
+        self.scope = scope
+        self.findings: list[TargetFinding] = []
+        self.expected_targets: tuple[TargetRef, ...] = ()
+
+
 def load_frozen_adjudication_in_session(
     session: Session,
     load_view_in_session: Callable[..., Phase6AssessmentView],
     assessment_id: AssessmentId,
     *,
     adjudication_id: str,
+    rescope: _Rescope | None = None,
 ) -> AnyFrozenAdjudication:
     """Revalidate the unchanged Phase 7 closure in the caller's explicit transaction."""
     row = session.get(Phase7FrozenManifestRow, adjudication_id)
@@ -2682,7 +2765,7 @@ def load_frozen_adjudication_in_session(
             return load_view_in_session(session, assessment_id, snapshot_id=snapshot_id)
 
         run, artifacts = _validate_phase7_freeze_in_session(
-            session, load_view, proposed.run_id, proposed, frozen=True
+            session, load_view, proposed.run_id, proposed, frozen=True, rescope=rescope
         )
         expected_terminal = (
             Phase7RunState.ABSTAINED
@@ -2724,6 +2807,49 @@ def load_frozen_adjudication(
         )
         session.commit()
         return proposed
+
+
+def readjudicate_frozen_adjudication(
+    engine: Engine,
+    load_view_in_session: Callable[..., Phase6AssessmentView],
+    assessment_id: AssessmentId,
+    *,
+    adjudication_id: str,
+    scope: DisagreementScope,
+) -> RescopedAdjudication:
+    """ADR-117: the frozen run re-read under ``scope``, at no model call. Read-only:
+    the transaction is rolled back, and the result is a separate marked record."""
+    rescope = _Rescope(scope)
+    with Session(engine) as session:
+        session.connection().exec_driver_sql("BEGIN")
+        frozen = load_frozen_adjudication_in_session(
+            session,
+            load_view_in_session,
+            assessment_id,
+            adjudication_id=adjudication_id,
+            rescope=rescope,
+        )
+        session.rollback()
+    findings = tuple(rescope.findings)
+    by_target = {f.target_id: f for f in frozen.target_findings}
+    if [f.target_id for f in findings] != [f.target_id for f in frozen.target_findings]:
+        raise Phase7AuthorityError("Re-adjudication does not cover the frozen targets")
+    return RescopedAdjudication(
+        adjudication_id=adjudication_id,
+        case_id=frozen.case_id,
+        scope_digest=canonical_hash(scope),
+        scope=scope,
+        targets=tuple(
+            RescopedTarget(
+                target_id=f.target_id,
+                frozen_verdict=by_target[f.target_id].verdict,
+                rescoped=f,
+            )
+            for f in findings
+        ),
+        frozen_overall_verdict=frozen.overall_finding.verdict,
+        overall_finding=compose_assessment(findings, rescope.expected_targets),
+    )
 
 
 def _superseded_contexts_in_session(
