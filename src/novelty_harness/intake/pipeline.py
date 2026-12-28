@@ -30,6 +30,7 @@ from novelty_harness.mcu.overrides import MCUVersion, create_mcu_version
 from novelty_harness.mcu.reconciliation import ReconciliationResult, reconcile_decompositions
 from novelty_harness.mcu.reference_critic import reconcile_reference_decompositions
 from novelty_harness.mcu.reference_models import ReconciliationConstructionV1
+from novelty_harness.mcu.structural_scope import apply_structural_scope
 from novelty_harness.runtime.artifacts.writer import RunArtifactWriter
 from novelty_harness.runtime.semantic.structured import SemanticRunner
 from novelty_harness.runtime.tracing.hashing import canonical_hash
@@ -80,6 +81,8 @@ class UnderstandingComponents:
         intake_prompts: IntakePrompts = "intake-v1",
         part_scope: bool = False,
         alignment_rule: AlignmentRule = "exact-scope-v1",
+        structural_scope: bool = False,
+        on_structural_set_aside: Callable[[list[dict[str, str]]], None] | None = None,
     ) -> None:
         if reconciliation_profile not in {"legacy-v1", "mcu-reference-plan-v1"}:
             raise ValueError("unsupported reconciliation profile")
@@ -93,6 +96,14 @@ class UnderstandingComponents:
             raise ValueError("an alignment rule other than the original needs part scope")
         # ADR-118: how the two readings' parts are paired.
         self.alignment_rule: AlignmentRule = alignment_rule
+        # ADR-119: steps and the whole configuration are set aside before alignment,
+        # each written down through on_structural_set_aside.
+        if structural_scope and (
+            alignment_rule != "mutual-best-v1" or on_structural_set_aside is None
+        ):
+            raise ValueError("structural scope needs mutual-best alignment and a record")
+        self.structural_scope = structural_scope
+        self.on_structural_set_aside = on_structural_set_aside
         if intake_prompts not in INTAKE_PROMPTS:
             raise ValueError("unsupported intake prompts")
         # ADR-071: web/assessment.py selects intake-v2 on the reference profile only.
@@ -188,6 +199,9 @@ class UnderstandingComponents:
             raise ValueError("reconciliation requires both independent decompositions")
         if tuple(candidates) != tuple(c.mcu for c in left.candidates):
             raise ValueError("reconciliation candidate snapshot mismatch")
+        if self.structural_scope and self.on_structural_set_aside is not None:
+            left, right, set_aside = apply_structural_scope(left, right)
+            self.on_structural_set_aside([row.record() for row in set_aside])
         aligned = await align_decompositions(
             left, right, runner=self.runner, rule=self.alignment_rule
         )
