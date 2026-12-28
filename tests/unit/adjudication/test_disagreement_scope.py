@@ -305,7 +305,7 @@ def test_readjudication_is_marked_read_only_and_bound(tmp_path, monkeypatch) -> 
         repository.close()
 
 
-def _reconciled(*, unknown_text=None):
+def _reconciled(*, unknown_text=None, review_text=None):
     from novelty_harness.domain.enums import SufficiencyState
     from novelty_harness.mcu.alignment import DecompositionAlignment, MCUAlignmentPair
     from novelty_harness.mcu.critic import CandidateResolution, StructuralTestResult
@@ -388,7 +388,7 @@ def _reconciled(*, unknown_text=None):
         "test_global": "MERGE: no part named",
         "stated": stated,
         "stated_and_test": f"SPECIFICITY: {unknown_text or 'also stated'}",
-        "review": "the review asks something about the whole idea",
+        "review": review_text or "the review asks something about the whole idea",
         "combination": COMBINATION_DISAGREEMENT + "mcu_control, mcu_status",
         "combination_lost": COMBINATION_DISAGREEMENT + "mcu_control, mcu_gone",
     }

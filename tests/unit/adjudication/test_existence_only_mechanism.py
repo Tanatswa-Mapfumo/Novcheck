@@ -197,7 +197,9 @@ def test_the_kit_names_the_rule_only_with_scoped_v1_and_the_record(tmp_path) -> 
     )
     assert check(named_record, **args, verdict_rules=(EXISTENCE_ONLY_MECHANISM,)) == []
     assert check(named_record, **args)  # a record naming it cannot run without it
-    assert live_smoke.VERDICT_RULES == (EXISTENCE_ONLY_MECHANISM,)
+    from novelty_harness.adjudication.disagreement_scope import VERDICT_RULES
+
+    assert live_smoke.VERDICT_RULES == VERDICT_RULES
     assert live_smoke.parse(["--dry-run"]).verdict_rule is None
 
 
