@@ -82,6 +82,8 @@ from novelty_harness.evidence.graph.sqlalchemy_repository import SqlAlchemyEvide
 from novelty_harness.evidence.phase6_pipeline import Phase6EvidenceResult
 from novelty_harness.mcu.overrides import MCUVersion
 from novelty_harness.mcu.reconciliation import ReconciliationResult
+from novelty_harness.mcu.reference_critic import StructuralReviewV2
+from novelty_harness.mcu.reference_models import ReconciliationConstructionV1
 from novelty_harness.ports.adjudication import Phase7Ports
 from novelty_harness.ports.content import ContentResolver
 from novelty_harness.ports.models import (
@@ -125,7 +127,21 @@ def _live_disagreement_scope(
     version = artifacts.get("mcu_version.json")
     if not isinstance(reconciliation, ReconciliationResult) or not isinstance(version, MCUVersion):
         raise ValueError("scoped disagreement rule needs this run's reconciliation and version")
-    return derive_disagreement_scope(graph, idea, reconciliation, version, global_mode="g0")
+    construction = artifacts.get("mcu_reconciliation_construction_v1.json")
+    review = artifacts.get("mcu_structural_review_v2.json")
+    # ADR-124: the run's own construction and review let a candidate's question be
+    # traced to its part; anything else leaves it blocking every target.
+    return derive_disagreement_scope(
+        graph,
+        idea,
+        reconciliation,
+        version,
+        global_mode="g0",
+        construction=construction
+        if isinstance(construction, ReconciliationConstructionV1)
+        else None,
+        review=review if isinstance(review, StructuralReviewV2) else None,
+    )
 
 
 def _origin(kind: str, detail: str) -> ArtifactProvenance:

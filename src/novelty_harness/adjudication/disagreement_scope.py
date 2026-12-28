@@ -13,6 +13,12 @@ disagreement, as before. With the ``scoped-v1`` selector:
 - Everything else (plan and review items, candidate questions, unknowns the CIR does
   not state, a failed test naming no part, any text that cannot be traced) blocks every
   target, as before. Where an item matches more than one source, the widest scope wins.
+- ADR-124 (live runs only, given the run's own construction and review): a candidate's
+  own unresolved question that has no other source reaches only the graph part that
+  candidate became, when every candidate carrying that text became exactly one graph
+  part. Anything else about it (no single part, a set-aside or context-only candidate,
+  the same text as a plan or review item or a reading's unknown, a binding that does
+  not hold) blocks every target, as before.
 
 The scope is derived only from the run's own reconciliation result, bound to the case
 packet's graph through the MCU version's ``source_reconciliation_hash``. The packet
@@ -29,6 +35,8 @@ from novelty_harness.domain.idea import CanonicalIdeaRepresentation
 from novelty_harness.domain.mcu import MCUCombination, MCUGraph
 from novelty_harness.mcu.overrides import MCUVersion
 from novelty_harness.mcu.reconciliation import COMBINATION_DISAGREEMENT, ReconciliationResult
+from novelty_harness.mcu.reference_critic import ReconciliationResultV2, StructuralReviewV2
+from novelty_harness.mcu.reference_models import ReconciliationConstructionV1
 from novelty_harness.runtime.tracing.hashing import canonical_hash
 
 SCOPED_V1 = "scoped-v1"
@@ -151,10 +159,14 @@ def derive_disagreement_scope(
     version: MCUVersion,
     *,
     global_mode: GlobalMode = "g0",
+    construction: ReconciliationConstructionV1 | None = None,
+    review: StructuralReviewV2 | None = None,
 ) -> DisagreementScope:
     """Trace every unresolved item of ``graph`` to its source in ``reconciliation``.
 
-    Refuses unless the reconciliation is the one the graph was built from."""
+    Refuses unless the reconciliation is the one the graph was built from.
+    ``construction`` and ``review`` (ADR-124, the live run's own) let a candidate's
+    question be traced to its part; without them, or unbound, it blocks every target."""
     if canonical_hash(reconciliation) != version.source_reconciliation_hash:
         raise ValueError("reconciliation is not the MCU version's source")
     if version.mcus != graph.mcus or version.combinations != graph.combinations:
@@ -196,9 +208,14 @@ def derive_disagreement_scope(
         else:
             add(text, "EVERY_TARGET")
     stated = set(idea.unknowns)
+    questions = _question_parts(reconciliation, construction, review, outputs)
     items: list[ScopedDisagreement] = []
     for text in dict.fromkeys(graph.unresolved_disagreements):
         found = list(sources.get(text, []))
+        if text in questions and text not in stated:
+            # ADR-124: a candidate's question always counts as a source of its own
+            # (its parts, or every target when it cannot be traced); widest wins.
+            found.append(questions[text])
         if text in stated:
             found.append(("STATED_UNKNOWN", ()))
         if text.startswith(COMBINATION_DISAGREEMENT):
@@ -221,3 +238,62 @@ def derive_disagreement_scope(
     return DisagreementScope(
         global_mode=global_mode, graph_digest=canonical_hash(graph), items=tuple(items)
     )
+
+
+def _question_parts(
+    reconciliation: ReconciliationResult,
+    construction: ReconciliationConstructionV1 | None,
+    review: StructuralReviewV2 | None,
+    outputs: set[str],
+) -> dict[str, tuple[Reach, tuple[str, ...]]]:
+    """ADR-124: the source each candidate question text adds, when the run's own
+    construction and review are given and bound (otherwise none, as before).
+
+    A text reaches PARTS only if it is no plan or review item and no reading's unknown,
+    and every candidate carrying it, and every candidate the alignment did not judge
+    DISTINCT from one of those, was resolved to exactly one graph part; it then reaches
+    all those parts. Otherwise it reaches every target."""
+    if (
+        construction is None
+        or review is None
+        or not isinstance(reconciliation, ReconciliationResultV2)
+        or canonical_hash(construction) != reconciliation.construction_digest
+        or canonical_hash(review) != reconciliation.review_digest
+        or canonical_hash(construction.inventory) != reconciliation.inventory_digest
+        or review.construction_digest != reconciliation.construction_digest
+        or construction.resolutions != reconciliation.resolutions
+    ):
+        return {}
+    left, right = construction.inventory.left, construction.inventory.right
+    untraceable = {
+        *construction.plan.unresolved_disagreements,
+        *review.unresolved_disagreements,
+        *left.global_unknowns,
+        *right.global_unknowns,
+    }
+    resolved = {(r.strategy, r.input_mcu_id): r.output_mcu_ids for r in reconciliation.resolutions}
+    partners: dict[tuple[str, str], set[tuple[str, str]]] = {}
+    for pair in reconciliation.alignment.pairs:
+        if pair.relation == "DISTINCT":
+            continue
+        a, b = (left.strategy, pair.left_mcu_id), (right.strategy, pair.right_mcu_id)
+        partners.setdefault(a, set()).add(b)
+        partners.setdefault(b, set()).add(a)
+    parts: dict[str, set[str]] = {}
+    for decomposition in (left, right):
+        for candidate in decomposition.candidates:
+            key = (decomposition.strategy, candidate.mcu.mcu_id)
+            reached: set[str] = set()
+            single = True
+            for source in (key, *sorted(partners.get(key, ()))):
+                ids = resolved.get(source, ())
+                single = single and len(ids) == 1 and ids[0] in outputs
+                reached.update(ids)
+            for question in candidate.unresolved_questions:
+                if not single:
+                    untraceable.add(question)
+                parts.setdefault(question, set()).update(reached)
+    return {
+        text: ("EVERY_TARGET", ()) if text in untraceable else ("PARTS", tuple(sorted(ids)))
+        for text, ids in parts.items()
+    }
