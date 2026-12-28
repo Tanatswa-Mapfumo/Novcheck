@@ -21,6 +21,7 @@ that holds it with at least two members.
 from dataclasses import dataclass
 from typing import Literal
 
+from novelty_harness.domain.mcu import MCUFeature
 from novelty_harness.mcu.models import CombinationCandidate, MCUCandidate, MCUDecomposition
 
 Reading = Literal["A", "B"]
@@ -77,20 +78,22 @@ def _steps(d: MCUDecomposition) -> dict[str, set[str]]:
 
 
 def _rebuild(
-    d: MCUDecomposition, drop_candidates: set[str], drop_combinations: set[str]
+    d: MCUDecomposition,
+    drop_candidates: set[str],
+    drop_combinations: set[str],
+    carried: dict[str, tuple[MCUFeature, ...]] | None = None,
 ) -> MCUDecomposition:
     combos: list[CombinationCandidate] = []
     for k in d.combinations:
-        if k.combination.combination_id in drop_combinations:
+        kid = k.combination.combination_id
+        if kid in drop_combinations:
             continue
         members = tuple(m for m in k.combination.member_ids if m not in drop_candidates)
+        combination = {**k.combination.model_dump(), "member_ids": members}
+        if carried and kid in carried:  # ADR-128
+            combination["features"] = (*k.combination.features, *carried[kid])
         combos.append(
-            CombinationCandidate.model_validate(
-                {
-                    **k.model_dump(),
-                    "combination": {**k.combination.model_dump(), "member_ids": members},
-                }
-            )
+            CombinationCandidate.model_validate({**k.model_dump(), "combination": combination})
         )
     return MCUDecomposition.model_validate(
         {
@@ -103,8 +106,32 @@ def _rebuild(
     )
 
 
+def carried_features(
+    readings: dict[Reading, MCUDecomposition], records: tuple[StructuralSetAside, ...]
+) -> dict[Reading, dict[str, tuple[MCUFeature, ...]]]:
+    """ADR-128: each set-aside candidate's features, keyed by the reading and combination
+    that hold its text. A carried feature's id names its candidate, so features of two
+    candidates never collide."""
+    carried: dict[Reading, dict[str, tuple[MCUFeature, ...]]] = {"A": {}, "B": {}}
+    for row in records:
+        if row.kind != "candidate":
+            continue
+        (candidate,) = (c for c in readings[row.reading].candidates if c.mcu.mcu_id == row.item_id)
+        features = tuple(
+            MCUFeature(
+                feature_id=f"carried:{row.reading}:{row.item_id}:{f.feature_id}",
+                concept=f.concept,
+            )
+            for f in candidate.mcu.features
+        )
+        if features:
+            held = carried[row.held_by_reading]
+            held[row.held_by_combination] = (*held.get(row.held_by_combination, ()), *features)
+    return carried
+
+
 def apply_structural_scope(
-    left: MCUDecomposition, right: MCUDecomposition
+    left: MCUDecomposition, right: MCUDecomposition, *, carry_features: bool = False
 ) -> tuple[MCUDecomposition, MCUDecomposition, tuple[StructuralSetAside, ...]]:
     readings: dict[Reading, MCUDecomposition] = {"A": left, "B": right}
     steps = {name: _steps(d) for name, d in readings.items()}
@@ -228,8 +255,14 @@ def apply_structural_scope(
                     chosen[mcu_id],
                 )
             )
-    return (
-        _rebuild(left, drop_c["A"], drop_k["A"]),
-        _rebuild(right, drop_c["B"], drop_k["B"]),
-        tuple(records),
+    carried: dict[Reading, dict[str, tuple[MCUFeature, ...]]] = (
+        carried_features(readings, tuple(records)) if carry_features else {"A": {}, "B": {}}
     )
+    rebuilt = {
+        name: _rebuild(d, drop_c[name], drop_k[name], carried[name]) for name, d in readings.items()
+    }
+    for name, held in carried.items():
+        kept_ids = {k.combination.combination_id for k in rebuilt[name].combinations}
+        if not set(held) <= kept_ids:
+            raise ValueError("a set-aside candidate's features have no holding combination")
+    return rebuilt["A"], rebuilt["B"], tuple(records)

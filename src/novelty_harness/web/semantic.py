@@ -36,7 +36,11 @@ from novelty_harness.mcu.alignment import (
 from novelty_harness.mcu.alignment_faults import RULE as ALIGNMENT_RULE
 from novelty_harness.mcu.alignment_faults import alignment_faults
 from novelty_harness.mcu.critic import ReconciliationProposal, validate_criticism
-from novelty_harness.mcu.decomposition import validate_decomposition
+from novelty_harness.mcu.decomposition import (
+    ANSWERED_COMBINATION_FEATURES,
+    refuse_answered_combination_features,
+    validate_decomposition,
+)
 from novelty_harness.mcu.decomposition_faults import RULE as DECOMPOSITION_RULE
 from novelty_harness.mcu.decomposition_faults import (
     VALIDATOR_ORDER as DECOMPOSITION_RULE_ORDER,
@@ -183,6 +187,11 @@ _GRAPH_NOTES = {
     "dangling combination relationship": (
         "GRAPH_ENDPOINT_NOT_DECLARED",
         "Combination relationship endpoints must be MCU IDs in its declared member_ids.",
+    ),
+    # ADR-128: the answer schema has no combination features; one given is refused.
+    ANSWERED_COMBINATION_FEATURES: (
+        "GRAPH_COMBINATION_FEATURES",
+        "A combination has no features field; give features only on candidates.",
     ),
 }
 
@@ -479,6 +488,7 @@ def _check_native_grounding(
             raise ValueError("decomposition requires one authoritative CIR")
         idea = CanonicalIdeaRepresentation.model_validate_json(originals[0])
         try:
+            refuse_answered_combination_features(model.combinations)  # ADR-128
             validate_decomposition(model, idea.original_input)
         except ValueError as error:
             if type(error) is ValueError and str(error) in _GRAPH_NOTES:
@@ -543,6 +553,7 @@ def _check_native_grounding(
         left = MCUDecomposition.model_validate_json(supplied["decomposition_a"])
         right = MCUDecomposition.model_validate_json(supplied["decomposition_b"])
         try:
+            refuse_answered_combination_features(model.combinations)  # ADR-128
             validate_criticism(model, idea, left, right)
         except ValueError as error:
             if type(error) is ValueError:

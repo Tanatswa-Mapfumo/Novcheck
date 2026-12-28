@@ -246,6 +246,11 @@ def build_combination_comparison_profile(
         statement=" ".join(combination.statement.split()),
         relationships=relationships,
         control_flow=_control_flow(relationships),
+        # ADR-128: features carried from a set-aside candidate are the combination's
+        # own commitments, checked like a part's (empty unless the rule carried any).
+        features=tuple(
+            dict.fromkeys(" ".join(feature.concept.split()) for feature in combination.features)
+        ),
         combination_members=tuple(combination.member_ids),
         combination_relationships=relationships,
         member_contributions=tuple(contributions),

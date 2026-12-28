@@ -138,6 +138,7 @@ VERDICT_RULES = (
     "existence-only-mechanism-v1",
     "general-note-new-only-v1",
     "general-note-new-only-v2",
+    "set-aside-features-v1",
     "stated-unknown-limits-v1",
     "stated-unknown-limits-v2",
 )
