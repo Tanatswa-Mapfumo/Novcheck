@@ -532,7 +532,7 @@ compatibility_decisions:
     artifact: docs/architecture/decisions/ADR-113-finish-check-after-decomposition.md
     branch: claude/v10-early-stop 10e789ca, merged on Mac main
     scope: live smoke finish check right after decomposition (finish floor, expected Phase 7 request size against the assumed input, owner maximum of targets default 8) and a stop-after-decomposition probe; refuses more only
-    independent_review: CONFORMING WITH FINDINGS (cloud subagent 27 Dec; all minor, fixed); Mac review 27 Dec of 10e789ca CONFORMING WITH FINDINGS (5 minor, none fixed yet)
+    independent_review: CONFORMING WITH FINDINGS (cloud subagent 27 Dec; all minor, fixed); Mac review 27 Dec of 10e789ca CONFORMING WITH FINDINGS (5 minor; minor 5 fixed with ADR-114, minors 1 to 4 on claude/v10-finish-check-minors)
     user_approval: OWNER_CARD_20261227T170920Z build and merge after review
     paid_calls: NONE
   ADR-114:

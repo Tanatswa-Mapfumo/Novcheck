@@ -302,8 +302,10 @@ PHASE7_EXPECTED_COMPARISON_CHARS = 14_700
 PHASE7_EXPECTED_DOCUMENT_CHARS = 4_850
 PHASE7_EXPECTED_TOKENS_PER_CHAR = 0.376
 DEFAULT_MAX_TARGETS = 8
-# Planning re-asks seen live: 7 for 24 parts in run 16 (one in about four parts).
-PLANNING_REVISION_EVERY = 4
+# Planning re-asks seen live: 7 for 24 parts in run 16. Counted at that rate, rounded up,
+# so run 16 itself counts 7 (Mac review of 10e789ca, minor 1: one in four counted 6).
+PLANNING_REVISIONS_SEEN = 7
+PLANNING_PARTS_SEEN = 24
 
 
 def expected_phase7_input_tokens(targets: int, sources_per_part: int, documents: int) -> int:
@@ -321,7 +323,11 @@ class FinishCheck:
     """ADR-113: whether a run can be expected to reach the freeze, counted right after
     decomposition. The floor adds to the known calls what every run that finishes also
     needs: planning re-asks, Phase 6 for every part at its source limit, the two
-    rebuttals and the judges at two in three targets judged (run 15: 4 of 6)."""
+    rebuttals and the judges at two in three targets judged (run 15: 4 of 6).
+
+    Report calls are not in the floor: a live smoke run allows none (its
+    ``MAX_REPORT_CALLS`` is 0) and the report's full fallback needs none, so the least a
+    finishing run spends on its report is 0 (Mac review of 10e789ca, minor 2)."""
 
     parts: int
     targets: int
@@ -358,7 +364,7 @@ def finish_check(
     if parts < 1 or sources_per_part < 1 or documents < 1 or max_targets < 1:
         raise ValueError("finish check needs positive parts, sources, documents and maximum")
     targets = len(plan.partition.target_ids)
-    revisions = math.ceil(parts / PLANNING_REVISION_EVERY)
+    revisions = -(-parts * PLANNING_REVISIONS_SEEN // PLANNING_PARTS_SEEN)
     phase6 = 2 * parts * sources_per_part
     rebuttals = 2
     judges = 2 * (-(-2 * targets // 3))

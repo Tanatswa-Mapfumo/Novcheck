@@ -24,7 +24,7 @@ The finish check is new code. It runs right after decomposition, after the exist
 
 1. **Finish floor.** The run counts what every run that finishes also needs:
    - the known calls;
-   - planning re-asks, one per four parts (run 16 had 7 for 24);
+   - planning re-asks at run 16's rate, 7 per 24 parts rounded up (amended 28 Dec 2026; it was one per four parts, which counted 6 for run 16);
    - Phase 6 at the run's own source limit for every part, 2 × parts × sources;
    - 2 rebuttals;
    - judges at two calls for each of two in three targets (run 15 judged 4 of its 6).
@@ -62,3 +62,11 @@ The probe had a flaw found while preparing its record: a probe runs with a small
 - The probe's own cap and spend ceiling still bound what it can spend.
 - The live smoke job summary now shows the finish check's outcome (Mac review minor 5).
 Tests: `tests/integration/test_finish_check_live_smoke.py` (a 15-call probe judged against 75 ends as a probe; against a full run too small to finish it is refused with only the floor refusal), `tests/unit/web/test_finish_check_kit.py`.
+
+## Amendment (28 Dec 2026, Mac review minors 1 to 4 of 10e789ca)
+
+On `claude/v10-finish-check-minors`, one commit on main bdb56f8. Refuses at most one call earlier; nothing else changes.
+- Minor 1: planning re-asks are counted at run 16's rate, 7 per 24 parts rounded up, so run 16's own numbers give its 7 (one per four parts gave 6). For 1 to 24 parts this adds at most one call to the floor.
+- Minor 2: report calls stay out of the floor, and the docstring says why: a live smoke run allows none (`MAX_REPORT_CALLS` 0) and the report's full fallback needs none, so the least a finishing run spends on its report is 0.
+- Minor 3: `tests/unit/application/test_finish_check.py` builds a real plan (graph, partition, pending work with the live path's Phase 3 tail) and checks that the known calls are the planner's own count.
+- Minor 4: `tests/unit/web/test_typed_worker_boundary.py` runs the worker in process for a run the finish check refuses and for a probe that ends after decomposition; each leaves only its allowlisted typed failure.
