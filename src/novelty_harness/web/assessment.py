@@ -85,6 +85,7 @@ from novelty_harness.evidence.verification.prompts import (
 )
 from novelty_harness.intake.pipeline import UnderstandingComponents
 from novelty_harness.mcu.overrides import MCUVersion
+from novelty_harness.mcu.part_scope import PART_SCOPES
 from novelty_harness.mcu.reconciliation import COMBINATION_DISAGREEMENT
 from novelty_harness.ports.adjudication import Phase7BatchRoles, Phase7Ports, Phase7TargetRoles
 from novelty_harness.ports.execution_budget import (
@@ -1050,7 +1051,11 @@ async def _run_with_clients(
                 # ADR-071 (Accepted): unstated part kinds, reference profile only.
                 intake_prompts="intake-v2" if reference_profile else "intake-v1",
                 # ADR-114: parts are only what the idea is and does (selected runs only).
-                part_scope=reference_profile and settings.decomposition_scope == "part-scope-v1",
+                part_scope=reference_profile and settings.decomposition_scope in PART_SCOPES,
+                # ADR-118: part-scope-v2 pairs the two readings by mutual best match.
+                alignment_rule="mutual-best-v1"
+                if reference_profile and settings.decomposition_scope == "part-scope-v2"
+                else "exact-scope-v1",
             ),
             failure_dir=data_dir / "preparation",
         )
@@ -1095,7 +1100,7 @@ async def _run_with_clients(
                 full_run_calls=settings.probe_full_run_calls if probe else None,
             )
             record = check.as_json()
-            if reference_profile and settings.decomposition_scope == "part-scope-v1":
+            if reference_profile and settings.decomposition_scope in PART_SCOPES:
                 # ADR-114: what became of every candidate a part-scope re-ask named
                 # (counts only; per candidate in part-scope-v1.json).
                 record["part_scope"] = cast(JsonValue, understanding_runner.part_scope_summary())

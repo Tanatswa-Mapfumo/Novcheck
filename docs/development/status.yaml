@@ -562,3 +562,10 @@ compatibility_decisions:
     user_approval: OWNER_CARD_20261228T102453Z fix, review, merge; then the full draft run on its own approval record
     mac_review: 'CONFORMING WITH FINDINGS (77841ec2; no material; minors m1 no hold on a combination under a grounding re-ask, m2 prefix count, m3 short-name advice needs the name in the member support)'
     paid_calls: NONE
+  ADR-118:
+    status: PROPOSED
+    artifact: docs/architecture/decisions/ADR-118-pair-parts-by-mutual-best-match.md
+    branch: claude/v10-alignment-mutual-best (one commit on main 2784c68)
+    scope: 'decomposition_scope part-scope-v2 = part-scope-v1 plus alignment by mutual best match (excerpts and concepts, labels never; ties and contradicted matches stay UNRESOLVED; DISTINCT stays); differing free text kept as notes with both wordings and listed in the report; part-scope-v1 and original unchanged'
+    user_approval: NONE (needs the owner card before any selection or merge)
+    paid_calls: NONE

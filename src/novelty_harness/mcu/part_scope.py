@@ -41,6 +41,8 @@ from novelty_harness.domain.mcu import MCU
 from novelty_harness.mcu.models import MCUDecomposition
 
 PART_SCOPE = "part-scope-v1"
+# ADR-118: part-scope-v2 keeps every part-scope rule and adds alignment by mutual best match.
+PART_SCOPES = ("part-scope-v1", "part-scope-v2")
 FRAMING_MESSAGE = "candidate restates idea framing"
 SUMMARY_MESSAGE = "candidate only repeats other candidates"
 RETENTION_MESSAGE = "set-aside candidate feature not retained"

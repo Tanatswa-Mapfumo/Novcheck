@@ -36,7 +36,15 @@ def test_the_overlay_carries_the_scope(tmp_path) -> None:
     assert "DECOMPOSITION_SCOPE" not in plain.read_text()
     assert read_private_settings(plain).decomposition_scope == "original"
     with pytest.raises(ValueError, match="decomposition scope"):
-        live_smoke.overrides(33, 5400, decomposition_scope="part-scope-v2")
+        live_smoke.overrides(33, 5400, decomposition_scope="part-scope-v9")
+    # ADR-118: part-scope-v2 is part scope plus pairing by mutual best match.
+    second = tmp_path / "second.env"
+    live_smoke.write_smoke_overlay(
+        base,
+        second,
+        live_smoke.overrides(33, 5400, max_targets=8, decomposition_scope="part-scope-v2"),
+    )
+    assert read_private_settings(second).decomposition_scope == "part-scope-v2"
 
 
 def test_only_a_marked_reference_live_smoke_run_may_select_it(tmp_path) -> None:

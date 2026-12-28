@@ -12,6 +12,13 @@ from novelty_harness.ports.models import ContextBlock
 from novelty_harness.runtime.semantic.structured import SemanticRunner, SemanticTaskSpec
 
 ALIGNMENT_VERSION = "alignment-v2"
+# ADR-118 (Proposed): how cross-reading pairs are judged. "exact-scope-v1" is the
+# original rule; "mutual-best-v1" pairs each part only with its mutual best match.
+AlignmentRule = Literal["exact-scope-v1", "mutual-best-v1"]
+ALIGNMENT_RULES: tuple[AlignmentRule, ...] = ("exact-scope-v1", "mutual-best-v1")
+SCOPE_FIELDS = ("mechanism", "purpose", "object_or_target", "intended_effect", "context")
+MUTUAL_BEST_NOTE = "Paired as each other's only best match by excerpts and feature concepts"
+WORDING_NOTE = "Worded differently ({field}): A: {left}; B: {right}"
 ALIGNMENT_INSTRUCTION = (
     "Map equivalent feature concepts for unresolved MCU pairs. "
     "Return mappings only for pairs listed in unresolved_pairs, "
@@ -68,7 +75,7 @@ ALIGNMENT_NOTES: dict[str, tuple[str, str]] = {
         "listed in the unresolved_pairs block; never use another MCU ID or pair.",
     ),
 }
-ALIGNMENT_TERMINAL = frozenset({"alignment version mismatch"})
+ALIGNMENT_TERMINAL = frozenset({"alignment version mismatch", "unsupported alignment rule"})
 
 
 class AlignmentProposal(ContractModel):
@@ -145,6 +152,202 @@ def _compare(left: MCUCandidate, right: MCUCandidate) -> MCUAlignmentPair | None
     )
 
 
+def _relation_without_scope(
+    left: MCUCandidate, right: MCUCandidate
+) -> tuple[
+    Literal["EQUIVALENT", "OVERLAPPING", "LEFT_SUBSUMES_RIGHT", "RIGHT_SUBSUMES_LEFT", "DISTINCT"],
+    tuple[str, ...],
+]:
+    """The original relation rules with the free-text scope comparison left out."""
+    a, b = left.mcu, right.mcu
+    fa = frozenset(normalized(f.concept) for f in a.features)
+    fb = frozenset(normalized(f.concept) for f in b.features)
+    sa, sb = signature(a), signature(b)
+    if fa == fb and sa == sb and (bool(sa) or normalized(a.statement) == normalized(b.statement)):
+        return "EQUIVALENT", ()
+    if fa == fb and sa != sb:
+        return "DISTINCT", ("Directed relationship signatures differ",)
+    if fb < fa and sb <= sa:
+        return "LEFT_SUBSUMES_RIGHT", (
+            "Left graph contains more structure; merge/split disagreement",
+        )
+    if fa < fb and sa <= sb:
+        return "RIGHT_SUBSUMES_LEFT", (
+            "Right graph contains more structure; merge/split disagreement",
+        )
+    return "OVERLAPPING", ("Partially overlapping features or relationships",)
+
+
+def match_score(left: MCUCandidate, right: MCUCandidate) -> int:
+    """Symmetric: 2 per excerpt both parts quote exactly, 1 per pair of different
+    excerpts where one holds the other, 1 per shared feature concept. Labels never count."""
+    same = set(left.source_support) & set(right.source_support)
+    held = sum(
+        1
+        for x in set(left.source_support)
+        for y in set(right.source_support)
+        if x != y and (x in y or y in x)
+    )
+    return 2 * len(same) + held + len(_shared_concepts(left, right))
+
+
+def _shared_concepts(left: MCUCandidate, right: MCUCandidate) -> set[str]:
+    return {normalized(f.concept) for f in left.mcu.features} & {
+        normalized(f.concept) for f in right.mcu.features
+    }
+
+
+def _only_best(scores: dict[str, int]) -> str | None:
+    top = max(scores.values(), default=0)
+    best = [key for key, value in scores.items() if value == top]
+    return best[0] if top > 0 and len(best) == 1 else None
+
+
+SCOPE_DIFFERS = "Material mechanism/purpose/effect/context differs"
+FIELD_WORDS = {
+    "mechanism": "how it works",
+    "purpose": "purpose",
+    "object_or_target": "what it acts on",
+    "intended_effect": "intended effect",
+    "context": "setting",
+}
+SETTLING = frozenset({"EQUIVALENT", "DISTINCT"})
+REBUILT_REASON = (
+    "Compared exact support, feature concepts and directed links; "
+    "free-text scope compared as wording only"
+)
+
+
+def _wording_notes(left: MCU, right: MCU) -> tuple[str, ...]:
+    return tuple(
+        WORDING_NOTE.format(
+            field=FIELD_WORDS[field],
+            left=getattr(left, field) or "(none)",
+            right=getattr(right, field) or "(none)",
+        )
+        for field in SCOPE_FIELDS
+        if normalized(getattr(left, field)) != normalized(getattr(right, field))
+    )
+
+
+def apply_mutual_best(
+    pairs: list[MCUAlignmentPair],
+    left: MCUDecomposition,
+    right: MCUDecomposition,
+    mappings: dict[tuple[str, str], SemanticMapping],
+) -> list[MCUAlignmentPair]:
+    """ADR-118: re-judge only what the free-text scope rule left unresolved.
+
+    - No pair the original rule judged other than UNRESOLVED is ever changed or
+      dropped. A part in an original EQUIVALENT or DISTINCT pair (all fields equal) is
+      settled and never re-paired. An OVERLAPPING or SUBSUMES pair settles nothing: it
+      needs only one shared excerpt or concept, as a whole-architecture part has.
+    - Among pairs the original rule formed and left UNRESOLVED only because the free
+      text differed, a pair is accepted when both parts are unsettled, each is the
+      other's single best match among ALL its original pairs (a tie pairs nothing), and
+      the call mapped neither part to any other part. Its relation comes from features
+      and links alone; each field worded apart becomes a note keeping both wordings.
+    - An UNRESOLVED pair is dropped only when the call did not map it and each of its
+      parts has a partner (settled, accepted, or an original OVERLAPPING or SUBSUMES
+      pair that is the mutual single best match) that beats it on the score AND on
+      shared feature concepts. It only shared an excerpt or a lesser concept. Every other pair
+      stays exactly as the original rule judged it."""
+    a_by_id = {c.mcu.mcu_id: c for c in left.candidates}
+    b_by_id = {c.mcu.mcu_id: c for c in right.candidates}
+    settled_left = {p.left_mcu_id for p in pairs if p.relation in SETTLING}
+    settled_right = {p.right_mcu_id for p in pairs if p.relation in SETTLING}
+    open_pairs = [
+        p
+        for p in pairs
+        if p.relation == "UNRESOLVED"
+        and p.relationship_differences == (SCOPE_DIFFERS,)
+        and p.left_mcu_id not in settled_left
+        and p.right_mcu_id not in settled_right
+    ]
+    called_left: dict[str, set[str]] = {}
+    called_right: dict[str, set[str]] = {}
+    for a, b in mappings:
+        called_left.setdefault(a, set()).add(b)
+        called_right.setdefault(b, set()).add(a)
+    scores = {
+        (p.left_mcu_id, p.right_mcu_id): match_score(
+            a_by_id[p.left_mcu_id], b_by_id[p.right_mcu_id]
+        )
+        for p in pairs
+    }
+
+    def best(of: str, side: int) -> str | None:
+        return _only_best({key[1 - side]: v for key, v in scores.items() if key[side] == of})
+
+    accepted = {
+        p.left_mcu_id: p.right_mcu_id
+        for p in open_pairs
+        if best(p.left_mcu_id, 0) == p.right_mcu_id
+        and best(p.right_mcu_id, 1) == p.left_mcu_id
+        and called_left.get(p.left_mcu_id, {p.right_mcu_id}) == {p.right_mcu_id}
+        and called_right.get(p.right_mcu_id, {p.left_mcu_id}) == {p.left_mcu_id}
+    }
+    # An original OVERLAPPING or SUBSUMES pair partners its parts only when the two are
+    # each other's single best match, never because one excerpt or concept is shared.
+    confirmed = [
+        p
+        for p in pairs
+        if p.relation not in ("UNRESOLVED", *SETTLING)
+        and best(p.left_mcu_id, 0) == p.right_mcu_id
+        and best(p.right_mcu_id, 1) == p.left_mcu_id
+    ]
+    partners = [
+        *((p.left_mcu_id, p.right_mcu_id) for p in pairs if p.relation in SETTLING),
+        *accepted.items(),
+        *((p.left_mcu_id, p.right_mcu_id) for p in confirmed),
+    ]
+
+    def concepts(key: tuple[str, str]) -> int:
+        return len(_shared_concepts(a_by_id[key[0]], b_by_id[key[1]]))
+
+    def outmatched(key: tuple[str, str], side: int) -> bool:
+        """Some partner of this side's part beats the pair on the score AND on shared
+        feature concepts, so the pair only shared an excerpt or a lesser concept."""
+        return any(
+            other[side] == key[side]
+            and other != key
+            and scores[other] > scores[key]
+            and concepts(other) > concepts(key)
+            for other in partners
+        )
+
+    result: list[MCUAlignmentPair] = []
+    for pair in pairs:
+        if accepted.get(pair.left_mcu_id) == pair.right_mcu_id:
+            relation, differences = _relation_without_scope(
+                a_by_id[pair.left_mcu_id], b_by_id[pair.right_mcu_id]
+            )
+            result.append(
+                MCUAlignmentPair(
+                    left_mcu_id=pair.left_mcu_id,
+                    right_mcu_id=pair.right_mcu_id,
+                    relation=relation,
+                    structural_reasons=(REBUILT_REASON, MUTUAL_BEST_NOTE),
+                    relationship_differences=(
+                        *differences,
+                        *_wording_notes(
+                            a_by_id[pair.left_mcu_id].mcu, b_by_id[pair.right_mcu_id].mcu
+                        ),
+                    ),
+                )
+            )
+        elif (
+            pair.relation == "UNRESOLVED"
+            and (pair.left_mcu_id, pair.right_mcu_id) not in mappings
+            and outmatched((pair.left_mcu_id, pair.right_mcu_id), 0)
+            and outmatched((pair.left_mcu_id, pair.right_mcu_id), 1)
+        ):
+            continue
+        else:
+            result.append(pair)
+    return result
+
+
 def _consistent_mapping(mapping: SemanticMapping, left: MCU, right: MCU) -> bool:
     ids = {p.left_feature_id: p.right_feature_id for p in mapping.feature_pairs}
     if len(ids) != len(mapping.feature_pairs) or len(set(ids.values())) != len(ids):
@@ -205,8 +408,12 @@ async def align_decompositions(
     right: MCUDecomposition,
     *,
     runner: SemanticRunner | None = None,
+    rule: AlignmentRule = "exact-scope-v1",
 ) -> DecompositionAlignment:
+    if rule not in ALIGNMENT_RULES:
+        raise ValueError("unsupported alignment rule")
     pairs = candidate_pairs(left, right)
+    mappings: dict[tuple[str, str], SemanticMapping] = {}
     a_by_id = {c.mcu.mcu_id: c for c in left.candidates}
     b_by_id = {c.mcu.mcu_id: c for c in right.candidates}
     unresolved = [(p.left_mcu_id, p.right_mcu_id) for p in pairs if p.relation == "UNRESOLVED"]
@@ -237,6 +444,8 @@ async def align_decompositions(
                         "structural_reasons": (*pair.structural_reasons, mapping.explanation),
                     }
                 )
+    if rule == "mutual-best-v1":
+        pairs = apply_mutual_best(pairs, left, right, mappings)
     equivalent_pairs = tuple(p for p in pairs if p.relation == "EQUIVALENT")
     for index, pair in enumerate(pairs):
         if pair.relation == "EQUIVALENT" and (

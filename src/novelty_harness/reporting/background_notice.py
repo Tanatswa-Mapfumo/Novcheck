@@ -25,6 +25,10 @@ PART_SCOPE_RECORD = "part-scope-v1.json"
 FINISH_CHECK_RECORD = "finish-check-v1.json"
 RUN_SETTINGS_RECORD = "run-settings.json"
 PART_SCOPE = "part-scope-v1"
+PART_SCOPE_V2 = "part-scope-v2"  # ADR-118: part-scope-v1 plus mutual-best alignment
+ALIGNMENT_RECORD = "mcu_alignment.json"
+MUTUAL_BEST_NOTE = "Paired as each other's only best match by excerpts and feature concepts"
+WORDING_PREFIX = "Worded differently ("
 SET_ASIDE = "set_aside_as_background"
 OUTCOMES = frozenset(
     {"kept_with_mechanism", "kept", SET_ASIDE, "stated_as_combination", "left_out"}
@@ -60,6 +64,12 @@ class BackgroundItem:
 class BackgroundNotice:
     items: tuple[BackgroundItem, ...]
     unreadable: bool = False
+    # ADR-118 (part-scope-v2 only): parts the two readings paired by mutual best match
+    # but worded differently: (A's part id, B's part id, the pair's relation, the fixed
+    # notes with both wordings). None for every other run, so no report byte changes
+    # there; an empty tuple is a part-scope-v2 run with no such part.
+    wording: tuple[tuple[str, str, str, tuple[str, ...]], ...] | None = None
+    wording_unreadable: bool = False
 
 
 class _Unreadable(ValueError):
@@ -207,7 +217,7 @@ def _load(job_dir: Path, asm_dir: Path) -> BackgroundNotice | None:
     if not _exists(record_path) and "part_scope" not in finish and scope in (None, "original"):
         return None  # older runs, and decomposition_scope "original" (named or not)
     # From here the run claims the part-scope check: every piece must be there and agree.
-    if scope != PART_SCOPE:
+    if scope not in (PART_SCOPE, PART_SCOPE_V2):
         raise _Unreadable("run settings do not name the part-scope check")
     counted = _object(finish.get("part_scope"))
     if counted is None:
@@ -221,4 +231,34 @@ def _load(job_dir: Path, asm_dir: Path) -> BackgroundNotice | None:
             raise _Unreadable("counted decompositions differ")
         if _count(entry.get(SET_ASIDE, 0)) != counts[task]:
             raise _Unreadable("set-aside counts differ")
-    return BackgroundNotice(items=tuple(items))
+    if scope != PART_SCOPE_V2:
+        return BackgroundNotice(items=tuple(items))
+    try:  # its own list: an unreadable alignment record never hides the list above
+        return BackgroundNotice(items=tuple(items), wording=_wording(asm_dir))
+    except Exception:
+        return BackgroundNotice(items=tuple(items), wording=(), wording_unreadable=True)
+
+
+def _wording(asm_dir: Path) -> tuple[tuple[str, str, str, tuple[str, ...]], ...]:
+    """ADR-118: every mutual-best pair whose free text the two readings worded apart."""
+    alignment = _object(_read(asm_dir / ALIGNMENT_RECORD))
+    pairs = _list(alignment.get("pairs")) if alignment is not None else None
+    if pairs is None:
+        raise _Unreadable("alignment record has no pairs")
+    found: list[tuple[str, str, str, tuple[str, ...]]] = []
+    for value in pairs:
+        pair = _object(value)
+        reasons = _list(pair.get("structural_reasons")) if pair is not None else None
+        notes = _list(pair.get("relationship_differences")) if pair is not None else None
+        if pair is None or reasons is None or notes is None:
+            raise _Unreadable("alignment pair malformed")
+        if MUTUAL_BEST_NOTE not in reasons:
+            continue
+        worded = tuple(n for n in notes if isinstance(n, str) and n.startswith(WORDING_PREFIX))
+        left, right = pair.get("left_mcu_id"), pair.get("right_mcu_id")
+        relation = pair.get("relation")
+        if not all(isinstance(v, str) for v in (left, right, relation)):
+            raise _Unreadable("alignment pair ids malformed")
+        if worded:
+            found.append((cast(str, left), cast(str, right), cast(str, relation), worded))
+    return tuple(found)
