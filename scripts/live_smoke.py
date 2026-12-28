@@ -139,8 +139,10 @@ VERDICT_RULES = (
     "general-note-new-only-v1",
     "general-note-new-only-v2",
     "stated-unknown-limits-v1",
+    "stated-unknown-limits-v2",
 )
 GENERAL_NOTE_RULES = ("general-note-new-only-v1", "general-note-new-only-v2")  # one at most
+STATED_UNKNOWN_RULES = ("stated-unknown-limits-v1", "stated-unknown-limits-v2")  # one at most
 VERDICT_RULES_KEY = "NOVCHECK_ALPHA_VERDICT_RULES"
 # ADR-062: the owner's per-run permission to record a failed search-plan review and
 # continue. Absent (the default): a BLOCKED review stops the run as before.
@@ -293,6 +295,7 @@ def overrides(
             disagreement_scope != "scoped-v1"
             or not set(verdict_rules) <= set(VERDICT_RULES)
             or set(GENERAL_NOTE_RULES) <= set(verdict_rules)
+            or set(STATED_UNKNOWN_RULES) <= set(verdict_rules)
         ):
             raise ValueError(f"verdict rules need scoped-v1 and must be in {VERDICT_RULES}")
         values[VERDICT_RULES_KEY] = ",".join(sorted(set(verdict_rules)))
@@ -817,6 +820,8 @@ def preflight(
             Check(
                 "verdict_rules",
                 set(rules) <= set(VERDICT_RULES)
+                and not set(GENERAL_NOTE_RULES) <= set(rules)
+                and not set(STATED_UNKNOWN_RULES) <= set(rules)
                 and getattr(args, "disagreement_scope", DEFAULT_DISAGREEMENT_SCOPE) == "scoped-v1",
                 "research verdict rules: " + ", ".join(rules),
             )
@@ -854,6 +859,7 @@ def preflight(
             and getattr(args, "disagreement_scope", DEFAULT_DISAGREEMENT_SCOPE) == "scoped-v1"
             and set(rules) <= set(VERDICT_RULES)
             and not set(GENERAL_NOTE_RULES) <= set(rules)
+            and not set(STATED_UNKNOWN_RULES) <= set(rules)
             else (),
         ).items()
     }

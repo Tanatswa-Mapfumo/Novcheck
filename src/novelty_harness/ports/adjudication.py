@@ -134,4 +134,6 @@ class Phase7Ports:
             raise ValueError("research verdict rules need the scoped disagreement rule")
         if {"general-note-new-only-v1", "general-note-new-only-v2"} <= set(self.verdict_rules):
             raise ValueError("verdict rules name both versions of the general-note rule")
+        if {"stated-unknown-limits-v1", "stated-unknown-limits-v2"} <= set(self.verdict_rules):
+            raise ValueError("verdict rules name both versions of the stated-unknown rule")
         object.__setattr__(self, "target_roles", MappingProxyType(dict(self.target_roles)))

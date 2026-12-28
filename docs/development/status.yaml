@@ -599,7 +599,7 @@ compatibility_decisions:
     status: PROPOSED
     artifact: docs/architecture/decisions/ADR-127-stated-unknown-limits-its-parts.md
     branch: claude/v10-research-rules (after ADR-126 v2)
-    scope: 'research Rule 4, opt-in verdict rule stated-unknown-limits-v1: each stated unknown is read only for the parts it matches (ADR-126 v2 matching; every target when it matches none), where it withholds new verdicts; adds a limit only, keyword checks unchanged; unset byte-identical'
+    scope: 'research Rule 4, opt-in verdict rule stated-unknown-limits-v1: each stated unknown is read only for the parts it matches (ADR-126 v2 matching; every target when it matches none), where it withholds new verdicts; adds a limit only, keyword checks unchanged; unset byte-identical. v2 stated-unknown-limits-v2 (amendment): an unknown matching no part withholds nothing and is listed as general; naming both refused'
     user_approval: NONE (needs its own owner card)
     paid_calls: NONE
   ADR-126:

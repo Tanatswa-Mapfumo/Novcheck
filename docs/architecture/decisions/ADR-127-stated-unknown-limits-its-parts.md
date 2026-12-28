@@ -50,3 +50,28 @@ So on run 17, two of the idea's three stated unknowns match no part and would wi
 ## Review
 
 Cloud adversarial review: CONFORMING WITH FINDINGS. Material: the first build also narrowed Gate A's keyword checks, so an unknown matched to the wrong part could free a combination's missing topology. Fixed by removing the narrowing; the rule now only adds a limit. The wrong-part case for the "new" limit is stated as a risk. Minors resolved by the same change: a disagreement text with several sources, and the untested keyword narrowing.
+
+## Amendment v2: an unknown tied to no part withholds nothing (28 Dec 2026, 19:59 UTC ruling)
+
+Rule `stated-unknown-limits-v2`, selectable instead of v1 (v1 stays selectable; naming both is refused in the record, the kit, the ports and the scope):
+
+1. As v1 for an unknown that matches parts: those parts and the combinations holding them get `stated_unknown_new_verdict_withheld`.
+2. An unknown that matches no part withholds nothing. The report lists it as a general stated unknown, with a sentence saying it is tied to no part and held nothing back. Each matched unknown is listed with the parts it limited.
+3. Gate A's keyword checks still read every unknown for every target, as in v1. They remain the net for an unmatched unknown about mechanism, topology or direction.
+
+Reasons (build thread): the research's Rule 4 says an unknown touching no part is a general limit shown in the report and does not block (its run 15 example); scoped-v1 withholds nothing for it today; and under v1 an idea that honestly states two background unknowns could never be called new anywhere. v1 does not close the wrong-part risk either. "Every unknown limits every target" is not built.
+
+Saved runs under v2 (0 calls), parts each stated unknown limits ("none" = tied to no part, withholds nothing):
+- run 11: [4, none];
+- run 13: [none];
+- run 15: [none];
+- run 16: [1, 6, 13];
+- run 17: [none, none, 5].
+
+Run 17 with Rule 4 v2, Rule 6 v2 and Rule 7 together: no target could reach "potentially novel". The critic's note shares "timer" with four parts, so under Rule 6 it is a note scoped to parts, and any note puts the G1 limit on every target.
+
+Residual risk: as v1 (a wrong-part match), plus an unmatched unknown that does concern a part now limits nothing beyond the keyword checks. That is the research's choice.
+
+Tests added: an unmatched unknown leaves a part free under v2 that v1 limited; the keyword checks are unchanged; both versions refused in the scope, kit and ports; the report rows come from the same word check and are worded as general or per part.
+
+Review of v2 (cloud, adversarial): CONFORMING WITH FINDINGS. Material: report rows were built only from scope items, so an unknown that never came back as a disagreement could limit parts with no row. Fixed: under v2 the report has one row per stated unknown, read with the same word check as Gate A. Minors fixed: an unknown widened by another source now also gets its own v2 row; the preflight check fails when both versions of a rule are named; the per-part wording says "could keep from being called new" (a part cut by the target limit was never assessed). Minor left: no web-settings test for v2 (the settings validator reads the same list as the scope model).

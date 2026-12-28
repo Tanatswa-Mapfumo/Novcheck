@@ -18,6 +18,7 @@ from novelty_harness.adjudication.disagreement_scope import (
     G2_LIMIT,
     STATED_UNKNOWN_LIMIT,
     STATED_UNKNOWN_LIMITS,
+    STATED_UNKNOWN_RULES,
     DisagreementScope,
     check_scope_binding,
     parts_overlapped_v2,
@@ -192,14 +193,20 @@ def _evaluate_gate_a_json(
         check_scope_binding(scope, graph, packet.manifest.cir.unknowns)
     unknowns = packet.manifest.cir.unknowns
     stated_limit = False
-    if scope is not None and STATED_UNKNOWN_LIMITS in scope.rules and isinstance(graph, MCUGraph):
+    stated_rules = set(STATED_UNKNOWN_RULES) & set(scope.rules if scope is not None else ())
+    if stated_rules and isinstance(graph, MCUGraph):
         # ADR-127 (research Rule 4, selected runs only): a stated unknown withholds every
         # new verdict on the parts it matches (on every target when it matches none).
         # Only a limit is added: the keyword checks below still read every unknown, so
         # a wrongly matched unknown can never free a missing field (review finding).
         touched = {profile.target_id, *profile.combination_members}
+        # v2 (ADR-127 amendment): an unknown that matches no part withholds nothing.
+        unmatched_limits = STATED_UNKNOWN_LIMITS in stated_rules
         stated_limit = any(
-            not (found := parts_overlapped_v2(u, graph)) or touched & set(found) for u in unknowns
+            bool(touched & set(found))
+            if (found := parts_overlapped_v2(u, graph))
+            else unmatched_limits
+            for u in unknowns
         )
     unresolved = " ".join((*unknowns, *disagreements)).casefold()
     # ADR-071: a recognised part-kind sentence ("The kind of drive mechanism is not

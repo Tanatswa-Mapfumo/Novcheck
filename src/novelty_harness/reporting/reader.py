@@ -735,6 +735,15 @@ _REACH_WORDS = {
         "a general note that the word check tied to no part: it held back only a 'new' "
         "verdict on every part, never an 'already exists' one"
     ),
+    # ADR-127 v2 (research rule stated-unknown-limits-v2 only).
+    "STATED_UNKNOWN_PARTS": (
+        "your idea states this as unknown; it could keep only these parts, and the "
+        "combinations that include them, from being called new: {ids}"
+    ),
+    "GENERAL_UNKNOWN": (
+        "a general stated unknown: your idea states this as unknown and it is tied to no "
+        "part, so it held nothing back"
+    ),
     "PARTS_NOTE": (
         "counted for these parts and the combinations that include them: {ids}; it also "
         "kept every other part from being called new"
@@ -779,6 +788,11 @@ _VERDICT_RULE_WORDS = {
         "Research rule stated-unknown-limits-v1 (ADR-127): something your idea says is "
         "unknown held back only a 'new' verdict, and only on the parts it shares words "
         "with (every part when it shares none); it never held back 'already exists'."
+    ),
+    "stated-unknown-limits-v2": (
+        "Research rule stated-unknown-limits-v2 (ADR-127): something your idea says is "
+        "unknown held back only a 'new' verdict, and only on the parts it shares words "
+        "with; one tied to no part held nothing back and is listed as general."
     ),
     "(unreadable)": (
         "This run named research verdict rules, but their record could not be read; "

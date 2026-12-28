@@ -79,17 +79,23 @@ GENERAL_NOTE_NEW_ONLY = "general-note-new-only-v1"
 GENERAL_NOTE_NEW_ONLY_V2 = "general-note-new-only-v2"
 GENERAL_NOTE_RULES = (GENERAL_NOTE_NEW_ONLY, GENERAL_NOTE_NEW_ONLY_V2)
 STATED_UNKNOWN_LIMITS = "stated-unknown-limits-v1"
+# - stated-unknown-limits-v2 (ADR-127 amendment): as v1, but an unknown that matches no
+#   part withholds nothing; the report lists it as tied to no part.
+STATED_UNKNOWN_LIMITS_V2 = "stated-unknown-limits-v2"
+STATED_UNKNOWN_RULES = (STATED_UNKNOWN_LIMITS, STATED_UNKNOWN_LIMITS_V2)
 VERDICT_RULES = (
     EXISTENCE_ONLY_MECHANISM,
     GENERAL_NOTE_NEW_ONLY,
     GENERAL_NOTE_NEW_ONLY_V2,
     STATED_UNKNOWN_LIMITS,
+    STATED_UNKNOWN_LIMITS_V2,
 )
 VerdictRule = Literal[
     "existence-only-mechanism-v1",
     "general-note-new-only-v1",
     "general-note-new-only-v2",
     "stated-unknown-limits-v1",
+    "stated-unknown-limits-v2",
 ]
 STATED_UNKNOWN_LIMIT = "stated_unknown_new_verdict_withheld"
 EXISTENCE_ONLY_LIMIT = "mechanism_unstated_existence_only"
@@ -257,6 +263,8 @@ class DisagreementScope(ContractModel):
             raise ValueError("verdict rules must be named once each, in sorted order")
         if set(GENERAL_NOTE_RULES) <= set(value):
             raise ValueError("verdict rules name both versions of the general-note rule")
+        if set(STATED_UNKNOWN_RULES) <= set(value):
+            raise ValueError("verdict rules name both versions of the stated-unknown rule")
         return value
 
     @model_serializer(mode="wrap")

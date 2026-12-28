@@ -286,6 +286,7 @@ def _load(job_dir: Path, asm_dir: Path) -> BackgroundNotice | None:
 
 def _disagreements(asm_dir: Path) -> tuple[tuple[str, str, tuple[str, ...]], ...]:
     from novelty_harness.adjudication.disagreement_scope import (
+        STATED_UNKNOWN_LIMITS_V2,
         DisagreementScope,
         check_scope_binding,
     )
@@ -302,7 +303,8 @@ def _disagreements(asm_dir: Path) -> tuple[tuple[str, str, tuple[str, ...]], ...
     if scope.global_mode != "g0":
         raise _Unreadable("a live run's scope blocks global items")
     check_scope_binding(scope, graph, idea.unknowns)
-    return tuple(
+    v2 = STATED_UNKNOWN_LIMITS_V2 in scope.rules
+    listed = tuple(
         (
             item.text,
             # ADR-126: a note scoped to parts also withholds new verdicts everywhere.
@@ -310,7 +312,25 @@ def _disagreements(asm_dir: Path) -> tuple[tuple[str, str, tuple[str, ...]], ...
             item.part_ids or item.combination_ids,
         )
         for item in scope.items
+        if not (v2 and item.reach == "STATED_UNKNOWN")
     )
+    if not v2:
+        return listed
+    # ADR-127 v2 (review): one row for every stated unknown, read as Gate A reads it,
+    # whether or not the unknown also came back as a disagreement.
+    return (*listed, *(_stated_v2(text, graph) for text in dict.fromkeys(idea.unknowns)))
+
+
+def _stated_v2(text: str, graph: object) -> tuple[str, str, tuple[str, ...]]:
+    """ADR-127 v2: a stated unknown names the parts whose new verdict it withheld, or
+    says it is tied to no part and withheld nothing."""
+    from novelty_harness.adjudication.disagreement_scope import parts_overlapped_v2
+    from novelty_harness.domain.mcu import MCUGraph
+
+    if not isinstance(graph, MCUGraph):
+        raise _Unreadable("graph unreadable")
+    found = parts_overlapped_v2(text, graph)
+    return (text, "STATED_UNKNOWN_PARTS", found) if found else (text, "GENERAL_UNKNOWN", ())
 
 
 def _background(
