@@ -138,6 +138,7 @@ VERDICT_RULES = (
     "existence-only-mechanism-v1",
     "general-note-new-only-v1",
     "general-note-new-only-v2",
+    "stated-unknown-limits-v1",
 )
 GENERAL_NOTE_RULES = ("general-note-new-only-v1", "general-note-new-only-v2")  # one at most
 VERDICT_RULES_KEY = "NOVCHECK_ALPHA_VERDICT_RULES"

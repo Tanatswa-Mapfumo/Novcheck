@@ -1,6 +1,10 @@
 """Deterministic per-target verdict and claim-language permissions."""
 
-from novelty_harness.adjudication.disagreement_scope import EXISTENCE_ONLY_LIMIT, G1_LIMIT
+from novelty_harness.adjudication.disagreement_scope import (
+    EXISTENCE_ONLY_LIMIT,
+    G1_LIMIT,
+    STATED_UNKNOWN_LIMIT,
+)
 from novelty_harness.adjudication.frozen import LanguagePermissionClass, TargetFinding
 from novelty_harness.adjudication.gates import (
     GateAFinding,
@@ -136,6 +140,7 @@ class VerdictPermissionPolicy:
             and stable
             and potential
             and G1_LIMIT not in gate_a.limiting_factors
+            and STATED_UNKNOWN_LIMIT not in gate_a.limiting_factors  # ADR-127
             and not existence_only
         ):
             verdict = (

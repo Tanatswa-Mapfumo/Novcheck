@@ -154,6 +154,11 @@ LIMITATION_WORDS: dict[str, str] = {
         "summary) kept this part from being called new; it could still be found to "
         "exist already."
     ),
+    # ADR-127 (research Rule 4, selected runs only).
+    "stated_unknown_new_verdict_withheld": (
+        "Your idea says something about this part is unknown, so it could not be called "
+        "new; it could still be found to exist already."
+    ),
     # ADR-125 (research Rule 7, selected runs only).
     "mechanism_unstated_existence_only": (
         "The description does not say how this part works, so it could only be found "
@@ -769,6 +774,11 @@ _VERDICT_RULE_WORDS = {
         "no part held back only a 'new' verdict on every part, never an 'already "
         "exists' one; a question that names a part, or shares a phrase with its "
         "description, held back that part."
+    ),
+    "stated-unknown-limits-v1": (
+        "Research rule stated-unknown-limits-v1 (ADR-127): something your idea says is "
+        "unknown held back only a 'new' verdict, and only on the parts it shares words "
+        "with (every part when it shares none); it never held back 'already exists'."
     ),
     "(unreadable)": (
         "This run named research verdict rules, but their record could not be read; "
