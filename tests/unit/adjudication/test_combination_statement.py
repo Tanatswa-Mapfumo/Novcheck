@@ -64,7 +64,7 @@ ALL = (PUMP, VALVE, TANK)
         ("Prime and pump slowly until the tank is full.", (PUMP, TANK), False),
         ("The pump is optional, the valve is not", (PUMP, VALVE), False),
         ("pump 12V / valve 24V", (PUMP, VALVE), False),
-        ("The pump switches the valve, which closes.", (PUMP, VALVE), True),
+        ("The pump switches the valve, which closes.", (PUMP, VALVE), False),  # round 9: safe miss
         ("The pump stopped the valve.", (PUMP, VALVE), True),
         # Review round 2 (M2): listed verbs used as nouns, questions, hypotheticals.
         ("It has a pump, a power supply and a tank.", (PUMP, TANK), False),
@@ -129,6 +129,12 @@ ALL = (PUMP, VALVE, TANK)
         ("It is untrue: the pump drives the valve.", (PUMP, VALVE), False),
         ("Nothing suggests that, in use, the pump drives the valve.", (PUMP, VALVE), False),
         ("Hypothesis: the pump drives the valve.", (PUMP, VALVE), False),
+        # Review round 9: a tail set off after the relation; "and" joining subjects.
+        ("The pump drives the valve, which is false.", (PUMP, VALVE), False),
+        ("The pump drives the valve, the rival patent says.", (PUMP, VALVE), False),
+        ("The pump drives the valve, supposedly.", (PUMP, VALVE), False),
+        ("Nobody has shown that the tank and the pump activate the valve.", (PUMP, VALVE), False),
+        ("The pump drives the valve when the tank is full.", (PUMP, VALVE), True),
     ],
 )
 def test_a_sentence_relates_two_members_only_with_a_relating_word(text, members, found) -> None:

@@ -48,8 +48,8 @@ LINKING = frozenset("that which then also only directly automatically always alr
 CONTRAST = frozenset("unlike like besides than as except instead".split())
 DETERMINERS = frozenset("the a an its their this these those each every".split())
 # Round 8: a comma or colon does not start a clause here, so "Probably, the pump ..."
-# or "Hypothesis: the pump ..." keeps its hedge in front of the subject.
-CLAUSE_STARTS = frozenset({";", "and"})
+# or "Hypothesis: the pump ..." keeps its hedge in front of the subject. Only ";" and
+# ", and" open a clause (stated_relation).
 # Words that may not stand between the verb and its object: conjunctions, copulas
 # and every common preposition (only "on"/"off" after "switch"/"turn" may stand there)
 # (round 5: "starts after the valve", "stops near the valve" state order or place).
@@ -147,7 +147,16 @@ def stated_relation(text: str, members: Iterable[MCU], parts: Iterable[MCU]) -> 
             # it since the sentence start, ";" or "and". Word lists of
             # hedges and negations leak ("probably", "nothing suggests", "unlike a
             # bigger pump"); a subject opening the clause does not need them.
-            start = max((t for t in range(i) if raw[t] in CLAUSE_STARTS), default=-1)
+            # Round 9: "and" opens a clause only as ", and" (so "the tank and the
+            # pump" is one subject, not a fresh clause).
+            start = max(
+                (
+                    t
+                    for t in range(i)
+                    if raw[t] == ";" or (raw[t] == "and" and t > 0 and raw[t - 1] == ",")
+                ),
+                default=-1,
+            )
             before = raw[start + 1 : i]
             between = set(raw[k + 1 : j])
             if (
@@ -162,6 +171,10 @@ def stated_relation(text: str, members: Iterable[MCU], parts: Iterable[MCU]) -> 
                 and j - k <= 3
                 and not BREAKS & set(raw[k + 1 : j])
                 and all(t.isalnum() for t in raw[k + 1 : j])
+                # Round 9: nothing set off after the relation ("..., which is false",
+                # "..., the rival says", "..., supposedly"): no comma, colon or bracket
+                # in the rest of the sentence.
+                and not {",", ":", "(", ")", "-"} & set(raw[j + 1 :])
             ):
                 return sentence.strip()
     return None
