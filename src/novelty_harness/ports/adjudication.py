@@ -132,4 +132,6 @@ class Phase7Ports:
             )
         if self.verdict_rules and self.disagreement_scope != "scoped-v1":
             raise ValueError("research verdict rules need the scoped disagreement rule")
+        if {"general-note-new-only-v1", "general-note-new-only-v2"} <= set(self.verdict_rules):
+            raise ValueError("verdict rules name both versions of the general-note rule")
         object.__setattr__(self, "target_roles", MappingProxyType(dict(self.target_roles)))

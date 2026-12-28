@@ -303,7 +303,13 @@ def _disagreements(asm_dir: Path) -> tuple[tuple[str, str, tuple[str, ...]], ...
         raise _Unreadable("a live run's scope blocks global items")
     check_scope_binding(scope, graph, idea.unknowns)
     return tuple(
-        (item.text, item.reach, item.part_ids or item.combination_ids) for item in scope.items
+        (
+            item.text,
+            # ADR-126: a note scoped to parts also withholds new verdicts everywhere.
+            "PARTS_NOTE" if item.note and item.reach == "PARTS" else item.reach,
+            item.part_ids or item.combination_ids,
+        )
+        for item in scope.items
     )
 
 

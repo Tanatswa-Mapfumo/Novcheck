@@ -194,3 +194,115 @@ def test_a_note_scoped_to_a_part_still_withholds_new_verdicts_elsewhere(tmp_path
     )
     with pytest.raises(ValueError, match="general note"):
         evaluate_gate_a(other, CONTROL, disagreement_scope=wrong)
+
+
+def test_v2_matches_single_words_only_on_names_and_features() -> None:
+    from novelty_harness.adjudication.disagreement_scope import parts_overlapped_v2
+
+    graph, *_ = _reconciled()
+    # "relay" is a feature of the control part but only a statement word of the status
+    # part: v2 reaches the control part alone, v1 both.
+    assert parts_overlapped_v2("Which relays are meant?", graph) == ("mcu_control",)
+    assert parts_overlapped("Which relays are meant?", graph) == ("mcu_control", "mcu_status")
+    # A two-word phrase of a statement still reaches the part.
+    assert "mcu_status" in parts_overlapped_v2("how is relay status shown", graph)
+    # The generated id prefix and a hash are not words of the part.
+    hashed = graph.model_copy(
+        update={
+            "mcus": tuple(
+                m.model_copy(update={"mcu_id": "mcu_ref_" + "ab12" * 8})
+                if m.mcu_id == "mcu_status"
+                else m
+                for m in graph.mcus
+            ),
+            "combinations": (),
+        }
+    )
+    assert parts_overlapped_v2("the mcu and its ref", hashed) == ()
+    assert parts_overlapped_v2(WHOLE, graph) == ()
+
+
+def test_both_versions_of_the_rule_cannot_be_named(tmp_path) -> None:
+    from novelty_harness.adjudication.disagreement_scope import GENERAL_NOTE_NEW_ONLY_V2
+
+    packet = _disputed(tmp_path)
+    with pytest.raises(ValueError, match="both versions"):
+        _scope(packet, "GENERAL_NOTE", rules=(GENERAL_NOTE_NEW_ONLY, GENERAL_NOTE_NEW_ONLY_V2))
+
+
+def test_v2_derives_notes_with_its_own_matching() -> None:
+    from novelty_harness.adjudication.disagreement_scope import GENERAL_NOTE_NEW_ONLY_V2
+
+    graph, idea, reconciliation, version, texts = _reconciled(review_text="Which relays are meant?")
+    reach = {
+        rule: _reach(
+            derive_disagreement_scope(graph, idea, reconciliation, version, rules=(rule,))
+        )[texts["review"]]
+        for rule in (GENERAL_NOTE_NEW_ONLY, GENERAL_NOTE_NEW_ONLY_V2)
+    }
+    assert reach[GENERAL_NOTE_NEW_ONLY] == ("PARTS", ("mcu_control", "mcu_status"))
+    assert reach[GENERAL_NOTE_NEW_ONLY_V2] == ("PARTS", ("mcu_control",))
+
+
+def test_v2_closes_cheap_gaps_by_adding_matches_only() -> None:
+    from novelty_harness.adjudication.disagreement_scope import parts_overlapped_v2
+
+    graph, *_ = _reconciled()
+    combination = graph.combinations[0]
+    named = graph.model_copy(
+        update={
+            "mcus": tuple(
+                m.model_copy(update={"label": "On-time box lid"}) if m.mcu_id == "mcu_status" else m
+                for m in graph.mcus
+            ),
+            "combinations": (combination.model_copy(update={"label": "Dashboard"}),),
+        }
+    )
+    assert "mcu_status" in parts_overlapped_v2("is it ontime", named)  # joined words
+    assert "mcu_status" in parts_overlapped_v2("which boxes", named)  # -es fold
+    assert "mcu_control" in parts_overlapped_v2("what is sensing here", named)  # -ing
+    # A combination's label matches by a single word and reaches its members.
+    assert set(combination.member_ids) <= set(
+        parts_overlapped_v2("is the dashboard meant to show history", named)
+    )
+    # A statement phrase matches in either order with function words between.
+    assert "mcu_status" in parts_overlapped_v2("the status of the relay", named)
+
+
+def test_both_versions_are_refused_before_the_run() -> None:
+    from novelty_harness.adjudication.disagreement_scope import GENERAL_NOTE_NEW_ONLY_V2
+    from scripts import live_smoke
+
+    both = (GENERAL_NOTE_NEW_ONLY, GENERAL_NOTE_NEW_ONLY_V2)
+    with pytest.raises(ValueError, match="verdict rules"):
+        live_smoke.overrides(
+            33,
+            5400,
+            max_targets=8,
+            decomposition_scope="part-scope-v3",
+            disagreement_scope="scoped-v1",
+            verdict_rules=both,
+        )
+    from novelty_harness.ports.adjudication import Phase7Ports
+
+    with pytest.raises(ValueError, match="both versions"):
+        Phase7Ports(
+            **dict.fromkeys(
+                ("prosecutor", "defender", "prosecutor_rebuttal", "defender_rebuttal", "judge")
+            ),
+            disagreement_scope="scoped-v1",
+            verdict_rules=both,
+        )
+
+
+def test_a_note_scoped_to_parts_is_reported_with_its_wider_limit() -> None:
+    from novelty_harness.reporting.background_notice import BackgroundNotice
+    from novelty_harness.reporting.reader import _disagreement_lines
+
+    notice = BackgroundNotice(
+        items=(),
+        disagreements=(("which relay", "PARTS_NOTE", ("mcu_control",)),),
+        verdict_rules=(GENERAL_NOTE_NEW_ONLY,),
+    )
+    said = "\n".join(_disagreement_lines(notice))
+    assert "mcu\\_control" in said and "every other part from being called new" in said

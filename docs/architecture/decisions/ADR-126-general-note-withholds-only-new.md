@@ -48,3 +48,38 @@ Without the rule every byte is unchanged.
 ## Review
 
 Cloud adversarial review: CONFORMING WITH FINDINGS. Material A: a note scoped to the wrong part left the right part wholly free. Fixed by marking every note and adding the g1 limit to every target for any note. Material B: a traced candidate question lost its own part. Fixed: such questions are never notes. Minors fixed: three-letter words, -es and -ies folds, a function-word-only common list, statement and combination words, the merged docstring, the re-adjudication script's wording. Minor D (a forged note on a pair text) is stated above.
+
+## Amendment v2 (build thread ruling, 28 Dec 2026 19:36 UTC)
+
+Matching single words of a part's statement made v1 close to "block every part", which is not what the research describes. A new rule name `general-note-new-only-v2` changes only the matching. v1 stays selectable for comparison, and naming both is refused.
+
+- A single word matches only a part's id, label or feature concepts, or a combination's label (which reaches its members).
+  - Words of three letters or more count, function words are ignored.
+  - Light folds apply: plurals, -ing, -ed, -er and -or.
+  - Each pair of neighbouring words is also joined, so "on-time" meets "ontime".
+  - The id's generated `mcu`/`ref` prefix and a hash are not words of the part. v1 matched them, so a note using the word "MCU" reached every part.
+- A part's statement, and a combination's statement, match only by a shared phrase: two content words that follow one another once function words are left out, in either order, with the same folds.
+- Everything else is as v1: combinations holding a reached part are blocked, and every note puts the g1 limit on every target.
+- Each part's limit now has its own report sentence, which points to the list of open questions where each note is printed with the parts it reached.
+
+Parts reached per note on saved runs (0 calls), as v1 / id, label and feature words only / v2:
+
+| Run | Parts | Notes | v1 | Words only | v2 |
+|---|---|---|---|---|---|
+| 11 | 5 | 1 | [5] | [5] | [5] |
+| 13 | 5 | 1 | [5] | [1] | [1] |
+| 16 | 24 | 3 | [24, 11, 24] | [2, 2, 0] | [4, 2, 0] |
+| 17 | 12 | 1 | [12] | [4] | [4] |
+
+Run 17's critic note shares one word with four reconciled parts: the label or feature concepts of the timer-related parts. Under v1 it also matched the id prefix of every part.
+
+**Residual risk (v2).** A note about one part can become a general note when it:
+- names the part by a paraphrase, a pronoun or a synonym;
+- spells a number as a word;
+- uses another spelling (British or American);
+- uses an acronym of two letters;
+- shares with the part only a single word of its statement;
+- is about a part whose label and features are only common words.
+That part then keeps "already exists" open, and only the g1 limit (on every target, for every note) stops it from being called new. No word rule can close all of this. Every note is printed in the report with the parts it held back. A note scoped to parts is also said to keep every other part from being called new, and each limited part's own sentence points to that list.
+
+**Review (v2).** Cloud adversarial review: CONFORMING WITH FINDINGS. Material, both fixed: the report said a general note "shares no word with any part" (now "the word check tied to no part"), and a combination label did not match by single word (now it does). Minors fixed: joined neighbouring words, light stem folds, phrases in either order across function words, the -es fold in phrases, and refusal of both versions in config, kit preflight and the Phase 7 ports (not only in the sealed scope). A note scoped to parts is now reported with its wider limit. Left: an offline g1-mode report now has its own sentence for the g1 limit (wording only).
