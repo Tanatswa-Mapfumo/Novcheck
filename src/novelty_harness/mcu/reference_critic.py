@@ -19,7 +19,11 @@ from novelty_harness.mcu.critic import (
 )
 from novelty_harness.mcu.models import MCUDecomposition
 from novelty_harness.mcu.prompts import CRITIC_VERSION
-from novelty_harness.mcu.reconciliation import ReconciliationResult, derive_reconciliation_result
+from novelty_harness.mcu.reconciliation import (
+    CombinationLinksRule,
+    ReconciliationResult,
+    derive_reconciliation_result,
+)
 from novelty_harness.mcu.reference_models import (
     ReconciliationConstructionV1,
     ReconciliationPlanV1,
@@ -402,6 +406,7 @@ async def reconcile_reference_decompositions(
     *,
     runner: SemanticRunner,
     on_artifact: Callable[[str, ContractModel], None] | None = None,
+    combination_links: CombinationLinksRule = "exact-v1",
 ) -> ReconciliationResultV2:
     """Build mechanically first, then independently review with no gate waiver.
 
@@ -459,7 +464,9 @@ async def reconcile_reference_decompositions(
         guard_categories=frozenset(category for category, _ in REVIEW_NOTES.values()),
         detail=review_detail(idea.original_input, construction),
     )
-    common = derive_reconciliation_result(left, right, alignment, native)
+    common = derive_reconciliation_result(
+        left, right, alignment, native, combination_links=combination_links
+    )
     return ReconciliationResultV2.model_validate(
         {
             **common.model_dump(),

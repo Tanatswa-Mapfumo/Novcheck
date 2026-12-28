@@ -157,6 +157,39 @@ def test_the_counted_disagreement_opening_is_the_reconciliation_text() -> None:
     result = derive_reconciliation_result(left, right, alignment, proposal)
     assert [d for d in result.unresolved_disagreements if d.startswith(COMBINATION_DISAGREEMENT)]
     assert result.decomposition_stability == "MATERIAL_DISAGREEMENT"
+    # ADR-122 stem-v1: a reading that gives no links (the left one here) never
+    # disagrees; the other reading's link stands.
+    assert not left.combinations[0].combination.relationships
+    stem = derive_reconciliation_result(
+        left, right, alignment, proposal, combination_links="stem-v1"
+    )
+    assert not [d for d in stem.unresolved_disagreements if d.startswith(COMBINATION_DISAGREEMENT)]
+
+    def reading(strategy: str, links: list[tuple[str, str, str]]) -> MCUDecomposition:
+        data = answer(PART_SCOPE_A_VERSION, trimmed=True)
+        data["strategy"] = strategy
+        data["combinations"][0]["combination"]["relationships"] = [  # type: ignore[index]
+            {"subject": s, "relation": r, "object": o} for s, r, o in links
+        ]
+        return MCUDecomposition.model_validate(data)
+
+    def disagrees(a_links, b_links, rule) -> bool:
+        result = derive_reconciliation_result(
+            reading("INDEPENDENCE_FOCUSED", a_links),
+            reading("RELATIONSHIP_FOCUSED", b_links),
+            alignment,
+            proposal,
+            combination_links=rule,
+        )
+        return any(d.startswith(COMBINATION_DISAGREEMENT) for d in result.unresolved_disagreements)
+
+    a_links = [(second, "activates", first), (first, "signals", second)]
+    reworded = [(second, "triggers", first), (first, "notifies", second)]
+    assert disagrees(a_links, reworded, "exact-v1")
+    assert not disagrees(a_links, reworded, "stem-v1")
+    # Opposite directions, and different known stems, still disagree.
+    assert disagrees([(second, "activates", first)], [(first, "activates", second)], "stem-v1")
+    assert disagrees([(second, "powers", first)], [(second, "measures", first)], "stem-v1")
 
 
 def test_the_order_is_exactly_the_messages_the_validator_raises() -> None:

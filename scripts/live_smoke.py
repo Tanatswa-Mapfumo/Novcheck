@@ -132,6 +132,10 @@ DECOMPOSITION_SCOPE_KEY = "NOVCHECK_ALPHA_DECOMPOSITION_SCOPE"
 DISAGREEMENT_SCOPES = ("every-target", "scoped-v1")
 DEFAULT_DISAGREEMENT_SCOPE = "every-target"
 DISAGREEMENT_SCOPE_KEY = "NOVCHECK_ALPHA_DISAGREEMENT_SCOPE"
+# ADR-122 (Proposed): combination links compared by member pair, direction and stem.
+COMBINATION_LINKS_RULES = ("exact-v1", "stem-v1")
+DEFAULT_COMBINATION_LINKS = "exact-v1"
+COMBINATION_LINKS_KEY = "NOVCHECK_ALPHA_COMBINATION_LINKS"
 # ADR-062: the owner's per-run permission to record a failed search-plan review and
 # continue. Absent (the default): a BLOCKED review stops the run as before.
 SEARCH_REVIEW_PERMISSION_KEY = "NOVCHECK_ALPHA_SEARCH_REVIEW_FAILURE_PERMISSION"
@@ -220,6 +224,7 @@ def overrides(
     decomposition_scope: str = "original",
     probe_full_run_cap: int | None = None,
     disagreement_scope: str = DEFAULT_DISAGREEMENT_SCOPE,
+    combination_links: str = DEFAULT_COMBINATION_LINKS,
 ) -> dict[str, str]:
     validate_run_bounds(cap, deadline)
     values = {
@@ -277,6 +282,12 @@ def overrides(
         if decomposition_scope != "part-scope-v3" or max_targets is None:
             raise ValueError("the scoped disagreement rule needs part-scope-v3 and max targets")
         values[DISAGREEMENT_SCOPE_KEY] = disagreement_scope
+    if combination_links not in COMBINATION_LINKS_RULES:  # ADR-122
+        raise ValueError(f"combination links rule must be one of {COMBINATION_LINKS_RULES}")
+    if combination_links != DEFAULT_COMBINATION_LINKS:
+        if decomposition_scope != "part-scope-v3":
+            raise ValueError("stem-compared combination links need part-scope-v3")
+        values[COMBINATION_LINKS_KEY] = combination_links
     return values
 
 
@@ -381,6 +392,7 @@ def validate_approval(
     decomposition_scope: str | None = None,
     probe_full_run_cap: int | None = None,
     disagreement_scope: str = DEFAULT_DISAGREEMENT_SCOPE,
+    combination_links: str = DEFAULT_COMBINATION_LINKS,
 ) -> list[str]:
     """Return every mismatch between the owner approval record and this run."""
     expected: dict[str, Any] = {
@@ -474,6 +486,10 @@ def validate_approval(
         problems.append(
             f"disagreement_scope: expected {disagreement_scope!r}, found {found_disagreement!r}"
         )
+    # ADR-122: absent means exact-v1; stem-v1 must be named.
+    found_links = record.get("combination_links", DEFAULT_COMBINATION_LINKS)
+    if found_links != combination_links:
+        problems.append(f"combination_links: expected {combination_links!r}, found {found_links!r}")
     found_full = record.get("probe_full_run_cap")  # with the probe: named exactly
     if found_full != probe_full_run_cap or (found_full is not None and type(found_full) is not int):
         problems.append(
@@ -785,6 +801,21 @@ def preflight(
             "finish floor counts judges on every target",
         )
     )
+    checks.append(  # ADR-122
+        Check(
+            "combination_links",
+            getattr(args, "combination_links", DEFAULT_COMBINATION_LINKS) in COMBINATION_LINKS_RULES
+            and (
+                getattr(args, "combination_links", DEFAULT_COMBINATION_LINKS)
+                == DEFAULT_COMBINATION_LINKS
+                or args.decomposition_scope == "part-scope-v3"
+            ),
+            "combination links compared exactly (default)"
+            if getattr(args, "combination_links", DEFAULT_COMBINATION_LINKS)
+            == DEFAULT_COMBINATION_LINKS
+            else "combination links compared by member pair, direction and relation stem (ADR-122)",
+        )
+    )
     prices: tuple[float, float] | None = None
     if args.price_input_per_mtok is not None and args.price_output_per_mtok is not None:
         prices = (args.price_input_per_mtok, args.price_output_per_mtok)
@@ -812,6 +843,9 @@ def preflight(
             disagreement_scope=getattr(args, "disagreement_scope", DEFAULT_DISAGREEMENT_SCOPE)
             if args.decomposition_scope == "part-scope-v3" and max_targets is not None
             else DEFAULT_DISAGREEMENT_SCOPE,
+            combination_links=getattr(args, "combination_links", DEFAULT_COMBINATION_LINKS)
+            if args.decomposition_scope == "part-scope-v3"
+            else DEFAULT_COMBINATION_LINKS,
         ).items()
     }
     checks.append(
@@ -962,6 +996,7 @@ def preflight(
                 decomposition_scope=args.decomposition_scope,
                 probe_full_run_cap=args.probe_full_run_cap,
                 disagreement_scope=getattr(args, "disagreement_scope", DEFAULT_DISAGREEMENT_SCOPE),
+                combination_links=getattr(args, "combination_links", DEFAULT_COMBINATION_LINKS),
             )
             consumed = consumed_approvals(args.evidence_root)
             digest = hashlib.sha256(args.approval_record.read_bytes()).hexdigest()
@@ -1093,6 +1128,7 @@ def summarize_job(job: Path) -> dict[str, Any]:
             "probe_full_run_calls",
             "decomposition_scope",
             "disagreement_scope",
+            "combination_links",
         ):
             if key in recorded:  # ADR-113, ADR-114, ADR-121
                 summary[key] = recorded[key]
@@ -1191,6 +1227,7 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
         decomposition_scope=args.decomposition_scope,
         probe_full_run_cap=args.probe_full_run_cap,
         disagreement_scope=getattr(args, "disagreement_scope", DEFAULT_DISAGREEMENT_SCOPE),
+        combination_links=getattr(args, "combination_links", DEFAULT_COMBINATION_LINKS),
     )
     write_smoke_overlay(args.config, derived, values)
     settings = read_private_settings(derived)
@@ -1222,6 +1259,7 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
         "decomposition_scope": settings.decomposition_scope,  # ADR-114
         "probe_full_run_calls": settings.probe_full_run_calls,
         "disagreement_scope": settings.disagreement_scope,  # ADR-121
+        "combination_links": settings.combination_links,  # ADR-122
     }
     print("effective settings: " + json.dumps(effective))
     wanted = (PROFILE, MODEL, args.cap, MAX_OUTPUT_TOKENS, MAX_REPORT_CALLS, args.deadline_seconds)
@@ -1247,6 +1285,8 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
         or settings.probe_full_run_calls != args.probe_full_run_cap
         or settings.disagreement_scope
         != getattr(args, "disagreement_scope", DEFAULT_DISAGREEMENT_SCOPE)
+        or settings.combination_links
+        != getattr(args, "combination_links", DEFAULT_COMBINATION_LINKS)
     ):
         dump(evidence / "refused.json", {"reason": "effective settings mismatch", **effective})
         print("REFUSED: effective settings do not match the approved run")
@@ -1399,6 +1439,11 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     # approval record must name it.
     parser.add_argument(
         "--disagreement-scope", choices=DISAGREEMENT_SCOPES, default=DEFAULT_DISAGREEMENT_SCOPE
+    )
+    # ADR-122 (Proposed): stem-v1 compares combination links by member pair, direction
+    # and relation stem; needs part-scope-v3; the approval record must name it.
+    parser.add_argument(
+        "--combination-links", choices=COMBINATION_LINKS_RULES, default=DEFAULT_COMBINATION_LINKS
     )
     # ADR-062: optional owner permission identity to record a failed search-plan review
     # and continue; the approval record must name the same value under

@@ -190,3 +190,37 @@ def test_the_scoped_disagreement_rule_is_named_and_needs_part_scope_v3(tmp_path)
     named = approval(disagreement_scope="scoped-v1")
     assert check(named, **run, disagreement_scope="scoped-v1") == []
     assert check(named, **run)  # a record naming it cannot run without it
+
+
+def test_stem_compared_combination_links_are_named_and_need_part_scope_v3(tmp_path) -> None:
+    # ADR-122: default exact-v1, nothing written; stem-v1 only with v3, named in the record.
+    assert live_smoke.parse(["--dry-run"]).combination_links == "exact-v1"
+    base = private(tmp_path / "alpha.env", BASE_TEXT)
+    stem = tmp_path / "stem.env"
+    live_smoke.write_smoke_overlay(
+        base,
+        stem,
+        live_smoke.overrides(
+            33,
+            5400,
+            max_targets=8,
+            decomposition_scope="part-scope-v3",
+            combination_links="stem-v1",
+        ),
+    )
+    assert read_private_settings(stem).combination_links == "stem-v1"
+    with pytest.raises(ValueError, match="part-scope-v3"):
+        live_smoke.overrides(
+            33,
+            5400,
+            max_targets=8,
+            decomposition_scope="part-scope-v1",
+            combination_links="stem-v1",
+        )
+    with pytest.raises(ValueError, match="combination links rule"):
+        live_smoke.overrides(33, 5400, combination_links="loose")
+    check = live_smoke.validate_approval
+    run = {"cap": 33, "deadline": 5400, "prior_calls": 136}
+    assert check(approval(), **run, combination_links="stem-v1")
+    assert check(approval(combination_links="stem-v1"), **run, combination_links="stem-v1") == []
+    assert check(approval(combination_links="stem-v1"), **run)

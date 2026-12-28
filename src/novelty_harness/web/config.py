@@ -102,6 +102,9 @@ class AlphaSettings(BaseSettings):
     # Phase 7 manifest, so a disagreement blocks only the targets it concerns during the
     # run itself. "every-target" (the default) leaves every request byte unchanged.
     disagreement_scope: Literal["every-target", "scoped-v1"] = "every-target"
+    # ADR-122 (Proposed): "stem-v1" compares the two readings' combination links by
+    # member pair, direction and relation stem; "exact-v1" (default) is unchanged.
+    combination_links: Literal["exact-v1", "stem-v1"] = "exact-v1"
 
     @model_validator(mode="after")
     def bound_decomposition_scope(self) -> "AlphaSettings":
@@ -118,6 +121,8 @@ class AlphaSettings(BaseSettings):
         ):
             # ADR-121: only with the v3 part rules and the finish check (stricter floor).
             raise ValueError("scoped disagreement rule needs part-scope-v3 and the finish check")
+        if self.combination_links != "exact-v1" and self.decomposition_scope != "part-scope-v3":
+            raise ValueError("stem-compared combination links need part-scope-v3")  # ADR-122
         return self
 
     @model_validator(mode="after")
@@ -273,6 +278,7 @@ _OVERLAY_FIELDS = frozenset(
         "stop_after_decomposition",
         "decomposition_scope",
         "disagreement_scope",
+        "combination_links",
         "probe_full_run_calls",
     }
 )

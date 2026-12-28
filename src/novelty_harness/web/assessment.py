@@ -936,6 +936,11 @@ async def _run_with_clients(
             run_settings["probe_full_run_calls"] = settings.probe_full_run_calls
     if reference_profile and settings.decomposition_scope != "original":  # ADR-114
         run_settings |= {"decomposition_scope": settings.decomposition_scope}
+    if reference_profile and settings.combination_links != "exact-v1":  # ADR-122
+        run_settings |= {
+            "combination_links": settings.combination_links,
+            "combination_links_source": "live-smoke per-run owner approval (ADR-122)",
+        }
     if reference_profile and settings.disagreement_scope != "every-target":  # ADR-121
         run_settings |= {
             "disagreement_scope": settings.disagreement_scope,
@@ -1072,6 +1077,9 @@ async def _run_with_clients(
                 on_structural_set_aside=understanding_runner.record_structural_set_asides
                 if reference_profile and settings.decomposition_scope == "part-scope-v3"
                 else None,
+                combination_links=settings.combination_links
+                if reference_profile and settings.decomposition_scope == "part-scope-v3"
+                else "exact-v1",
             ),
             failure_dir=data_dir / "preparation",
         )

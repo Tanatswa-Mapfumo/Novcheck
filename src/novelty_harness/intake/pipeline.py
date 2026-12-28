@@ -27,7 +27,12 @@ from novelty_harness.mcu.decomposition import (
 )
 from novelty_harness.mcu.models import MCUDecomposition
 from novelty_harness.mcu.overrides import MCUVersion, create_mcu_version
-from novelty_harness.mcu.reconciliation import ReconciliationResult, reconcile_decompositions
+from novelty_harness.mcu.reconciliation import (
+    COMBINATION_LINKS_RULES,
+    CombinationLinksRule,
+    ReconciliationResult,
+    reconcile_decompositions,
+)
 from novelty_harness.mcu.reference_critic import reconcile_reference_decompositions
 from novelty_harness.mcu.reference_models import ReconciliationConstructionV1
 from novelty_harness.mcu.structural_scope import apply_structural_scope
@@ -83,6 +88,7 @@ class UnderstandingComponents:
         alignment_rule: AlignmentRule = "exact-scope-v1",
         structural_scope: bool = False,
         on_structural_set_aside: Callable[[list[dict[str, str]]], None] | None = None,
+        combination_links: CombinationLinksRule = "exact-v1",
     ) -> None:
         if reconciliation_profile not in {"legacy-v1", "mcu-reference-plan-v1"}:
             raise ValueError("unsupported reconciliation profile")
@@ -103,6 +109,13 @@ class UnderstandingComponents:
         ):
             raise ValueError("structural scope needs call-confirmed alignment and a record")
         self.structural_scope = structural_scope
+        # ADR-122: combination links compared by member pair, direction and stem
+        # (reference profile and part-scope-v3 only).
+        if combination_links not in COMBINATION_LINKS_RULES:
+            raise ValueError("unsupported combination links rule")
+        if combination_links != "exact-v1" and not structural_scope:
+            raise ValueError("stem-compared combination links need part-scope-v3")
+        self.combination_links: CombinationLinksRule = combination_links
         self.on_structural_set_aside = on_structural_set_aside
         if intake_prompts not in INTAKE_PROMPTS:
             raise ValueError("unsupported intake prompts")
@@ -218,6 +231,7 @@ class UnderstandingComponents:
                 aligned,
                 runner=self.runner,
                 on_artifact=record_reference,
+                combination_links=self.combination_links,
             )
         else:
             reconciled = await reconcile_decompositions(

@@ -581,6 +581,13 @@ compatibility_decisions:
     artifact: docs/architecture/decisions/ADR-120-call-confirmed-pairing.md
     branch: claude/v10-call-confirmed-pairing (on ADR-119)
     scope: 'decomposition_scope part-scope-v3 alignment rule call-confirmed-v1: the align call (alignment-v3, pairs_to_check) also sees SUBSUMES and OVERLAPPING pairs; a pair settles only if original EQUIVALENT or mapped one to one and best or tied-best by score; an unmapped UNRESOLVED pair between two otherwise-settled parts is SEPARATE_PARTS_SHARED_TEXT, shown and not counted; nothing dropped'
+  ADR-122:
+    status: PROPOSED
+    artifact: docs/architecture/decisions/ADR-122-combination-links-by-pair-and-stem.md
+    branch: claude/v10-combination-links-stem (on claude/v10-run18-stack-v3)
+    scope: 'run setting combination_links stem-v1 (needs part-scope-v3; record must name it): combination links compared by member pair, direction and relation stem; a reading with no links never disagrees; replay on saved runs 11 to 17 changes nothing'
+    user_approval: NONE (needs the owner card before any selection or merge)
+    paid_calls: NONE
   ADR-121:
     status: PROPOSED
     artifact: docs/architecture/decisions/ADR-121-scoped-disagreement-during-the-run.md
