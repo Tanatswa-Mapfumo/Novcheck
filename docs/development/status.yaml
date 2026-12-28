@@ -595,6 +595,13 @@ compatibility_decisions:
     scope: 'alignment rule call-confirmed-v1 only (part-scope-v3): an alignment-call answer still refused after its one re-ask (reference check, step guard, or version echo) leaves every pair as the deterministic rule judged it, exactly as a call that maps nothing; recorded as call_refused in mcu_alignment.json (key left out when unset); provider failures and budget denials still end the run; other rules unchanged'
     user_approval: NONE (needs the owner card before any selection or merge)
     paid_calls: NONE
+  ADR-126:
+    status: PROPOSED
+    artifact: docs/architecture/decisions/ADR-126-general-note-withholds-only-new.md
+    branch: claude/v10-research-rules (after ADR-125)
+    scope: 'research Rule 6, opt-in verdict rule general-note-new-only-v1 (v2 amendment: single words only on id/label/features, statements by two-word phrase; v1 kept for comparison): a note (not a pair, failed test or combination item) that reaches every target is scoped to the parts it overlaps by word or statement run; else a general note that withholds only new verdicts (g1 limit); unset byte-identical'
+    user_approval: NONE (needs its own owner card)
+    paid_calls: NONE
   ADR-125:
     status: PROPOSED
     artifact: docs/architecture/decisions/ADR-125-no-mechanism-allows-already-exists.md

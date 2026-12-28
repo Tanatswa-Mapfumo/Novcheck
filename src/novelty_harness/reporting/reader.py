@@ -148,6 +148,12 @@ LIMITATION_WORDS: dict[str, str] = {
         "evidence does not show, so that claim was not used."
     ),
     "mechanism_unspecified": "The description does not say how it works.",
+    # ADR-117 g1, and every note under ADR-126: the note itself is listed near the end.
+    "unresolved_global_item_new_verdict_withheld": (
+        "An open question about how to read your idea (listed near the end of this "
+        "summary) kept this part from being called new; it could still be found to "
+        "exist already."
+    ),
     # ADR-125 (research Rule 7, selected runs only).
     "mechanism_unstated_existence_only": (
         "The description does not say how this part works, so it could only be found "
@@ -719,6 +725,15 @@ _REACH_WORDS = {
     "PARTS": "counted only for these parts and the combinations that include them: {ids}",
     "COMBINATION": "counted only for this combination of parts: {ids}",
     "EVERY_TARGET": "counted for every part, because it names no part",
+    # ADR-126 (research rule general-note-new-only-v1 only).
+    "GENERAL_NOTE": (
+        "a general note that the word check tied to no part: it held back only a 'new' "
+        "verdict on every part, never an 'already exists' one"
+    ),
+    "PARTS_NOTE": (
+        "counted for these parts and the combinations that include them: {ids}; it also "
+        "kept every other part from being called new"
+    ),
 }
 
 
@@ -743,6 +758,17 @@ _VERDICT_RULE_WORDS = {
         "Research rule existence-only-mechanism-v1 (ADR-125): a part whose working your "
         "idea does not describe was still compared. It could be found to exist already "
         "where a source shows it as you describe it, but never called new."
+    ),
+    "general-note-new-only-v1": (
+        "Research rule general-note-new-only-v1 (ADR-126): an open question that names "
+        "no part held back only a 'new' verdict on every part, never an 'already "
+        "exists' one; a question that shares words with a part held back that part."
+    ),
+    "general-note-new-only-v2": (
+        "Research rule general-note-new-only-v2 (ADR-126): an open question that names "
+        "no part held back only a 'new' verdict on every part, never an 'already "
+        "exists' one; a question that names a part, or shares a phrase with its "
+        "description, held back that part."
     ),
     "(unreadable)": (
         "This run named research verdict rules, but their record could not be read; "

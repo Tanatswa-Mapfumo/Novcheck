@@ -134,7 +134,12 @@ DEFAULT_DISAGREEMENT_SCOPE = "every-target"
 DISAGREEMENT_SCOPE_KEY = "NOVCHECK_ALPHA_DISAGREEMENT_SCOPE"
 # ADR-125 onward (Proposed): research verdict rules sealed with the scoped rule. None by
 # default; each one must be named by the approval record under verdict_rules.
-VERDICT_RULES = ("existence-only-mechanism-v1",)
+VERDICT_RULES = (
+    "existence-only-mechanism-v1",
+    "general-note-new-only-v1",
+    "general-note-new-only-v2",
+)
+GENERAL_NOTE_RULES = ("general-note-new-only-v1", "general-note-new-only-v2")  # one at most
 VERDICT_RULES_KEY = "NOVCHECK_ALPHA_VERDICT_RULES"
 # ADR-062: the owner's per-run permission to record a failed search-plan review and
 # continue. Absent (the default): a BLOCKED review stops the run as before.
@@ -283,7 +288,11 @@ def overrides(
             raise ValueError("the scoped disagreement rule needs part-scope-v3 and max targets")
         values[DISAGREEMENT_SCOPE_KEY] = disagreement_scope
     if verdict_rules:  # ADR-125 onward
-        if disagreement_scope != "scoped-v1" or not set(verdict_rules) <= set(VERDICT_RULES):
+        if (
+            disagreement_scope != "scoped-v1"
+            or not set(verdict_rules) <= set(VERDICT_RULES)
+            or set(GENERAL_NOTE_RULES) <= set(verdict_rules)
+        ):
             raise ValueError(f"verdict rules need scoped-v1 and must be in {VERDICT_RULES}")
         values[VERDICT_RULES_KEY] = ",".join(sorted(set(verdict_rules)))
     return values
@@ -843,6 +852,7 @@ def preflight(
             and max_targets is not None
             and getattr(args, "disagreement_scope", DEFAULT_DISAGREEMENT_SCOPE) == "scoped-v1"
             and set(rules) <= set(VERDICT_RULES)
+            and not set(GENERAL_NOTE_RULES) <= set(rules)
             else (),
         ).items()
     }

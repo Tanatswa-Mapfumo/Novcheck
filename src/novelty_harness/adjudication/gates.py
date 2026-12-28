@@ -198,7 +198,7 @@ def _evaluate_gate_a_json(
             raise ValueError("Disagreement scope is not bound to this packet's graph")
         check_scope_binding(scope, graph, packet.manifest.cir.unknowns)
     if scope is None:
-        blocked, shown_global = bool(disagreements), False
+        blocked, shown_global, general = bool(disagreements), False, False
     else:
         parts_reach, global_reach = scope.reaching(
             profile.target_id,
@@ -207,6 +207,8 @@ def _evaluate_gate_a_json(
         )
         blocked = parts_reach or (global_reach and scope.global_mode == "g0")
         shown_global = global_reach and scope.global_mode != "g0"
+        # ADR-126: any note (its rule only) withholds every new verdict on every target.
+        general = any(item.note for item in scope.items)
     if profile.target_kind == "COMBINATION":
         if not profile.combination_relationships or "topology" in unresolved:
             missing.append("combination_topology")
@@ -236,6 +238,8 @@ def _evaluate_gate_a_json(
             limits.append("unresolved_graph_decomposition")
     if shown_global and scope is not None:
         limits.append(G1_LIMIT if scope.global_mode == "g1" else G2_LIMIT)
+    if general and G1_LIMIT not in limits:
+        limits.append(G1_LIMIT)
     # ADR-071: a part whose kind the input leaves open limits only the
     # targets that name it. A limit and an open question, never a missing field, so
     # the run is not paused, nothing is asked, and no research is added.

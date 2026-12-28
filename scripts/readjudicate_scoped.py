@@ -45,6 +45,7 @@ REACH_TEXT = {
     "STATED_UNKNOWN": "your own stated unknown; not counted as a disagreement",
     "PARTS": "blocks only these parts and the combinations that include them: {parts}",
     "COMBINATION": "blocks only this combination, not its parts as targets: {combinations}",
+    "GENERAL_NOTE": "a note naming no part; withholds every new verdict (ADR-126)",
     "EVERY_TARGET": {
         "g0": "names no part; blocks every target",
         "g1": "names no part; withholds every new verdict, never an 'already exists' one",

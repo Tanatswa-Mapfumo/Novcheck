@@ -62,14 +62,150 @@ DEFAULT_DISAGREEMENT_SCOPE = "every-target"
 # - existence-only-mechanism-v1 (ADR-125, research Rule 7): a part with no mechanism is
 #   LIMITED, not INSUFFICIENT; "already exists" stays possible where a source directly
 #   shows the part as described, never "potentially novel".
+# - general-note-new-only-v1 (ADR-126, research Rule 6): an item that would reach every
+#   target is first matched against the parts' names, feature concepts and statements;
+#   if it shares a word or a five-word run with any, it reaches exactly those parts.
+#   An item that overlaps no part is a general note: it withholds every new verdict
+#   (G1_LIMIT), never an "already exists" one.
 EXISTENCE_ONLY_MECHANISM = "existence-only-mechanism-v1"
-VERDICT_RULES = (EXISTENCE_ONLY_MECHANISM,)
-VerdictRule = Literal["existence-only-mechanism-v1"]
+GENERAL_NOTE_NEW_ONLY = "general-note-new-only-v1"
+# - general-note-new-only-v2 (ADR-126 amendment): as v1, but a single word matches only
+#   a part's id (less its generated prefix and hash), label or feature concepts; the
+#   part's statement, and a combination's label and statement, match only by a phrase
+#   of two consecutive content words. v1 stays selectable for comparison.
+GENERAL_NOTE_NEW_ONLY_V2 = "general-note-new-only-v2"
+GENERAL_NOTE_RULES = (GENERAL_NOTE_NEW_ONLY, GENERAL_NOTE_NEW_ONLY_V2)
+VERDICT_RULES = (EXISTENCE_ONLY_MECHANISM, GENERAL_NOTE_NEW_ONLY, GENERAL_NOTE_NEW_ONLY_V2)
+VerdictRule = Literal[
+    "existence-only-mechanism-v1", "general-note-new-only-v1", "general-note-new-only-v2"
+]
 EXISTENCE_ONLY_LIMIT = "mechanism_unstated_existence_only"
+
+# ADR-126: words too common to tie a note to a part. Matching more words only ever
+# scopes a note to more parts (each blocked outright), never fewer.
+_COMMON_WORDS = frozenset(
+    """about after also and are been before being between both but can could does
+    each for from had has have how into its may more most not only other over same
+    should some such than that the their them then there these they this those very
+    was were what when where which while who why will with would you your""".split()
+)
+
+
+def _words(text: str) -> list[str]:
+    flat = "".join(ch if ch.isalnum() else " " for ch in text.casefold())
+    return flat.split()
+
+
+def _keys(text: str) -> set[str]:
+    """Words of three letters or more, less a short common list, each with its plural
+    folds ("-s", "-es", "-ies" to "-y"). More folds only ever match more parts."""
+    keys: set[str] = set()
+    for word in _words(text):
+        if len(word) >= 3 and word not in _COMMON_WORDS:
+            keys.update({word, word.removesuffix("s"), word.removesuffix("es")})
+            if word.endswith("ies"):
+                keys.add(word[:-3] + "y")
+    return keys
+
+
+def _id_keys(mcu_id: str) -> set[str]:
+    """v2: an id's own words, without the generated ``mcu``/``ref`` prefix or a hash."""
+    words = [
+        w
+        for w in mcu_id.casefold().split("_")
+        if w not in ("mcu", "ref")
+        and not (len(w) >= 16 and all(c in "0123456789abcdef" for c in w))
+    ]
+    return _keys_v2(" ".join(words))
+
+
+def _stems(word: str) -> set[str]:
+    """v2: a content word with its light folds (plurals, -ing, -ed, -er, -or), each kept
+    only if three letters or more remain. Folding only ever adds matches."""
+    forms = {word, word.removesuffix("s"), word.removesuffix("es")}
+    if word.endswith("ies"):
+        forms.add(word[:-3] + "y")
+    for suffix in ("ing", "ed", "er", "or"):
+        if word.endswith(suffix):
+            forms.add(word[: -len(suffix)])
+    return {form for form in forms if len(form) >= 3}
+
+
+def _content(text: str) -> list[str]:
+    return [w for w in _words(text) if len(w) >= 3 and w not in _COMMON_WORDS]
+
+
+def _keys_v2(text: str) -> set[str]:
+    """v2 single words: each content word's folds, plus each pair of neighbouring words
+    joined ("on time" also as "ontime"), so a hyphen or a space never hides a word."""
+    keys: set[str] = set()
+    for word in _content(text):
+        keys |= _stems(word)
+    words = _words(text)
+    for a, b in zip(words, words[1:], strict=False):
+        keys |= _stems(a + b)
+    return keys
+
+
+def _phrases(text: str) -> set[frozenset[str]]:
+    """v2: each pair of content words that follow one another once function and short
+    words are left out, in either order, every fold of each word."""
+    content = _content(text)
+    return {
+        frozenset((x, y))
+        for a, b in zip(content, content[1:], strict=False)
+        for x in _stems(a)
+        for y in _stems(b)
+        if x != y
+    }
+
+
+def parts_overlapped_v2(text: str, graph: MCUGraph) -> tuple[str, ...]:
+    """ADR-126 v2: a shared word with a part's id, label or feature concepts, or a
+    shared two-word phrase with its statement; a combination's label or statement
+    shared as a phrase reaches its members."""
+    keys, phrases = _keys_v2(text), _phrases(text)
+    found: set[str] = set()
+    for mcu in graph.mcus:
+        named = _id_keys(mcu.mcu_id) | _keys_v2(mcu.label)
+        for feature in mcu.features:
+            named |= _keys_v2(feature.concept)
+        if keys & named or phrases & _phrases(mcu.statement):
+            found.add(mcu.mcu_id)
+    for combination in getattr(graph, "combinations", ()):
+        if keys & _keys_v2(combination.label) or phrases & _phrases(combination.statement):
+            found.update(combination.member_ids)
+    return tuple(sorted(found))
+
+
+def note_parts(text: str, graph: MCUGraph, rules: Iterable[str]) -> tuple[str, ...]:
+    """The parts a note reaches under the general-note rule named in ``rules``."""
+    if GENERAL_NOTE_NEW_ONLY_V2 in rules:
+        return parts_overlapped_v2(text, graph)
+    return parts_overlapped(text, graph)
+
+
+def parts_overlapped(text: str, graph: MCUGraph) -> tuple[str, ...]:
+    """ADR-126: the graph parts an item's text overlaps: a shared word (see ``_keys``)
+    with the part's id, label, statement or feature concepts, or with the label or
+    statement of a combination holding the part. Over-matching only blocks more."""
+    keys = _keys(text)
+    found: set[str] = set()
+    for mcu in graph.mcus:
+        named = _keys(" ".join((mcu.mcu_id.replace("_", " "), mcu.label, mcu.statement)))
+        for feature in mcu.features:
+            named |= _keys(feature.concept)
+        if keys & named:
+            found.add(mcu.mcu_id)
+    for combination in getattr(graph, "combinations", ()):
+        if keys & _keys(" ".join((combination.label, combination.statement))):
+            found.update(combination.member_ids)
+    return tuple(sorted(found))
+
 
 # COMBINATION (correction of 28 Dec 2026): a combination-links disagreement reaches only
 # the graph combination(s) whose members it names, never those members as parts.
-Reach = Literal["STATED_UNKNOWN", "COMBINATION", "PARTS", "EVERY_TARGET"]
+Reach = Literal["STATED_UNKNOWN", "COMBINATION", "PARTS", "EVERY_TARGET", "GENERAL_NOTE"]
 
 
 class ScopedDisagreement(ContractModel):
@@ -78,6 +214,19 @@ class ScopedDisagreement(ContractModel):
     reach: Reach
     part_ids: tuple[str, ...] = ()
     combination_ids: tuple[str, ...] = ()
+    # ADR-126 (its rule only): a note (no pair, test or combination source). Every
+    # note withholds every new verdict on every target, wherever else it reaches.
+    # Left out when false, so every other scope serializes as before.
+    note: bool = False
+
+    @model_serializer(mode="wrap")
+    def _omit_not_a_note(
+        self, handler: SerializerFunctionWrapHandler, info: SerializationInfo
+    ) -> dict[str, object]:
+        data = handler(self)
+        if not self.note:
+            data.pop("note", None)
+        return data
 
 
 class DisagreementScope(ContractModel):
@@ -93,6 +242,8 @@ class DisagreementScope(ContractModel):
     def _sorted_rules(cls, value: tuple[str, ...]) -> tuple[str, ...]:
         if list(value) != sorted(set(value)):
             raise ValueError("verdict rules must be named once each, in sorted order")
+        if set(GENERAL_NOTE_RULES) <= set(value):
+            raise ValueError("verdict rules name both versions of the general-note rule")
         return value
 
     @model_serializer(mode="wrap")
@@ -157,6 +308,20 @@ def check_scope_binding(
         for item in scope.items
     ):
         raise ValueError("Disagreement scope names a combination the item's text does not")
+    if any(
+        (item.note or item.reach == "GENERAL_NOTE")
+        and (
+            not set(GENERAL_NOTE_RULES) & set(scope.rules)
+            or item.reach not in ("PARTS", "GENERAL_NOTE")
+            or not item.note
+            or item.text.startswith(COMBINATION_DISAGREEMENT)
+            or tuple(item.part_ids) != note_parts(item.text, graph, scope.rules)
+        )
+        for item in scope.items
+    ):
+        # ADR-126: notes only under its rule, each reaching exactly the parts it
+        # overlaps (none for a general note).
+        raise ValueError("Disagreement scope has a general note it may not have")
 
 
 def combinations_named(text: str, combinations: Iterable[MCUCombination]) -> tuple[str, ...]:
@@ -201,7 +366,10 @@ def derive_disagreement_scope(
 
     Refuses unless the reconciliation is the one the graph was built from.
     ``construction`` and ``review`` (ADR-124, the live run's own) let a candidate's
-    question be traced to its part; without them, or unbound, it blocks every target."""
+    question be traced to its part; without them, or unbound, it blocks every target.
+    ADR-126 (``general-note-new-only-v1``): a note that would reach every target
+    reaches the parts it overlaps instead, or none (a general note); either way it
+    withholds every new verdict on every target."""
     if canonical_hash(reconciliation) != version.source_reconciliation_hash:
         raise ValueError("reconciliation is not the MCU version's source")
     if version.mcus != graph.mcus or version.combinations != graph.combinations:
@@ -262,12 +430,28 @@ def derive_disagreement_scope(
             known = combinations_named(text, graph.combinations)
             found.append(("COMBINATION", known) if known else ("EVERY_TARGET", ()))
         reach, ids = _widest(found)
+        if (
+            reach == "EVERY_TARGET"
+            and set(GENERAL_NOTE_RULES) & set(rules)
+            and text not in sources  # never an untraced pair or failed test
+            and text not in questions  # a candidate's own question is about its part
+            and not text.startswith(COMBINATION_DISAGREEMENT)
+        ):
+            # ADR-126: a note (plan or review item, unstated unknown, or a question
+            # when no bound construction lets it be traced) is scoped to the parts it
+            # overlaps, else it is a general note; it is marked as a note either way.
+            overlapped = note_parts(text, graph, rules)
+            reach, ids = ("PARTS", overlapped) if overlapped else ("GENERAL_NOTE", ())
+            note = True
+        else:
+            note = False
         items.append(
             ScopedDisagreement(
                 text=text,
                 reach=reach,
                 part_ids=ids if reach == "PARTS" else (),
                 combination_ids=ids if reach == "COMBINATION" else (),
+                note=note,
             )
         )
     return DisagreementScope.model_validate(
