@@ -9,6 +9,10 @@ from novelty_harness.adjudication.batch_frozen import (
     AnyFrozenAdjudication as Phase7FrozenAdjudication,
 )
 from novelty_harness.adjudication.context import Phase7InputManifest
+from novelty_harness.adjudication.disagreement_scope import (
+    DisagreementScope,
+    derive_disagreement_scope,
+)
 from novelty_harness.application.evidence_phase5 import (
     Phase5EvidenceComponents,
     Phase6FixtureContinuation,
@@ -76,6 +80,8 @@ from novelty_harness.domain.state_machine import (
 from novelty_harness.evidence.graph.assessment_view import Phase6AssessmentView
 from novelty_harness.evidence.graph.sqlalchemy_repository import SqlAlchemyEvidenceGraphRepository
 from novelty_harness.evidence.phase6_pipeline import Phase6EvidenceResult
+from novelty_harness.mcu.overrides import MCUVersion
+from novelty_harness.mcu.reconciliation import ReconciliationResult
 from novelty_harness.ports.adjudication import Phase7Ports
 from novelty_harness.ports.content import ContentResolver
 from novelty_harness.ports.models import (
@@ -105,6 +111,21 @@ def _checked[T: ContractModel](value: object, kind: type[T]) -> T:
     if not isinstance(value, kind):
         raise ValueError(f"component must return {kind.__name__}")
     return kind.model_validate(value.model_dump(mode="python"))
+
+
+def _live_disagreement_scope(
+    idea: CanonicalIdeaRepresentation,
+    graph: MCUGraph,
+    artifacts: dict[str, ContractModel],
+) -> DisagreementScope:
+    """ADR-121: the run's own scope (scoped-v1, g0), derived from the reconciliation and
+    MCU version this run's reconciler just produced; refused unless both are there and
+    bound to the graph (``derive_disagreement_scope`` checks the binding)."""
+    reconciliation = artifacts.get("mcu_reconciliation.json")
+    version = artifacts.get("mcu_version.json")
+    if not isinstance(reconciliation, ReconciliationResult) or not isinstance(version, MCUVersion):
+        raise ValueError("scoped disagreement rule needs this run's reconciliation and version")
+    return derive_disagreement_scope(graph, idea, reconciliation, version, global_mode="g0")
 
 
 def _origin(kind: str, detail: str) -> ArtifactProvenance:
@@ -525,6 +546,7 @@ async def run_vertical_slice(
         run.stage(AssessmentStage.MCU_DECOMPOSED, origin)
         graph = _checked(await components.reconciler.reconcile(idea, candidates), MCUGraph)
         understanding_update = run.collect_understanding(components.reconciler)
+        reconciled_artifacts = dict(understanding_update.artifacts)
         mcu_ids = {mcu.mcu_id for mcu in graph.mcus}
         if graph.idea_id != idea.idea_id or len(mcu_ids) != len(graph.mcus):
             raise ValueError("MCU graph has invalid identity bindings")
@@ -931,6 +953,13 @@ async def run_vertical_slice(
                 }
             )
             artifact_writer.write_json(record.assessment_id, "canonical_idea.json", idea)
+            scope = (
+                _live_disagreement_scope(idea, graph, reconciled_artifacts)
+                if phase7.disagreement_scope == "scoped-v1"
+                else None
+            )
+            if scope is not None:
+                artifact_writer.write_json(record.assessment_id, "disagreement_scope.json", scope)
             repository = SqlAlchemyEvidenceGraphRepository(directory / GRAPH_REF)
             try:
                 manifest = Phase7InputManifest(
@@ -980,6 +1009,7 @@ async def run_vertical_slice(
                         "research_result": canonical_hash(adaptive_result),
                     },
                     method_versions={"handoff": "phase7-real-slice-v1"},
+                    disagreement_scope=scope,
                 )
                 context = repository.seal_phase7_context(
                     record.assessment_id, snapshot_id=phase6_view.snapshot_id, manifest=manifest

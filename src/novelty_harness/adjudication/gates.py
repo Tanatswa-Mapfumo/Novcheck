@@ -15,7 +15,7 @@ from novelty_harness.adjudication.disagreement_scope import (
     G1_LIMIT,
     G2_LIMIT,
     DisagreementScope,
-    combinations_named,
+    check_scope_binding,
 )
 from novelty_harness.adjudication.models import TargetRef, TargetScoped
 from novelty_harness.adjudication.needs import (
@@ -184,33 +184,17 @@ def _evaluate_gate_a_json(
         limits.append("phase2_insufficient")
     elif sufficiency.state == SufficiencyState.EXPLORATORY:
         limits.append("phase2_exploratory")
-    # ADR-117 (selected runs only): which disagreements reach this target.
+    # ADR-117 (selected runs only): which disagreements reach this target. ADR-121: a
+    # live run carries its scope in the sealed manifest; a frozen run's re-adjudication
+    # passes one instead, and never over a manifest that already has one.
     scope = None if scope_json is None else DisagreementScope.model_validate_json(scope_json)
-    if scope is not None and (
-        scope.graph_digest != canonical_hash(graph)
-        or [item.text for item in scope.items] != list(dict.fromkeys(disagreements))
-    ):
-        raise ValueError("Disagreement scope is not bound to this packet's graph")
-    if scope is not None and any(
-        item.reach == "STATED_UNKNOWN" and item.text not in packet.manifest.cir.unknowns
-        for item in scope.items
-    ):
-        raise ValueError("Disagreement scope names an unknown the sealed idea does not state")
-    if scope is not None and any(
-        (item.reach != "PARTS" and item.part_ids)
-        or (item.reach != "COMBINATION" and item.combination_ids)
-        for item in scope.items
-    ):
-        raise ValueError("Disagreement scope gives ids to an item whose reach takes none")
-    if scope is not None and any(
-        item.reach == "COMBINATION"
-        and (
-            not item.combination_ids
-            or item.combination_ids != combinations_named(item.text, graph.combinations)
-        )
-        for item in scope.items
-    ):
-        raise ValueError("Disagreement scope names a combination the item's text does not")
+    if scope is not None and packet.manifest.disagreement_scope is not None:
+        raise ValueError("The sealed packet already carries a disagreement scope")
+    scope = scope or packet.manifest.disagreement_scope
+    if scope is not None:
+        if not isinstance(graph, MCUGraph):
+            raise ValueError("Disagreement scope is not bound to this packet's graph")
+        check_scope_binding(scope, graph, packet.manifest.cir.unknowns)
     if scope is None:
         blocked, shown_global = bool(disagreements), False
     else:

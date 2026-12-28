@@ -1626,6 +1626,8 @@ def complete_phase7_research(
         outcome.updated_manifest.cir != old_context.manifest.cir
         or outcome.updated_manifest.sufficiency != old_context.manifest.sufficiency
         or outcome.updated_manifest.mcu_graph != old_context.manifest.mcu_graph
+        # ADR-121: nor drop, add or change the run's sealed disagreement rule.
+        or outcome.updated_manifest.disagreement_scope != old_context.manifest.disagreement_scope
     ):
         raise Phase7AuthorityError("Research escalation cannot rewrite the user's target input")
     old_usage = old_context.manifest.budget_usage or BudgetUsage()

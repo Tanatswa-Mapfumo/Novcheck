@@ -28,6 +28,8 @@ PART_SCOPE = "part-scope-v1"
 PART_SCOPE_V2 = "part-scope-v2"  # ADR-118: part-scope-v1 plus mutual-best alignment
 PART_SCOPE_V3 = "part-scope-v3"  # ADR-119: v2 plus steps and whole configuration
 STRUCTURAL_KEY = "structural_set_asides"
+DISAGREEMENT_SCOPE_RECORD = "disagreement_scope.json"  # ADR-121, in the assessment folder
+SCOPED_V1 = "scoped-v1"
 STRUCTURAL_RULES = frozenset({"step", "whole-configuration"})
 STRUCTURAL_KINDS = frozenset({"candidate", "combination"})
 ALIGNMENT_RECORD = "mcu_alignment.json"
@@ -84,6 +86,11 @@ class BackgroundNotice:
     # holding combination). None for every other run.
     structural: tuple[tuple[str, str, str, str, str, str, str], ...] | None = None
     structural_unreadable: bool = False
+    # ADR-121 (scoped-v1 runs only): every open question of the case graph and how far
+    # it reached: (text, reach, ids). None for every other run, so no report byte
+    # changes there.
+    disagreements: tuple[tuple[str, str, tuple[str, ...]], ...] | None = None
+    disagreements_unreadable: bool = False
 
 
 class _Unreadable(ValueError):
@@ -249,9 +256,41 @@ def _load(job_dir: Path, asm_dir: Path) -> BackgroundNotice | None:
     if scope != PART_SCOPE_V3:
         return notice
     try:  # its own list too
-        return replace(notice, structural=_structural(_read(record_path)))
+        notice = replace(notice, structural=_structural(_read(record_path)))
     except Exception:
-        return replace(notice, structural=(), structural_unreadable=True)
+        notice = replace(notice, structural=(), structural_unreadable=True)
+    rule = settings.get("disagreement_scope")
+    if rule in (None, "every-target"):
+        return notice
+    if rule != SCOPED_V1:
+        return replace(notice, disagreements=(), disagreements_unreadable=True)
+    try:  # ADR-121: its own list; the rule is named even when the list is unreadable
+        return replace(notice, disagreements=_disagreements(asm_dir))
+    except Exception:
+        return replace(notice, disagreements=(), disagreements_unreadable=True)
+
+
+def _disagreements(asm_dir: Path) -> tuple[tuple[str, str, tuple[str, ...]], ...]:
+    from novelty_harness.adjudication.disagreement_scope import (
+        DisagreementScope,
+        check_scope_binding,
+    )
+    from novelty_harness.domain.idea import CanonicalIdeaRepresentation
+    from novelty_harness.domain.mcu import MCUGraph
+
+    scope = DisagreementScope.model_validate_json(
+        (asm_dir / DISAGREEMENT_SCOPE_RECORD).read_text(encoding="utf-8")
+    )
+    graph = MCUGraph.model_validate_json((asm_dir / "mcu_graph.json").read_text(encoding="utf-8"))
+    idea = CanonicalIdeaRepresentation.model_validate_json(
+        (asm_dir / "canonical_idea.json").read_text(encoding="utf-8")
+    )
+    if scope.global_mode != "g0":
+        raise _Unreadable("a live run's scope blocks global items")
+    check_scope_binding(scope, graph, idea.unknowns)
+    return tuple(
+        (item.text, item.reach, item.part_ids or item.combination_ids) for item in scope.items
+    )
 
 
 def _background(

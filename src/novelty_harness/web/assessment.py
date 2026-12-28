@@ -9,7 +9,7 @@ import os
 import stat
 import traceback
 from collections.abc import Callable, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Never, cast
 from uuid import uuid4
@@ -936,6 +936,12 @@ async def _run_with_clients(
             run_settings["probe_full_run_calls"] = settings.probe_full_run_calls
     if reference_profile and settings.decomposition_scope != "original":  # ADR-114
         run_settings |= {"decomposition_scope": settings.decomposition_scope}
+    if reference_profile and settings.disagreement_scope != "every-target":  # ADR-121
+        run_settings |= {
+            "disagreement_scope": settings.disagreement_scope,
+            "disagreement_global_mode": "g0",
+            "disagreement_scope_source": "live-smoke per-run owner approval (ADR-121)",
+        }
     if per_run_sources is not None:
         run_settings |= {
             "phase6_max_sources_per_mcu": per_run_sources,
@@ -1108,6 +1114,7 @@ async def _run_with_clients(
                 max_targets=settings.max_targets,
                 assumed_input_tokens_per_call=settings.assumed_input_tokens_per_call,
                 full_run_calls=settings.probe_full_run_calls if probe else None,
+                every_target_judged=settings.disagreement_scope == "scoped-v1",
             )
             record = check.as_json()
             if reference_profile and settings.decomposition_scope in PART_SCOPES:
@@ -1168,6 +1175,9 @@ async def _run_with_clients(
             ),
             target_roles=targets,
             trace_sink=sink,
+            disagreement_scope="scoped-v1"
+            if reference_profile and settings.disagreement_scope == "scoped-v1"
+            else "every-target",
             batch_roles_factory=_ReferenceBatchRolesFactory(
                 lambda: runner(batch=True), wire_budget, step_reask
             )
@@ -1349,6 +1359,16 @@ async def _run_with_clients(
                     )
                 except Exception:  # shown to the reader; the accepted job stays intact
                     background = BackgroundNotice(items=(), unreadable=True)
+                # ADR-121: a run under the scoped rule always names it, even when its
+                # list cannot be read (review M1); the rule comes from this run's own
+                # settings, which also sealed the scope.
+                scoped = settings.disagreement_scope == "scoped-v1"
+                if scoped and (background is None or background.disagreements is None):
+                    background = replace(
+                        background or BackgroundNotice(items=(), unreadable=True),
+                        disagreements=(),
+                        disagreements_unreadable=True,
+                    )
                 try:
                     summary_path, evidence_path = export_reader_report(
                         result.record.assessment_id,
@@ -1362,6 +1382,13 @@ async def _run_with_clients(
                         background=background,
                     )
                 except Exception as error:
+                    if scoped:
+                        # ADR-121: no scoped run may finish without the reader statement
+                        # of its rule (review M1). Only the type is named, as below.
+                        raise RuntimeError(
+                            "reader report naming the scoped disagreement rule could not "
+                            f"be exported ({type(error).__name__})"
+                        ) from None
                     if notice is not None:
                         # ADR-062: no job may finish on this path without the reader
                         # statement. Only the type is named, as below.

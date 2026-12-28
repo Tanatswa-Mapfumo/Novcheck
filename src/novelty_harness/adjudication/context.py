@@ -3,8 +3,15 @@
 from datetime import date
 from typing import Literal, Self
 
-from pydantic import ConfigDict, model_validator
+from pydantic import (
+    ConfigDict,
+    SerializationInfo,
+    SerializerFunctionWrapHandler,
+    model_serializer,
+    model_validator,
+)
 
+from novelty_harness.adjudication.disagreement_scope import DisagreementScope, check_scope_binding
 from novelty_harness.domain.base import ContractModel
 from novelty_harness.domain.idea import CanonicalIdeaRepresentation, SufficiencyAssessment
 from novelty_harness.domain.ids import AssessmentId
@@ -44,6 +51,18 @@ class Phase7InputManifest(ContractModel):
     upstream_artifact_ids: dict[str, str] = {}
     upstream_artifact_digests: dict[str, str] = {}
     method_versions: dict[str, str] = {}
+    # ADR-121: the run's scoped disagreement rule (scoped-v1, g0 only). Left out of the
+    # serialized manifest when unset, so every-target manifests stay byte-identical.
+    disagreement_scope: DisagreementScope | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_unset_scope(
+        self, handler: SerializerFunctionWrapHandler, info: SerializationInfo
+    ) -> dict[str, object]:
+        data = handler(self)
+        if self.disagreement_scope is None:
+            data.pop("disagreement_scope", None)
+        return data
 
     @model_validator(mode="after")
     def validate_input_links(self) -> Self:
@@ -65,6 +84,12 @@ class Phase7InputManifest(ContractModel):
                 for dimension in DIMENSIONS
             ):
                 raise ValueError("Cumulative budget usage is below the latest research pass")
+        if self.disagreement_scope is not None:
+            if self.disagreement_scope.global_mode != "g0":
+                raise ValueError("A live run's disagreement scope must block global items (g0)")
+            if not isinstance(self.mcu_graph, MCUGraph):
+                raise ValueError("Disagreement scope needs the run's own MCU graph")
+            check_scope_binding(self.disagreement_scope, self.mcu_graph, self.cir.unknowns)
         return self
 
     def content_digest(self) -> str:
