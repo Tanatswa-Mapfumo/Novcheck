@@ -545,10 +545,11 @@ compatibility_decisions:
     mac_review_v6: CONFORMING WITH FINDINGS (minor wording; six Mac reviews in all)
     paid_calls: NONE
   ADR-115:
-    status: PROPOSED_NOT_ACCEPTED
+    status: ACCEPTED
     artifact: docs/architecture/decisions/ADR-115-report-lists-what-was-treated-as-background.md
-    branch: claude/v10-background-list-main-v2 (one commit on main 99c618b; replaces 65ffe8ee after the Mac's review, M1)
+    branch: claude/v10-background-list-main-v2 4d189817 (one commit on main 99c618b; replaces 65ffe8ee after the Mac's review, M1); fast-forwarded on Mac main
     independent_review: 'cloud CONFORMING WITH FINDINGS (5 minors, fixed); 65ffe8ee: Mac M1 material (record keyed by id) and m1 to m8; v2 cloud adversarial CONFORMING WITH FINDINGS (fixed), then CONFORMING'
     scope: 'reader report only: a "Treated as background, not searched" list from the job''s part-scope-v1.json and the run''s canonical_idea.json; none / unreadable stated; absent for runs without the part-scope check (no byte change); live path and zero-call report step'
     user_approval: OWNER_CARD_20261227T214830Z build, review, merge after the Mac's review
+    mac_review_v2: CONFORMING WITH FINDINGS (no material; minors m-a whole reading omitted consistently, m-b no counts without max_targets, m-c explicit original scope reads unreadable)
     paid_calls: NONE
