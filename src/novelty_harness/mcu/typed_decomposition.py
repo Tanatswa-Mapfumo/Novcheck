@@ -191,20 +191,24 @@ def attached_steps(answer: TypedDecomposition) -> tuple[TypedCandidate, ...]:
 
 
 def promoted_sub_parts(answer: TypedDecomposition) -> tuple[str, ...]:
-    """Option A review round 1 MAT-2: parent_id is the way out of the limit only. While
-    fewer than 8 parts stand at the top level, the application keeps the first answered
-    sub-parts (in answer order) as top-level parts, so no component or function stops
-    being a target below the limit; only the parts beyond 8 stay sub-parts."""
+    """The lift (build thread's rule after option A review round 2): parent_id is the
+    way out of the limit only, and the application never chooses which sub-parts get
+    a slot. All or nothing:
+
+    - 8 parts or fewer in total (top-level plus sub-parts; attached steps are not parts):
+      every sub-part is lifted to the top level (each is also added to the whole-idea
+      combination, which held it through its parent), recorded;
+    - more than 8 in total: the hierarchy is honoured as answered; nothing is lifted;
+    - no whole-idea combination (one part as answered): nothing is lifted; the one part
+      holds the whole idea, as the prompt asks (lifting would leave two targets and no
+      whole-idea combination)."""
     if not any(k.whole_idea for k in answer.combinations):
-        # Review round 2 NEW-MAT-1: with no whole-idea combination (one part as
-        # answered) the part holds its sub-parts as the whole idea; raising one would
-        # leave two targets with no whole-idea combination.
         return ()
     attached = {c.mcu.mcu_id for c in attached_steps(answer)}
-    top = [c for c in answer.candidates if c.parent_id is None and c.mcu.mcu_id not in attached]
-    room = max(0, TOP_LEVEL_LIMIT - len(top))
-    subs = [c.mcu.mcu_id for c in answer.candidates if c.parent_id is not None]
-    return tuple(subs[:room])
+    parts = [c for c in answer.candidates if c.mcu.mcu_id not in attached]
+    if len(parts) > TOP_LEVEL_LIMIT:
+        return ()
+    return tuple(c.mcu.mcu_id for c in parts if c.parent_id is not None)
 
 
 def _homes(answer: TypedDecomposition, *, promote: bool = True) -> dict[str, tuple[str, ...]]:
@@ -605,7 +609,7 @@ def typed_record(
         "sub_parts": sum(1 for c in answer.candidates if c.parent_id is not None),
         "rows": [row.record() for row in rows],
         "fold_notes": [note.record() for note in notes],
-        "promoted_sub_parts": list(promoted_sub_parts(answer)),
+        "lifted_sub_parts": list(promoted_sub_parts(answer)),
     }
 
 
