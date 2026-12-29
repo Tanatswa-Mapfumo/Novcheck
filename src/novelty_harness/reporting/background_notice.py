@@ -34,6 +34,9 @@ SCOPED_V1 = "scoped-v1"
 SET_ASIDE_FEATURES = "set-aside-features-v1"  # ADR-128; the same name as the scope's
 TYPED_PARTS = "typed-parts-v1"  # ADR-130; the same name as the scope's
 TYPED_KEY = "typed_attributes"
+RANKED_CORE = "ranked-core-v1"  # ADR-134; the same name as the scope's
+RANKED_KEY = "ranked_elements"
+RANKED_TIERS = ("combination", "pair", "member", "step-like", "other")
 TYPED_KINDS = ("constraint", "benefit", "context")
 STRUCTURAL_RULES = frozenset({"step", "whole-configuration"})
 STRUCTURAL_KINDS = frozenset({"candidate", "combination"})
@@ -118,6 +121,11 @@ class BackgroundNotice:
         None
     )
     typed_unreadable: bool = False
+    # ADR-134 (research rule ranked-core-v1 only): each target beyond the cut kept as an
+    # element: (reading, id, label, kind, tier, rank, carried onto, features). None for
+    # every other run.
+    ranked: tuple[tuple[str, str, str, str, str, int, tuple[str, ...], int], ...] | None = None
+    ranked_unreadable: bool = False
 
 
 class _Unreadable(ValueError):
@@ -311,6 +319,11 @@ def _load(job_dir: Path, asm_dir: Path) -> BackgroundNotice | None:
             notice = replace(notice, typed=_typed(_read(record_path)))
         except Exception:
             notice = replace(notice, typed=(), typed_unreadable=True)
+    if RANKED_CORE in notice.verdict_rules:
+        try:  # ADR-134: its own list
+            notice = replace(notice, ranked=_ranked(_read(record_path)))
+        except Exception:
+            notice = replace(notice, ranked=(), ranked_unreadable=True)
     try:  # ADR-121: its own list; the rule is named even when the list is unreadable
         return replace(notice, disagreements=_disagreements(asm_dir))
     except Exception:
@@ -327,7 +340,7 @@ def _carried(asm_dir: Path) -> tuple[tuple[str, str, tuple[tuple[str, str], ...]
             continue
         features: list[tuple[str, str]] = []
         for feature in combination.features:
-            if feature.feature_id.startswith("typed:"):
+            if feature.feature_id.startswith(("typed:", "rank:")):
                 continue  # ADR-130: listed with the typed attributes
             parts = feature.feature_id.split(":")
             if len(parts) < 4 or parts[0] != "carried":
@@ -458,6 +471,48 @@ def _typed(
                 *cast(tuple[str, str, str, str, str], tuple(texts)),
                 tuple(cast(list[str], attached)),
                 tuple(cast(list[str], carried)),
+            )
+        )
+    return tuple(found)
+
+
+def _ranked(
+    record: object,
+) -> tuple[tuple[str, str, str, str, str, int, tuple[str, ...], int], ...]:
+    """ADR-134: every target beyond the cut kept as an element, as recorded."""
+    root = _object(record)
+    rows = _list(root.get(RANKED_KEY)) if root is not None else None
+    if rows is None:
+        raise _Unreadable("no ranked element list")
+    found: list[tuple[str, str, str, str, str, int, tuple[str, ...], int]] = []
+    for value in rows:
+        row = _object(value)
+        if row is None:
+            raise _Unreadable("ranked row malformed")
+        texts = [row.get(k) for k in ("reading", "item_id", "label", "kind", "tier")]
+        rank, features = row.get("rank"), row.get("features")
+        carried = _list(row.get("carried_to"))
+        if (
+            not all(isinstance(t, str) and t for t in texts)
+            or row.get("reading") not in ("A", "B")
+            or row.get("kind") not in ("part", "combination")
+            or row.get("tier") not in RANKED_TIERS
+            or not isinstance(rank, int)
+            or isinstance(rank, bool)
+            or rank < 1
+            or not isinstance(features, int)
+            or isinstance(features, bool)
+            or features < 0
+            or carried is None
+            or not all(isinstance(x, str) and x for x in carried)
+        ):
+            raise _Unreadable("ranked row malformed")
+        found.append(
+            (
+                *cast(tuple[str, str, str, str, str], tuple(texts)),
+                rank,
+                tuple(cast(list[str], carried)),
+                features,
             )
         )
     return tuple(found)

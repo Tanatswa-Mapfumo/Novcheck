@@ -123,6 +123,12 @@ DIRECT_MATCH_THIN = "direct-match-thin-description-v1"
 #   partner, is two separate parts sharing text: shown, never merged or counted. Needs
 #   call-confirmed-v2. Applied at alignment.
 SETTLED_SEPARATE = "settled-partner-separate-v1"
+# - ranked-core-v1 (ADR-134): when the count would pass the run's maximum of targets,
+#   at most that many stay core in a fixed order (combinations; settled pairs; unpaired
+#   combination members; parts written as a sequence; the rest); every other part is an
+#   element, its features carried onto the combination that held it. Applied after the
+#   alignment call.
+RANKED_CORE = "ranked-core-v1"
 DIRECT_MATCH_THIN_LIMIT = "phase2_insufficient_direct_match_only"
 VERDICT_RULES = (
     CALL_CONFIRMED_V2,
@@ -132,6 +138,7 @@ VERDICT_RULES = (
     GENERAL_NOTE_NEW_ONLY,
     GENERAL_NOTE_NEW_ONLY_V2,
     LINKS_TO_COMBINATION,
+    RANKED_CORE,
     SET_ASIDE_FEATURES,
     SETTLED_SEPARATE,
     STATED_UNKNOWN_LIMITS,
@@ -147,6 +154,7 @@ VerdictRule = Literal[
     "general-note-new-only-v1",
     "general-note-new-only-v2",
     "link-differences-to-combination-v1",
+    "ranked-core-v1",
     "set-aside-features-v1",
     "settled-partner-separate-v1",
     "stated-unknown-limits-v1",

@@ -26,6 +26,7 @@ from novelty_harness.adjudication.disagreement_scope import (
     CALL_CONFIRMED_V2,
     COMBINATION_STATEMENT,
     LINKS_TO_COMBINATION,
+    RANKED_CORE,
     SET_ASIDE_FEATURES,
     SETTLED_SEPARATE,
     STRUCTURAL_SCOPE_V2,
@@ -1113,6 +1114,18 @@ async def _run_with_clients(
                 if reference_profile
                 and settings.decomposition_scope == "part-scope-v3"
                 and TYPED_PARTS in settings.verdict_rule_names
+                else None,
+                # ADR-134 (research rule ranked-core-v1 only): the run's own maximum.
+                ranked_core=settings.max_targets
+                if reference_profile
+                and settings.decomposition_scope == "part-scope-v3"
+                and RANKED_CORE in settings.verdict_rule_names
+                else None,
+                on_ranked_elements=understanding_runner.record_ranked_elements
+                if reference_profile
+                and settings.decomposition_scope == "part-scope-v3"
+                and RANKED_CORE in settings.verdict_rule_names
+                and settings.max_targets is not None
                 else None,
             ),
             failure_dir=data_dir / "preparation",

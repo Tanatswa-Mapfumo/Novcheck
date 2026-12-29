@@ -142,6 +142,7 @@ VERDICT_RULES = (
     "general-note-new-only-v1",
     "general-note-new-only-v2",
     "link-differences-to-combination-v1",
+    "ranked-core-v1",
     "set-aside-features-v1",
     "settled-partner-separate-v1",
     "stated-unknown-limits-v1",

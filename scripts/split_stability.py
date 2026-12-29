@@ -7,8 +7,10 @@ For every sample it prints two rows:
 - AS RUN: the finish check's own count, as the sample ran (context; no pass mark).
 - REPLAY: the same saved answers replayed at 0 calls with typed parts (ADR-130), the
   settled-partner guard (ADR-132) and the ranking cap (ADR-134) at 8 targets, reusing
-  the sample's own alignment answer. Its core set is what a run under those rules would
-  judge in full; everything beyond the cut is an element.
+  the sample's own alignment answer once (as a run would: the call is not asked
+  again after the cap, and pairs between core parts stay as they were). Its core set
+  is what a run under those rules would judge in full; everything beyond the cut is an
+  element.
 
 The ranking order (ADR-134, ``novelty_harness.mcu.ranked_core``) and these pass marks
 are fixed here, before any sample is paid for. If either changes after the samples are
@@ -16,9 +18,14 @@ seen, a second small batch must confirm the change. All five marks are on the RE
 
 1. Same true parts core: every sample has the same set of gold labels among its core
    parts.
-2. None demoted: in every sample, every gold label found among its parts is core.
-3. At most ``MAX_TARGETS`` core targets in every sample.
-4. No wrong pair: no settled pair joins two parts with different gold labels.
+2. None demoted: in every sample, every gold label found among its parts as decomposed
+   is core. A gold part set aside earlier (structural scope, typed parts) also counts
+   as demoted here, which is the strict reading.
+3. At most ``MAX_TARGETS`` core targets in every sample. This is the replay's upper
+   bound (settled pairs, unpaired parts, both readings' combinations), which the cap
+   holds by construction; the mark checks the replay itself, not the reconciliation.
+4. No wrong pair: no pair the replay treats as settled (equivalent, or confirmed by
+   the call and not open), between core parts, joins two different gold labels.
 5. Stable count: the core count is the same in at least ``SAME_AT_LEAST[N]`` of the N
    samples (4 of 5; 2 of 3) and within ``WITHIN`` in the others.
 
@@ -47,11 +54,17 @@ from typing import Any, cast
 from novelty_harness.domain.idea import CanonicalIdeaRepresentation
 from novelty_harness.mcu.alignment import (
     ALIGNMENT_V3_VERSION,
+    CONFIRMED_NOTE,
     AlignmentProposal,
     align_decompositions,
 )
 from novelty_harness.mcu.models import MCUDecomposition
-from novelty_harness.mcu.ranked_core import apply_ranked_core, settled_pairs, upper_bound
+from novelty_harness.mcu.ranked_core import (
+    UNSETTLED,
+    apply_ranked_core,
+    restrict_alignment,
+    upper_bound,
+)
 from novelty_harness.mcu.structural_scope import apply_structural_scope
 from novelty_harness.mcu.typed_parts import apply_typed_parts
 from novelty_harness.ports.models import ContextBlock
@@ -177,7 +190,7 @@ def load(job: Path) -> Sample:
     aligned = asyncio.run(_align(a, b, runner))
     before = upper_bound(a, b, aligned)
     a2, b2, rows = apply_ranked_core(a, b, aligned, MAX_TARGETS)
-    aligned2 = asyncio.run(_align(a2, b2, runner)) if rows else aligned
+    aligned2 = restrict_alignment(aligned, a2, b2) if rows else aligned
     labels = {
         f"{r}:{c.mcu.mcu_id}": c.mcu.label
         for r, d in (("A", raw_a), ("B", raw_b))
@@ -193,7 +206,14 @@ def load(job: Path) -> Sample:
             | {f"B:{c.mcu.mcu_id}" for c in b2.candidates}
         ),
         all_parts=frozenset(labels),
-        settled=tuple(sorted((f"A:{x}", f"B:{y}") for x, y in settled_pairs(aligned2))),
+        settled=tuple(
+            sorted(
+                (f"A:{p.left_mcu_id}", f"B:{p.right_mcu_id}")
+                for p in aligned2.pairs
+                if p.relation == "EQUIVALENT"
+                or (CONFIRMED_NOTE in p.structural_reasons and p.relation not in UNSETTLED)
+            )
+        ),
         elements=len(rows),
         typed=len(typed),
         labels=labels,

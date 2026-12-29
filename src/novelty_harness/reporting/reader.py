@@ -760,8 +760,55 @@ def _typed_lines(notice: BackgroundNotice | None) -> list[str]:
             f"- Reading {reading}'s {_text(item)} ({_text(label)}): {_TYPED_WORDS[kind]} of {whom}"
         )
         if carried:
-            line += "; checked with combinations " + ", ".join(_text(c) for c in carried)
+            line += "; checked with combinations " + ", ".join(
+                _text(c) + _cut_note(notice, reading, c) for c in carried
+            )
         lines.append(line + ".")
+    return lines
+
+
+def _ranked_lines(notice: BackgroundNotice | None) -> list[str]:
+    """ADR-134 (research rule ranked-core-v1 only): targets beyond the cut, kept as
+    elements, each with the depth it received."""
+    if notice is None or notice.ranked is None:
+        return []
+    lines = [
+        "",
+        "## Parts kept as elements (beyond the maximum of targets)",
+        "",
+        "Your idea gave more parts than this run judges in full. The findings above are "
+        "the core targets, chosen in a fixed order: combinations first, then parts both "
+        "readings found, then parts of a combination, then parts written as steps, then "
+        "the rest. Each line below was not judged on its own. Where a combination is "
+        "named, its features were checked as features of that combination, so a source "
+        "had to show them too; otherwise it is listed only.",
+        "",
+    ]
+    if notice.ranked_unreadable:
+        return [*lines, "- The record of these elements could not be read."]
+    if not notice.ranked:
+        return [*lines, "- none: every target was judged in full."]
+    for reading, item, label, kind, _tier, rank, carried, features in notice.ranked:
+        what = "combination" if kind == "combination" else "part"
+        line = f"- Reading {reading}'s {what} {_text(item)} ({_text(label)}), place {rank}: "
+        if kind == "combination":
+            line += "listed only, not checked against sources"
+            if features:
+                line += (
+                    f"; the {features} feature(s) carried onto it (from set-aside items or "
+                    "constraints) were not checked either"
+                )
+            lines.append(line + ".")
+            continue
+        if carried:
+            line += (
+                f"{features} feature(s) checked with combination(s) "
+                + ", ".join(_text(c) for c in carried)
+                + "."
+            )
+        else:
+            line += "listed only, not checked against sources."
+        lines.append(line)
     return lines
 
 
@@ -794,9 +841,21 @@ def _structural_lines(notice: BackgroundNotice | None) -> list[str]:
         )
         lines.append(
             f"- Reading {reading}'s {what} {_text(item)} ({_text(label)}): {why} reading "
-            f"{held_reading}'s combination {_text(held)}."
+            f"{held_reading}'s combination {_text(held)}{_cut_note(notice, held_reading, held)}."
         )
     return lines
+
+
+_CUT_NOTE = ", which was beyond the maximum of targets and is listed only (not checked)"
+
+
+def _cut_note(notice: BackgroundNotice, reading: str, combination: str) -> str:
+    """ADR-134 review round 1 (M2): an earlier rule's line that names a combination the
+    ranking cap put beyond the cut says so."""
+    if not notice.ranked:
+        return ""
+    cut = {(r, item) for r, item, _l, kind, *_ in notice.ranked if kind == "combination"}
+    return _CUT_NOTE if (reading, combination) in cut else ""
 
 
 _REACH_WORDS = {
@@ -851,6 +910,11 @@ _VERDICT_RULE_WORDS = {
         "Research rule settled-partner-separate-v1 (ADR-132): where a part of one reading "
         "already had its own match in the other, it was never also counted as contained "
         "in a different part that shares some of its text; the two were shown as separate."
+    ),
+    "ranked-core-v1": (
+        "Research rule ranked-core-v1 (ADR-134): when your idea gave more parts than the "
+        "run judges in full, the core targets were chosen in a fixed order and every other "
+        "part was kept as an element, listed with the depth it received."
     ),
     "typed-parts-v1": (
         "Research rule typed-parts-v1 (ADR-130): something listed as a part that only "
@@ -1064,6 +1128,7 @@ def _summary(
     lines += _structural_lines(background)
     lines += _carried_lines(background)
     lines += _typed_lines(background)
+    lines += _ranked_lines(background)
     lines += _wording_lines(background)
     lines += _disagreement_lines(background)
     lines += ["", *_questions(view, sources_per_unit)]

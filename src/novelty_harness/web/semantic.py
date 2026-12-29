@@ -600,6 +600,13 @@ class AlphaSemanticRunner(SemanticRunner):
         # ADR-130 (typed-parts-v1 only): constraints, benefits and context kept as
         # attributes. None until recorded, so other runs write no key.
         self.typed_attributes: list[dict[str, object]] | None = None
+        # ADR-134 (ranked-core-v1 only): targets beyond the cut kept as elements. None
+        # until recorded, so other runs write no key.
+        self.ranked_elements: list[dict[str, object]] | None = None
+
+    def record_ranked_elements(self, rows: list[dict[str, object]]) -> None:
+        self.ranked_elements = list(rows)
+        self._write_part_scope()
 
     def record_typed_attributes(self, rows: list[dict[str, object]]) -> None:
         self.typed_attributes = list(rows)
@@ -630,6 +637,8 @@ class AlphaSemanticRunner(SemanticRunner):
             record["structural_set_asides"] = self.structural_set_asides
         if self.typed_attributes is not None:
             record["typed_attributes"] = self.typed_attributes
+        if self.ranked_elements is not None:
+            record["ranked_elements"] = self.ranked_elements
         self.recovery_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         path = self.recovery_dir / "part-scope-v1.json"
         temporary = path.with_name(path.name + ".tmp")

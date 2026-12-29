@@ -130,3 +130,175 @@ def test_records_carry_rank_and_depth() -> None:
         "features": 1,
     }
     assert [r.rank for r in rows] == sorted(r.rank for r in rows)
+
+
+def test_the_report_lists_each_element_and_refuses_a_malformed_row() -> None:
+    import pytest
+
+    from novelty_harness.reporting.background_notice import BackgroundNotice, _ranked
+    from novelty_harness.reporting.reader import _ranked_lines
+
+    _, _, _, (_, _, rows) = _cases(5, [GAUGE_P, LID_P, STEP1, STEP2], [DEVICE, SEQ])
+    parsed = _ranked({"ranked_elements": [r.record() for r in rows]})
+    assert [p[:5] for p in parsed] == [
+        ("B", "comb_steps", "Together", "combination", "combination"),
+        ("B", "mcu_s2", "Valve opens", "part", "step-like"),
+        ("B", "mcu_lid", "Lid", "part", "other"),
+    ]
+    text = "\n".join(_ranked_lines(BackgroundNotice(items=(), ranked=parsed)))
+    assert "Reading B's part mcu\\_s2 (Valve opens), place" in text
+    assert "listed only, not checked against sources." in text
+    assert _ranked_lines(None) == [] and _ranked_lines(BackgroundNotice(items=())) == []
+    empty = _ranked_lines(BackgroundNotice(items=(), ranked=()))
+    assert empty[-1] == "- none: every target was judged in full."
+    bad_rows = [
+        {"ranked_elements": [{"reading": "C"}]},
+        {"ranked_elements": [{**rows[0].record(), "rank": 0}]},
+        {"ranked_elements": [{**rows[0].record(), "tier": "core"}]},
+        {"ranked_elements": [{**rows[0].record(), "features": True}]},
+        {},
+    ]
+    for bad in bad_rows:
+        with pytest.raises(ValueError):
+            _ranked(bad)
+
+
+def test_a_carried_member_is_named_with_its_combination_in_the_report() -> None:
+    from novelty_harness.reporting.background_notice import BackgroundNotice, _ranked
+    from novelty_harness.reporting.reader import _ranked_lines
+
+    row = {
+        "reading": "B",
+        "item_id": "mcu_x0",
+        "label": "Item 0",
+        "kind": "part",
+        "tier": "member",
+        "rank": 7,
+        "carried_to": ["comb_device"],
+        "features": 1,
+    }
+    text = "\n".join(
+        _ranked_lines(BackgroundNotice(items=(), ranked=_ranked({"ranked_elements": [row]})))
+    )
+    assert "place 7: 1 feature(s) checked with combination(s) comb\\_device." in text
+
+
+def test_the_pipeline_needs_the_structural_scope_and_the_record() -> None:
+    import pytest
+
+    from novelty_harness.intake.pipeline import UnderstandingComponents
+
+    with pytest.raises(ValueError, match="the ranking cap and its record go together"):
+        UnderstandingComponents(
+            object(),  # type: ignore[arg-type]
+            reconciliation_profile="mcu-reference-plan-v1",
+            part_scope=True,
+            ranked_core=8,
+        )
+    with pytest.raises(ValueError, match="the ranking cap needs the structural scope"):
+        UnderstandingComponents(
+            object(),  # type: ignore[arg-type]
+            reconciliation_profile="mcu-reference-plan-v1",
+            part_scope=True,
+            ranked_core=8,
+            on_ranked_elements=lambda rows: None,
+        )
+
+
+def test_the_rule_is_a_known_verdict_rule_name() -> None:
+    from novelty_harness.adjudication.disagreement_scope import RANKED_CORE, VERDICT_RULES
+
+    assert RANKED_CORE == "ranked-core-v1" and RANKED_CORE in VERDICT_RULES
+
+
+def test_restricted_alignment_keeps_pairs_between_core_parts_only() -> None:
+    from novelty_harness.mcu.ranked_core import restrict_alignment
+
+    a, b, aligned, (left, right, rows) = _cases(5, [GAUGE_P, LID_P, STEP1, STEP2], [DEVICE, SEQ])
+    restricted = restrict_alignment(aligned, left, right)
+    kept_l = {c.mcu.mcu_id for c in left.candidates}
+    kept_r = {c.mcu.mcu_id for c in right.candidates}
+    assert all(p.left_mcu_id in kept_l and p.right_mcu_id in kept_r for p in restricted.pairs)
+    assert set(restricted.unmatched_right) == kept_r - {p.right_mcu_id for p in restricted.pairs}
+    assert upper_bound(left, right, restricted) == 5
+
+
+# Review round 1.
+
+
+def test_a_member_with_no_features_is_listed_only() -> None:
+    bare = [
+        _named(part(f"mcu_x{i}", [f"Tank {i} holds water."], []), f"Tank {i}") for i in range(3)
+    ]
+    device = combo(
+        "comb_device",
+        ["mcu_pump", "mcu_valve", *[f"mcu_x{i}" for i in range(3)]],
+        [PUMP],
+    )
+    _, _, _, (_, _, rows) = _cases(4, bare, [device])
+    assert rows and all(r.carried_to == () and r.features == 0 for r in rows)
+
+
+def test_an_open_pair_keeps_both_parts_on_the_same_side_of_the_cut() -> None:
+    from novelty_harness.mcu.alignment import DecompositionAlignment
+    from novelty_harness.mcu.ranked_core import restrict_alignment
+
+    a, b, aligned, _ = _cases(8, [GAUGE_P, LID_P], [])
+    pairs = [p.model_dump() for p in aligned.pairs]
+    pairs.append(
+        {
+            **pairs[1],
+            "right_mcu_id": "mcu_lid",
+            "relation": "UNRESOLVED",
+            "relationship_differences": ["Valve or lid?"],
+        }
+    )
+    opened = DecompositionAlignment.model_validate(
+        {**aligned.model_dump(), "pairs": pairs, "unmatched_right": ["mcu_gauge"]}
+    )
+    assert upper_bound(a, b, opened) == 4
+    left, right, rows = apply_ranked_core(a, b, opened, 3)
+    # The valve pair and the lid are core together (3 places), so the open question
+    # stays with the valve; the gauge goes beyond the cut.
+    assert [r.item_id for r in rows] == ["mcu_gauge"]
+    restricted = restrict_alignment(opened, left, right)
+    assert any(p.relation == "UNRESOLVED" for p in restricted.pairs)
+    # With only 2 places the group does not fit, so the pump and the gauge stay core.
+    left, right, rows = apply_ranked_core(a, b, opened, 2)
+    assert {r.item_id for r in rows} == {"mcu_valve", "mcu_lid"}
+
+
+def test_a_reading_left_with_no_parts_stops_the_run() -> None:
+    import pytest
+
+    a = reading("INDEPENDENCE_FOCUSED", [LID_P], [])
+    b = reading("RELATIONSHIP_FOCUSED", [*_shared(), GAUGE_P], [DEVICE])
+    aligned = asyncio.run(align_decompositions(a, b))
+    with pytest.raises(ValueError, match="would leave reading A with no parts"):
+        apply_ranked_core(a, b, aligned, 2)
+
+
+def test_ordinary_component_wording_is_not_step_like() -> None:
+    for text in (
+        "A first valve closes the inlet.",
+        "The gauge sits next to the tank.",
+        "The pump then fills the tank when the float drops.",
+    ):
+        assert not step_like(MCUCandidate.model_validate(part("mcu_c", [text], ["c"])))
+    for text in ("First, the pump runs.", "The pump runs; then the valve opens.", "Step 3 ends."):
+        assert step_like(MCUCandidate.model_validate(part("mcu_c", [text], ["c"])))
+
+
+def test_an_earlier_rules_line_says_when_its_combination_was_cut() -> None:
+    from novelty_harness.reporting.background_notice import BackgroundNotice
+    from novelty_harness.reporting.reader import _ranked_lines, _typed_lines
+
+    cut = (("A", "comb_x", "Together", "combination", "combination", 1, (), 2),)
+    typed = (
+        ("A", "constraint", "mcu_c", "Indoors", "constraints[0]", ("whole idea",), ("comb_x",)),
+    )
+    notice = BackgroundNotice(items=(), typed=typed, ranked=cut)
+    assert "comb\\_x, which was beyond the maximum of targets and is listed only" in "\n".join(
+        _typed_lines(notice)
+    )
+    assert "the 2 feature(s) carried onto it" in "\n".join(_ranked_lines(notice))

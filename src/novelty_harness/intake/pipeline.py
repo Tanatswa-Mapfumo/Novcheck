@@ -27,6 +27,7 @@ from novelty_harness.mcu.decomposition import (
 )
 from novelty_harness.mcu.models import MCUDecomposition
 from novelty_harness.mcu.overrides import MCUVersion, create_mcu_version
+from novelty_harness.mcu.ranked_core import apply_ranked_core, restrict_alignment
 from novelty_harness.mcu.reconciliation import ReconciliationResult, reconcile_decompositions
 from novelty_harness.mcu.reference_critic import reconcile_reference_decompositions
 from novelty_harness.mcu.reference_models import ReconciliationConstructionV1
@@ -90,6 +91,8 @@ class UnderstandingComponents:
         links_to_combination: bool = False,
         separate_settled: bool = False,
         on_typed_attributes: Callable[[list[dict[str, object]]], None] | None = None,
+        ranked_core: int | None = None,
+        on_ranked_elements: Callable[[list[dict[str, object]]], None] | None = None,
     ) -> None:
         if reconciliation_profile not in {"legacy-v1", "mcu-reference-plan-v1"}:
             raise ValueError("unsupported reconciliation profile")
@@ -149,6 +152,14 @@ class UnderstandingComponents:
         if on_typed_attributes is not None and not structural_scope:
             raise ValueError("typed parts need the structural scope")
         self.on_typed_attributes = on_typed_attributes
+        # ADR-134 (research rule ranked-core-v1): at most this many targets stay core
+        # after the alignment call; the rest are elements, each written down.
+        if (ranked_core is None) != (on_ranked_elements is None):
+            raise ValueError("the ranking cap and its record go together")
+        if ranked_core is not None and (not structural_scope or ranked_core < 1):
+            raise ValueError("the ranking cap needs the structural scope and a positive maximum")
+        self.ranked_core = ranked_core
+        self.on_ranked_elements = on_ranked_elements
         if intake_prompts not in INTAKE_PROMPTS:
             raise ValueError("unsupported intake prompts")
         # ADR-071: web/assessment.py selects intake-v2 on the reference profile only.
@@ -263,6 +274,11 @@ class UnderstandingComponents:
             links_to_combination=self.links_to_combination,
             separate_settled=self.separate_settled,
         )
+        if self.ranked_core is not None and self.on_ranked_elements is not None:
+            left, right, ranked = apply_ranked_core(left, right, aligned, self.ranked_core)
+            if ranked:  # the call is not asked again; pairs between core parts stay
+                aligned = restrict_alignment(aligned, left, right)
+            self.on_ranked_elements([row.record() for row in ranked])
         self._pending.append(("mcu_alignment.json", aligned))
         if self.reconciliation_profile == "mcu-reference-plan-v1":
 
