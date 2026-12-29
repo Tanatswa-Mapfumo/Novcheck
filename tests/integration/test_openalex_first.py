@@ -34,6 +34,8 @@ async def search(
     empty=(),
     fail=False,
     fail_once=False,
+    fail_from=None,
+    refuse_first=0,
     first="openalex",
     requests=24,
     documents=36,
@@ -64,6 +66,11 @@ async def search(
             return httpx.Response(200, json={"status": "ok", "message": {"items": items}})
         size = int(request.url.params["per_page"])
         sent.append(("openalex", unit, size))
+        asked = sum(name == "openalex" for name, _, _ in sent)
+        if asked <= refuse_first:
+            return httpx.Response(400)
+        if fail_from is not None and asked >= fail_from:
+            return httpx.Response(503)
         if fail or (fail_once and len(sent) == 1):
             return httpx.Response(503)
         works = [
@@ -157,6 +164,9 @@ async def test_an_outage_leaves_no_part_worse_off_than_today(tmp_path, parts) ->
         return {c.mcu_id for b in result.batches for c in b.candidates}
 
     assert reached(after) == set(ALL[:parts]) >= reached(before)
+    # The count is of queries that made no request, whatever kept them back.
+    asked = sum(name == "crossref" for name, _ in sources(sent))
+    assert any(f"{4 * parts - asked} planned queries were not" in x for x in after.limitations)
     assert len(sent) <= 24
 
 
@@ -164,6 +174,18 @@ async def test_one_failure_does_not_give_up_on_openalex(tmp_path) -> None:
     _, sent = await search(tmp_path, fail_once=True)
     names = [name for name, _ in sources(sent)]
     assert names[:3] == ["openalex", "crossref", "openalex"] and names.count("crossref") == 1
+
+
+async def test_a_refused_query_is_not_an_outage(tmp_path) -> None:
+    result, sent = await search(tmp_path, refuse_first=2)
+    names = [name for name, _ in sources(sent)]
+    assert names[:4] == ["openalex", "crossref"] * 2 and names.count("crossref") == 2
+    assert sum(c.provider_name == "openalex" for b in result.batches for c in b.candidates) > 18
+
+
+async def test_a_late_outage_sends_nothing_for_parts_that_have_results(tmp_path) -> None:
+    _, sent = await search(tmp_path, fail_from=5)
+    assert {name for name, _ in sources(sent)} == {"openalex"}
 
 
 async def test_the_limits_hold_and_the_choice_is_deterministic(tmp_path) -> None:

@@ -22,6 +22,7 @@ from novelty_harness.research.adaptive.escalation import multilingual_hook
 from novelty_harness.research.adaptive.models import BranchState, ResearchAction
 from novelty_harness.research.adaptive.scheduling import (
     FAILURES_BEFORE_SOURCES_SWAP,
+    SOURCE_IS_DOWN,
     InitialScheduling,
     InitialScreeningSchedule,
     fair_page_size,
@@ -191,6 +192,7 @@ async def run_adaptive_research(
     scheduled: set[str] = set()
     completed: set[str] = set()
     failed: set[str] = set()
+    failure_codes: dict[str, str] = {}
     top_history: dict[tuple[str, EvidenceFamily], list[tuple[str, ...]]] = {}
     citation_yield: dict[tuple[str, EvidenceFamily], list[int]] = {}
     successful: dict[tuple[str, EvidenceFamily], list[RetrievalBatch]] = {}
@@ -467,6 +469,7 @@ async def run_adaptive_research(
             )
             errors.append(action.provider_name + ":" + code)
             failed.add(action_key(action))
+            failure_codes[action_key(action)] = code
         finally:
             for event in auditor.retrieval_request_events()[request_start:] if auditor else ():
                 emit("RETRIEVAL_REQUEST", event, state, event.failure_code is not None)
@@ -601,6 +604,7 @@ async def run_adaptive_research(
                     update={"access_failures": (*gaps, "Material multilingual hook unavailable")}
                 )
         initial: list[ResearchAction] = []
+        held: list[ResearchAction] = []
         for intent in plan.intents:
             key = (intent.mcu_id, intent.evidence_family)
             for name in names[intent.evidence_family]:
@@ -656,30 +660,38 @@ async def run_adaptive_research(
                 ),
             )
             asked: set[tuple[str, EvidenceFamily]] = set()
+            other_sources = {action_key(a) for a in held}
+            not_sent = len(held)
             failures = 0  # of the first source, in a row
             while initial or held:
                 if not initial:  # ADR-155: the rest goes only to branches still without a result
                     initial = [a for a in held if not found(branch_of(a))]
-                    not_sent += len(held) - len(initial)
                     held.clear()
                     continue
                 pending_initial = len(initial)
                 action = initial.pop(0)
+                requests = usage.provider_calls
                 await execute(action, screening=True)
+                if action_key(action) in other_sources and usage.provider_calls > requests:
+                    not_sent -= 1
                 if not held or action.provider_name != first_source:
                     continue
-                key, down = branch_of(action), action_key(action) in failed
-                failures = failures + 1 if down else 0
-                if (down or key not in asked) and not found(key):
+                key, code = branch_of(action), failure_codes.get(action_key(action))
+                failures = failures + 1 if code in SOURCE_IS_DOWN else 0
+                if (code is not None or key not in asked) and not found(key):
                     same = [a for a in held if a.query_id == action.query_id]
                     held = [a for a in held if a not in same]
                     initial = same + initial
                 asked.add(key)
                 if failures == FAILURES_BEFORE_SOURCES_SWAP:
-                    # It is down: the other sources go first now, and it is tried again last.
-                    others = [a for a in initial if a.provider_name != first_source] + held
-                    initial = others + [a for a in initial if a.provider_name == first_source]
-                    held.clear()
+                    # It is down: branches without a result go to the other sources now, and
+                    # its own queries are tried last.
+                    initial = [
+                        *(a for a in initial if a.provider_name != first_source),
+                        *(a for a in held if not found(branch_of(a))),
+                        *(a for a in initial if a.provider_name == first_source),
+                    ]
+                    held = [a for a in held if found(branch_of(a))]
             pending_initial = None
         terminal: dict[tuple[str, EvidenceFamily], StopAssessment] = {}
         while True:
