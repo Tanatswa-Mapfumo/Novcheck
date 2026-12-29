@@ -139,3 +139,31 @@ def fair_page_size(
     if remaining_documents == 0:
         return 0
     return min(remaining_documents, max(floor, remaining_documents // remaining_actions))
+
+
+# ADR-155: after so many first-source queries without any result, a branch's first query
+# also goes to the next source at once, while requests are left.
+EMPTY_ANSWERS_BEFORE_NEXT_SOURCE: Final = 2
+
+
+def split_first_source(
+    actions: Sequence[ResearchAction], first_source: str | None
+) -> tuple[list[ResearchAction], list[ResearchAction]]:
+    """The actions to run first, and those held back for branches it finds nothing for.
+
+    A family the first source does not serve keeps all its actions."""
+    if first_source is None:
+        return list(actions), []
+    served = {a.evidence_family for a in actions if a.provider_name == first_source}
+    first = [
+        a for a in actions if a.provider_name == first_source or a.evidence_family not in served
+    ]
+    return first, [a for a in actions if a not in first]
+
+
+def first_source_limitation(first_source: str) -> str:
+    return (
+        f"First-source rule: initial queries went to {first_source}; other sources of the same "
+        "family were asked only for a target and family without any result, so coverage of them "
+        "is partial"
+    )
