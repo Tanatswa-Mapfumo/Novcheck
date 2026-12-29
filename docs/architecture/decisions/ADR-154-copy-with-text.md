@@ -23,6 +23,8 @@ With `copy_with_text`, `_best_candidate` puts a copy that carries an abstract be
 
 The choice never changes which works are counted or how they are joined: that is settled by the identifiers before a copy is chosen, and the source id comes from the identifiers. It changes which copy's fields are read. For a work also found for another part, the joined record follows its best-access copy, so its date and address can change with the text. Example from the review: a book chapter dated 1 June by OpenAlex and 1 May by Crossref took the Crossref date once its joined copy had text.
 
+That could decide whether a work counts as earlier. So with `copy_with_text`, when the joined copies' own public dates (for each copy, the one the chronology check would read) lie on both sides of the assessment date, no date is picked: the public dates of the joined record and its versions are withheld, the record says so in its limitations, and the chronology check answers UNCERTAIN. The cost: a preprint before the date joined to its journal version after it is uncertain too, although the preprint may be a true earlier source. With the dated-source guard (ADR-137) on, no copy after the date reaches this step.
+
 ## Risks
 
 - More works reach comparison, so a run makes more use of its source slots. The limit of three sources a part does not change. A part that had fewer than three with text can now fill its slots, which means more comparison calls. The finish check (ADR-113) already counts three for every part.
@@ -34,6 +36,8 @@ The choice never changes which works are counted or how they are joined: that is
 
 Cloud review (with ADR-150, at 6bc6101): CONFORMING WITH FINDINGS, minors only: two sentences here were too strong and are corrected (dates and addresses, number of calls).
 
+The Mac's review (at 33936cbf): CONFORMING WITH FINDINGS, one minor: the choice of copy could move a work across the assessment date. Corrected by the withheld date above.
+
 ## Tests
 
-`tests/integration/test_copy_with_text.py` (the fault with the setting off, the repair with it on, provider order when both or neither has text), `tests/unit/web/test_kit_copy_with_text.py` (flag, record, bounds).
+`tests/integration/test_copy_with_text.py` (the fault with the setting off, the repair with it on, provider order when both or neither has text, dates on both sides of the assessment date), `tests/unit/web/test_kit_copy_with_text.py` (flag, record, bounds).
