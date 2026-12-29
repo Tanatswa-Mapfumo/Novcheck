@@ -603,9 +603,15 @@ class AlphaSemanticRunner(SemanticRunner):
         # ADR-134 (ranked-core-v1 only): targets beyond the cut kept as elements. None
         # until recorded, so other runs write no key.
         self.ranked_elements: list[dict[str, object]] | None = None
+        self.ranked_refusal: list[list[str]] | None = None
 
     def record_ranked_elements(self, rows: list[dict[str, object]]) -> None:
         self.ranked_elements = list(rows)
+        self._write_part_scope()
+
+    def record_ranked_refusal(self, pairs: list[list[str]]) -> None:
+        """ADR-134 step 2: the open pairs the cap would have cut (ids and relations)."""
+        self.ranked_refusal = [list(p) for p in pairs]
         self._write_part_scope()
 
     def record_typed_attributes(self, rows: list[dict[str, object]]) -> None:
@@ -639,6 +645,8 @@ class AlphaSemanticRunner(SemanticRunner):
             record["typed_attributes"] = self.typed_attributes
         if self.ranked_elements is not None:
             record["ranked_elements"] = self.ranked_elements
+        if self.ranked_refusal:
+            record["ranked_refusal"] = self.ranked_refusal
         self.recovery_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         path = self.recovery_dir / "part-scope-v1.json"
         temporary = path.with_name(path.name + ".tmp")

@@ -1127,6 +1127,12 @@ async def _run_with_clients(
                 and RANKED_CORE in settings.verdict_rule_names
                 and settings.max_targets is not None
                 else None,
+                on_ranked_refusal=understanding_runner.record_ranked_refusal
+                if reference_profile
+                and settings.decomposition_scope == "part-scope-v3"
+                and RANKED_CORE in settings.verdict_rule_names
+                and settings.max_targets is not None
+                else None,
             ),
             failure_dir=data_dir / "preparation",
         )
@@ -1170,6 +1176,8 @@ async def _run_with_clients(
                 assumed_input_tokens_per_call=settings.assumed_input_tokens_per_call,
                 full_run_calls=settings.probe_full_run_calls if probe else None,
                 every_target_judged=settings.disagreement_scope == "scoped-v1",
+                # ADR-134 step 2: the cap would have cut an open pair.
+                open_pairs_across_cut=len(understanding_runner.ranked_refusal or ()),
             )
             record = check.as_json()
             if reference_profile and settings.decomposition_scope in PART_SCOPES:

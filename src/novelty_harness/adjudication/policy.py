@@ -2,7 +2,6 @@
 
 from novelty_harness.adjudication.disagreement_scope import (
     COMBINATION_EXISTENCE_ONLY_LIMIT,
-    CUT_OPEN_PAIR_LIMIT,
     DIRECT_MATCH_THIN_LIMIT,
     EXISTENCE_ONLY_LIMIT,
     G1_LIMIT,
@@ -163,7 +162,6 @@ class VerdictPermissionPolicy:
             and potential
             and G1_LIMIT not in gate_a.limiting_factors
             and STATED_UNKNOWN_LIMIT not in gate_a.limiting_factors  # ADR-127
-            and CUT_OPEN_PAIR_LIMIT not in gate_a.limiting_factors  # ADR-134 step 2
             and not existence_only
         ):
             verdict = (

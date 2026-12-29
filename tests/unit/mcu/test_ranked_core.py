@@ -204,20 +204,19 @@ def test_the_pipeline_needs_the_structural_scope_and_the_record() -> None:
             part_scope=True,
             ranked_core=8,
             on_ranked_elements=lambda rows: None,
+            on_ranked_refusal=lambda pairs: None,
         )
-
-
-def test_the_live_scope_refuses_the_rule_without_the_cut_record() -> None:
-    import pytest
-
-    from novelty_harness.adjudication.disagreement_scope import RANKED_CORE
-    from novelty_harness.application.vertical_slice import _live_disagreement_scope
-    from tests.unit.adjudication.test_disagreement_scope import _reconciled
-
-    graph, idea, reconciliation, version, _ = _reconciled()
-    artifacts = {"mcu_reconciliation.json": reconciliation, "mcu_version.json": version}
-    with pytest.raises(ValueError, match="cut record"):
-        _live_disagreement_scope(idea, graph, artifacts, (RANKED_CORE,))  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="the ranking cap and its record go together"):
+        UnderstandingComponents(
+            object(),  # type: ignore[arg-type]
+            reconciliation_profile="mcu-reference-plan-v1",
+            part_scope=True,
+            alignment_rule="call-confirmed-v2",
+            structural_scope=True,
+            on_structural_set_aside=lambda rows: None,
+            ranked_core=8,
+            on_ranked_elements=lambda rows: None,
+        )
 
 
 def test_the_rule_is_a_known_verdict_rule_name() -> None:
@@ -290,7 +289,7 @@ def test_an_open_pair_never_moves_a_part_and_a_cut_one_is_reported() -> None:
         )
     )
     assert "Reading A's core part mcu\\_valve: the two readings left open whether it is " in text
-    assert "that open question keeps the core part from being called new" in text
+    assert "that open question was set aside by the cap." in text
     left, right, rows = apply_ranked_core(a, b, opened, 2)
     assert {r.item_id for r in rows} == {"mcu_gauge", "mcu_lid"}
 
@@ -356,3 +355,128 @@ def test_an_earlier_rules_line_says_when_its_combination_was_cut() -> None:
         _typed_lines(notice)
     )
     assert "the 2 feature(s) carried onto it" in "\n".join(_ranked_lines(notice))
+
+
+def _lid_open(max_targets=8):
+    from novelty_harness.mcu.alignment import DecompositionAlignment
+
+    a, b, aligned, _ = _cases(max_targets, [GAUGE_P, LID_P], [])
+    pairs = [p.model_dump() for p in aligned.pairs]
+    pairs.append({**pairs[1], "right_mcu_id": "mcu_lid", "relation": "UNRESOLVED"})
+    opened = DecompositionAlignment.model_validate(
+        {**aligned.model_dump(), "pairs": pairs, "unmatched_right": ["mcu_gauge"]}
+    )
+    return a, b, opened
+
+
+def test_open_pairs_across_the_cut_are_found_on_either_side() -> None:
+    """Step 2: an open pair with either part, or both, beyond the cut."""
+    from novelty_harness.mcu.ranked_core import open_pairs_across_cut
+
+    a, b, opened = _lid_open()
+    assert open_pairs_across_cut(opened, a, b) == ()
+    left, right, _ = apply_ranked_core(a, b, opened, 3)
+    assert open_pairs_across_cut(opened, left, right) == (
+        ("A:mcu_valve", "B:mcu_lid", "UNRESOLVED"),
+    )
+    both = opened.model_copy(
+        update={
+            "pairs": (
+                *opened.pairs,
+                opened.pairs[1].model_copy(
+                    update={
+                        "left_mcu_id": "mcu_valve",
+                        "right_mcu_id": "mcu_gauge",
+                        "relation": "DISTINCT",
+                    }
+                ),
+            )
+        }
+    )
+    left, right, _ = apply_ranked_core(a, b, both, 2)
+    found = open_pairs_across_cut(both, left, right)
+    assert ("A:mcu_valve", "B:mcu_gauge", "DISTINCT") in found
+    # Both sides beyond the cut (review round 7, m4).
+    left, right, _ = apply_ranked_core(a, b, opened, 1)
+    assert "mcu_valve" not in {c.mcu.mcu_id for c in left.candidates}
+    assert "mcu_lid" not in {c.mcu.mcu_id for c in right.candidates}
+    assert ("A:mcu_valve", "B:mcu_lid", "UNRESOLVED") in open_pairs_across_cut(opened, left, right)
+    # A settled pair across the cut is not an open pair.
+    settled = opened.model_copy(update={"pairs": opened.pairs[:2]})
+    left, right, _ = apply_ranked_core(a, b, settled, 1)
+    assert open_pairs_across_cut(settled, left, right) == ()
+
+
+def test_the_pipeline_cuts_nothing_and_records_the_refusal(monkeypatch) -> None:
+    """Step 2, material check: a run never goes on capped when an open pair crosses the
+    cut. The readings go on whole and the refusal is recorded for the finish check."""
+    import pytest
+
+    from novelty_harness.intake import pipeline
+
+    a, b, opened = _lid_open()
+    seen: dict[str, object] = {}
+
+    class Stop(Exception):
+        pass
+
+    async def aligned_as_called(left, right, **kwargs):
+        return opened
+
+    async def reconcile(idea, left, right, aligned, **kwargs):
+        seen["left"], seen["right"], seen["aligned"] = left, right, aligned
+        raise Stop
+
+    monkeypatch.setattr(pipeline, "align_decompositions", aligned_as_called)
+    monkeypatch.setattr(pipeline, "reconcile_reference_decompositions", reconcile)
+    monkeypatch.setattr(pipeline, "apply_structural_scope", lambda x, y, **k: (x, y, ()))
+    for limit, refused in ((3, [["A:mcu_valve", "B:mcu_lid", "UNRESOLVED"]]), (8, [])):
+        components = pipeline.UnderstandingComponents(
+            type("Runner", (), {"audits": []})(),  # type: ignore[arg-type]
+            reconciliation_profile="mcu-reference-plan-v1",
+            part_scope=True,
+            alignment_rule="call-confirmed-v2",
+            structural_scope=True,
+            on_structural_set_aside=lambda rows: None,
+            ranked_core=limit,
+            on_ranked_elements=lambda rows: seen.__setitem__("rows", rows),
+            on_ranked_refusal=lambda pairs: seen.__setitem__("refusal", pairs),
+        )
+        components.decomposition_a, components.decomposition_b = a, b
+        components.sufficiency = object()  # type: ignore[assignment]
+        monkeypatch.setattr(components, "_require_idea", lambda idea: None)
+        with pytest.raises(Stop):
+            import asyncio
+
+            asyncio.run(components.reconcile(object(), tuple(c.mcu for c in a.candidates)))  # type: ignore[arg-type]
+        assert seen["refusal"] == refused
+        assert seen["rows"] == []
+        assert seen["left"] == a and seen["right"] == b and seen["aligned"] == opened
+    # A cap that cuts with no open pair crossing still applies (review round 7, m4).
+    settled = opened.model_copy(update={"pairs": opened.pairs[:2]})
+
+    async def settled_as_called(left, right, **kwargs):
+        return settled
+
+    monkeypatch.setattr(pipeline, "align_decompositions", settled_as_called)
+    components = pipeline.UnderstandingComponents(
+        type("Runner", (), {"audits": []})(),  # type: ignore[arg-type]
+        reconciliation_profile="mcu-reference-plan-v1",
+        part_scope=True,
+        alignment_rule="call-confirmed-v2",
+        structural_scope=True,
+        on_structural_set_aside=lambda rows: None,
+        ranked_core=2,
+        on_ranked_elements=lambda rows: seen.__setitem__("rows", rows),
+        on_ranked_refusal=lambda pairs: seen.__setitem__("refusal", pairs),
+    )
+    components.decomposition_a, components.decomposition_b = a, b
+    components.sufficiency = object()  # type: ignore[assignment]
+    monkeypatch.setattr(components, "_require_idea", lambda idea: None)
+    with pytest.raises(Stop):
+        import asyncio
+
+        asyncio.run(components.reconcile(object(), tuple(c.mcu for c in a.candidates)))  # type: ignore[arg-type]
+    assert seen["refusal"] == []
+    assert {r["item_id"] for r in seen["rows"]} >= {"mcu_gauge", "mcu_lid"}  # type: ignore[union-attr]
+    assert seen["right"] != b

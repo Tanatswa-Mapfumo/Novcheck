@@ -53,7 +53,8 @@ def test_five_samples_within_the_cap_pass_every_mark(tmp_path, capsys) -> None:
     assert score.main([*map(str, jobs), "--labels", str(labels)]) == 0
     out = capsys.readouterr().out
     assert "s0 | 3 | 4 | 4 | 0 | 0 | 2" in out
-    assert out.count("PASS") == 5
+    assert out.count("PASS") == 6
+    assert "mark 6 few refusals: PASS (none refused)" in out
 
 
 def test_a_split_over_the_cap_is_ranked_and_the_true_parts_stay_core(tmp_path, capsys) -> None:
@@ -118,3 +119,45 @@ def test_a_replay_that_would_empty_a_reading_is_a_failed_sample(
     monkeypatch.setattr(score, "apply_ranked_core", stop)
     assert score.main([str(j) for j in jobs]) == 1
     assert "FAILED SAMPLE: replay stopped (the ranking cap would leave" in capsys.readouterr().out
+
+
+def test_a_sample_whose_cap_would_cut_an_open_pair_is_refused(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """ADR-134 step 2: the run would be refused at the finish check. Marks 1 to 5 still
+    score its capped replay; mark 6 counts the refusals (4 of 5, 2 of 3 must have none)."""
+    jobs = [_job(tmp_path, f"s{i}") for i in range(3)]
+    real = score.open_pairs_across_cut
+
+    def refuse_s2(aligned, left, right):
+        found = real(aligned, left, right)
+        return (("A:mcu_valve", "B:mcu_x0", "UNRESOLVED"),) if refuse_s2.calls == 2 else found
+
+    def counted(aligned, left, right):
+        result = refuse_s2(aligned, left, right)
+        refuse_s2.calls += 1
+        return result
+
+    refuse_s2.calls = 0
+    monkeypatch.setattr(score, "open_pairs_across_cut", counted)
+    score.main([str(j) for j in jobs])
+    out = capsys.readouterr().out
+    assert (
+        "refused: the cap would cut an open pair [('A:mcu_valve', 'B:mcu_x0', 'UNRESOLVED')]" in out
+    )
+    assert "mark 6 few refusals: PASS (refused ['s2'])" in out
+
+
+def test_count_marks_refusals() -> None:
+    def samples(refused):
+        return [
+            score.Sample(f"s{i}", 4, 4, 4, frozenset(), frozenset(), (), 0, 0, {}, r)
+            for i, r in enumerate(refused)
+        ]
+
+    one = (("A:x", "B:y", "UNRESOLVED"),)
+    mark = score.MARKS[5]
+    assert score.count_marks(samples(((), (), (), (), one)), 5)[mark][0]
+    assert not score.count_marks(samples(((), (), (), one, one)), 5)[mark][0]
+    assert score.count_marks(samples(((), (), one)), 3)[mark][0]
+    assert not score.count_marks(samples(((), one, one)), 3)[mark][0]

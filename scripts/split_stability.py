@@ -14,7 +14,7 @@ For every sample it prints two rows:
 
 The ranking order (ADR-134, ``novelty_harness.mcu.ranked_core``) and these pass marks
 are fixed here, before any sample is paid for. If either changes after the samples are
-seen, a second small batch must confirm the change. All five marks are on the REPLAY:
+seen, a second small batch must confirm the change. All six marks are on the REPLAY:
 
 1. Same true parts core: every sample has the same set of gold labels among its core
    parts.
@@ -28,6 +28,10 @@ seen, a second small batch must confirm the change. All five marks are on the RE
    the call and not open), between core parts, joins two different gold labels.
 5. Stable count: the core count is the same in at least ``SAME_AT_LEAST[N]`` of the N
    samples (4 of 5; 2 of 3) and within ``WITHIN`` in the others.
+6. Few refusals (ADR-134 step 2, added before any sample exists): a run whose cap would
+   cut an open pair is refused at the finish check. No such refusal in at least
+   ``SAME_AT_LEAST[N]`` of the N samples (4 of 5; 2 of 3). Marks 1 to 5 still score
+   such a sample's capped replay, so the order is judged on every sample.
 
 A sample whose replay stops (the cap would leave a reading with no parts, ADR-134 rule
 8) is a FAILED sample too. The replay uses a maximum of 8, the batch's setting.
@@ -64,6 +68,7 @@ from novelty_harness.mcu.models import MCUDecomposition
 from novelty_harness.mcu.ranked_core import (
     UNSETTLED,
     apply_ranked_core,
+    open_pairs_across_cut,
     restrict_alignment,
     upper_bound,
 )
@@ -81,6 +86,7 @@ MARKS = (
     "3 at most 8 core",
     "4 no wrong pair",
     "5 stable count",
+    "6 few refusals",
 )
 LABEL_MARKS = (MARKS[0], MARKS[1], MARKS[3])
 
@@ -97,6 +103,7 @@ class Sample:
     elements: int
     typed: int
     labels: dict[str, str]  # "A:<id>" -> the part's label, for the sheet
+    refused: tuple[tuple[str, str, str], ...] = ()  # open pairs the cap would cut
 
 
 def _json(path: Path) -> dict[str, Any]:
@@ -222,6 +229,7 @@ def load(job: Path) -> Sample:
         elements=len(rows),
         typed=len(typed),
         labels=labels,
+        refused=open_pairs_across_cut(aligned, a2, b2),
     )
 
 
@@ -229,12 +237,17 @@ def count_marks(samples: list[Sample], n: int) -> dict[str, tuple[bool, str]]:
     counts = [s.core for s in samples]
     if len(samples) < n:
         short = f"only {len(samples)} of {n} samples reached the finish check"
-        return {MARKS[2]: (False, short), MARKS[4]: (False, short)}
+        return {MARKS[2]: (False, short), MARKS[4]: (False, short), MARKS[5]: (False, short)}
     mode, times = Counter(counts).most_common(1)[0]
     stable = times >= SAME_AT_LEAST[n] and all(abs(c - mode) <= WITHIN for c in counts)
+    refused = [s.name for s in samples if s.refused]
     return {
         MARKS[2]: (all(c <= MAX_TARGETS for c in counts), f"core counts {counts}"),
         MARKS[4]: (stable, f"core counts {counts}, most common {mode} x{times}"),
+        MARKS[5]: (
+            n - len(refused) >= SAME_AT_LEAST[n],
+            f"refused {refused}" if refused else "none refused",
+        ),
     }
 
 
@@ -285,11 +298,14 @@ def main(argv: list[str] | None = None) -> int:
             samples.append(load(job))
         except FailedSample as error:
             failed[_name(job)] = str(error)
-    print("sample | as run | replay before cap | replay core | elements | typed | settled")
+    print(
+        "sample | as run | replay before cap | replay core | elements | typed | settled | refused"
+    )
     for s in samples:
         print(
             f"{s.name} | {s.as_run_targets} | {s.before_cap} | {s.core} | {s.elements} | "
-            f"{s.typed} | {len(s.settled)}"
+            f"{s.typed} | {len(s.settled)} | "
+            + (f"refused: the cap would cut an open pair {list(s.refused)}" if s.refused else "no")
         )
     for name, cause in failed.items():
         print(f"{name} | FAILED SAMPLE: {cause}")
