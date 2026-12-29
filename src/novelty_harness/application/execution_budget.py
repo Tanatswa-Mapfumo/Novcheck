@@ -405,6 +405,19 @@ def finish_check(
     )
 
 
+def calls_to_spare(
+    check: FinishCheck, *, groups: int, combinations: int, snapshot: WireCallSnapshotV1
+) -> int:
+    """ADR-150: the model calls left, once research has ended, beyond those the steps still
+    to come need: Phase 6 for every part and every combination (the finish check counts
+    the parts alone), both first passes of every batch group, the rebuttals and the
+    judges, and one more in five for re-asks and resends. Read-only: the finish check
+    itself is unchanged."""
+    phase6 = check.phase6_calls * (check.parts + combinations) // check.parts
+    ahead = phase6 + 2 * groups + check.rebuttal_calls + check.judge_calls
+    return snapshot.remaining - ahead - -(-ahead // 5)
+
+
 class AssessmentCannotFinish(AssessmentBudgetInfeasible):
     """ADR-113: refused right after decomposition; reported as budget infeasible."""
 

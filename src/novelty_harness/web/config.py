@@ -22,6 +22,7 @@ PHASE6_DEFAULT_MAX_SOURCES_PER_MCU = 3
 # marked reference-profile live smoke run, with its page floor. max_documents (12) and
 # max_provider_calls (24) stay the defaults and ceilings for every other run.
 LIVE_SMOKE_MAX_SEARCH_DOCUMENTS = 36
+LIVE_SMOKE_MAX_FOLLOW_UP_REQUESTS = 16
 # ADR-113: the most targets an owner may allow on one paid run (the default is 8).
 LIVE_SMOKE_MAX_TARGETS = 32
 # ADR-113 amendment: a probe's full-run cap stays within the largest approved cap (ADR-109).
@@ -114,6 +115,13 @@ class AlphaSettings(BaseSettings):
     # copy that has an abstract. Off (the default) takes the first provider's copy, even
     # without one. Marked reference-profile live smoke runs only.
     copy_with_text: bool = False
+    # ADR-150 (Proposed): one follow-up search round with this many search requests of its
+    # own (at most 16), beside max_provider_calls. Absent (the default) is one round,
+    # byte-identical. Marked reference-profile live smoke runs only; it needs the finish
+    # check, whose count of the calls still needed decides whether the round may run.
+    search_follow_up_requests: int | None = Field(
+        default=None, ge=1, le=LIVE_SMOKE_MAX_FOLLOW_UP_REQUESTS
+    )
 
     @property
     def verdict_rule_names(self) -> tuple[str, ...]:
@@ -217,6 +225,22 @@ class AlphaSettings(BaseSettings):
             self.live_smoke_run and self.execution_profile == "private-alpha-reference-batch-v1"
         ):
             raise ValueError("copy-with-text requires a marked reference-profile live smoke run")
+        return self
+
+    @model_validator(mode="after")
+    def bound_search_follow_up(self) -> "AlphaSettings":
+        if self.search_follow_up_requests is None:
+            return self
+        if not (
+            self.live_smoke_run and self.execution_profile == "private-alpha-reference-batch-v1"
+        ):
+            raise ValueError(
+                "a follow-up search requires a marked reference-profile live smoke run"
+            )
+        if self.max_targets is None or self.stop_after_decomposition:
+            raise ValueError("a follow-up search needs the finish check and a full run")
+        if not self.copy_with_text:
+            raise ValueError("a follow-up search needs copy-with-text (ADR-154)")
         return self
 
     @model_validator(mode="after")
@@ -330,6 +354,7 @@ _OVERLAY_FIELDS = frozenset(
         "probe_full_run_calls",
         "source_guard",
         "excluded_sources",
+        "search_follow_up_requests",
         "copy_with_text",
     }
 )

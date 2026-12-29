@@ -43,6 +43,8 @@ from novelty_harness.application.evidence_phase5 import GRAPH_REF, Phase5Evidenc
 from novelty_harness.application.evidence_phase6 import Phase6EvidenceComponents
 from novelty_harness.application.execution_budget import (
     AssessmentStoppedAfterDecomposition,
+    FinishCheck,
+    calls_to_spare,
     finish_check,
     graph_target_ids,
     initial_pending_work,
@@ -136,6 +138,8 @@ from novelty_harness.research.adaptive.stopping import StoppingPolicy
 from novelty_harness.research.applicability import EvidenceFamilyApplicabilityAssessor
 from novelty_harness.research.coverage import CoveragePolicy
 from novelty_harness.research.critique import SearchPlanCritic
+from novelty_harness.research.follow_up import RULE as FOLLOW_UP_RULE
+from novelty_harness.research.follow_up import FollowUpLoop
 from novelty_harness.research.planning import SearchStrategist
 from novelty_harness.research.provider_queries import (
     PROVIDER_QUERY_CONTRACT,
@@ -865,7 +869,10 @@ async def run_live_assessment(
         data_dir / "model-attempts.jsonl", limit=settings.max_model_calls, category="model"
     )
     research_budget = WireBudget(
-        data_dir / "research-attempts.jsonl", limit=settings.max_provider_calls, category="research"
+        data_dir / "research-attempts.jsonl",
+        # ADR-150: a follow-up round's own requests, zero unless selected.
+        limit=settings.max_provider_calls + (settings.search_follow_up_requests or 0),
+        category="research",
     )
     async with (
         httpx.AsyncClient(
@@ -878,7 +885,7 @@ async def run_live_assessment(
             follow_redirects=False,
             event_hooks={"request": [research_budget.before_request]},
         ) as research_client,
-        asyncio.timeout(settings.deadline_seconds),
+        asyncio.timeout(settings.deadline_seconds) as run_clock,
     ):
         result = await _run_with_clients(
             request,
@@ -888,6 +895,7 @@ async def run_live_assessment(
             model_client=model_client,
             research_client=research_client,
             model_budget=model_budget,
+            run_ends=run_clock.when(),
         )
         if model_budget.exhausted:
             raise BudgetExhausted("Model budget exhausted; no completed assessment claimed")
@@ -903,6 +911,7 @@ async def _run_with_clients(
     model_client: httpx.AsyncClient,
     research_client: httpx.AsyncClient,
     model_budget: WireBudget | None = None,
+    run_ends: float | None = None,
 ) -> AlphaAssessmentResult:
     reference_profile = settings.execution_profile == "private-alpha-reference-batch-v1"
     per_mcu_planning = per_mcu_research_planning(settings.execution_profile)
@@ -990,6 +999,13 @@ async def _run_with_clients(
         run_settings |= {
             "copy_with_text": True,
             "copy_with_text_source": "live-smoke per-run owner approval (ADR-154)",
+        }
+    follow_up_requests = settings.search_follow_up_requests if reference_profile else None
+    if follow_up_requests is not None:  # ADR-150
+        run_settings |= {
+            "search_follow_up": FOLLOW_UP_RULE,
+            "search_follow_up_requests": follow_up_requests,
+            "search_follow_up_source": "live-smoke per-run owner approval (ADR-150)",
         }
     if run_settings:
         (data_dir / "run-settings.json").write_text(json.dumps(run_settings) + "\n")
@@ -1141,6 +1157,7 @@ async def _run_with_clients(
         probe = reference_profile and settings.stop_after_decomposition
         if not probe:  # a probe is judged by the finish check against the full run's cap
             require_budget_feasible(budget_plan)
+        finish: FinishCheck | None = None
         if reference_profile and settings.max_targets is not None:
             # ADR-113: refuse a run that cannot be expected to reach the freeze before
             # any research, counting what every finished run also needs.
@@ -1154,6 +1171,7 @@ async def _run_with_clients(
                 full_run_calls=settings.probe_full_run_calls if probe else None,
                 every_target_judged=settings.disagreement_scope == "scoped-v1",
             )
+            finish = check
             record = check.as_json()
             if reference_profile and settings.decomposition_scope in PART_SCOPES:
                 # ADR-114: what became of every candidate a part-scope re-ask named
@@ -1194,6 +1212,26 @@ async def _run_with_clients(
             max_full_text_fetches=0,
             max_elapsed_seconds=settings.deadline_seconds,
         )
+        follow_up: FollowUpLoop | None = None
+        if follow_up_requests is not None and finish is not None:  # ADR-150
+            checked, groups = finish, len(partition.groups)
+            follow_up = FollowUpLoop(
+                runner(),
+                combinations=prepared.graph.combinations,
+                max_requests=follow_up_requests,
+                calls_to_spare=lambda: calls_to_spare(
+                    checked,
+                    groups=groups,
+                    combinations=len(prepared.graph.combinations),
+                    snapshot=wire_budget.snapshot(),
+                ),
+                # At least half of the run's time must be left for the steps still to come.
+                time_to_spare=lambda: (
+                    run_ends is not None
+                    and run_ends - asyncio.get_running_loop().time()
+                    >= settings.deadline_seconds / 2
+                ),
+            )
         targets = (
             {}
             if reference_profile
@@ -1298,6 +1336,7 @@ async def _run_with_clients(
                 ),
                 # ADR-068: v2's page floor, only with per-run search documents.
                 initial_page_floor=search_page_floor,
+                follow_up=follow_up,
             ),
             evidence=Phase5EvidenceComponents(copy_with_text=copy_with_text),
             phase6=Phase6EvidenceComponents(

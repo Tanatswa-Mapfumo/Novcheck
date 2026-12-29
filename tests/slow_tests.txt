@@ -459,3 +459,5 @@ tests/integration/test_run11_adr065_replay.py
 tests/unit/web/test_job_final_stage_probe.py
 tests/unit/web/test_job_continuation.py::test_continuation_reproduces_the_recorded_workflow_from_its_saved_store
 tests/integration/test_phase7_judge_no_decision.py
+tests/integration/test_search_follow_up_live_smoke.py::test_a_run_with_the_round_reaches_the_freeze
+tests/integration/test_search_follow_up_live_smoke.py::test_without_the_setting_nothing_is_asked_or_written
