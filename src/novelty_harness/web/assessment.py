@@ -985,6 +985,12 @@ async def _run_with_clients(
             "stop_after_freeze": True,
             "stop_after_freeze_source": "live-smoke per-run owner approval (ADR-105)",
         }
+    copy_with_text = reference_profile and settings.copy_with_text
+    if copy_with_text:  # ADR-154
+        run_settings |= {
+            "copy_with_text": True,
+            "copy_with_text_source": "live-smoke per-run owner approval (ADR-154)",
+        }
     if run_settings:
         (data_dir / "run-settings.json").write_text(json.dumps(run_settings) + "\n")
     provider = DeepSeekProvider(
@@ -1293,7 +1299,7 @@ async def _run_with_clients(
                 # ADR-068: v2's page floor, only with per-run search documents.
                 initial_page_floor=search_page_floor,
             ),
-            evidence=Phase5EvidenceComponents(),
+            evidence=Phase5EvidenceComponents(copy_with_text=copy_with_text),
             phase6=Phase6EvidenceComponents(
                 runner(),
                 reask=step_reask,
