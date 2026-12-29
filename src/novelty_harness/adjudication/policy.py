@@ -92,6 +92,9 @@ class VerdictPermissionPolicy:
             DIRECT_MATCH_THIN_LIMIT in gate_d.limiting_factors
             and gate_a.missing_fields == ("phase2_sufficiency",)
             and "unresolved_graph_decomposition" not in gate_a.limiting_factors
+            # The Mac's review (A7, defence in depth): a role's or judge's open request
+            # for input refuses it here too, whatever Gate D was shown.
+            and "role_or_judge_input_clarification_required" not in gate_a.limiting_factors
             and not restates_framing(packet, target_id)
             and every_feature_shown(packet, gate_c)  # checked again, never trusted
         )
