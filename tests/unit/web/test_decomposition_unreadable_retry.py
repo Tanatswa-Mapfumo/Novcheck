@@ -145,3 +145,34 @@ async def test_the_rule_on_another_step_ends_at_once_and_leaves_the_kept_answer(
     assert caught.value.audit.validation_state == "PROVIDER_FAILURE"
     assert caught.value.unreadable is None
     assert list(provider.kept) == ["cut-1"]  # never read, so never consumed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("task", ["decompose_a", "decompose_b"])
+async def test_a_cut_off_typed_answer_is_retried_too(tmp_path, task):
+    """The Mac's review S1 (stacked ref): with ADR-140's typed answer (v5) a cut-off
+    answer gets ADR-139's retry and recovery row, exactly as a v4 answer does."""
+    from novelty_harness.mcu.typed_decomposition import (
+        TYPED_A_VERSION,
+        TYPED_B_VERSION,
+        TypedDecomposition,
+    )
+    from tests.unit.mcu import test_typed_decomposition as typed_case
+
+    version = TYPED_A_VERSION if task == "decompose_a" else TYPED_B_VERSION
+    strategy = "INDEPENDENCE_FOCUSED" if task == "decompose_a" else "RELATIONSHIP_FOCUSED"
+    reply = typed_case.answer(strategy=strategy, prompt_version=version)
+    provider = TruncatingLLM({}, {task: [Cut(SECRET_CUT), reply]})
+    runner = AlphaSemanticRunner(
+        provider, recovery_dir=tmp_path, step_guards=True, decomposition_unreadable_retry=True
+    )
+    result = await runner.run(
+        SemanticTaskSpec(task, version, TypedDecomposition),
+        "Decompose.",
+        [ContextBlock(label="canonical_idea", text=typed_case.idea().model_dump_json())],
+    )
+    assert isinstance(result, TypedDecomposition) and len(provider.requests) == 2
+    rows = [json.loads(x) for x in (tmp_path / "recovery-attempts.jsonl").read_text().splitlines()]
+    assert [(r["attempt"], r["native_category"], r["unreadable_kind"]) for r in rows] == [
+        (1, UNREADABLE_CATEGORY, "OUTPUT_LIMIT")
+    ]

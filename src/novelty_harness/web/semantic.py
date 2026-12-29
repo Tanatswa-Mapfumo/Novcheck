@@ -1051,7 +1051,8 @@ class AlphaSemanticRunner(SemanticRunner):
                     )
                     if (
                         self.decomposition_unreadable_retry
-                        and spec.output_model is MCUDecomposition
+                        # The Mac's review S1: the typed answer (ADR-140) too.
+                        and spec.output_model in _DECOMPOSITION_MODELS
                         and spec.task_name in {"decompose_a", "decompose_b"}
                         and kept is not None
                         and kept.kind in {"OUTPUT_LIMIT", "UNPARSABLE"}
