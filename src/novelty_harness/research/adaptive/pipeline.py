@@ -1,3 +1,4 @@
+from collections import Counter
 from collections.abc import Callable, Sequence
 from datetime import datetime
 from typing import Literal
@@ -21,12 +22,15 @@ from novelty_harness.research.adaptive.controller import AdaptiveController
 from novelty_harness.research.adaptive.escalation import multilingual_hook
 from novelty_harness.research.adaptive.models import BranchState, ResearchAction
 from novelty_harness.research.adaptive.scheduling import (
+    EMPTY_ANSWERS_BEFORE_NEXT_SOURCE,
     InitialScheduling,
     InitialScreeningSchedule,
     fair_page_size,
+    first_source_limitation,
     page_rule_text,
     round_robin_actions,
     schedule_limitation,
+    split_first_source,
     validate_page_floor,
 )
 from novelty_harness.research.adaptive.stopping import (
@@ -152,6 +156,7 @@ async def run_adaptive_research(
     initial_scheduling: InitialScheduling | None = None,
     initial_page_floor: int | None = None,
     review_failure: SearchPlanReviewFailure | None = None,
+    first_source: str | None = None,
 ) -> ResearchResult:
     # ADR-068: a page floor only with unit-round-robin-v2, which requires one.
     if initial_scheduling is None:
@@ -159,6 +164,8 @@ async def run_adaptive_research(
             raise ValueError("A page floor needs a round-robin initial schedule")
     else:
         validate_page_floor(initial_scheduling, initial_page_floor)
+    if first_source is not None and initial_scheduling is None:
+        raise ValueError("A first source needs a round-robin initial schedule")  # ADR-155
     plan = ResearchPlan.model_validate(reviewed_plan.model_dump()).model_copy(deep=True)
     if review_failure is not None:
         review_failure = SearchPlanReviewFailure.model_validate(review_failure.model_dump())
@@ -284,6 +291,12 @@ async def run_adaptive_research(
         }
         clusters = cluster_candidates([c for rows in lists.values() for c in rows])
         return reciprocal_rank_fusion(rekey_lists(lists, clusters), k=rrf_k), clusters
+
+    def branch_of(action: ResearchAction) -> tuple[str, EvidenceFamily]:
+        return action.mcu_id, action.evidence_family
+
+    def found(key: tuple[str, EvidenceFamily]) -> bool:
+        return any((c.mcu_id, c.evidence_family) == key for b in batches for c in b.candidates)
 
     def coverage() -> tuple[CoverageCell, ...]:
         return evaluate_coverage(
@@ -626,6 +639,7 @@ async def run_adaptive_research(
                 await execute(action, screening=True)
         else:
             initial = list(round_robin_actions(plan, initial))
+            initial, held = split_first_source(initial, first_source)  # ADR-155
             emit(
                 "RESEARCH_SCHEDULING",
                 InitialScreeningSchedule(
@@ -639,9 +653,26 @@ async def run_adaptive_research(
                     initial_actions=len(initial),
                 ),
             )
-            for position, action in enumerate(initial):
-                pending_initial = len(initial) - position
+            asked: Counter[tuple[str, EvidenceFamily]] = Counter()
+            while initial or held:
+                if not initial:  # ADR-155: the rest goes only to branches still without a result
+                    initial = [a for a in held if not found(branch_of(a))]
+                    held = []
+                    continue
+                pending_initial = len(initial)
+                action = initial.pop(0)
                 await execute(action, screening=True)
+                key = branch_of(action)
+                asked[key] += 1
+                last = all(branch_of(a) != key for a in initial)
+                if (
+                    action.provider_name == first_source
+                    and (asked[key] == EMPTY_ANSWERS_BEFORE_NEXT_SOURCE or last)
+                    and not found(key)
+                    and (spare := next((a for a in held if branch_of(a) == key), None))
+                ):
+                    held.remove(spare)
+                    initial.insert(0, spare)
             pending_initial = None
         terminal: dict[tuple[str, EvidenceFamily], StopAssessment] = {}
         while True:
@@ -747,6 +778,7 @@ async def run_adaptive_research(
                     if initial_scheduling is None
                     else (schedule_limitation(initial_scheduling, initial_page_floor),)
                 ),
+                *(() if first_source is None else (first_source_limitation(first_source),)),
             ),
         )
         if artifact_writer is not None:

@@ -1014,6 +1014,12 @@ async def _run_with_clients(
             "copy_with_text": True,
             "copy_with_text_source": "live-smoke per-run owner approval (ADR-154)",
         }
+    openalex_first = reference_profile and settings.openalex_first
+    if openalex_first:  # ADR-155
+        run_settings |= {
+            "openalex_first": True,
+            "openalex_first_source": "live-smoke per-run owner approval (ADR-155)",
+        }
     if run_settings:
         (data_dir / "run-settings.json").write_text(json.dumps(run_settings) + "\n")
     repeats_read_once = "duplicate-keys-identical-v1" in settings.answer_recovery_names
@@ -1347,6 +1353,7 @@ async def _run_with_clients(
                 ),
                 # ADR-068: v2's page floor, only with per-run search documents.
                 initial_page_floor=search_page_floor,
+                first_source=openalex.name if openalex_first else None,  # ADR-155
             ),
             evidence=Phase5EvidenceComponents(copy_with_text=copy_with_text),
             phase6=Phase6EvidenceComponents(

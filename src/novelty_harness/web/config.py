@@ -122,6 +122,10 @@ class AlphaSettings(BaseSettings):
     # copy that has an abstract. Off (the default) takes the first provider's copy, even
     # without one. Marked reference-profile live smoke runs only.
     copy_with_text: bool = False
+    # ADR-155 (Proposed): the first round asks OpenAlex, and Crossref only for a part and
+    # family OpenAlex returned nothing for. Off (the default) asks both for every query.
+    # Marked reference-profile live smoke runs only.
+    openalex_first: bool = False
 
     @property
     def verdict_rule_names(self) -> tuple[str, ...]:
@@ -253,6 +257,14 @@ class AlphaSettings(BaseSettings):
         return self
 
     @model_validator(mode="after")
+    def bound_openalex_first(self) -> "AlphaSettings":
+        if self.openalex_first and not (
+            self.live_smoke_run and self.execution_profile == "private-alpha-reference-batch-v1"
+        ):
+            raise ValueError("openalex-first requires a marked reference-profile live smoke run")
+        return self
+
+    @model_validator(mode="after")
     def bound_source_guard(self) -> "AlphaSettings":
         if self.excluded_sources.strip() and self.source_guard == "off":
             raise ValueError("excluded sources need source-guard-v1")
@@ -365,6 +377,7 @@ _OVERLAY_FIELDS = frozenset(
         "source_guard",
         "excluded_sources",
         "copy_with_text",
+        "openalex_first",
     }
 )
 

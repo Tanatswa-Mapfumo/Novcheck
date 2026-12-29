@@ -280,6 +280,7 @@ def overrides(
     excluded_sources: tuple[str, ...] = (),
     answer_recovery: tuple[str, ...] = (),
     copy_with_text: bool = False,
+    openalex_first: bool = False,
 ) -> dict[str, str]:
     validate_run_bounds(cap, deadline)
     if model not in MODEL_PRICES:
@@ -358,6 +359,8 @@ def overrides(
         values[ANSWER_RECOVERY_KEY] = ",".join(sorted(set(answer_recovery)))
     if copy_with_text:  # ADR-154; absent by default
         values["NOVCHECK_ALPHA_COPY_WITH_TEXT"] = "true"
+    if openalex_first:  # ADR-155; absent by default
+        values["NOVCHECK_ALPHA_OPENALEX_FIRST"] = "true"
     return values
 
 
@@ -468,6 +471,7 @@ def validate_approval(
     excluded_sources: tuple[str, ...] = (),
     answer_recovery: tuple[str, ...] = (),
     copy_with_text: bool = False,
+    openalex_first: bool = False,
 ) -> list[str]:
     """Return every mismatch between the owner approval record and this run."""
     expected: dict[str, Any] = {
@@ -577,6 +581,11 @@ def validate_approval(
     if record.get("copy_with_text", False) is not copy_with_text:
         problems.append(
             f"copy_with_text: expected {copy_with_text!r}, found {record.get('copy_with_text')!r}"
+        )
+    # ADR-155: named as true when chosen; absent (or false) otherwise.
+    if record.get("openalex_first", False) is not openalex_first:
+        problems.append(
+            f"openalex_first: expected {openalex_first!r}, found {record.get('openalex_first')!r}"
         )
     found_rules = record.get("verdict_rules", [])
     if found_rules != sorted(set(verdict_rules)):
@@ -972,6 +981,7 @@ def preflight(
             excluded_sources=getattr(args, "excluded_source_ids", ()),
             answer_recovery=recovery if set(recovery) <= set(ANSWER_RECOVERY_RULES) else (),
             copy_with_text=getattr(args, "copy_with_text", False),
+            openalex_first=getattr(args, "openalex_first", False),
         ).items()
     }
     checks.append(
@@ -1131,6 +1141,7 @@ def preflight(
                 excluded_sources=getattr(args, "excluded_source_ids", ()),
                 answer_recovery=tuple(getattr(args, "answer_recovery", None) or ()),
                 copy_with_text=getattr(args, "copy_with_text", False),
+                openalex_first=getattr(args, "openalex_first", False),
             )
             consumed = consumed_approvals(args.evidence_root)
             digest = hashlib.sha256(args.approval_record.read_bytes()).hexdigest()
@@ -1249,6 +1260,8 @@ def summarize_job(job: Path) -> dict[str, Any]:
                 summary[key] = recorded[key]
         if "copy_with_text" in recorded:  # ADR-154
             summary["copy_with_text"] = recorded["copy_with_text"]
+        if "openalex_first" in recorded:  # ADR-155
+            summary["openalex_first"] = recorded["openalex_first"]
         if "search_review_failure_permission" in recorded:
             summary["search_review_failure_permission"] = recorded[
                 "search_review_failure_permission"
@@ -1370,6 +1383,7 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
         excluded_sources=getattr(args, "excluded_source_ids", ()),
         answer_recovery=tuple(getattr(args, "answer_recovery", None) or ()),
         copy_with_text=getattr(args, "copy_with_text", False),
+        openalex_first=getattr(args, "openalex_first", False),
     )
     write_smoke_overlay(args.config, derived, values)
     settings = read_private_settings(derived)
@@ -1404,6 +1418,8 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
     }
     if settings.copy_with_text:  # ADR-154; absent by default
         effective["copy_with_text"] = True
+    if settings.openalex_first:  # ADR-155; absent by default
+        effective["openalex_first"] = True
     if settings.verdict_rule_names:  # ADR-125 onward; absent by default
         effective["verdict_rules"] = list(settings.verdict_rule_names)
     if settings.answer_recovery_names:  # ADR-139; absent by default
@@ -1440,6 +1456,7 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
         or settings.source_guard != (getattr(args, "source_guard", None) or "off")
         or settings.excluded_sources != ",".join(getattr(args, "excluded_source_ids", ()))
         or settings.copy_with_text is not getattr(args, "copy_with_text", False)
+        or settings.openalex_first is not getattr(args, "openalex_first", False)
         or settings.disagreement_scope
         != getattr(args, "disagreement_scope", DEFAULT_DISAGREEMENT_SCOPE)
         or settings.verdict_rule_names
@@ -1571,6 +1588,9 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     # ADR-154 (Proposed): take a work's text from the copy that has an abstract; the
     # record must say copy_with_text.
     parser.add_argument("--copy-with-text", action="store_true")
+    # ADR-155 (Proposed): the first round asks Crossref only where OpenAlex returned
+    # nothing; the record must say openalex_first.
+    parser.add_argument("--openalex-first", action="store_true")
     parser.add_argument("--native-guard-dir", type=Path)
     # The owner-approved overall ledger ceiling; the approval record must name it.
     parser.add_argument("--overall-cap", type=int, default=OVERALL_CALL_CAP)

@@ -35,6 +35,7 @@ class Phase4ResearchComponents:
         *,
         initial_scheduling: InitialScheduling | None = None,
         initial_page_floor: int | None = None,
+        first_source: str | None = None,
     ) -> None:
         self.registry, self.coverage_policy = registry, coverage_policy
         self.budget_limits, self.stopping_policy = budget_limits, stopping_policy
@@ -42,6 +43,8 @@ class Phase4ResearchComponents:
         self.initial_scheduling: InitialScheduling | None = initial_scheduling
         # ADR-068: set only with unit-round-robin-v2 (a marked reference live smoke run).
         self.initial_page_floor = initial_page_floor
+        # ADR-155: None (the default) asks every source of a family, as before.
+        self.first_source = first_source
 
     async def execute(
         self,
@@ -69,5 +72,6 @@ class Phase4ResearchComponents:
             clock=clock,
             initial_scheduling=self.initial_scheduling,
             initial_page_floor=self.initial_page_floor,
+            first_source=self.first_source,
             review_failure=review_failure,
         )
