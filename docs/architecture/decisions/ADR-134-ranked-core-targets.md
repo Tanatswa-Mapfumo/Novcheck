@@ -43,7 +43,7 @@ Rule `ranked-core-v1`, named in `verdict_rules`. It is applied after the alignme
    - A part beyond the cut is an element. If it has features, its features are carried onto every remaining combination of its reading that held it, as ADR-128 carries features (feature id `rank:{reading}:{part}:{feature}`). A source must then show them before that combination is found to exist. It leaves the combination's members, and so do the combination's links that name it.
    - A part with no features, or one that no remaining combination held, is listed only.
    - A combination beyond the cut is listed only, and the report says that the features carried onto it by earlier rules (set-aside items, constraints) were not checked either. An earlier rule's line in the report that names such a combination says it is beyond the cut.
-   - Each element is written to `part-scope-v1.json` under `ranked_elements`, with its reading, id, label, kind, tier, place in the order, the combinations it was carried onto, and its feature count.
+   - Each element is written to `part-scope-v1.json` under `ranked_elements`, with its reading, id, label, kind, tier, place in the order, the combinations it was carried onto, its feature count, and the pairs the cut fell across (`cut_pairs`, rule 4).
    - The reader report lists every element with its depth under "Parts kept as elements (beyond the maximum of targets)", and names the rule.
 7. **The alignment is not asked again.** Pairs between two core parts stay as they were. A core part whose only pairs went with elements is listed as unmatched. No pair is newly settled by the cap.
 
@@ -86,6 +86,8 @@ Minor findings fixed:
 In the scorer, mark 4 now checks every pair the replay treats as settled, and the text says what marks 2 and 3 measure. Writing the fix found one more bug: a group's places were not reserved when it was taken. It was fixed and tested.
 
 Round 2 (cloud, 29 Dec) was NOT CONFORMING. The cap held: a fuzz of 3,000 cases found no breach. But M3's groups had become the main way to demote a true part. A weak partner could ride in on a settled pair's place (F1). A group holding a gold pair could fail to fit (F2). Open pairs could chain settled pairs into a group that never fits (F3). Under the stop rule, the owner thread chose A+, in two steps. Step 1 (this commit) drops the groups for rule 4. It records and reports every pair the cut falls across, including the guard's separate pairs, which were dropped from the display before. It adds "step one" and lettered and roman items to the sequence wording. Step 2 (the verdict limit) follows with its own review.
+
+Round 3 (cloud, 29 Dec, on step 1; material limited to more than N core, a missing report row, a non-step settled pair beyond the cut while a lower tier is core, or an open question dropped without a word) was CONFORMING WITH FINDINGS. A fuzz of 4,000 cases found no violation of any of the four. Minors: the scorer now reports a replay stopped by rule 8 as a failed sample instead of crashing; `cut_pairs` is now named in rule 6. Stated, not changed: the scorer replays at a maximum of 8 (the batch's); mark 4 checks every settled pair, which is stricter than the count; a pair between two elements is not reported; rule 8 stops a run that a lower-ranked part of the empty reading could have saved; "I." and "a)" count as numbering whatever follows.
 
 ## Risks
 

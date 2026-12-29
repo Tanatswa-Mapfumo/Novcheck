@@ -105,3 +105,16 @@ def test_a_demoted_or_wrongly_paired_gold_part_fails(tmp_path, capsys) -> None:
     labels.write_text(json.dumps({f"s{i}": sheet for i in range(3)}))
     score.main([*map(str, jobs), "--labels", str(labels)])
     assert "mark 4 no wrong pair: FAIL" in capsys.readouterr().out
+
+
+def test_a_replay_that_would_empty_a_reading_is_a_failed_sample(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    jobs = [_job(tmp_path, f"s{i}") for i in range(3)]
+
+    def stop(*args, **kwargs):
+        raise ValueError("the ranking cap would leave reading A with no parts")
+
+    monkeypatch.setattr(score, "apply_ranked_core", stop)
+    assert score.main([str(j) for j in jobs]) == 1
+    assert "FAILED SAMPLE: replay stopped (the ranking cap would leave" in capsys.readouterr().out

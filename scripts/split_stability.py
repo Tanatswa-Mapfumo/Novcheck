@@ -29,6 +29,8 @@ seen, a second small batch must confirm the change. All five marks are on the RE
 5. Stable count: the core count is the same in at least ``SAME_AT_LEAST[N]`` of the N
    samples (4 of 5; 2 of 3) and within ``WITHIN`` in the others.
 
+A sample whose replay stops (the cap would leave a reading with no parts, ADR-134 rule
+8) is a FAILED sample too. The replay uses a maximum of 8, the batch's setting.
 A sample that stopped before the finish check for any other reason is a FAILED sample:
 it fails every mark and is reported with the kind of error that stopped it (the error's
 type only, never its text). N must be 3 or 5, as the card offers.
@@ -189,7 +191,10 @@ def load(job: Path) -> Sample:
     runner = _SavedAnswer(_saved_mappings(job))
     aligned = asyncio.run(_align(a, b, runner))
     before = upper_bound(a, b, aligned)
-    a2, b2, rows = apply_ranked_core(a, b, aligned, MAX_TARGETS)
+    try:
+        a2, b2, rows = apply_ranked_core(a, b, aligned, MAX_TARGETS)
+    except ValueError as error:  # rule 8: the cap would leave a reading with no parts
+        raise FailedSample(f"replay stopped ({error})") from error
     aligned2 = restrict_alignment(aligned, a2, b2) if rows else aligned
     labels = {
         f"{r}:{c.mcu.mcu_id}": c.mcu.label
