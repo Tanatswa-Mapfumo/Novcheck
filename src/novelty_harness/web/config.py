@@ -118,6 +118,9 @@ class AlphaSettings(BaseSettings):
     # family OpenAlex returned nothing for. Off (the default) asks both for every query.
     # Marked reference-profile live smoke runs only.
     openalex_first: bool = False
+    # ADR-156 (Proposed): a Crossref record keeps its abstract when it has one. Off (the
+    # default) drops it. Marked reference-profile live smoke runs only.
+    crossref_abstracts: bool = False
 
     @property
     def verdict_rule_names(self) -> tuple[str, ...]:
@@ -229,6 +232,16 @@ class AlphaSettings(BaseSettings):
             self.live_smoke_run and self.execution_profile == "private-alpha-reference-batch-v1"
         ):
             raise ValueError("openalex-first requires a marked reference-profile live smoke run")
+        return self
+
+    @model_validator(mode="after")
+    def bound_crossref_abstracts(self) -> "AlphaSettings":
+        if self.crossref_abstracts and not (
+            self.live_smoke_run and self.execution_profile == "private-alpha-reference-batch-v1"
+        ):
+            raise ValueError(
+                "crossref-abstracts requires a marked reference-profile live smoke run"
+            )
         return self
 
     @model_validator(mode="after")
@@ -344,6 +357,7 @@ _OVERLAY_FIELDS = frozenset(
         "excluded_sources",
         "copy_with_text",
         "openalex_first",
+        "crossref_abstracts",
     }
 )
 

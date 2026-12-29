@@ -997,6 +997,12 @@ async def _run_with_clients(
             "openalex_first": True,
             "openalex_first_source": "live-smoke per-run owner approval (ADR-155)",
         }
+    crossref_abstracts = reference_profile and settings.crossref_abstracts
+    if crossref_abstracts:  # ADR-156
+        run_settings |= {
+            "crossref_abstracts": True,
+            "crossref_abstracts_source": "live-smoke per-run owner approval (ADR-156)",
+        }
     if run_settings:
         (data_dir / "run-settings.json").write_text(json.dumps(run_settings) + "\n")
     provider = DeepSeekProvider(
@@ -1181,6 +1187,8 @@ async def _run_with_clients(
         registry = ProviderRegistry()
         openalex = OpenAlexRetrievalProvider(runtime)
         crossref = CrossrefRetrievalProvider(runtime)
+        if crossref_abstracts:  # ADR-156
+            crossref.carry_abstracts = True
         if reference_profile and settings.source_guard == "source-guard-v1":
             # ADR-137: every page from either provider passes the guard first.
             guard = SourceGuard(
