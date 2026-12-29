@@ -133,6 +133,19 @@ def _relationship_supported(
     return False
 
 
+def supporting_excerpt(
+    predicate: str,
+    subjects: tuple[str, ...],
+    objects: tuple[str, ...],
+    support: tuple[str, ...],
+) -> str | None:
+    """ADR-140: the first excerpt that grounds a link by the test above, or None."""
+    for excerpt in support:
+        if _relationship_supported(predicate, subjects, objects, (excerpt,)):
+            return excerpt
+    return None
+
+
 def validate_decomposition(result: MCUDecomposition, original: str) -> None:
     for candidate in result.candidates:
         validate_candidate(candidate, original)

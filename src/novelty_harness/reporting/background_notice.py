@@ -46,9 +46,11 @@ TYPED_DECOMPOSITION_KINDS = frozenset(
         "WHOLE_IDEA",
         "COMBINATION",
         "ATTACHED_STEP",
-        "WRAPPER",
     }
 )
+# ADR-140: what the fold puts on a combination (steps, behaviours, merged statements and
+# links), listed in the reader's split section, never as carried features.
+_TYPED_SPLIT = ("step:", "behaviour:", "assembly:")
 IDEA_KINDS = frozenset({"DEVICE", "METHOD", "SOFTWARE", "MATERIAL", "BUSINESS", "MIXED"})
 TYPED_KINDS = ("constraint", "benefit", "context")
 STRUCTURAL_RULES = frozenset({"step", "whole-configuration"})
@@ -354,12 +356,12 @@ def _carried(asm_dir: Path) -> tuple[tuple[str, str, tuple[tuple[str, str], ...]
         if not combination.features:
             continue
         features: list[tuple[str, str]] = []
-        if all(f.feature_id.startswith(("step:", "wrap:")) for f in combination.features):
-            continue  # ADR-140: steps and a wrapper's facts, listed with the split
+        if all(f.feature_id.startswith(_TYPED_SPLIT) for f in combination.features):
+            continue  # ADR-140: steps, behaviours and assemblies, listed with the split
         for feature in combination.features:
             if feature.feature_id.startswith("typed:"):
                 continue  # ADR-130: listed with the typed attributes
-            if feature.feature_id.startswith(("step:", "wrap:")):
+            if feature.feature_id.startswith(_TYPED_SPLIT):
                 continue  # ADR-140: listed with how the idea was split
             parts = feature.feature_id.split(":")
             if len(parts) < 4 or parts[0] != "carried":

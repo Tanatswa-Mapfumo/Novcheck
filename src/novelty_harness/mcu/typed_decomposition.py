@@ -4,10 +4,12 @@ Each reading states the idea's kind and gives every candidate a kind. An operati
 step the model itself ties to listed components (carried_by) is attached by the
 application to the whole-idea combination, never by a re-ask (option A, after three
 review rounds found every "move it" re-ask in conflict with ADR-114's retention);
-behaviours (what a part does or never does) are attached to their part as
-features a source must show; parts beyond the stated limit sit as sub-parts of a named
-parent, never dropped. The typed answer is checked here at 0 calls, then folded into
-the existing MCUDecomposition contract, so every later step reads what it reads today.
+behaviours (how a part acts toward other parts) are attached the same way, to the
+whole-idea combination, as features a source must show (the Mac's review M3); parts
+beyond the stated limit sit as sub-parts of a named parent, never dropped, and one
+top-level part holding the others is never accepted (the Mac's review M1, M2). The
+typed answer is checked here at 0 calls, then folded into the existing MCUDecomposition
+contract, so every later step reads what it reads today.
 Without the rule nothing here runs (decomposition-a/b-v4 stay byte-identical).
 """
 
@@ -20,7 +22,7 @@ from pydantic import ConfigDict, Field
 from novelty_harness.domain.base import ContractModel
 from novelty_harness.domain.idea import NonBlankText
 from novelty_harness.domain.ids import MCUId
-from novelty_harness.domain.mcu import MCUCombination, MCUFeature, MCURelationship
+from novelty_harness.domain.mcu import MCU, MCUFeature, MCURelationship
 from novelty_harness.mcu.models import (
     CombinationCandidate,
     MCUCandidate,
@@ -86,13 +88,14 @@ to list "a step of its operation" as a candidate; everything else above still ap
    has more, and only then, give the further parts a parent_id naming a top-level
    candidate they belong to; such a sub-part keeps its own quotes and is listed in the
    report with its depth. Sub-parts have no sub-parts.
-Feature ids starting with "behaviour:", "sub:", "step:", "field:", "assembly:" or
-"wrap:" are reserved. No answer is ever asked to move a part.
+Feature ids starting with "behaviour:", "sub:", "step:", "field:" or "assembly:" are
+reserved. No answer is ever asked to move a part.
 Native checks: every behaviour and operation sentence is an exact excerpt of the input;
 a carried_by id must name a listed COMPONENT, and only a top-level METHOD_STEP has
 carried_by; more than 8 top-level candidates, a parent_id that names no top-level part,
-not exactly one whole-idea combination (two or more top-level candidates), or a
-whole-idea combination that does not hold every top-level candidate is refused.
+not exactly one whole-idea combination (two or more parts in all), a whole-idea
+combination that does not hold every top-level candidate, or one top-level candidate
+holding more than 8 parts in all is refused.
 """
 TYPED_A_INSTRUCTION = PART_SCOPE_A_INSTRUCTION + _TYPED
 TYPED_B_INSTRUCTION = PART_SCOPE_B_INSTRUCTION + _TYPED
@@ -139,6 +142,9 @@ CARRIER_UNKNOWN = "typed: a carried_by id is not a listed COMPONENT"
 CARRIER_MISPLACED = "typed: carried_by is given on a candidate that is not a top-level step"
 WHOLE_IDEA_COUNT = "typed: not exactly one whole-idea combination"
 WHOLE_IDEA_MEMBERS = "typed: the whole-idea combination does not hold every top-level part"
+# The Mac's review M1, M2: one top-level part holding the others is never accepted.
+ONE_PARENT_NO_WHOLE = "typed: one top-level part holds the others and no whole-idea combination"
+ONE_PARENT_TOO_MANY = "typed: one top-level part holds more than 8 parts"
 OPERATION_ELSEWHERE = "typed: operation steps outside the whole-idea combination"
 OPERATION_UNKNOWN_ID = "typed: an operation step involves an unknown candidate"
 RESERVED_FEATURE_ID = "typed: a feature id uses a reserved prefix"
@@ -151,12 +157,14 @@ TYPED_MESSAGES = (
     CARRIER_MISPLACED,
     WHOLE_IDEA_COUNT,
     WHOLE_IDEA_MEMBERS,
+    ONE_PARENT_NO_WHOLE,
+    ONE_PARENT_TOO_MANY,
     OPERATION_ELSEWHERE,
     OPERATION_UNKNOWN_ID,
     RESERVED_FEATURE_ID,
     FOLD_REFUSED,
 )
-_RESERVED = ("behaviour:", "sub:", "step:", "field:", "assembly:", "wrap:")
+_RESERVED = ("behaviour:", "sub:", "step:", "field:", "assembly:")
 _FIELDS = ("mechanism", "purpose", "object_or_target", "intended_effect", "context")
 
 
@@ -186,37 +194,31 @@ def plain(answer: TypedDecomposition) -> MCUDecomposition:
 
 def attached_steps(answer: TypedDecomposition) -> tuple[TypedCandidate, ...]:
     """The steps the fold attaches: exactly the top-level METHOD_STEP candidates the
-    model tied to listed components (build thread condition 1)."""
-    return tuple(
+    model tied to listed components (build thread condition 1), and only when the other
+    candidates (sub-parts included) are two or more. With one, the step would land on that one
+    component (review of the delta F2: a step goes to the whole idea, never onto a
+    component), so the tied step stays a part, the safe side, and the whole-idea check
+    then applies as to any two parts."""
+    tied = tuple(
         c
         for c in answer.candidates
         if c.kind == "METHOD_STEP" and c.parent_id is None and c.carried_by
     )
+    others = sum(1 for c in answer.candidates if c not in tied)
+    return tied if others >= 2 else ()
 
 
 @dataclass(frozen=True)
 class Shape:
     """What the application did with the answer's hierarchy before the fold (ids and
-    counts only). ``kind``: AS_ANSWERED, LIFTED, WRAPPER (a wrapper became the
-    whole-idea combination) or WRAPPED_KEPT (a wrapper that could not be converted,
-    counted by the scorer)."""
+    counts only). ``kind``: AS_ANSWERED or LIFTED. The wrapper conversion is gone (the
+    Mac's review M1): one top-level part holding the others is refused, never converted."""
 
-    kind: Literal["AS_ANSWERED", "LIFTED", "WRAPPER", "WRAPPED_KEPT"]
+    kind: Literal["AS_ANSWERED", "LIFTED"]
     lifted: tuple[str, ...] = ()
-    wrapper: str = ""
-    combination_id: str = ""
-    questions_to_global: int = 0
-    reason: str = ""
 
     def record(self) -> dict[str, object]:
-        return {
-            "shape": self.kind,
-            "lifted_sub_parts": list(self.lifted),
-            "wrapper": self.wrapper or None,
-            "wrapper_combination": self.combination_id or None,
-            "wrapper_questions_to_global": self.questions_to_global,
-            "wrapped_kept_reason": self.reason or None,
-        }
+        return {"shape": self.kind, "lifted_sub_parts": list(self.lifted)}
 
 
 def _parts(answer: TypedDecomposition) -> list[TypedCandidate]:
@@ -229,167 +231,49 @@ def shape_of(answer: TypedDecomposition) -> Shape:
     application never chooses which sub-parts get a slot. Parts are the candidates
     less attached steps.
 
-    - more than 8 parts in total, or no sub-part: as answered (nothing lifted);
+    - more than 8 parts in total, or no sub-part: as answered (nothing lifted; a parent
+      with sub-parts is judged as a group);
     - 8 or fewer with a whole-idea combination: every sub-part is lifted and the
-      whole-idea combination holds every part (LIFTED);
-    - 8 or fewer, exactly one top-level part and no whole-idea combination (the idea
-      wrapped in a part): the sub-parts are lifted and the wrapper becomes the whole-idea
-      combination (WRAPPER), unless it cannot be converted: a single sub-part (a
-      combination needs two members) or a combination link naming the wrapper
-      (WRAPPED_KEPT, nothing lifted, counted)."""
+      whole-idea combination holds every part (LIFTED).
+    A single top-level part holding sub-parts never reaches here (refused by the native
+    checks, whatever the count)."""
     parts = _parts(answer)
     subs = tuple(c.mcu.mcu_id for c in parts if c.parent_id is not None)
-    if not subs or len(parts) > TOP_LEVEL_LIMIT:
-        return Shape("AS_ANSWERED")
-    if any(k.whole_idea for k in answer.combinations):
+    if subs and len(parts) <= TOP_LEVEL_LIMIT and any(k.whole_idea for k in answer.combinations):
         return Shape("LIFTED", lifted=subs)
-    tops = [c for c in parts if c.parent_id is None]
-    if len(tops) != 1:  # refused by the native checks before the fold
-        return Shape("AS_ANSWERED")
-    wid = tops[0].mcu.mcu_id
-    if len(subs) < 2:
-        return Shape("WRAPPED_KEPT", wrapper=wid, reason="ONE_SUB_PART")
-    if any(
-        wid in (r.subject, r.object)
-        for k in answer.combinations
-        for r in k.combination.relationships
-    ):
-        return Shape("WRAPPED_KEPT", wrapper=wid, reason="LINK_NAMES_WRAPPER")
-    taken = {k.combination.combination_id for k in answer.combinations} | {
-        c.mcu.mcu_id for c in answer.candidates
-    }
-    cid = f"comb_whole_{wid}"
-    while cid in taken:
-        cid += "_"
-    # Wrapper review m3: the questions actually added to the reading's unknowns.
-    moved = _new_unknowns(
-        answer.global_unknowns,
-        (
-            q
-            for c in answer.candidates
-            if c.mcu.mcu_id == wid or wid in c.carried_by
-            for q in c.unresolved_questions
-        ),
-    )
-    questions = len(moved) - len(answer.global_unknowns)
-    return Shape(
-        "WRAPPER", lifted=subs, wrapper=wid, combination_id=cid, questions_to_global=questions
-    )
+    return Shape("AS_ANSWERED")
 
 
 def _reading(answer: TypedDecomposition) -> str:
     return "A" if answer.strategy == "INDEPENDENCE_FOCUSED" else "B"
 
 
-def _new_unknowns(known: tuple[str, ...], questions: Iterable[str]) -> list[str]:
-    out = list(known)
-    for q in questions:
-        if q not in out:
-            out.append(q)
-    return out
-
-
-def _wrapper_features(w: TypedCandidate, reading: str) -> list[MCUFeature]:
-    """The wrapper's facts as whole-idea features, and each of its links between its own
-    features as a feature in its own words (build thread change 1: a link a source had
-    to show stays something a source has to show). Named by reading (wrapper review MAT-1;
-    as steps are), so two readings' wrappers never collide when
-    reconciliation merges equal whole-idea combinations; links have their own
-    namespace, so no feature id of the wrapper can collide with one."""
-    wid = w.mcu.mcu_id
-    concepts = {f.feature_id: f.concept for f in w.mcu.features}
-    return [
-        *_carried_facts(w, f"wrap:{reading}:{wid}"),
-        *(
-            MCUFeature(
-                feature_id=f"wrap:{reading}:link:{wid}:{n}",
-                concept=f"{concepts[r.subject]} {r.relation} {concepts[r.object]}",
-            )
-            for n, r in enumerate(w.mcu.relationships, 1)
-        ),
-    ]
-
-
 def reshape(answer: TypedDecomposition) -> tuple[TypedDecomposition, Shape]:
     """The answer the fold reads, after the lift (deterministic, replayable)."""
     shape = shape_of(answer)
-    if shape.kind in ("AS_ANSWERED", "WRAPPED_KEPT"):
+    if shape.kind == "AS_ANSWERED":
         return answer, shape
     lifted = set(shape.lifted)
-    wid = shape.wrapper
-    candidates: list[TypedCandidate] = []
-    unknowns = list(answer.global_unknowns)
-    wrapper: TypedCandidate | None = None
     by_id = {c.mcu.mcu_id: c for c in answer.candidates}
+    candidates: list[TypedCandidate] = []
     for c in answer.candidates:
-        cid = c.mcu.mcu_id
-        if cid == wid:
-            wrapper = c
-            unknowns = _new_unknowns(tuple(unknowns), c.unresolved_questions)
-            continue
-        if cid in lifted:
+        if c.mcu.mcu_id in lifted and c.parent_id is not None:
             # Wrapper review m2: a lifted sub-part keeps its answered parent's questions,
             # which reached its content before the lift (strict side).
-            inherited = by_id[c.parent_id].unresolved_questions if c.parent_id else ()
             questions = list(c.unresolved_questions)
-            questions += [q for q in inherited if q not in questions and shape.kind == "LIFTED"]
+            questions += [q for q in by_id[c.parent_id].unresolved_questions if q not in questions]
             c = c.model_copy(update={"parent_id": None, "unresolved_questions": tuple(questions)})
-        if wid and wid in c.carried_by:
-            # A step the wrapper carries is carried by the whole idea: by its parts;
-            # its questions were the whole idea's and go where the wrapper's go.
-            carriers = [i for i in c.carried_by if i != wid] + list(shape.lifted)
-            unknowns = _new_unknowns(tuple(unknowns), c.unresolved_questions)
-            c = c.model_copy(
-                update={"carried_by": tuple(dict.fromkeys(carriers)), "unresolved_questions": ()}
-            )
         candidates.append(c)
-    parts = tuple(
-        c.mcu.mcu_id
-        for c in candidates
-        if c.mcu.mcu_id
-        not in {
-            s.mcu.mcu_id
-            for s in candidates
-            if s.kind == "METHOD_STEP" and s.parent_id is None and s.carried_by
-        }
+    attached = {c.mcu.mcu_id for c in attached_steps(answer)}
+    parts = tuple(c.mcu.mcu_id for c in candidates if c.mcu.mcu_id not in attached)
+    combinations = tuple(
+        k.model_copy(update={"combination": k.combination.model_copy(update={"member_ids": parts})})
+        if k.whole_idea
+        else k
+        for k in answer.combinations
     )
-    combinations: list[TypedCombination] = []
-    for k in answer.combinations:
-        members = k.combination.member_ids
-        if k.whole_idea:
-            members = parts
-        elif wid and wid in members:
-            members = tuple(
-                dict.fromkeys(m for x in members for m in (shape.lifted if x == wid else (x,)))
-            )
-        combinations.append(
-            k.model_copy(
-                update={"combination": k.combination.model_copy(update={"member_ids": members})}
-            )
-        )
-    if wrapper is not None:
-        combinations.append(
-            TypedCombination(
-                combination=MCUCombination(
-                    combination_id=shape.combination_id,
-                    label=wrapper.mcu.label,
-                    statement=wrapper.mcu.statement,
-                    member_ids=parts,
-                    provenance=wrapper.mcu.provenance,
-                    features=tuple(_wrapper_features(wrapper, _reading(answer))),
-                ),
-                source_support=_with_support(wrapper.source_support, wrapper.behaviours),
-                whole_idea=True,
-            )
-        )
     return (
-        answer.model_copy(
-            update={
-                "candidates": tuple(candidates),
-                "combinations": tuple(combinations),
-                "global_unknowns": tuple(unknowns),
-            }
-        ),
+        answer.model_copy(update={"candidates": tuple(candidates), "combinations": combinations}),
         shape,
     )
 
@@ -443,6 +327,14 @@ def validate_typed(answer: TypedDecomposition, original: str) -> None:
         raise ValueError(TOO_MANY_TOP_LEVEL)
     homes = _homes(answer)  # the whole-idea members as answered
     wholes = [k for k in answer.combinations if k.whole_idea]
+    sub_ids = [c.mcu.mcu_id for c in answer.candidates if c.parent_id is not None]
+    if len(top_ids) == 1 and sub_ids:
+        # The Mac's review M1, M2: one top-level part holding the others is never
+        # accepted. Neither re-ask moves anything out of the answer.
+        if 1 + len(sub_ids) > TOP_LEVEL_LIMIT:
+            raise ValueError(ONE_PARENT_TOO_MANY)
+        if not wholes:
+            raise ValueError(ONE_PARENT_NO_WHOLE)
     if (len(top_ids) >= 2 and len(wholes) != 1) or len(wholes) > 1:
         raise ValueError(WHOLE_IDEA_COUNT)
     for whole in wholes:
@@ -492,9 +384,9 @@ def _with_support(support: tuple[str, ...], extra: tuple[str, ...]) -> tuple[str
     return support + tuple(t for t in dict.fromkeys(extra) if t not in support)
 
 
-def _carried_facts(c: TypedCandidate, prefix: str) -> list[MCUFeature]:
+def _carried_facts(c: TypedCandidate, prefix: str, behaviours: bool = True) -> list[MCUFeature]:
     """Everything a folded candidate states, as features under ``prefix``: its
-    statement, features, behaviours and stated fields."""
+    statement, features, behaviours (unless they go elsewhere) and stated fields."""
     return [
         MCUFeature(feature_id=prefix, concept=c.mcu.statement),
         *(
@@ -503,7 +395,7 @@ def _carried_facts(c: TypedCandidate, prefix: str) -> list[MCUFeature]:
         ),
         *(
             MCUFeature(feature_id=f"{prefix}:behaviour:{n}", concept=b)
-            for n, b in enumerate(c.behaviours, 1)
+            for n, b in enumerate(c.behaviours if behaviours else (), 1)
         ),
         *(
             MCUFeature(feature_id=f"{prefix}:field:{name}", concept=value)
@@ -513,16 +405,44 @@ def _carried_facts(c: TypedCandidate, prefix: str) -> list[MCUFeature]:
     ]
 
 
+def _concepts(mcu: MCU) -> tuple[str, ...]:
+    """What a link's end has to show, as the v4 check reads a combination link."""
+    return tuple(f.concept for f in mcu.features) or (mcu.statement,)
+
+
+def _link_features(
+    links: Iterable[tuple[MCURelationship, tuple[str, ...], tuple[str, ...]]],
+    support: tuple[str, ...],
+    prefix: str,
+) -> list[MCUFeature]:
+    """The Mac's review m2: a link the fold cannot keep as a link becomes a feature where
+    it now lives, in the words of the excerpt that grounds it (the v4 check found one
+    when the answer was accepted), so a source still has to show it. A feature on a part
+    must pass grounding, which only a quote does."""
+    from novelty_harness.mcu.decomposition import supporting_excerpt
+
+    out: list[MCUFeature] = []
+    for n, (r, subjects, objects) in enumerate(links, 1):
+        excerpt = supporting_excerpt(r.relation, subjects, objects, support)
+        concept = excerpt or f"{subjects[0]} {r.relation} {objects[0]}"
+        out.append(MCUFeature(feature_id=f"{prefix}:{n}", concept=concept))
+    return out
+
+
 @dataclass(frozen=True)
 class FoldNote:
-    """One step the fold attached, or one link it kept only in this record (ids and
-    counts only, never idea text)."""
+    """One step the fold attached, or one combination's links that end inside one part
+    (ids and counts only, never idea text). Every such link is carried as a feature
+    where it now lives (the Mac's review m2); this record names them."""
 
     item_id: str
     carried_by: tuple[str, ...]
     went_to: str
     features: int
-    links_in_record: tuple[tuple[str, str], ...]  # (subject id, object id), kept here only
+    links_carried: tuple[tuple[str, str], ...]  # (subject id, object id), now features
+    # Build thread condition (c): a fold feature whose words a feature already on the
+    # same carrier has is that one feature; item_id is the folded id, same_as the kept.
+    same_as: str = ""
 
     def record(self) -> dict[str, object]:
         return {
@@ -530,8 +450,55 @@ class FoldNote:
             "carried_by": list(self.carried_by),
             "went_to": self.went_to,
             "features": self.features,
-            "links_in_record": [list(x) for x in self.links_in_record],
+            "links_carried": [list(x) for x in self.links_carried],
+            "same_as": self.same_as or None,
         }
+
+
+def _words(text: str) -> str:
+    return " ".join(text.casefold().split())
+
+
+def _one_feature_per_words(
+    carrier: str,
+    features: list[MCUFeature],
+    relationships: list[MCURelationship],
+    notes: list[FoldNote],
+    kept_as_answered: frozenset[str] = frozenset(),
+) -> tuple[list[MCUFeature], list[MCURelationship]]:
+    """Build thread condition (c): the same words on the same carrier are ONE feature,
+    so the comparison is never asked the same thing twice. Only a feature the fold
+    added (a reserved prefix) is merged into the first one with its words; the model's
+    own features stay as answered, a sub-part's own features (``sub:<id>:<feature>``) too,
+    and so does any feature a link ends at. Every merge is a fold note."""
+    first: dict[str, str] = {}
+    alias: dict[str, str] = {}
+    kept: list[MCUFeature] = []
+    for f in features:
+        key = _words(f.concept)
+        if (
+            key in first
+            and f.feature_id.startswith(_RESERVED)
+            and f.feature_id not in kept_as_answered
+            # Review of the delta F4: a link's end is never merged away.
+            and not any(f.feature_id in (r.subject, r.object) for r in relationships)
+        ):
+            alias[f.feature_id] = first[key]
+            notes.append(FoldNote(f.feature_id, (), carrier, 0, (), first[key]))
+            continue
+        first.setdefault(key, f.feature_id)
+        kept.append(f)
+    links: list[MCURelationship] = []
+    for r in relationships:
+        r = r.model_copy(
+            update={
+                "subject": alias.get(r.subject, r.subject),
+                "object": alias.get(r.object, r.object),
+            }
+        )
+        if r not in links:
+            links.append(r)
+    return kept, links
 
 
 def fold(answer: TypedDecomposition) -> tuple[MCUDecomposition, list[TypedRow]]:
@@ -563,6 +530,10 @@ class _Group:
     ids: list[str] = field(default_factory=lambda: [])
     carried: list[MCUFeature] = field(default_factory=lambda: [])
 
+    def add(self, features: list[MCUFeature], support: tuple[str, ...]) -> None:
+        self.carried += [f for f in features if f not in self.carried]
+        self.support = _with_support(self.support, support)
+
 
 def fold_with_notes(
     answer: TypedDecomposition,
@@ -570,66 +541,40 @@ def fold_with_notes(
     """The checked typed answer as the v4 contract, deterministically (replayable from a
     saved v5 answer at 0 calls).
 
-    - A behaviour becomes a feature ``behaviour:N`` of its part, its sentence joins the
-      part's support: a source has to show it.
-    - A sub-part folds into its parent: quotes, statement, features, behaviours, stated
-      fields, links (ids renamed) and open questions, as ``sub:<id>...`` features.
+    - A behaviour (how a part acts toward other parts) goes to the whole-idea
+      combination as ``behaviour:<reading>:<part id>:N``, its sentence joining that
+      combination's support, exactly as steps do (the Mac's review M3); the part keeps
+      its own statement and features. With a single part and no whole-idea combination
+      it stays on that part.
+    - A sub-part folds into its parent: quotes, statement, features, stated fields, links
+      (ids renamed) and open questions, as ``sub:<id>...`` features; its behaviours go
+      as a part's do.
     - An attached step (a top-level METHOD_STEP the model tied to listed components)
       goes, with its quotes, statement, features, behaviours and fields as
-      ``step:<reading>:<id>...`` features, to the whole-idea combination (with a single
+      ``step:<reading>:<id>...`` features and its own links as
+      ``step:<reading>:link:<id>:N``, to the whole-idea combination (with a single
       top-level part, to that part); its open questions go to its first carrier's part.
-      Its own links between its features are kept in the fold record.
     - Operation sentences become the whole-idea combination's ``step:<reading>:N``.
     - Combinations read a sub-part as its parent and an attached step as its carriers'
-      parts; a link that ends inside one part is kept in the fold record; combinations
-      that become the same members are one; one left inside a single part gives that
-      part its quotes as ``assembly:<id>:N`` features.
+      parts; a link that ends inside one part becomes ``assembly:<reading>:link:<id>:N`` where the
+      combination now lives; combinations that become the same members are one, each
+      merged one's statement kept as ``assembly:<reading>:<id>:statement``; one left
+      inside a single part gives that part its quotes as ``assembly:<reading>:<id>:N``
+      and its statement. Every id is named by reading (review of the delta F1), so two
+      readings' features never collide when reconciliation merges their combinations.
     """
     reading = _reading(answer)
     lifted_from = {c.mcu.mcu_id: c.parent_id or "" for c in answer.candidates}
     answer, shape = reshape(answer)
     lifted = set(shape.lifted)
     homes = _homes(answer)
+    by_id = {c.mcu.mcu_id: c for c in answer.candidates}
     steps = attached_steps(answer)
     attached = {c.mcu.mcu_id for c in steps}
     subs: dict[str, list[TypedCandidate]] = {}
     for c in answer.candidates:
         if c.parent_id is not None:
             subs.setdefault(c.parent_id, []).append(c)
-    rows: list[TypedRow] = []
-    notes: list[FoldNote] = []
-    parts: dict[str, _Part] = {}
-    for c in answer.candidates:
-        if c.parent_id is not None or c.mcu.mcu_id in attached:
-            continue
-        part = _Part(
-            c,
-            [*c.mcu.features],
-            [*c.mcu.relationships],
-            [*c.unresolved_questions],
-            _with_support(c.source_support, c.behaviours),
-        )
-        part.features += [
-            MCUFeature(feature_id=f"behaviour:{n}", concept=b)
-            for n, b in enumerate(c.behaviours, 1)
-        ]
-        for sub in subs.get(c.mcu.mcu_id, []):
-            sid = sub.mcu.mcu_id
-            part.add(_carried_facts(sub, f"sub:{sid}"), (*sub.source_support, *sub.behaviours))
-            part.relationships += [
-                r.model_copy(
-                    update={"subject": f"sub:{sid}:{r.subject}", "object": f"sub:{sid}:{r.object}"}
-                )
-                for r in sub.mcu.relationships
-            ]
-            part.questions += [q for q in sub.unresolved_questions if q not in part.questions]
-            rows.append(TypedRow(sid, sub.kind, 2, c.mcu.mcu_id, len(sub.behaviours), 0))
-        # A lifted sub-part names the parent it was answered under (depth 1).
-        parent = lifted_from[c.mcu.mcu_id] if c.mcu.mcu_id in lifted else ""
-        rows.append(TypedRow(c.mcu.mcu_id, c.kind, 1, parent, len(c.behaviours), 0))
-        parts[c.mcu.mcu_id] = part
-    if shape.kind == "WRAPPER":
-        rows.append(TypedRow(shape.wrapper, "WRAPPER", 1, shape.combination_id, 0, 0))
 
     def held(k: TypedCombination) -> tuple[str, ...]:
         members = k.combination.member_ids
@@ -643,17 +588,65 @@ def fold_with_notes(
         whole_dest = (
             whole_members[0] if len(whole_members) == 1 else wholes[0].combination.combination_id
         )
-    step_features: list[MCUFeature] = []
-    step_support: tuple[str, ...] = ()
+    rows: list[TypedRow] = []
+    notes: list[FoldNote] = []
+    parts: dict[str, _Part] = {}
+    behaviours: list[tuple[str, str, TypedCandidate]] = []  # (part id, item id, candidate)
+    for c in answer.candidates:
+        if c.parent_id is not None or c.mcu.mcu_id in attached:
+            continue
+        part = _Part(
+            c,
+            [*c.mcu.features],
+            [*c.mcu.relationships],
+            [*c.unresolved_questions],
+            c.source_support,
+        )
+        behaviours.append((c.mcu.mcu_id, c.mcu.mcu_id, c))
+        for sub in subs.get(c.mcu.mcu_id, []):
+            sid = sub.mcu.mcu_id
+            part.add(_carried_facts(sub, f"sub:{sid}", behaviours=False), sub.source_support)
+            behaviours.append((c.mcu.mcu_id, sid, sub))
+            part.relationships += [
+                r.model_copy(
+                    update={"subject": f"sub:{sid}:{r.subject}", "object": f"sub:{sid}:{r.object}"}
+                )
+                for r in sub.mcu.relationships
+            ]
+            part.questions += [q for q in sub.unresolved_questions if q not in part.questions]
+            rows.append(TypedRow(sid, sub.kind, 2, c.mcu.mcu_id, len(sub.behaviours), 0))
+        # A lifted sub-part names the parent it was answered under (depth 1).
+        parent = lifted_from[c.mcu.mcu_id] if c.mcu.mcu_id in lifted else ""
+        rows.append(TypedRow(c.mcu.mcu_id, c.kind, 1, parent, len(c.behaviours), 0))
+        parts[c.mcu.mcu_id] = part
+
+    to_whole: list[MCUFeature] = []  # behaviours and steps for the whole-idea combination
+    to_whole_support: tuple[str, ...] = ()
+    for home, item, c in behaviours:
+        facts = [
+            MCUFeature(feature_id=f"behaviour:{reading}:{item}:{n}", concept=b)
+            for n, b in enumerate(c.behaviours, 1)
+        ]
+        if whole_dest and whole_dest not in parts:
+            to_whole += facts
+            to_whole_support = _with_support(to_whole_support, c.behaviours)
+        else:  # the whole idea is one part (or there is a single part): it stays there
+            parts[whole_dest or home].add(facts, c.behaviours)
     for c in steps:
         sid = c.mcu.mcu_id
+        concepts = {f.feature_id: (f.concept,) for f in c.mcu.features}
         facts = _carried_facts(c, f"step:{reading}:{sid}")
+        facts += _link_features(
+            ((r, concepts[r.subject], concepts[r.object]) for r in c.mcu.relationships),
+            c.source_support,
+            f"step:{reading}:link:{sid}",  # never built from a model's feature id
+        )
         quotes = (*c.source_support, *c.behaviours)
         first = parts[homes[sid][0]]
         first.questions += [q for q in c.unresolved_questions if q not in first.questions]
         if whole_dest and whole_dest not in parts:
-            step_features += facts
-            step_support = _with_support(step_support, quotes)
+            to_whole += facts
+            to_whole_support = _with_support(to_whole_support, quotes)
             went_to = whole_dest
         elif whole_dest:  # the whole idea folds into one part: the step is that part's
             parts[whole_dest].add(facts, quotes)
@@ -665,10 +658,25 @@ def fold_with_notes(
         notes.append(FoldNote(sid, tuple(c.carried_by), went_to, len(facts), own))
         rows.append(TypedRow(sid, "ATTACHED_STEP", 2, went_to, len(c.behaviours), 1))
 
+    def inside(k: TypedCombination) -> list[MCURelationship]:
+        return [
+            r
+            for r in k.combination.relationships
+            if homes.get(r.subject, (r.subject,))[0] == homes.get(r.object, (r.object,))[0]
+        ]
+
+    def inside_features(k: TypedCombination, links: list[MCURelationship]) -> list[MCUFeature]:
+        return _link_features(
+            ((r, _concepts(by_id[r.subject].mcu), _concepts(by_id[r.object].mcu)) for r in links),
+            k.source_support,
+            f"assembly:{reading}:link:{k.combination.combination_id}",
+        )
+
     groups: dict[frozenset[str], _Group] = {}
     for k in answer.combinations:
         cid = k.combination.combination_id
         members: tuple[str, ...] = held(k)
+        links_inside = inside(k)
         if len(members) == 1:
             only = members[0]
             if k.whole_idea:  # MAT-1: its operation sentences stay, on that part
@@ -681,39 +689,54 @@ def fold_with_notes(
                 )
             parts[only].add(
                 [
-                    MCUFeature(feature_id=f"assembly:{cid}:{n}", concept=t)
-                    for n, t in enumerate(k.source_support, 1)
+                    MCUFeature(
+                        feature_id=f"assembly:{reading}:{cid}:statement",
+                        concept=k.combination.statement,
+                    ),
+                    *(
+                        MCUFeature(feature_id=f"assembly:{reading}:{cid}:{n}", concept=t)
+                        for n, t in enumerate(k.source_support, 1)
+                    ),
+                    *inside_features(k, links_inside),
                 ],
                 k.source_support,
             )
-            rows.append(TypedRow(cid, "COMBINATION", 2, only, 0, 0))
-            inside = tuple((r.subject, r.object) for r in k.combination.relationships)
-            if inside:
-                notes.append(FoldNote(cid, (), only, 0, inside))
+            rows.append(
+                TypedRow(cid, "WHOLE_IDEA" if k.whole_idea else "COMBINATION", 2, only, 0, 0)
+            )
+            if links_inside:
+                own = tuple((r.subject, r.object) for r in links_inside)
+                notes.append(FoldNote(cid, (), only, len(links_inside), own))
             continue
         group = groups.setdefault(frozenset(members), _Group(k, members))
-        inside_links: list[tuple[str, str]] = []
         for r in k.combination.relationships:
-            a = homes.get(r.subject, (r.subject,))[0]
-            b = homes.get(r.object, (r.object,))[0]
-            if a == b:
-                inside_links.append((r.subject, r.object))
-            else:
+            if r not in links_inside:
+                a = homes.get(r.subject, (r.subject,))[0]
+                b = homes.get(r.object, (r.object,))[0]
                 group.links.append(r.model_copy(update={"subject": a, "object": b}))
-        if inside_links:
-            notes.append(
-                FoldNote(cid, (), group.first.combination.combination_id, 0, tuple(inside_links))
+        group.add([*k.combination.features], k.source_support)
+        if group.ids:  # merged into the first: its statement stays something to show
+            group.add(
+                [
+                    MCUFeature(
+                        feature_id=f"assembly:{reading}:{cid}:statement",
+                        concept=k.combination.statement,
+                    )
+                ],
+                (),
             )
-        group.support = _with_support(group.support, k.source_support)
+        group.add(inside_features(k, links_inside), ())
+        if links_inside:
+            own = tuple((r.subject, r.object) for r in links_inside)
+            notes.append(FoldNote(cid, (), group.first.combination.combination_id, len(own), own))
         group.quotes += [s.quote for s in k.operation]
-        group.carried += [f for f in k.combination.features if f not in group.carried]
         group.whole = group.whole or k.whole_idea
         group.ids.append(cid)
     combinations: list[CombinationCandidate] = []
     for group in groups.values():
         fid = group.first.combination.combination_id
         quotes = tuple(dict.fromkeys(group.quotes))
-        features = [*group.carried]  # the wrapper's facts (WRAPPER only; no answer gives any)
+        features = [*group.carried]
         features += [
             # Review round 1 M2: named by reading, so two readings' steps never collide
             # when reconciliation merges equal whole-idea combinations.
@@ -722,14 +745,15 @@ def fold_with_notes(
         ]
         support = _with_support(group.support, quotes)
         if group.whole:
-            features += step_features
-            support = _with_support(support, step_support)
+            features += to_whole
+            support = _with_support(support, to_whole_support)
         seen: set[tuple[str, str, str]] = set()
         links: list[MCURelationship] = []
         for r in group.links:
             if (r.subject, r.relation, r.object) not in seen:
                 seen.add((r.subject, r.relation, r.object))
                 links.append(r)
+        features, _ = _one_feature_per_words(fid, features, [], notes)
         combination = group.first.combination.model_copy(
             update={
                 "member_ids": group.members,
@@ -738,6 +762,10 @@ def fold_with_notes(
             }
         )
         combinations.append(CombinationCandidate(combination=combination, source_support=support))
+        # On the row that stands: how many of its features are behaviours and how many
+        # are steps' (operation sentences and attached steps' facts).
+        behaviour_count = sum(1 for f in features if f.feature_id.startswith("behaviour:"))
+        step_count = sum(1 for f in features if f.feature_id.startswith("step:"))
         for cid in group.ids:
             rows.append(
                 TypedRow(
@@ -745,8 +773,8 @@ def fold_with_notes(
                     "WHOLE_IDEA" if group.whole else "COMBINATION",
                     1 if cid == fid else 2,
                     "" if cid == fid else fid,
-                    0,
-                    len(features) if cid == fid else 0,
+                    behaviour_count if cid == fid else 0,
+                    step_count if cid == fid else 0,
                 )
             )
     # Review round 2 m1: a note or row naming a combination merged into another names
@@ -754,11 +782,18 @@ def fold_with_notes(
     survivor = {cid: g.first.combination.combination_id for g in groups.values() for cid in g.ids}
     notes = [replace(n, went_to=survivor.get(n.went_to, n.went_to)) for n in notes]
     rows = [
-        replace(r, parent=survivor.get(r.parent, r.parent))
-        if r.kind in ("ATTACHED_STEP", "WRAPPER")
-        else r
+        replace(r, parent=survivor.get(r.parent, r.parent)) if r.kind == "ATTACHED_STEP" else r
         for r in rows
     ]
+    for pid, part in parts.items():
+        answered = frozenset(
+            f"sub:{sub.mcu.mcu_id}:{f.feature_id}"
+            for sub in subs.get(pid, [])
+            for f in sub.mcu.features
+        )
+        part.features, part.relationships = _one_feature_per_words(
+            pid, part.features, part.relationships, notes, answered
+        )
     candidates = tuple(
         MCUCandidate(
             mcu=part.candidate.mcu.model_copy(
@@ -797,9 +832,7 @@ def typed_record(
         "top_level_parts": sum(
             1
             for row in rows
-            if row.depth == 1
-            and row.kind != "WRAPPER"
-            and row.item_id in {c.mcu.mcu_id for c in answer.candidates}
+            if row.depth == 1 and row.item_id in {c.mcu.mcu_id for c in answer.candidates}
         ),
         "sub_parts": sum(1 for c in answer.candidates if c.parent_id is not None),
         "rows": [row.record() for row in rows],

@@ -263,20 +263,18 @@ class UnderstandingComponents:
         if tuple(candidates) != tuple(c.mcu for c in left.candidates):
             raise ValueError("reconciliation candidate snapshot mismatch")
         if self.structural_scope and self.on_structural_set_aside is not None:
-            if self.on_typed_decomposition is not None:
-                # ADR-140: the typed answer decides steps and the whole idea at source,
-                # under its own native checks; ADR-119's text tests would set aside a
-                # step the typed rule keeps as a part (a material's novel step), so
-                # nothing is set aside here and the record says so (empty).
-                self.on_structural_set_aside([])
-            else:
-                left, right, set_aside = apply_structural_scope(
-                    left,
-                    right,
-                    carry_features=self.carry_set_aside_features,
-                    keep_shared_steps=self.keep_shared_steps,
-                )
-                self.on_structural_set_aside([row.record() for row in set_aside])
+            # ADR-140: the typed answer decides steps at source, under its own native
+            # checks; ADR-119's S1 would set aside a step the typed rule keeps as a part
+            # (a material's novel step), so only S2 applies under the rule (a part
+            # restating the other reading's whole configuration is set aside as before).
+            left, right, set_aside = apply_structural_scope(
+                left,
+                right,
+                carry_features=self.carry_set_aside_features,
+                keep_shared_steps=self.keep_shared_steps,
+                steps=self.on_typed_decomposition is None,
+            )
+            self.on_structural_set_aside([row.record() for row in set_aside])
             if self.on_typed_attributes is not None:
                 left, right, typed = apply_typed_parts(left, right, idea)
                 self.on_typed_attributes([row.record() for row in typed])

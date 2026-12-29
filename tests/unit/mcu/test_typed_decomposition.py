@@ -13,6 +13,8 @@ from novelty_harness.mcu.typed_decomposition import (
     BAD_PARENT,
     CARRIER_MISPLACED,
     CARRIER_UNKNOWN,
+    ONE_PARENT_NO_WHOLE,
+    ONE_PARENT_TOO_MANY,
     OPERATION_ELSEWHERE,
     OPERATION_UNKNOWN_ID,
     QUOTE_NOT_IN_INPUT,
@@ -227,15 +229,20 @@ def test_the_fold_keeps_every_quote_and_lists_depth():
     assert ids(folded) == BASE
     by_id = {c.mcu.mcu_id: c for c in folded.candidates}
     valve = by_id["mcu_valve"]
-    assert ("behaviour:1", "The valve never opens while the pump runs.") in {
-        (f.feature_id, f.concept) for f in valve.mcu.features
-    }
-    assert "The valve never opens while the pump runs." in valve.source_support
+    never = "The valve never opens while the pump runs."
+    # The Mac's review M3: a behaviour is the whole idea's, never its part's (the part
+    # keeps its own statement and features; nothing else of it cites the sentence).
+    assert [(f.feature_id, f.concept) for f in valve.mcu.features] == [("f_valve", "valve")]
+    assert never not in valve.source_support
     filt = by_id["mcu_filter"]
     assert "The carbon layer is made of coconut shell." in filt.source_support
     assert {"sub:mcu_carbon", "sub:mcu_carbon:f_shell"} <= {f.feature_id for f in filt.mcu.features}
     (whole,) = folded.combinations
-    assert [(f.feature_id, f.concept) for f in whole.combination.features] == [("step:A:1", DRAW)]
+    assert [(f.feature_id, f.concept) for f in whole.combination.features] == [
+        ("step:A:1", DRAW),
+        ("behaviour:A:mcu_valve:1", never),
+    ]
+    assert never in whole.source_support
     depth = {r.item_id: (r.depth, r.parent, r.kind) for r in rows}
     assert depth["mcu_carbon"] == (2, "mcu_filter", "CONTENT")
     assert depth["comb_whole"] == (1, "", "WHOLE_IDEA")
@@ -266,14 +273,21 @@ def test_c1_c2_c3_a_step_the_model_tied_is_attached_with_everything_it_states():
     pump = next(c for c in folded.candidates if c.mcu.mcu_id == "mcu_pump")
     assert [f.feature_id for f in pump.mcu.features] == ["f_pump"]
     assert "How fast does it draw?" in pump.unresolved_questions  # its question blocks there
-    (note,) = notes
-    assert note.record() == {
+    assert notes[0].record() == {
         "item_id": "mcu_draw",
         "carried_by": ["mcu_pump"],
         "went_to": "comb_whole",
-        "features": 4,
-        "links_in_record": [["f_draw", "f_tank"]],
+        "features": 5,
+        "links_carried": [["f_draw", "f_tank"]],
+        "same_as": None,
     }
+    # The Mac's review m2: the step's own link is a feature in the words of the excerpt
+    # that grounds it; condition (c): those words are the step's sentence, so it is that
+    # one feature, as is its stated mechanism, each merge recorded.
+    merged = {(n.item_id, n.went_to, n.same_as) for n in notes[1:]}
+    assert ("step:A:link:mcu_draw:1", "comb_whole", "step:A:mcu_draw") in merged
+    assert ("step:A:mcu_draw:field:mechanism", "comb_whole", "step:A:mcu_draw") in merged
+    assert "step:A:link:mcu_draw:1" not in features
     row = next(r for r in rows if r.item_id == "mcu_draw")
     assert (row.kind, row.depth, row.parent) == ("ATTACHED_STEP", 2, "comb_whole")
 
@@ -446,7 +460,7 @@ def test_the_lift_attached_steps_are_not_counted_and_follow_a_lifted_carrier():
     assert notes[0].went_to == "comb_whole"
 
 
-def test_mat1_with_one_part_the_whole_ideas_step_and_operation_stay_on_it():
+def test_f2_with_one_component_its_tied_step_stays_a_part_and_nothing_lands_on_it():
     text = "A pump moves water. Step 1: the pump draws water from the tank. A lid covers the tank."
     step = part(
         "mcu_draw",
@@ -473,13 +487,18 @@ def test_mat1_with_one_part_the_whole_ideas_step_and_operation_stay_on_it():
     )
     model = typed(data)
     validate_typed(model, text)
-    folded, _, notes = fold_with_notes(model)
-    (pump,) = folded.candidates
-    fids = {f.feature_id: f.concept for f in pump.mcu.features}
-    assert fids["step:A:mcu_draw"] == DRAW and fids["step:A:mcu_draw:f_draw"] == "draws water"
-    assert fids["step:A:1"] == "A lid covers the tank."
-    assert {DRAW, "A lid covers the tank."} <= set(pump.source_support)
-    assert notes[0].went_to == "mcu_pump"
+    folded, rows, notes = fold_with_notes(model)
+    # Was MAT-1 (the step and operation stayed on the one part). Review of the delta F2:
+    # the tied step stays a part, the whole idea is a combination of the two, and
+    # nothing of the step or the operation lands on the component.
+    assert ids(folded) == ["mcu_pump", "mcu_draw"] and not notes
+    (whole,) = folded.combinations
+    assert set(whole.combination.member_ids) == {"mcu_pump", "mcu_draw"}
+    assert {f.feature_id: f.concept for f in whole.combination.features} == {
+        "step:A:1": "A lid covers the tank."
+    }
+    pump = folded.candidates[0]
+    assert [f.feature_id for f in pump.mcu.features] == ["f_pump"]
 
 
 @pytest.mark.parametrize(
@@ -561,8 +580,10 @@ def test_a_combination_naming_a_sub_part_reads_it_as_its_parent():
     two = folded.combinations[1].combination
     assert two.member_ids == ("mcu_pump", "mcu_filter")
     assert [(r.subject, r.object) for r in two.relationships] == [("mcu_pump", "mcu_filter")]
-    # The link that ends inside one part is kept in the fold record, not dropped silently.
-    assert ("mcu_filter", "mcu_carbon") in notes[0].links_in_record
+    # The Mac's review m2: the link that ends inside one part is a feature of the
+    # combination that stands, and the fold record names it.
+    assert ("mcu_filter", "mcu_carbon") in notes[0].links_carried
+    assert "assembly:A:link:comb_two:1" in {f.feature_id for f in two.features}
 
 
 def test_a_combination_inside_one_part_gives_that_part_its_quotes():
@@ -584,8 +605,16 @@ def test_a_combination_inside_one_part_gives_that_part_its_quotes():
     folded, rows = fold(typed(data))
     assert [k.combination.combination_id for k in folded.combinations] == ["comb_whole"]
     filt = next(c for c in folded.candidates if c.mcu.mcu_id == "mcu_filter")
-    assert "assembly:comb_inner:1" in {f.feature_id for f in filt.mcu.features}
+    assert "The carbon layer is made of coconut shell." in filt.source_support
     assert {r.item_id: (r.depth, r.parent) for r in rows}["comb_inner"] == (2, "mcu_filter")
+    # Condition (c): its quote and statement are the carbon layer's sentence, already a
+    # feature of the filter, so they are that one feature, each merge recorded.
+    notes = fold_with_notes(typed(data))[2]
+    merged = {(n.item_id, n.same_as) for n in notes if n.same_as}
+    assert {
+        ("assembly:A:comb_inner:statement", "sub:mcu_carbon"),
+        ("assembly:A:comb_inner:1", "sub:mcu_carbon"),
+    } <= merged
 
 
 def test_a_combination_that_becomes_a_copy_is_merged_with_its_quotes():
@@ -601,6 +630,9 @@ def test_a_combination_that_becomes_a_copy_is_merged_with_its_quotes():
     (whole,) = folded.combinations
     assert "The filter holds a carbon layer." in whole.source_support
     assert {r.item_id: (r.depth, r.parent) for r in rows}["comb_again"] == (2, "comb_whole")
+    # The Mac's review m2: the merged combination's statement stays something to show.
+    concepts = {f.feature_id: f.concept for f in whole.combination.features}
+    assert concepts["assembly:A:comb_again:statement"] == "The filter holds a carbon layer."
 
 
 def test_sub_parts_stated_fields_links_and_questions_stay():
@@ -616,12 +648,16 @@ def test_sub_parts_stated_fields_links_and_questions_stay():
     validate_typed(model, TEXT)
     folded, _ = fold(model)
     filt = next(c for c in folded.candidates if c.mcu.mcu_id == "mcu_filter")
-    fids = {f.feature_id for f in filt.mcu.features}
-    assert {"sub:mcu_carbon:field:mechanism", "sub:mcu_carbon:mechanism"} <= fids
     assert [(r.subject, r.object) for r in filt.mcu.relationships] == [
         ("sub:mcu_carbon:f_layer", "sub:mcu_carbon:f_shell")
     ]
     assert "How thick is the layer?" in filt.unresolved_questions
+    # Condition (c): the stated mechanism is the sub-part's own sentence, so it is that
+    # one feature, recorded. The sub-part's own "mechanism" feature has the shell's words
+    # but is the model's own, and a link end: kept as answered (review of the delta F4).
+    merged = {(n.item_id, n.same_as) for n in fold_with_notes(model)[2] if n.same_as}
+    assert merged == {("sub:mcu_carbon:field:mechanism", "sub:mcu_carbon")}
+    assert "sub:mcu_carbon:mechanism" in {f.feature_id for f in filt.mcu.features}
 
 
 def test_step_ids_are_named_by_reading_and_two_readings_merge():
@@ -634,13 +670,17 @@ def test_step_ids_are_named_by_reading_and_two_readings_merge():
     ]
     b, _ = fold(typed(data))
     fa, fb = a.combinations[0].combination.features, b.combinations[0].combination.features
-    assert [f.feature_id for f in fa] == ["step:A:1"] and [f.feature_id for f in fb] == ["step:B:1"]
+    assert [f.feature_id for f in fa] == ["step:A:1", "behaviour:A:mcu_valve:1"]
+    assert [f.feature_id for f in fb] == ["step:B:1", "behaviour:B:mcu_valve:1"]
     merged = a.combinations[0].combination.model_dump()
     merged["features"] = [f.model_dump() for f in (*fa, *fb)]
     MCUCombination.model_validate(merged)
 
 
-def test_one_top_level_part_takes_its_attached_step():
+def test_f2_one_component_and_a_step_tied_to_it_are_two_parts_needing_the_whole_idea():
+    """Was: one top-level part took its attached step. Review of the delta F2: a step
+    never lands on a component, so with one other candidate the tied step stays a part
+    and the two need the whole-idea combination."""
     text = "A pump moves water. Step 1: the pump draws water from the tank."
     step = part("mcu_draw", "Draw", [DRAW], kind="METHOD_STEP", carried_by=("mcu_pump",))
     data = answer(
@@ -650,12 +690,7 @@ def test_one_top_level_part_takes_its_attached_step():
         ],
         combinations=[],
     )
-    model = typed(data)
-    validate_typed(model, text)
-    folded, _ = fold(model)
-    (pump,) = folded.candidates
-    assert DRAW in pump.source_support
-    assert "step:A:mcu_draw" in {f.feature_id for f in pump.mcu.features}
+    assert refused(data, text) == WHOLE_IDEA_COUNT
 
 
 def test_the_record_holds_ids_and_counts_only_and_the_idea_kind_note_counts_disagreement():
@@ -674,9 +709,9 @@ def test_the_record_holds_ids_and_counts_only_and_the_idea_kind_note_counts_disa
     assert not idea_kind_note({"decompose_a": record, "decompose_b": record})["idea_kind_differs"]
 
 
-def test_r2_one_part_with_sub_parts_and_no_whole_idea_is_not_split_up():
-    """Option A review round 2 NEW-MAT-1: with no whole-idea combination the one part
-    keeps its sub-parts, and a step tied to a sub-part lands on that one part."""
+def test_m2_one_part_with_sub_parts_and_no_whole_idea_is_refused():
+    """Was option A review round 2 NEW-MAT-1 (the one part kept its sub-parts). The Mac's
+    review M1, M2: one top-level part holding the others is never accepted."""
     text = (
         "A pump moves water through a filter. The filter holds a carbon layer. "
         "Step 1: the pump draws water from the tank."
@@ -700,11 +735,7 @@ def test_r2_one_part_with_sub_parts_and_no_whole_idea_is_not_split_up():
         ],
         combinations=[],
     )
-    model = typed(data)
-    validate_typed(model, text)
-    folded, _, notes = fold_with_notes(model)
-    assert ids(folded) == ["mcu_pump"] and not folded.combinations
-    assert notes[0].went_to == "mcu_pump"
+    assert refused(data, text) == ONE_PARENT_NO_WHOLE
 
 
 def test_r2_a_step_note_names_the_combination_that_stands():
@@ -845,70 +876,6 @@ def _wrapped(**kw: Any) -> dict[str, Any]:
     )
 
 
-def test_a_wrapper_becomes_the_whole_idea_combination_with_everything_it_states():
-    model = typed(_wrapped())
-    validate_typed(model, WRAP_TEXT)
-    folded, rows, notes = fold_with_notes(model)
-    assert ids(folded) == ["mcu_pump", "mcu_filter"]  # the wrapper is not a target
-    (whole,) = folded.combinations
-    combination = whole.combination
-    assert combination.combination_id == "comb_whole_mcu_purifier"
-    assert combination.member_ids == ("mcu_pump", "mcu_filter")
-    assert combination.statement == "The purifier cleans water at home."
-    assert "The purifier never runs dry." in whole.source_support
-    concepts = {f.feature_id: f.concept for f in combination.features}
-    assert concepts["wrap:A:mcu_purifier:f_clean"] == "cleans water"
-    assert concepts["wrap:A:mcu_purifier:behaviour:1"] == "The purifier never runs dry."
-    assert concepts["wrap:A:link:mcu_purifier:1"] == "cleans water at home"
-    assert "step:A:mcu_draw" in concepts and notes[0].went_to == combination.combination_id
-    # Its questions, and those of a step it carried, are the reading's (strict side).
-    assert folded.global_unknowns == ("What flow rate?", "How fast does it draw?")
-    assert not any(c.unresolved_questions for c in folded.candidates)
-    record = typed_record(model, rows, notes)
-    assert record["shape"] == "WRAPPER" and record["wrapper"] == "mcu_purifier"
-    assert record["wrapper_questions_to_global"] == 2
-    assert record["lifted_sub_parts"] == ["mcu_pump", "mcu_filter"]
-    assert record["top_level_parts"] == 2
-    assert ("mcu_purifier", "WRAPPER", 1, "comb_whole_mcu_purifier") in {
-        (r.item_id, r.kind, r.depth, r.parent) for r in rows
-    }
-
-
-def test_a_wrappers_link_stays_something_a_source_has_to_show():
-    """Build thread change 1: the wrapper's link between its own features is a feature
-    commitment of the whole-idea combination, so a source lacking it does not meet it."""
-    from novelty_harness.evidence.mapping.dimensions import (
-        build_combination_comparison_profile,
-        build_proposition,
-    )
-
-    folded, _ = fold(typed(_wrapped()))
-    (whole,) = folded.combinations
-    profile = build_combination_comparison_profile(
-        whole.combination, tuple(c.mcu for c in folded.candidates)
-    )
-    commitments = [c.text for c in build_proposition(profile).commitments]
-    assert "cleans water at home" in commitments
-
-
-def test_a_wrapper_that_cannot_be_converted_is_kept_and_counted():
-    one = _wrapped()
-    one["candidates"] = [c for c in one["candidates"] if c["mcu"]["mcu_id"] != "mcu_filter"]
-    assert shape_of(typed(one)) == Shape(
-        "WRAPPED_KEPT", wrapper="mcu_purifier", reason="ONE_SUB_PART"
-    )
-    folded, _ = fold(typed(one))
-    assert ids(folded) == ["mcu_purifier"]
-    linked = _wrapped()
-    linked["combinations"] = [combo("comb_x", ["mcu_pump", "mcu_filter"], [DRAW])]
-    linked["combinations"][0]["combination"]["relationships"] = [
-        {"subject": "mcu_purifier", "relation": "draws", "object": "mcu_pump"}
-    ]
-    model = typed(linked)
-    assert shape_of(model).reason == "LINK_NAMES_WRAPPER"
-    assert typed_record(model, fold(model)[1])["shape"] == "WRAPPED_KEPT"
-
-
 def test_without_sub_parts_or_above_8_the_answer_is_read_as_answered():
     assert shape_of(typed(answer())) == Shape("AS_ANSWERED")  # 9 parts in total
     plain_answer = answer()
@@ -917,43 +884,6 @@ def test_without_sub_parts_or_above_8_the_answer_is_read_as_answered():
     ]
     model = typed(plain_answer)
     assert reshape(model) == (model, Shape("AS_ANSWERED"))
-
-
-def test_two_wrapped_readings_merge_in_reconciliation_without_a_collision():
-    """Wrapper review MAT-1: wrapper features are named by reading, so reconciliation's
-    merge of two equal whole-idea combinations (union of features, re-validated) keeps
-    both readings' words, even where they differ."""
-    from novelty_harness.domain.mcu import MCUCombination
-
-    b = _wrapped(strategy="RELATIONSHIP_FOCUSED", prompt_version=TYPED_B_VERSION)
-    b["candidates"][0]["mcu"]["features"][1]["concept"] = "at home"
-    b["candidates"][0]["mcu"]["purpose"] = "cleans water"
-    folded = [fold(typed(d))[0] for d in (_wrapped(), b)]
-    for model in (typed(_wrapped()), typed(b)):
-        validate_typed(model, WRAP_TEXT)
-    (left,), (right,) = (f.combinations for f in folded)
-    merged = MCUCombination.model_validate(
-        {
-            **left.combination.model_dump(),
-            "features": tuple(
-                dict.fromkeys((*left.combination.features, *right.combination.features))
-            ),
-        }
-    )
-    ids_ = {f.feature_id for f in merged.features}
-    assert {"wrap:A:mcu_purifier:f_home", "wrap:B:mcu_purifier:f_home"} <= ids_
-    assert {"wrap:A:link:mcu_purifier:1", "wrap:B:link:mcu_purifier:1"} <= ids_
-
-
-def test_a_wrapper_feature_named_like_a_link_never_collides():
-    data = _wrapped()
-    data["candidates"][0]["mcu"]["features"][0]["feature_id"] = "link:1"
-    data["candidates"][0]["mcu"]["relationships"][0]["subject"] = "link:1"
-    model = typed(data)
-    validate_typed(model, WRAP_TEXT)
-    (whole,) = fold(model)[0].combinations
-    ids_ = [f.feature_id for f in whole.combination.features]
-    assert len(ids_) == len(set(ids_))
 
 
 def test_lift_review_m2_m3_lifted_parts_keep_the_parents_questions_and_counts_are_exact():
@@ -975,6 +905,285 @@ def test_lift_review_m2_m3_lifted_parts_keep_the_parents_questions_and_counts_ar
     assert (
         "What flow rate?" in questions["mcu_pump"] and "What flow rate?" in questions["mcu_filter"]
     )
-    repeated = _wrapped(global_unknowns=["What flow rate?"])
-    assert shape_of(typed(repeated)).questions_to_global == 1
-    assert fold(typed(repeated))[0].global_unknowns == ("What flow rate?", "How fast does it draw?")
+
+
+def _shape(kind: str, strategy: str) -> dict[str, Any]:
+    """The same idea answered in three shapes; each ends with the pump and the filter as
+    parts and one whole-idea combination."""
+    version = TYPED_A_VERSION if strategy == "INDEPENDENCE_FOCUSED" else TYPED_B_VERSION
+    pump = part(
+        "mcu_pump", "Pump", ["A pump moves water through a filter."], features=(("f_pump", "pump"),)
+    )
+    filt = part(
+        "mcu_filter",
+        "Filter",
+        ["The filter holds a carbon layer."],
+        features=(("f_filter", "filter"),),
+    )
+    whole = ["The purifier cleans water at home."]
+    if kind == "LIFTED":
+        filt["parent_id"] = "mcu_pump"  # the whole idea names the sub-part: read as its parent
+    members = ["mcu_pump", "mcu_filter"]
+    return answer(
+        strategy=strategy,
+        prompt_version=version,
+        candidates=[pump, filt],
+        combinations=[combo("comb_whole", members, whole, whole=True)],
+    )
+
+
+@pytest.mark.parametrize(
+    "left,right",
+    [("LIFTED", "AS_ANSWERED"), ("AS_ANSWERED", "LIFTED")],
+)
+def test_mixed_shapes_reconcile_to_the_same_parts_and_one_whole_idea(left, right):
+    """Build thread: two readings of one idea in different shapes reach reference
+    reconciliation with the same parts and one whole-idea combination each, and merge
+    with no id collision."""
+    from novelty_harness.mcu.reference_models import ReconciliationPlanV1
+    from novelty_harness.mcu.reference_reconciliation import construct_reconciliation
+    from novelty_harness.mcu.source_inventory import build_source_inventory
+    from tests.fixtures.reference_batch import identity_reference_plan
+
+    readings = []
+    for kind, strategy in ((left, "INDEPENDENCE_FOCUSED"), (right, "RELATIONSHIP_FOCUSED")):
+        model = typed(_shape(kind, strategy))
+        validate_typed(model, WRAP_TEXT)
+        assert shape_of(model).kind == kind
+        folded = fold(model)[0]
+        assert ids(folded) == ["mcu_pump", "mcu_filter"]
+        (whole,) = folded.combinations
+        assert set(whole.combination.member_ids) == {"mcu_pump", "mcu_filter"}
+        readings.append(folded)
+    cir = idea(WRAP_TEXT)
+    inventory = build_source_inventory(cir, *readings)
+    plan = identity_reference_plan(inventory)
+    strategy = {r.ref_id: (r.strategy, r.owner_id) for r in inventory.references}
+    group_of = {
+        strategy[r["source_ref_id"]][1]: r["output_group_ids"]
+        for r in plan["resolutions"]
+        if strategy[r["source_ref_id"]][0] == "INDEPENDENCE_FOCUSED"
+    }
+    used = set()
+    for r in plan["resolutions"]:
+        kind, owner = strategy[r["source_ref_id"]]
+        if kind == "RELATIONSHIP_FOCUSED":
+            r["output_group_ids"] = group_of[owner]
+        used.update(r["output_group_ids"])
+    plan["groups"] = [g for g in plan["groups"] if g["group_id"] in used]
+    built = construct_reconciliation(cir, inventory, ReconciliationPlanV1.model_validate(plan))
+    assert len(built.candidates) == 2
+    (merged,) = built.combinations
+    fids = [f.feature_id for f in merged.combination.features]
+    assert len(fids) == len(set(fids))
+
+
+def test_m1_a_component_holding_sub_parts_needs_the_whole_idea_and_then_stays_a_target():
+    """The Mac's review M1 (the pump probe): one component holding the others is refused,
+    with a note that moves nothing; once the whole-idea combination is added the lift
+    applies and the component stays a part (a target). Build thread condition 1: a
+    whole-idea combination naming only the sub-parts holds every part after the lift,
+    recorded (one naming only the wrapper cannot exist: a combination has 2 members)."""
+    data = _wrapped()
+    assert refused(data, WRAP_TEXT) == ONE_PARENT_NO_WHOLE
+    data["combinations"] = [
+        combo(
+            "comb_w",
+            ["mcu_pump", "mcu_filter"],
+            ["The purifier cleans water at home."],
+            whole=True,
+        )
+    ]
+    model = typed(data)
+    validate_typed(model, WRAP_TEXT)
+    folded, rows, notes = fold_with_notes(model)
+    assert ids(folded) == ["mcu_purifier", "mcu_pump", "mcu_filter"]
+    (whole,) = folded.combinations
+    assert set(whole.combination.member_ids) == {"mcu_purifier", "mcu_pump", "mcu_filter"}
+    record = typed_record(model, rows, notes)
+    assert record["shape"] == "LIFTED"
+    assert record["lifted_sub_parts"] == ["mcu_pump", "mcu_filter"]
+    assert "wrapper" not in record and record["top_level_parts"] == 3
+
+
+def _one_holding(subs: int) -> dict[str, Any]:
+    data = _wrapped()
+    data["candidates"] = data["candidates"][:1] + [
+        part(f"mcu_s{n}", f"S{n}", ["A pump moves water through a filter."], parent="mcu_purifier")
+        for n in range(subs)
+    ]
+    return data
+
+
+@pytest.mark.parametrize("whole", [False, True])
+def test_m2_one_part_holding_more_than_8_is_refused_whatever_else(whole):
+    """The Mac's review M2: one top-level part with 8 sub-parts (9 in all) was accepted as
+    answered; it is now refused by name, with or without a whole-idea combination."""
+    data = _one_holding(8)
+    if whole:
+        data["combinations"] = [
+            combo(
+                "comb_w", ["mcu_s0", "mcu_s1"], ["The purifier cleans water at home."], whole=True
+            )
+        ]
+    assert refused(data, WRAP_TEXT) == ONE_PARENT_TOO_MANY
+    assert refused(_one_holding(7), WRAP_TEXT) == ONE_PARENT_NO_WHOLE  # 8 in all
+
+
+def test_m3_a_sub_parts_behaviour_goes_to_the_whole_idea_named_by_reading_and_part():
+    data = answer(strategy="RELATIONSHIP_FOCUSED", prompt_version=TYPED_B_VERSION)
+    data["candidates"][2]["behaviours"] = ["Only indoors."]
+    folded, _ = fold(typed(data))
+    (whole,) = folded.combinations
+    fids = [f.feature_id for f in whole.combination.features]
+    assert fids == ["step:B:1", "behaviour:B:mcu_carbon:1", "behaviour:B:mcu_valve:1"]
+    filt = next(c for c in folded.candidates if c.mcu.mcu_id == "mcu_filter")
+    assert not any("behaviour" in f.feature_id for f in filt.mcu.features)
+
+
+def test_m3_a_part_whose_only_quote_is_its_behaviour_keeps_it():
+    """Build thread condition (a): a behaviour sentence leaves a part's support only when
+    nothing else of the part cites it; no part ends with empty support."""
+    never = "The valve never opens while the pump runs."
+    data = answer()
+    data["candidates"][3] = part(
+        "mcu_valve", "Valve", [never], features=(("f_valve", "valve"),), behaviours=(never,)
+    )
+    model = typed(data)
+    validate_typed(model, TEXT)
+    folded, _ = fold(model)
+    valve = next(c for c in folded.candidates if c.mcu.mcu_id == "mcu_valve")
+    assert valve.source_support == (never,)
+    (whole,) = folded.combinations
+    assert never in whole.source_support
+    assert ("behaviour:A:mcu_valve:1", never) in {
+        (f.feature_id, f.concept) for f in whole.combination.features
+    }
+
+
+def test_m3_with_a_single_part_and_no_whole_idea_its_behaviour_stays_on_it():
+    text = "A valve opens when the tank is full. The valve never opens while the pump runs."
+    never = "The valve never opens while the pump runs."
+    data = answer(
+        candidates=[
+            part(
+                "mcu_valve",
+                "Valve",
+                ["A valve opens when the tank is full."],
+                features=(("f_valve", "valve"),),
+                behaviours=(never,),
+            )
+        ],
+        combinations=[],
+    )
+    model = typed(data)
+    validate_typed(model, text)
+    (valve,) = fold(model)[0].candidates
+    assert ("behaviour:A:mcu_valve:1", never) in {
+        (f.feature_id, f.concept) for f in valve.mcu.features
+    }
+    assert never in valve.source_support
+
+
+def test_m2_a_link_inside_one_part_is_a_feature_in_the_words_that_ground_it():
+    data = answer()
+    data["candidates"][2]["mcu"]["features"].append(
+        {"feature_id": "f_layer", "concept": "carbon layer"}
+    )
+    extra = combo(
+        "comb_two",
+        ["mcu_pump", "mcu_filter", "mcu_carbon"],
+        ["A pump moves water through a filter.", "The filter holds a carbon layer."],
+    )
+    extra["combination"]["relationships"] = [
+        {"subject": "mcu_filter", "relation": "holds", "object": "mcu_carbon"}
+    ]
+    data["combinations"].append(extra)
+    model = typed(data)
+    validate_decomposition(plain(model), TEXT)  # the v4 check grounds the link
+    validate_typed(model, TEXT)
+    two = fold(model)[0].combinations[1].combination
+    concepts = {f.feature_id: f.concept for f in two.features}
+    assert concepts["assembly:A:link:comb_two:1"] == "The filter holds a carbon layer."
+
+
+def _reconciled(a: TypedDecomposition, b: TypedDecomposition):
+    from novelty_harness.mcu.reference_models import ReconciliationPlanV1
+    from novelty_harness.mcu.reference_reconciliation import construct_reconciliation
+    from novelty_harness.mcu.source_inventory import build_source_inventory
+    from tests.fixtures.reference_batch import identity_reference_plan
+
+    readings = [fold(m)[0] for m in (a, b)]
+    cir = idea(WRAP_TEXT)
+    inventory = build_source_inventory(cir, *readings)
+    plan = identity_reference_plan(inventory)
+    strategy = {r.ref_id: (r.strategy, r.owner_id) for r in inventory.references}
+    group_of = {
+        strategy[r["source_ref_id"]][1]: r["output_group_ids"]
+        for r in plan["resolutions"]
+        if strategy[r["source_ref_id"]][0] == "INDEPENDENCE_FOCUSED"
+    }
+    used = set()
+    for r in plan["resolutions"]:
+        kind, owner = strategy[r["source_ref_id"]]
+        if kind == "RELATIONSHIP_FOCUSED":
+            r["output_group_ids"] = group_of[owner]
+        used.update(r["output_group_ids"])
+    plan["groups"] = [g for g in plan["groups"] if g["group_id"] in used]
+    return construct_reconciliation(cir, inventory, ReconciliationPlanV1.model_validate(plan))
+
+
+@pytest.mark.parametrize("differ", ["step", "behaviour"])
+def test_behaviour_differences_reconcile_exactly_as_step_differences(differ):
+    """Build thread condition (b): ids named by reading never collide, and a difference
+    between the readings' behaviour features is handled as one in step features: both
+    readings' features stand on the one whole-idea combination, nothing else moves."""
+    sentence = "The purifier never runs dry."
+    a = _shape("AS_ANSWERED", "INDEPENDENCE_FOCUSED")
+    b = _shape("LIFTED", "RELATIONSHIP_FOCUSED")
+    if differ == "step":
+        b["combinations"][0]["operation"] = [{"quote": sentence, "involves": ["mcu_pump"]}]
+        expect = "step:B:1"
+    else:
+        b["candidates"][0]["behaviours"] = [sentence]
+        expect = "behaviour:B:mcu_pump:1"
+    built = _reconciled(typed(a), typed(b))
+    assert len(built.candidates) == 2
+    (merged,) = built.combinations
+    concepts = {f.feature_id: f.concept for f in merged.combination.features}
+    assert concepts == {expect: sentence}
+    assert sentence in merged.source_support
+
+
+def test_f1_fold_features_of_two_readings_never_collide_in_reconciliation():
+    """Review of the delta F1: two readings each merge a combination into the whole idea
+    with a different statement; the assembly features are named by reading, so
+    reference reconciliation's merge of the two whole-idea combinations holds both."""
+    pump, filt = "A pump moves water through a filter.", "The filter holds a carbon layer."
+    a = _shape("AS_ANSWERED", "INDEPENDENCE_FOCUSED")
+    b = _shape("AS_ANSWERED", "RELATIONSHIP_FOCUSED")
+    a["combinations"].append(combo("comb_2", ["mcu_pump", "mcu_filter"], [pump]))
+    b["combinations"].append(combo("comb_2", ["mcu_pump", "mcu_filter"], [filt]))
+    built = _reconciled(typed(a), typed(b))
+    (merged,) = built.combinations
+    concepts = {f.feature_id: f.concept for f in merged.combination.features}
+    assert concepts["assembly:A:comb_2:statement"] == pump
+    assert concepts["assembly:B:comb_2:statement"] == filt
+
+
+def test_f4_a_link_end_is_never_merged_away():
+    """Review of the delta F4: a sub-part's two features worded alike, joined by a link,
+    stay two features (the model's own, and link ends); the link is kept as answered."""
+    data = answer()
+    sub = data["candidates"][2]
+    sub["mcu"]["features"] = [
+        {"feature_id": "f_a", "concept": "carbon layer"},
+        {"feature_id": "f_b", "concept": "Carbon layer"},
+    ]
+    sub["mcu"]["relationships"] = [{"subject": "f_a", "relation": "holds", "object": "f_b"}]
+    folded = fold(typed(data))[0]
+    filt = next(c for c in folded.candidates if c.mcu.mcu_id == "mcu_filter")
+    assert {"sub:mcu_carbon:f_a", "sub:mcu_carbon:f_b"} <= {f.feature_id for f in filt.mcu.features}
+    assert [(r.subject, r.object) for r in filt.mcu.relationships] == [
+        ("sub:mcu_carbon:f_a", "sub:mcu_carbon:f_b")
+    ]

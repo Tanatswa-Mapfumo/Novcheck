@@ -18,13 +18,14 @@ def trusted(request) -> str:
     return "\n".join(b.text for b in request["context"] if b.trusted_instruction)
 
 
-async def run(tmp_path, answers, *, model=TypedDecomposition, version=TYPED_A_VERSION):
+async def run(tmp_path, answers, *, model=TypedDecomposition, version=TYPED_A_VERSION, text=None):
     provider = SequentialProvider(answers)
     runner = AlphaSemanticRunner(provider, recovery_dir=tmp_path, step_guards=True)
+    cir = idea() if text is None else idea(text)
     result = await runner.run(
         SemanticTaskSpec("decompose_a", version, model),
         "Decompose.",
-        [ContextBlock(label="canonical_idea", text=idea().model_dump_json())],
+        [ContextBlock(label="canonical_idea", text=cir.model_dump_json())],
     )
     return result, provider.requests, runner
 
@@ -134,8 +135,11 @@ def test_the_report_reads_the_split_and_the_reader_says_what_was_carried():
     text = "\n".join(_typed_split_lines(BackgroundNotice(items=(), typed_split=split)))
     assert "different kinds of idea (reading A: device, reading B: method)" in text
     assert "mcu\\_carbon (content or material): a sub-part of mcu\\_filter, depth 2." in text
-    assert "mcu\\_valve (component): 1 behaviour(s) kept as features a source has to show." in text
-    assert "comb\\_whole (your idea as a whole): 1 operating step(s) attached" in text
+    assert "mcu\\_valve (component): 1 behaviour(s), attached to your idea as a whole" in text
+    assert (
+        "comb\\_whole (your idea as a whole): 1 feature(s) from operating steps and 1 "
+        "behaviour(s) attached" in text
+    )
     assert "combinations across two parents were not judged" in text
     assert _typed_split_lines(None) == []
     broken = json.loads(json.dumps(record))
@@ -214,22 +218,123 @@ def test_c2_the_reader_lists_where_each_attached_step_went():
     )
 
 
-def test_the_reader_says_when_a_hierarchy_was_lifted_or_a_wrapper_converted():
-    """Lift review m2: the reader says a sub-part was lifted, and that a wrapper was read
-    as the idea as a whole."""
+def test_the_reader_says_when_a_hierarchy_was_lifted():
+    """Lift review m2: the reader says a sub-part was lifted (the wrapper conversion and
+    its line are gone: the Mac's review M1)."""
     from novelty_harness.mcu.typed_decomposition import fold, typed_record
     from novelty_harness.reporting.background_notice import BackgroundNotice, _typed_split
     from novelty_harness.reporting.reader import _typed_split_lines
-    from tests.unit.mcu.test_typed_decomposition import _with_subs, _wrapped, typed
+    from tests.unit.mcu.test_typed_decomposition import _with_subs, typed
 
     lifted = typed(_with_subs(("mcu_lid", "mcu_meter", "mcu_tank", "mcu_hose")))
-    wrapped = typed(_wrapped())
     a = typed_record(lifted, fold(lifted)[1])
-    b = typed_record(wrapped, fold(wrapped)[1])
-    record = json.loads(json.dumps({"typed_decompositions": {"decompose_a": a, "decompose_b": b}}))
+    record = json.loads(json.dumps({"typed_decompositions": {"decompose_a": a, "decompose_b": a}}))
     text = "\n".join(
         _typed_split_lines(BackgroundNotice(items=(), typed_split=_typed_split(record)))
     )
     assert "mcu\\_carbon (content or material): given as a sub-part of mcu\\_filter; judged" in text
-    assert "mcu\\_purifier: this reading gave your whole idea as one part holding" in text
-    assert "comb\\_whole\\_mcu\\_purifier" in text
+    assert "a part with sub-parts is judged as a group" in text
+
+
+@pytest.mark.asyncio
+async def test_too_many_top_level_answered_by_nesting_passes_retention(tmp_path):
+    """Build thread: a TOO_MANY_TOP_LEVEL re-ask answered by giving a part a parent_id
+    keeps every candidate where retention (ADR-114) looks, so it is accepted."""
+    flat = answer()
+    carbon = next(c for c in flat["candidates"] if c["mcu"]["mcu_id"] == "mcu_carbon")
+    carbon["parent_id"] = None  # 9 top-level parts
+    flat["combinations"][0]["combination"]["member_ids"].append("mcu_carbon")
+    result, requests, _ = await run(tmp_path, [flat, answer()])
+    assert isinstance(result, TypedDecomposition) and len(requests) == 2
+    assert "TYPED_MORE_THAN_8_TOP-LEVEL_CANDIDATES" in trusted(requests[1])
+    assert {c.mcu.mcu_id for c in result.candidates} == {
+        c["mcu"]["mcu_id"] for c in flat["candidates"]
+    }
+    nested = next(c for c in result.candidates if c.mcu.mcu_id == "mcu_carbon")
+    assert nested.parent_id == "mcu_filter"
+
+
+@pytest.mark.asyncio
+async def test_m1_the_pump_probe_ends_with_the_pump_as_a_target_and_passes_retention(tmp_path):
+    """The Mac's review M1: one component holding the others with no whole-idea
+    combination is re-asked by name; the answer adding the whole-idea combination keeps
+    every candidate, passes retention, and the component stays a part."""
+    from novelty_harness.mcu.typed_decomposition import fold
+    from tests.unit.mcu.test_typed_decomposition import WRAP_TEXT, _wrapped, combo
+
+    first = _wrapped()
+    later = _wrapped()
+    later["combinations"] = [
+        combo(
+            "comb_w", ["mcu_pump", "mcu_filter"], ["The purifier cleans water at home."], whole=True
+        )
+    ]
+    result, requests, _ = await run(tmp_path, [first, later], text=WRAP_TEXT)
+    assert isinstance(result, TypedDecomposition) and len(requests) == 2
+    assert "TYPED_ONE_TOP-LEVEL_PART_HOLDS_THE_OTHERS_AND_NO_WH" in trusted(requests[1])
+    assert "add the whole-idea combination" in trusted(requests[1])
+    folded, _ = fold(result)
+    assert "mcu_purifier" in {c.mcu.mcu_id for c in folded.candidates}
+
+
+PROBE_TEXT = (
+    "The purifier cleans water at home. A pump moves water. A filter holds carbon. "
+    "A valve stops flow. A tank holds water. A hose links the pump. A lid covers the tank. "
+    "A meter shows the flow. A light shows power."
+)
+PROBE_PARTS = (
+    ("mcu_pump", "A pump moves water.", "pump"),
+    ("mcu_filter", "A filter holds carbon.", "filter"),
+    ("mcu_valve", "A valve stops flow.", "valve"),
+    ("mcu_tank", "A tank holds water.", "tank"),
+    ("mcu_hose", "A hose links the pump.", "hose"),
+    ("mcu_lid", "A lid covers the tank.", "lid"),
+    ("mcu_meter", "A meter shows the flow.", "meter"),
+    ("mcu_light", "A light shows power.", "light"),
+)
+
+
+def _probe(tops: int) -> dict:
+    """The purifier, then the eight parts: the first ``tops`` of them top-level, the rest
+    under the purifier."""
+    from tests.unit.mcu.test_typed_decomposition import combo
+
+    candidates = [
+        part(
+            "mcu_purifier",
+            "Purifier",
+            ["The purifier cleans water at home."],
+            features=(("f_clean", "cleans water"),),
+        )
+    ]
+    for n, (pid, sentence, word) in enumerate(PROBE_PARTS):
+        candidates.append(
+            part(
+                pid,
+                word,
+                [sentence],
+                features=((f"f_{word}", word),),
+                parent=None if n < tops else "mcu_purifier",
+            )
+        )
+    members = ["mcu_purifier", *(p[0] for p in PROBE_PARTS[:tops])]
+    combinations = (
+        [combo("comb_whole", members, ["The purifier cleans water at home."], whole=True)]
+        if tops
+        else []
+    )
+    return answer(candidates=candidates, combinations=combinations)
+
+
+@pytest.mark.asyncio
+async def test_m2_the_one_plus_8_probe_is_refused_and_its_re_ask_passes_retention(tmp_path):
+    """The Mac's review M2: one part holding 8 sub-parts is refused by name; an answer
+    with up to 8 top-level parts and the whole-idea combination keeps every candidate
+    and passes retention."""
+    result, requests, _ = await run(tmp_path, [_probe(0), _probe(6)], text=PROBE_TEXT)
+    assert isinstance(result, TypedDecomposition) and len(requests) == 2
+    assert "TYPED_ONE_TOP-LEVEL_PART_HOLDS_MORE_THAN_8_PARTS" in trusted(requests[1])
+    assert {c.mcu.mcu_id for c in result.candidates} == {
+        "mcu_purifier",
+        *(p[0] for p in PROBE_PARTS),
+    }

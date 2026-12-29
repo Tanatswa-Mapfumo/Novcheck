@@ -356,3 +356,33 @@ def test_s2_never_empties_both_readings_through_a_step_or_a_chain() -> None:
         [combo("comb_b", ["mcu_h", "mcu_x"], [v])],
     )
     assert apply_structural_scope(chain_a, chain_b)[2] == ()
+
+
+def test_adr140_without_s1_a_step_stays_and_the_whole_configuration_still_leaves() -> None:
+    """ADR-140 (typed-decomposition-v1): S1 is off, S2 applies as before."""
+    whole = "The gear and the widget work as one."
+    a = reading(
+        "INDEPENDENCE_FOCUSED",
+        [*PARTS, *STEPS],
+        [
+            combo("comb_a", ["mcu_g", "mcu_w"], [whole], [("mcu_g", "mcu_w")]),
+            combo("comb_steps", ["mcu_s1", "mcu_s2"], [WHOLE]),
+        ],
+    )
+    b = reading(
+        "RELATIONSHIP_FOCUSED",
+        [
+            part("mcu_all", [whole], ["gear", "widget"]),
+            part("mcu_bg", [G], ["gear"]),
+            part("mcu_bw", [W], ["widget"]),
+        ],
+        [combo("comb_b", ["mcu_all", "mcu_bg", "mcu_bw"], [f"{whole} {L} {WHOLE}"])],
+    )
+    with_s1 = apply_structural_scope(a, b)[2]
+    assert any(r.rule == "step" for r in with_s1)
+    left, right, records = apply_structural_scope(a, b, steps=False)
+    assert ids(left)[0] == ["mcu_g", "mcu_w", "mcu_s1", "mcu_s2"]
+    assert ids(right)[0] == ["mcu_bg", "mcu_bw"]
+    assert [(r.reading, r.rule, r.item_id) for r in records] == [
+        ("B", "whole-configuration", "mcu_all")
+    ]
