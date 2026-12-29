@@ -105,6 +105,11 @@ class AlphaSettings(BaseSettings):
     # ADR-125 onward (Proposed): research verdict rules, comma-separated, each named by
     # the approval record; only with scoped-v1. Empty (the default) changes nothing.
     verdict_rules: str = ""
+    # ADR-137 (Proposed): source-guard-v1 drops every search result dated after the
+    # run's as_of or undated, and every result on excluded_sources (comma-separated
+    # DOIs, OpenAlex ids or URLs). Marked reference-profile live smoke runs only.
+    source_guard: Literal["off", "source-guard-v1"] = "off"
+    excluded_sources: str = ""
 
     @property
     def verdict_rule_names(self) -> tuple[str, ...]:
@@ -200,6 +205,16 @@ class AlphaSettings(BaseSettings):
                 "a search-plan review failure permission requires a marked reference-profile "
                 "live smoke run"
             )
+        return self
+
+    @model_validator(mode="after")
+    def bound_source_guard(self) -> "AlphaSettings":
+        if self.excluded_sources.strip() and self.source_guard == "off":
+            raise ValueError("excluded sources need source-guard-v1")
+        if self.source_guard != "off" and not (
+            self.live_smoke_run and self.execution_profile == "private-alpha-reference-batch-v1"
+        ):
+            raise ValueError("source-guard-v1 requires a marked reference-profile live smoke run")
         return self
 
     @model_validator(mode="after")
@@ -301,6 +316,8 @@ _OVERLAY_FIELDS = frozenset(
         "disagreement_scope",
         "verdict_rules",
         "probe_full_run_calls",
+        "source_guard",
+        "excluded_sources",
     }
 )
 

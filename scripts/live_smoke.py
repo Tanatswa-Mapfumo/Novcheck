@@ -73,6 +73,7 @@ MODEL = "deepseek-v4-pro"
 # DeepSeek's pricing page, read 29 Dec 2026. A model not named here is refused. Only the
 # default model takes --price-input/--price-output (unchanged); any other model's prices
 # come from this table alone and price arguments are refused.
+SOURCE_GUARD = "source-guard-v1"  # ADR-137
 MODEL_PRICES: dict[str, dict[str, tuple[float, float]]] = {
     "deepseek-v4-pro": {"off_peak": (0.66, 1.98), "peak": (1.32, 3.96)},
     "deepseek-flash": {"off_peak": (0.15, 0.60), "peak": (0.30, 1.20)},
@@ -261,10 +262,14 @@ def overrides(
     disagreement_scope: str = DEFAULT_DISAGREEMENT_SCOPE,
     verdict_rules: tuple[str, ...] = (),
     model: str = MODEL,
+    source_guard: str | None = None,
+    excluded_sources: tuple[str, ...] = (),
 ) -> dict[str, str]:
     validate_run_bounds(cap, deadline)
     if model not in MODEL_PRICES:
         raise ValueError(f"model {model!r} is not in the kit's price table")
+    if excluded_sources and source_guard is None:
+        raise ValueError("excluded sources need --source-guard")
     values = {
         "NOVCHECK_ALPHA_MODEL": model,
         "NOVCHECK_ALPHA_MAX_MODEL_CALLS": str(cap),
@@ -328,6 +333,9 @@ def overrides(
         ):
             raise ValueError(f"verdict rules need scoped-v1 and must be in {VERDICT_RULES}")
         values[VERDICT_RULES_KEY] = ",".join(sorted(set(verdict_rules)))
+    if source_guard is not None:  # ADR-137; absent by default
+        values["NOVCHECK_ALPHA_SOURCE_GUARD"] = source_guard
+        values["NOVCHECK_ALPHA_EXCLUDED_SOURCES"] = ",".join(excluded_sources)
     return values
 
 
@@ -434,6 +442,8 @@ def validate_approval(
     disagreement_scope: str = DEFAULT_DISAGREEMENT_SCOPE,
     verdict_rules: tuple[str, ...] = (),
     model: str = MODEL,
+    source_guard: str | None = None,
+    excluded_sources: tuple[str, ...] = (),
 ) -> list[str]:
     """Return every mismatch between the owner approval record and this run."""
     expected: dict[str, Any] = {
@@ -528,6 +538,17 @@ def validate_approval(
             f"disagreement_scope: expected {disagreement_scope!r}, found {found_disagreement!r}"
         )
     # ADR-125 onward: absent means none; each rule must be named, in sorted order.
+    # ADR-137: the source guard and its exclusion list are named exactly, or not at all.
+    if record.get("source_guard") != source_guard:
+        problems.append(
+            f"source_guard: expected {source_guard!r}, found {record.get('source_guard')!r}"
+        )
+    found_excluded = record.get("excluded_sources", [])
+    if found_excluded != sorted(set(excluded_sources)):
+        problems.append(
+            f"excluded_sources: expected {sorted(set(excluded_sources))!r}, "
+            f"found {found_excluded!r}"
+        )
     found_rules = record.get("verdict_rules", [])
     if found_rules != sorted(set(verdict_rules)):
         problems.append(
@@ -903,6 +924,8 @@ def preflight(
             and not _rules_conflict(rules)
             else (),
             model=getattr(args, "model", MODEL),
+            source_guard=getattr(args, "source_guard", None),
+            excluded_sources=getattr(args, "excluded_source_ids", ()),
         ).items()
     }
     checks.append(
@@ -1058,6 +1081,8 @@ def preflight(
                 disagreement_scope=getattr(args, "disagreement_scope", DEFAULT_DISAGREEMENT_SCOPE),
                 verdict_rules=tuple(getattr(args, "verdict_rule", None) or ()),
                 model=getattr(args, "model", MODEL),
+                source_guard=getattr(args, "source_guard", None),
+                excluded_sources=getattr(args, "excluded_source_ids", ()),
             )
             consumed = consumed_approvals(args.evidence_root)
             digest = hashlib.sha256(args.approval_record.read_bytes()).hexdigest()
@@ -1290,6 +1315,8 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
         disagreement_scope=getattr(args, "disagreement_scope", DEFAULT_DISAGREEMENT_SCOPE),
         verdict_rules=tuple(getattr(args, "verdict_rule", None) or ()),
         model=getattr(args, "model", MODEL),
+        source_guard=getattr(args, "source_guard", None),
+        excluded_sources=getattr(args, "excluded_source_ids", ()),
     )
     write_smoke_overlay(args.config, derived, values)
     settings = read_private_settings(derived)
@@ -1353,6 +1380,8 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
         or settings.stop_after_decomposition is not args.stop_after_decomposition
         or settings.decomposition_scope != args.decomposition_scope
         or settings.probe_full_run_calls != args.probe_full_run_cap
+        or settings.source_guard != (getattr(args, "source_guard", None) or "off")
+        or settings.excluded_sources != ",".join(getattr(args, "excluded_source_ids", ()))
         or settings.disagreement_scope
         != getattr(args, "disagreement_scope", DEFAULT_DISAGREEMENT_SCOPE)
         or settings.verdict_rule_names
@@ -1478,6 +1507,9 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     # ADR-136: the record's model must equal it; a model other than the default takes
     # its prices from MODEL_PRICES only.
     parser.add_argument("--model", default=MODEL)
+    # ADR-137: yardstick runs. The record names both exactly; needs --idea-file and --as-of.
+    parser.add_argument("--source-guard", choices=(SOURCE_GUARD,), default=None)
+    parser.add_argument("--exclude-sources", type=Path, default=None)
     parser.add_argument("--native-guard-dir", type=Path)
     # The owner-approved overall ledger ceiling; the approval record must name it.
     parser.add_argument("--overall-cap", type=int, default=OVERALL_CALL_CAP)
@@ -1589,9 +1621,28 @@ def resolve_model_prices(args: argparse.Namespace) -> str | None:
     return None
 
 
+def resolve_source_guard(args: argparse.Namespace) -> str | None:
+    """ADR-137: read the exclusion list; the guard needs a dated idea file."""
+    guard = getattr(args, "source_guard", None)
+    path = getattr(args, "exclude_sources", None)
+    args.excluded_source_ids = ()
+    if guard is None:
+        return None if path is None else "--exclude-sources needs --source-guard"
+    if getattr(args, "idea_file", None) is None or getattr(args, "as_of", None) is None:
+        return "--source-guard needs --idea-file and --as-of (the cut-off)"
+    if path is not None:
+        from novelty_harness.research.source_guard import parse_exclusions
+
+        try:
+            args.excluded_source_ids = tuple(sorted(parse_exclusions(path.read_text())))
+        except OSError as error:
+            return f"--exclude-sources unreadable: {type(error).__name__}"
+    return None
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse(argv)
-    model_refusal = resolve_model_prices(args)
+    model_refusal = resolve_model_prices(args) or resolve_source_guard(args)
     if model_refusal is not None:
         print("REFUSED: " + model_refusal)
         return 2
