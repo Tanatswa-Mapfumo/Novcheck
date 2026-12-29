@@ -29,6 +29,7 @@ from novelty_harness.adjudication.disagreement_scope import (
     SET_ASIDE_FEATURES,
     SETTLED_SEPARATE,
     STRUCTURAL_SCOPE_V2,
+    TYPED_DECOMPOSITION,
     TYPED_PARTS,
 )
 from novelty_harness.adjudication.judge_no_decision import JUDGE_NO_DECISION_KEY, RECORD_NOTE
@@ -1115,6 +1116,12 @@ async def _run_with_clients(
                 if reference_profile
                 and settings.decomposition_scope == "part-scope-v3"
                 and TYPED_PARTS in settings.verdict_rule_names
+                else None,
+                # ADR-140 (research rule typed-decomposition-v1 only).
+                on_typed_decomposition=understanding_runner.record_typed_decomposition
+                if reference_profile
+                and settings.decomposition_scope == "part-scope-v3"
+                and TYPED_DECOMPOSITION in settings.verdict_rule_names
                 else None,
             ),
             failure_dir=data_dir / "preparation",

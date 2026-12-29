@@ -78,6 +78,19 @@ from novelty_harness.mcu.reference_prompts import (
     REFERENCE_A_VERSION,
     REFERENCE_B_VERSION,
 )
+from novelty_harness.mcu.typed_decomposition import (
+    QUOTE_NOT_IN_INPUT,
+    STEP_CARRIED,
+    STEP_NOT_TYPED,
+    TOO_MANY_TOP_LEVEL,
+    TYPED_A_VERSION,
+    TYPED_B_VERSION,
+    TYPED_MESSAGES,
+    TypedDecomposition,
+    idea_kind_note,
+    plain,
+    validate_typed,
+)
 from novelty_harness.ports.llm import LLMProvider
 from novelty_harness.ports.models import ContextBlock, LLMCallConfig, StructuredResult
 from novelty_harness.runtime.semantic.fault_text import describe as describe_faults
@@ -258,6 +271,47 @@ class _ScopeRejection(ValueError):
     """ADR-114: the one named part-scope rejection, never a grounding waiver."""
 
 
+class _TypedRejection(ValueError):
+    """ADR-140: a named typed-answer rejection (decomposition v5 only)."""
+
+
+_TYPED_DEFAULT_NOTE = (
+    "Keep every part and every sentence; change only what the rule named here needs."
+)
+# ADR-140: each typed check's re-ask note (category, note).
+_TYPED_NOTES: dict[str, tuple[str, str]] = {
+    message: (
+        "TYPED_" + message.removeprefix("typed: ").upper().replace(" ", "_")[:48],
+        message.removeprefix("typed: ").capitalize()
+        + ". "
+        + {
+            QUOTE_NOT_IN_INPUT: "Copy each behaviour and operation sentence exactly.",
+            STEP_NOT_TYPED: "Give such a candidate kind METHOD_STEP, or attach it as an "
+            "operation step of the whole-idea combination.",
+            STEP_CARRIED: "Attach that step to the whole-idea combination's operation list "
+            "with the ids it involves; do not list it as a candidate.",
+            TOO_MANY_TOP_LEVEL: "Give the further parts a parent_id naming the top-level "
+            "part they belong to; never merge or drop a part.",
+        }.get(message, _TYPED_DEFAULT_NOTE),
+    )
+    for message in TYPED_MESSAGES
+}
+_DECOMPOSITION_MODELS = (MCUDecomposition, TypedDecomposition)
+
+
+def _typed_version(task: str) -> str:
+    return TYPED_A_VERSION if task == "decompose_a" else TYPED_B_VERSION
+
+
+def _as_decomposition(data: JsonValue, prompt_version: str | None) -> MCUDecomposition:
+    """ADR-140: an answer read as the v4 contract (a typed answer without its typed
+    fields, positions unchanged); other versions exactly as before."""
+    text = canonical_json(data)
+    if prompt_version in {TYPED_A_VERSION, TYPED_B_VERSION}:
+        return plain(TypedDecomposition.model_validate_json(text, strict=True))
+    return MCUDecomposition.model_validate_json(text, strict=True)
+
+
 class _SufficiencyRejection(ValueError):
     """Only the native duplicate-attribution rejection, never a ceiling decision."""
 
@@ -352,7 +406,10 @@ def _native_detail(
             if len(ideas) != 1:
                 return ""
             idea = CanonicalIdeaRepresentation.model_validate_json(ideas[0])
-            result = MCUDecomposition.model_validate_json(canonical_json(data), strict=True)
+            version = data.get("prompt_version") if isinstance(data, dict) else None
+            result = _as_decomposition(data, version if isinstance(version, str) else None)
+            if message in TYPED_MESSAGES:
+                return ""  # ADR-140: the note names the rule; positions are not listed
             if message == FRAMING_MESSAGE:  # ADR-114: summary faults ride along (m1)
                 return describe_faults(
                     framing_faults(result, idea) + summary_faults(result, idea),
@@ -364,6 +421,8 @@ def _native_detail(
             if message in DECOMPOSITION_RULE_ORDER and result.prompt_version in {
                 PART_SCOPE_A_VERSION,
                 PART_SCOPE_B_VERSION,
+                TYPED_A_VERSION,
+                TYPED_B_VERSION,
             }:  # ADR-116: one re-ask names the items of every rule, not only the first
                 items, rule = all_decomposition_faults(result, idea.original_input)
                 return describe_faults(items, rule, limit=None)
@@ -501,6 +560,36 @@ def _check_native_grounding(
                 if type(error) is ValueError and str(error) in _SCOPE_NOTES:
                     raise _ScopeRejection(str(error)) from error
                 raise
+    elif task in {"decompose_a", "decompose_b"} and type(model) is TypedDecomposition:
+        # ADR-140: the typed answer is checked as v4 (grounding, graph, part scope) on its
+        # candidates as answered, then by the typed checks.
+        strategy = "INDEPENDENCE_FOCUSED" if task == "decompose_a" else "RELATIONSHIP_FOCUSED"
+        if model.prompt_version != _typed_version(task) or model.strategy != strategy:
+            return
+        originals = [block.text for block in context if block.label == "canonical_idea"]
+        if len(originals) != 1:
+            raise ValueError("decomposition requires one authoritative CIR")
+        idea = CanonicalIdeaRepresentation.model_validate_json(originals[0])
+        flat = plain(model)
+        try:
+            refuse_answered_combination_features(flat.combinations)  # ADR-128
+            validate_decomposition(flat, idea.original_input)
+        except ValueError as error:
+            if type(error) is ValueError and str(error) in _GRAPH_NOTES:
+                raise _GraphRejection(str(error)) from error
+            raise
+        try:
+            validate_part_scope(flat, idea)
+        except ValueError as error:
+            if type(error) is ValueError and str(error) in _SCOPE_NOTES:
+                raise _ScopeRejection(str(error)) from error
+            raise
+        try:
+            validate_typed(model, idea.original_input)
+        except ValueError as error:
+            if type(error) is ValueError and str(error) in _TYPED_NOTES:
+                raise _TypedRejection(str(error)) from error
+            raise
     elif task == "assess_sufficiency" and type(model) is SufficiencyReasoning:
         expected = (
             SUFFICIENCY_V2_VERSION
@@ -600,6 +689,14 @@ class AlphaSemanticRunner(SemanticRunner):
         # ADR-130 (typed-parts-v1 only): constraints, benefits and context kept as
         # attributes. None until recorded, so other runs write no key.
         self.typed_attributes: list[dict[str, object]] | None = None
+        self.typed_decompositions: dict[str, dict[str, object]] | None = None  # ADR-140
+
+    def record_typed_decomposition(self, task: str, record: dict[str, object]) -> None:
+        """ADR-140: what the fold did with one reading's typed answer."""
+        if self.typed_decompositions is None:
+            self.typed_decompositions = {}
+        self.typed_decompositions[task] = record
+        self._write_part_scope()
 
     def record_typed_attributes(self, rows: list[dict[str, object]]) -> None:
         self.typed_attributes = list(rows)
@@ -630,6 +727,9 @@ class AlphaSemanticRunner(SemanticRunner):
             record["structural_set_asides"] = self.structural_set_asides
         if self.typed_attributes is not None:
             record["typed_attributes"] = self.typed_attributes
+        if self.typed_decompositions is not None:  # ADR-140
+            record["typed_decompositions"] = self.typed_decompositions
+            record["typed_idea_kinds"] = idea_kind_note(self.typed_decompositions)
         self.recovery_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         path = self.recovery_dir / "part-scope-v1.json"
         temporary = path.with_name(path.name + ".tmp")
@@ -742,9 +842,14 @@ class AlphaSemanticRunner(SemanticRunner):
         identity = ""
         contract = ""
         # ADR-114: candidates named by a part-scope re-ask, for the retention rule.
-        scoped_run = spec.output_model is MCUDecomposition and (
+        scoped_run = spec.output_model in _DECOMPOSITION_MODELS and (
             (spec.task_name, spec.prompt_version)
-            in {("decompose_a", PART_SCOPE_A_VERSION), ("decompose_b", PART_SCOPE_B_VERSION)}
+            in {
+                ("decompose_a", PART_SCOPE_A_VERSION),
+                ("decompose_b", PART_SCOPE_B_VERSION),
+                ("decompose_a", TYPED_A_VERSION),  # ADR-140
+                ("decompose_b", TYPED_B_VERSION),
+            }
         )
         if scoped_run:
             try:
@@ -773,7 +878,7 @@ class AlphaSemanticRunner(SemanticRunner):
                 "\nNative validation contract: "
                 + _SUFFICIENCY_NOTES["duplicate sufficiency attribution"][1]
             )
-        if spec.output_model is MCUDecomposition and spec.task_name in {
+        if spec.output_model in _DECOMPOSITION_MODELS and spec.task_name in {
             "decompose_a",
             "decompose_b",
         }:
@@ -790,6 +895,9 @@ class AlphaSemanticRunner(SemanticRunner):
             )
             if spec.prompt_version in {reference, scoped}:
                 version = spec.prompt_version
+            typed = spec.output_model is TypedDecomposition  # ADR-140
+            if typed:
+                version = _typed_version(spec.task_name)
             strategy = (
                 "INDEPENDENCE_FOCUSED"
                 if spec.task_name == "decompose_a"
@@ -810,8 +918,10 @@ class AlphaSemanticRunner(SemanticRunner):
                 )
             ]
             native_notes.extend(note for _, note in _GRAPH_NOTES.values())
-            if version == scoped:  # ADR-114; earlier versions keep identical bytes
+            if version == scoped or typed:  # ADR-114; earlier versions keep identical bytes
                 native_notes.extend(note for _, note in _SCOPE_NOTES.values())
+            if typed:  # ADR-140
+                native_notes.extend(note for _, note in _TYPED_NOTES.values())
             contract = "\nNative validation contract: " + " ".join(native_notes)
         elif spec.output_model is ReconciliationProposal and spec.task_name == "criticize_mcus":
             native_notes = [
@@ -869,19 +979,21 @@ class AlphaSemanticRunner(SemanticRunner):
                     prompt_version=spec.prompt_version,
                     step_guards=self.step_guards,
                 )
-                if scoped_run and isinstance(result, MCUDecomposition):
+                if scoped_run and isinstance(result, _DECOMPOSITION_MODELS):
+                    flat = plain(result) if isinstance(result, TypedDecomposition) else result
                     if flagged:
                         try:
-                            validate_retention(flagged, result, flagged_combinations)
+                            validate_retention(flagged, flat, flagged_combinations)
                         except ValueError as error:
                             raise _ScopeRejection(str(error)) from error
-                    self._record_part_scope(spec.task_name, scope_outcomes(flagged, result))
+                    self._record_part_scope(spec.task_name, scope_outcomes(flagged, flat))
                 return result
             except (
                 SemanticOutputValidationError,
                 GroundingError,
                 _GraphRejection,
                 _ScopeRejection,
+                _TypedRejection,
                 _SufficiencyRejection,
                 _CriticRejection,
                 _AlignmentRejection,
@@ -902,6 +1014,8 @@ class AlphaSemanticRunner(SemanticRunner):
                     if isinstance(error, _GraphRejection)
                     else _SCOPE_NOTES
                     if isinstance(error, _ScopeRejection)
+                    else _TYPED_NOTES
+                    if isinstance(error, _TypedRejection)
                     else _SUFFICIENCY_NOTES
                     if isinstance(error, _SufficiencyRejection)
                     else _CRITIC_NOTES
@@ -917,7 +1031,7 @@ class AlphaSemanticRunner(SemanticRunner):
                 if scoped_run and isinstance(error, _ScopeRejection):
                     try:
                         text = canonical_json(self.capture.result.data)
-                        named = MCUDecomposition.model_validate_json(text, strict=True)
+                        named = _as_decomposition(self.capture.result.data, spec.prompt_version)
                         if str(error) == RETENTION_MESSAGE:
                             faults = retention_faults(flagged, named, flagged_combinations)
                             scope_detail = describe_faults(faults, DECOMPOSITION_RULE, limit=None)
@@ -1004,9 +1118,7 @@ class AlphaSemanticRunner(SemanticRunner):
                         # answer when it can be read (v4 review m3).
                         last = last_named
                         try:
-                            last = MCUDecomposition.model_validate_json(
-                                canonical_json(self.capture.result.data), strict=True
-                            )
+                            last = _as_decomposition(self.capture.result.data, spec.prompt_version)
                         except ValueError:
                             pass
                         if last is not None:
