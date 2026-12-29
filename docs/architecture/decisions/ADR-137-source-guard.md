@@ -48,6 +48,8 @@ Cloud review round 1: CONFORMING WITH FINDINGS, nothing material; no route found
 
 Round 2 (the Mac's partial review by reading, 18:39 UTC 29 Dec): one possible MATERIAL finding, partial dates padded to the first day; fixed as above with tests. The Mac has not yet run the tests.
 
+Round 3 (the Mac's review by reading at 2cb0f2d9, 19:31 UTC 29 Dec): CONFORMING WITH ONE MINOR. The search path's Crossref parser handed the guard published, online and print dates but not "issued", which the native path keeps, so a work dated only by "issued" was kept on retrieval and dropped as undated on search. Fixed: when guarded, the search parser also passes the raw "issued" date (read from the response item, so the wire model and every id hash stay unchanged), with a test.
+
 ## Tests
 
 - `tests/unit/research/test_source_guard.py`: id spellings; late, undated and excluded results dropped and recorded; the cut-off day kept; off by default; settings bounds; partial dates count to the end of their period (Crossref year and month, a padded day without parts not trusted, OpenAlex 1 January and 1st of month); the plain Crossref parser attaches date parts only when guarded.

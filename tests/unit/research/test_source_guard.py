@@ -118,3 +118,31 @@ async def test_crossref_gives_the_guard_its_date_parts_only_when_guarded() -> No
         provider.set_source_guard(SourceGuard(date(2020, 12, 31), frozenset()))
         kept = (await provider.search(query())).results
         assert kept and all(r.metadata["date_parts"] for r in kept)
+
+
+async def test_crossref_search_reads_issued_as_the_native_path_does() -> None:
+    """Mac minor (round 3): a work dated only by "issued" is kept on search too."""
+    import httpx
+
+    from novelty_harness.providers.crossref import CrossrefProvider
+    from novelty_harness.providers.http import HTTPRuntime
+    from tests.unit.providers.test_crossref import response
+    from tests.unit.providers.test_openalex import no_sleep, query
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        data = response()
+        for item in data["message"]["items"]:
+            for key in ("published", "published-online", "published-print"):
+                item.pop(key, None)
+            item["issued"] = {"date-parts": [[2020, 5]]}
+        return httpx.Response(200, json=data)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+        provider = CrossrefProvider(HTTPRuntime(client, sleeper=no_sleep))
+        plain = await provider.search(query())
+        provider.set_source_guard(SourceGuard(date(2020, 5, 31), frozenset()))
+        kept = (await provider.search(query())).results
+        assert kept and len(kept) == len(plain.results)
+        assert all(r.metadata["date_parts"]["issued"] for r in kept)  # type: ignore[index]
+        provider.set_source_guard(SourceGuard(date(2020, 5, 30), frozenset()))
+        assert (await provider.search(query())).results == []  # May counts to the 31st
