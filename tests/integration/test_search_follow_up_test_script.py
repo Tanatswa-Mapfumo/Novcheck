@@ -10,6 +10,7 @@ from pathlib import Path
 import httpx
 import pytest
 
+from novelty_harness.ports.retrieval_audit import BudgetExhausted
 from scripts import final_stage_probe as probe
 from scripts import search_follow_up_test as script
 
@@ -81,8 +82,9 @@ def model(calls: list[dict[str, object]], *, tokens=2000):
 
 
 @pytest.fixture
-def base(tmp_path) -> Path:
-    root = tmp_path / ".novelty-harness"
+def base(tmp_path, monkeypatch) -> Path:
+    monkeypatch.setattr(script, "ROOT", tmp_path)
+    root = tmp_path / ".novelty-harness" / "yardstick"
     gold = root / "gold"
     gold.mkdir(parents=True)
     ideas = (*script.IDEAS, *script.SPARES)
@@ -96,14 +98,14 @@ def base(tmp_path) -> Path:
     ]
     labels = json.dumps({"ideas": {i: {"parts": rows} for i in ideas}})
     (root / "labels.json").write_text(labels)
-    sources = [f"W{n}" for n in range(8001, 8005)]
+    sources = {i: [f"W{8000 + 10 * k + n}" for n in range(1, 5)] for k, i in enumerate(ideas)}
     (gold / "GOLD.json").write_text(
         json.dumps(
-            {"ideas": [{"idea": i, "cutoff": "2024-03-01", "sources": sources} for i in ideas]}
+            {"ideas": [{"idea": i, "cutoff": "2024-03-01", "sources": sources[i]} for i in ideas]}
         )
     )
     for i in ideas:
-        (gold / f"exclude-{i}.txt").write_text("# none\nW8004\n")
+        (gold / f"exclude-{i}.txt").write_text(f"# none\n{sources[i][3]}\n")
     (root / "jobs").mkdir()
     return root
 
@@ -209,11 +211,13 @@ def test_from_labels_to_marks(base, capsys) -> None:
     assert "w8004" not in (base / "test/key/2-D04.json").read_text()  # excluded, so no control
 
     sheets = [
-        {source for _, source in json.loads(p.read_text())["documents"].values()} - gold
+        {source for _, source in json.loads(p.read_text())["documents"].values()}
         for p in (base / "test/key").glob("2-*.json")
-        for gold in [{"w8001", "w8002", "w8003"}]
     ]
     assert not sheets[0] & sheets[1] | sheets[1] & sheets[2] | sheets[0] & sheets[2]
+    # What was sent holds the idea's words: it stays in the test's own folder.
+    assert len(list((base / "test/paid/sent").iterdir())) == 3
+    assert not any("relay" in p.read_text() for p in (base / "evidence").rglob("*.json"))
     out = script.score(arguments(base, "score"))
     assert out["readings_count"] and out["controls"] == {"gold": 6, "unrelated": 9}
     assert out["parts_newly_covered_and_lost"] == [3, 0]
@@ -270,8 +274,17 @@ def test_a_covered_idea_is_replaced_and_too_few_stop_the_test(base) -> None:
 
 
 def test_wrong_inputs_are_refused(base) -> None:
-    with pytest.raises(SystemExit):
-        script.parse(["status", "--dir", "/tmp/elsewhere"])
+    (base / "link").symlink_to(base.parents[1])
+    for outside in (
+        "/tmp/elsewhere",
+        "/tmp/x/.novelty-harness/yardstick/test",
+        str(base.parent / "alpha-evidence"),
+        str(base),
+        str(base / "../other"),
+        str(base / "link" / "test"),
+    ):
+        with pytest.raises(SystemExit):
+            script.parse(["status", "--dir", outside])
     with pytest.raises(SystemExit):  # the held-back half
         script.parse(["first", "--dir", str(base / "test"), "--ideas", "H01"])
     args = arguments(base, "first")
@@ -314,6 +327,56 @@ def test_a_round_that_uses_up_its_requests_is_a_clean_round(base) -> None:
     )
     out = asyncio.run(script.first_round(arguments(base, "first"), "D04", one_each))
     assert out["requests"] == 24 and out["queries"] == 28
+
+
+def test_a_stop_at_any_other_limit_is_not_a_clean_round(base, monkeypatch) -> None:
+    good, count = openalex(), itertools.count(1)
+
+    def stopping(request: httpx.Request) -> httpx.Response:
+        if next(count) == 3:
+            raise BudgetExhausted("made-up document or time limit")
+        return good.handler(request)
+
+    with pytest.raises(script.Refused, match="1 failed requests"):
+        asyncio.run(
+            script.first_round(arguments(base, "first"), "D04", httpx.MockTransport(stopping))
+        )
+
+
+def test_no_work_stands_in_two_ideas_sheets(base) -> None:
+    asyncio.run(first(base))
+    pay(base, [])
+    # Every work of D06's first round but three is made gold for D06, and D04 (whose
+    # unrelated controls come from D06) must leave those alone.
+    path = base / "gold/GOLD.json"
+    kept = sorted(script.documents(script.result_of(base / "test", "first", "D06")))
+    gold = json.loads(path.read_text())
+    for row in gold["ideas"]:
+        if row["idea"] == "D06":
+            row["sources"] = [w.upper() for w in kept[3:]]
+    path.write_text(json.dumps(gold))
+    args = arguments(base, "second")
+    with gold_client() as client:
+        for idea in script.IDEAS:
+            script.second_sheet(args, idea, script.IDEAS, client)
+    keys = {
+        i: json.loads((base / f"test/key/2-{i}.json").read_text())["documents"].values()
+        for i in script.IDEAS
+    }
+    assert {n for why, n in keys["D04"] if why == "unrelated"} == set(kept[:3])
+    shown = [n for rows in keys.values() for _, n in rows]
+    assert len(shown) == len(set(shown))
+    # A gold source that another sheet already shows is passed over.
+    (base / "test/key/2-D06.json").unlink()
+    (base / "test/reading-2/D06.json").unlink()
+    first_two = [w for w in kept[3:]][:2]
+    other = json.loads((base / "test/key/2-D04.json").read_text())
+    other["documents"] |= {f"x{n}": ["unrelated", n] for n in first_two}
+    (base / "test/key/2-D04.json").write_text(json.dumps(other))
+    with gold_client() as client:
+        script.second_sheet(args, "D06", script.IDEAS, client)
+    again = json.loads((base / "test/key/2-D06.json").read_text())["documents"].values()
+    assert not set(first_two) & {n for _, n in again}
 
 
 def test_a_work_added_for_a_second_part_counts_as_added(base) -> None:

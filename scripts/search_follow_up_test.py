@@ -2,8 +2,10 @@
 
 The marks are frozen in docs/evaluation/ADR-150-marks.md; this script only applies them.
 It prints idea ids, counts and yes or no. It never prints a statement, a title, a query
-or the key. Everything it writes goes into ``--dir``, which must lie inside
-``.novelty-harness`` (never committed).
+or the key. Every file with an idea's words, the requests sent to the model included, goes
+into ``--dir``, which must lie inside this repository's ``.novelty-harness/yardstick``
+(never committed). The paid step also writes the approval, the call ledger and a summary of
+ids and counts where every paid step does.
 
     first      free: the first round per idea (OpenAlex only), and the first reading sheet;
                the queries sent stand in first/<idea>/plan.json. Try one idea first.
@@ -332,8 +334,11 @@ async def _first_round(args: argparse.Namespace, idea: str, transport: Transport
             result = await execute
         except Exception as error:  # noqa: BLE001 - named without its text
             raise _NotClean(type(error).__name__) from None
-    # A query left unsent at the request limit is part of the round, not a failure.
-    failed = sum(e.failure_code not in {None, "BUDGET_STOPPED"} for e in result.request_events)
+    # A query left unsent at the request limit is part of the round, not a failure. The
+    # same code stands for the document and time limits, so the count must be at the limit.
+    used_up = result.budget_usage.provider_calls == LIMITS.max_provider_calls
+    fine = {None, "BUDGET_STOPPED"} if used_up else {None}
+    failed = sum(e.failure_code not in fine for e in result.request_events)
     works = documents(result)
     if failed or not works:
         raise _NotClean(f"{failed} failed requests, {len(works)} works kept")
@@ -490,7 +495,6 @@ def approval_template(args: argparse.Namespace) -> dict[str, Any]:
 async def _follow_up(
     args: argparse.Namespace,
     ideas: Sequence[str],
-    evidence: Path,
     ledger: probe.ProbeLedger,
     key: str,
     model_transport: Transport,
@@ -507,7 +511,7 @@ async def _follow_up(
         most = live_smoke.worst_call_cost(len(request.content), PRICE_IN, PRICE_OUT)
         ledger.worst_call = max(ledger.worst_call, most)
         ledger(request)  # counts the call, or refuses it, before it is sent
-        path = evidence / "sent" / f"{rows('model-attempts.jsonl'):02d}.json"
+        path = args.dir / "paid" / "sent" / f"{rows('model-attempts.jsonl'):02d}.json"
         path.parent.mkdir(mode=0o700, exist_ok=True)
         path.write_bytes(request.content)
 
@@ -629,9 +633,7 @@ def paid(
         try:
             asyncio.run(
                 asyncio.wait_for(
-                    _follow_up(
-                        args, ideas, evidence, ledger, key, model_transport, search_transport
-                    ),
+                    _follow_up(args, ideas, ledger, key, model_transport, search_transport),
                     timeout=args.deadline_seconds,
                 )
             )
@@ -709,6 +711,9 @@ def second_sheet(
         for path in (folder / "key").glob("2-*.json")
         for _, source in load(path)["documents"].values()
     }
+    # Nor may a control here be a work that another idea's sheet has to show.
+    others = [i for i in ideas if i != idea]
+    elsewhere |= {n for i in others for n in added_by_round(folder, i)}
     earlier = sorted(set(first) - set(added) - elsewhere)
     again = pick.sample(earlier, min(len(added), len(earlier)))
     rows = [("added", n, after[n]) for n in added] + [("again", n, first[n]) for n in again]
@@ -726,6 +731,8 @@ def second_sheet(
             if not text[1]:
                 continue
             rows = [("gold+" + w if n == source else w, n, t) for w, n, t in rows]
+        elif source in elsewhere:
+            continue
         else:
             text = after.get(source) or first.get(source) or _gold_text(client, source)
             if text is None or not text[1]:
@@ -737,11 +744,11 @@ def second_sheet(
         raise Refused(f"{idea}: fewer than {GOLD_CONTROLS} gold sources with an abstract")
 
     other = ideas[(list(ideas).index(idea) + 1) % len(ideas)]
-    own_gold = set(gold)
+    any_gold = {source for i in ideas for source in gold_of(args.gold, i)[1]}
     strangers = {
         n: t
         for n, t in documents(result_of(folder, "first", other)).items()
-        if t[1] and n not in first and n not in after and n not in own_gold | elsewhere
+        if t[1] and n not in first and n not in after and n not in any_gold | elsewhere
     }
     if len(strangers) < UNRELATED_CONTROLS:
         raise Refused(f"{idea}: too few documents of {other} for the controls")
@@ -834,7 +841,7 @@ def parse(argv: Sequence[str] | None) -> argparse.Namespace:
     )
     parser.add_argument("step", choices=("first", "status", "record", "paid", "second", "score"))
     private = ROOT / ".novelty-harness"
-    parser.add_argument("--dir", type=Path, required=True, help="inside .novelty-harness")
+    parser.add_argument("--dir", type=Path, required=True, help="inside .novelty-harness/yardstick")
     parser.add_argument("--gold", type=Path, help="the folder with GOLD.json and the exclusions")
     parser.add_argument("--labels", type=Path, default=private / "yardstick/labels-mac.json")
     parser.add_argument("--labels-sha256")
@@ -849,8 +856,9 @@ def parse(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument("--i-approve-paid-probe", action="store_true")
     args = parser.parse_args(argv)
     args.assumed_input_tokens_per_call = probe.DEFAULT_ASSUMED_INPUT_TOKENS  # the gate's floor
-    if ".novelty-harness" not in args.dir.resolve().parts:
-        parser.error("--dir must lie inside .novelty-harness")
+    yardstick = (private / "yardstick").resolve()
+    if yardstick not in args.dir.resolve().parents:  # it holds the ideas' own words
+        parser.error("--dir must lie inside this repository's .novelty-harness/yardstick")
     if args.step != "status" and args.gold is None:
         parser.error("--gold is required")
     if args.step == "first" and args.labels_sha256 is None:
