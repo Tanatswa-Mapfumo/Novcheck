@@ -82,7 +82,7 @@ to list "a step of its operation" as a candidate; everything else above still ap
    or drop parts to meet it. When the idea has more, give the further parts a parent_id
    naming a top-level candidate they belong to; such a sub-part keeps its own quotes and
    is listed in the report with its depth. Sub-parts have no sub-parts.
-Feature ids starting with "behaviour:", "sub:" or "step:" are reserved; do not use them.
+Feature ids starting with "behaviour:", "sub:", "step:" or "field:" are reserved.
 Native checks: every behaviour and operation sentence is an exact excerpt of the input;
 a candidate whose every excerpt is worded as a step is a METHOD_STEP; a METHOD_STEP that
 names a listed COMPONENT is refused (attach it as an operation step); more
@@ -151,7 +151,7 @@ TYPED_MESSAGES = (
     RESERVED_FEATURE_ID,
     FOLD_REFUSED,
 )
-_RESERVED = ("behaviour:", "sub:", "step:")
+_RESERVED = ("behaviour:", "sub:", "step:", "field:")
 
 _NUMBER = r"(\d+|one|two|three|four|five|six|seven|eight|nine|ten)"
 # The same sequence wording ADR-134 uses for "step-like" (at the start of the excerpt).
@@ -332,7 +332,7 @@ def fold(answer: TypedDecomposition) -> tuple[MCUDecomposition, list[TypedRow]]:
             )
             # Review round 1 M4b: the sub-part's stated fields, links and questions stay.
             features.extend(
-                MCUFeature(feature_id=f"sub:{sid}:{name}", concept=value)
+                MCUFeature(feature_id=f"sub:{sid}:field:{name}", concept=value)
                 for name in _SUB_FIELDS
                 if (value := getattr(sub.mcu, name))
             )
@@ -415,13 +415,54 @@ def idea_kind_note(records: dict[str, dict[str, object]]) -> dict[str, object]:
 def moved_to_operation(
     flags: "Iterable[ScopeFlag]", answer: TypedDecomposition
 ) -> "tuple[ScopeFlag, ...]":
-    """Review round 1 M3: the earlier candidates ADR-114's retention rule may not hold
-    against this answer because the step rule moved them. A candidate of an earlier
-    answer whose statement is, as a whole, one of this answer's operation steps (the
-    move STEP_CARRIED asks for) is held there: its sentence is a feature of the
-    whole-idea combination that a source has to show. Every other candidate is checked
-    exactly as before."""
+    """ADR-114 retention against a typed answer (review rounds 1 and 2): an earlier
+    candidate the step rule moved is held where it went, and nothing else is excused.
+
+    A candidate of an earlier answer is held, and left out of the retention check, only
+    when all of these hold: its statement is worded as a step; it is, as a whole, one
+    of this answer's operation steps or (with a single top-level part) a behaviour; and
+    every feature concept, relationship concept and material field value it had lies
+    in that sentence. That sentence is a feature a source has to show, so nothing of
+    the candidate is lost. Every other candidate is checked exactly as before."""
     from novelty_harness.mcu.part_scope import _fold  # pyright: ignore[reportPrivateUsage]
 
-    steps = {_fold(s.quote) for k in answer.combinations for s in k.operation}
-    return tuple(f for f in flags if f.statement not in steps)
+    moved = {_fold(s.quote) for k in answer.combinations for s in k.operation}
+    moved |= {_fold(b) for c in answer.candidates for b in c.behaviours}
+
+    def held(flag: "ScopeFlag") -> bool:
+        if flag.statement not in moved or not _STEP_WORDING.search(flag.statement):
+            return False
+        words = [*flag.features, *(x for r in flag.relations for x in (r[0], r[2]))]
+        words += [value for _, value in flag.fields]
+        return all(_fold(w) in flag.statement for w in words)
+
+    return tuple(f for f in flags if not held(f))
+
+
+def retention_view(answer: TypedDecomposition) -> MCUDecomposition:
+    """Review round 2 MAT-3: the answer as ADR-114's retention rule reads it. Every
+    candidate stays at its position (as plain()); each combination also counts the
+    sub-parts of its members as members, as the fold does, so an earlier combination
+    whose member became a sub-part is still stated."""
+    flat = plain(answer)
+    subs: dict[str, list[str]] = {}
+    for c in answer.candidates:
+        if c.parent_id is not None:
+            subs.setdefault(c.parent_id, []).append(c.mcu.mcu_id)
+    combinations = tuple(
+        k.model_copy(
+            update={
+                "combination": k.combination.model_copy(
+                    update={
+                        "member_ids": tuple(
+                            dict.fromkeys(
+                                x for m in k.combination.member_ids for x in (m, *subs.get(m, ()))
+                            )
+                        )
+                    }
+                )
+            }
+        )
+        for k in flat.combinations
+    )
+    return flat.model_copy(update={"combinations": combinations})
