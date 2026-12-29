@@ -112,10 +112,15 @@ def _provider_rank(name: str) -> tuple[int, str]:
     return (len(_PROVIDER_PRECEDENCE), name)
 
 
-def _best_candidate(candidates: Sequence[RetrievalCandidate]) -> RetrievalCandidate:
+def _best_candidate(
+    candidates: Sequence[RetrievalCandidate], *, copy_with_text: bool = False
+) -> RetrievalCandidate:
+    """``copy_with_text`` (ADR-154): a copy that carries an abstract goes before one that
+    does not, whatever its provider. Off, provider order alone decides."""
     return min(
         candidates,
         key=lambda candidate: (
+            copy_with_text and _abstract_from_metadata(candidate) is None,
             *_provider_rank(candidate.provider_name),
             candidate.source.provider_source_id,
             candidate.strategy.value,
@@ -141,10 +146,12 @@ def _abstract_index_limitations(candidate: RetrievalCandidate) -> tuple[str, ...
 async def _resolve_content(
     candidates: Sequence[RetrievalCandidate],
     resolver: ContentResolver | None,
+    *,
+    copy_with_text: bool = False,
 ) -> ResolvedContent | None:
     if resolver is None:
         return None
-    candidate = _best_candidate(candidates)
+    candidate = _best_candidate(candidates, copy_with_text=copy_with_text)
     reference = candidate.source
     index_notes = _abstract_index_limitations(candidate)
     try:
@@ -439,6 +446,7 @@ async def run_evidence_normalization(
     trace_sink: TraceSink,
     graph_ref: str,
     clock: Callable[[], datetime] = utc_now,
+    copy_with_text: bool = False,
 ) -> EvidenceNormalizationResult:
     """Run the Phase 5 pipeline end-to-end and persist the evidence graph."""
 
@@ -463,7 +471,9 @@ async def run_evidence_normalization(
     conflicts: list[str] = []
     unresolved: list[str] = []
     for cluster in clusters:
-        resolved = await _resolve_content(cluster.discoveries, resolver)
+        resolved = await _resolve_content(
+            cluster.discoveries, resolver, copy_with_text=copy_with_text
+        )
         result = await normalize_candidate_cluster(
             cluster,
             observed_at=clock(),

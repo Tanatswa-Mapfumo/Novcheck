@@ -118,6 +118,10 @@ class AlphaSettings(BaseSettings):
     # ADR-139 (Proposed): answer recovery rules, comma-separated, each named by the
     # approval record; reference profile only. Empty (the default) changes nothing.
     answer_recovery: str = ""
+    # ADR-154 (Proposed): when two providers return the same work, take its text from the
+    # copy that has an abstract. Off (the default) takes the first provider's copy, even
+    # without one. Marked reference-profile live smoke runs only.
+    copy_with_text: bool = False
 
     @property
     def verdict_rule_names(self) -> tuple[str, ...]:
@@ -241,6 +245,14 @@ class AlphaSettings(BaseSettings):
         return self
 
     @model_validator(mode="after")
+    def bound_copy_with_text(self) -> "AlphaSettings":
+        if self.copy_with_text and not (
+            self.live_smoke_run and self.execution_profile == "private-alpha-reference-batch-v1"
+        ):
+            raise ValueError("copy-with-text requires a marked reference-profile live smoke run")
+        return self
+
+    @model_validator(mode="after")
     def bound_source_guard(self) -> "AlphaSettings":
         if self.excluded_sources.strip() and self.source_guard == "off":
             raise ValueError("excluded sources need source-guard-v1")
@@ -352,6 +364,7 @@ _OVERLAY_FIELDS = frozenset(
         "probe_full_run_calls",
         "source_guard",
         "excluded_sources",
+        "copy_with_text",
     }
 )
 
