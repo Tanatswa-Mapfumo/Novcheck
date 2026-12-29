@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Hand-made from the EPO's published description of OPS 3.2. NOT recorded from the live
+     service; every patent in it is invented. -->
+<ops:world-patent-data xmlns="http://www.epo.org/exchange" xmlns:ops="http://ops.epo.org">
+  <ops:biblio-search total-result-count="5">
+    <ops:query syntax="CQL">ta all "thermal relay"</ops:query>
+    <ops:range begin="1" end="25"/>
+    <ops:search-result>
+      <exchange-documents>
+      <exchange-document system="ops.epo.org" family-id="70000001" country="EP" doc-number="9000001" kind="A1">
+        <bibliographic-data>
+          <publication-reference>
+            <document-id document-id-type="docdb"><country>EP</country><doc-number>9000001</doc-number><kind>A1</kind><date>20150304</date></document-id>
+            <document-id document-id-type="epodoc"><doc-number>EP9000001</doc-number><date>20150304</date></document-id>
+          </publication-reference>
+          <priority-claims><priority-claim sequence="1" kind="national"><document-id document-id-type="epodoc"><doc-number>XX1</doc-number><date>20140101</date></document-id></priority-claim></priority-claims>
+          <parties><applicants>
+            <applicant sequence="1" data-format="epodoc"><applicant-name><name>MADE UP ONE [XX]</name></applicant-name></applicant>
+            <applicant sequence="1" data-format="original"><applicant-name><name>Made Up One</name></applicant-name></applicant>
+          </applicants></parties>
+          <invention-title lang="en">Garden gate</invention-title>
+        </bibliographic-data>
+        <abstract lang="en"><p>A gate with a spring hinge.</p></abstract>
+      </exchange-document>
+      <exchange-document system="ops.epo.org" family-id="70000002" country="US" doc-number="2016900002" kind="A1">
+        <bibliographic-data>
+          <publication-reference>
+            <document-id document-id-type="docdb"><country>US</country><doc-number>2016900002</doc-number><kind>A1</kind><date>20160512</date></document-id>
+            <document-id document-id-type="epodoc"><doc-number>US2016900002</doc-number><date>20160512</date></document-id>
+          </publication-reference>
+          <priority-claims><priority-claim sequence="1" kind="national"><document-id document-id-type="epodoc"><doc-number>XX1</doc-number><date>20141103</date></document-id></priority-claim></priority-claims>
+          <parties><applicants>
+            <applicant sequence="1" data-format="epodoc"><applicant-name><name>MADE UP TWO [XX]</name></applicant-name></applicant>
+            <applicant sequence="1" data-format="original"><applicant-name><name>Made Up Two</name></applicant-name></applicant>
+          </applicants></parties>
+          <invention-title lang="en">Thermal relay with bimetal latch</invention-title>
+        </bibliographic-data>
+        <abstract lang="en"><p>A thermal relay opens a bimetal latch when a motor overheats.</p></abstract>
+      </exchange-document>
+      <exchange-document system="ops.epo.org" family-id="70000002" country="EP" doc-number="9000002" kind="A1">
+        <bibliographic-data>
+          <publication-reference>
+            <document-id document-id-type="docdb"><country>EP</country><doc-number>9000002</doc-number><kind>A1</kind><date>20160608</date></document-id>
+            <document-id document-id-type="epodoc"><doc-number>EP9000002</doc-number><date>20160608</date></document-id>
+          </publication-reference>
+          <priority-claims><priority-claim sequence="1" kind="national"><document-id document-id-type="epodoc"><doc-number>XX1</doc-number><date>20141103</date></document-id></priority-claim></priority-claims>
+          <parties><applicants>
+            <applicant sequence="1" data-format="epodoc"><applicant-name><name>MADE UP TWO [XX]</name></applicant-name></applicant>
+            <applicant sequence="1" data-format="original"><applicant-name><name>Made Up Two</name></applicant-name></applicant>
+          </applicants></parties>
+          <invention-title lang="de">Thermorelais</invention-title><invention-title lang="en">Thermal relay with bimetal latch</invention-title>
+        </bibliographic-data>
+        <abstract lang="en"><p>A thermal relay opens a bimetal latch when a motor overheats.</p></abstract>
+      </exchange-document>
+      <exchange-document system="ops.epo.org" family-id="70000003" country="DE" doc-number="9000003" kind="U1">
+        <bibliographic-data>
+          <publication-reference>
+            <document-id document-id-type="docdb"><country>DE</country><doc-number>9000003</doc-number><kind>U1</kind><date>20120101</date></document-id>
+            <document-id document-id-type="epodoc"><doc-number>DE9000003</doc-number><date>20120101</date></document-id>
+          </publication-reference>
+          <priority-claims><priority-claim sequence="1" kind="national"><document-id document-id-type="epodoc"><doc-number>XX1</doc-number><date>20110101</date></document-id></priority-claim></priority-claims>
+          <parties><applicants>
+            <applicant sequence="1" data-format="epodoc"><applicant-name><name>MADE UP THREE [XX]</name></applicant-name></applicant>
+            <applicant sequence="1" data-format="original"><applicant-name><name>Made Up Three</name></applicant-name></applicant>
+          </applicants></parties>
+          <invention-title lang="de">Relais</invention-title>
+        </bibliographic-data>
+        <abstract lang="de"><p>Ein Relais mit Bimetall.</p></abstract>
+      </exchange-document>
+      <exchange-document system="ops.epo.org" family-id="70000004" country="JP" doc-number="H09000004" kind="A">
+        <bibliographic-data>
+          <publication-reference>
+            <document-id document-id-type="docdb"><country>JP</country><doc-number>H09000004</doc-number><kind>A</kind><date>19970110</date></document-id>
+            <document-id document-id-type="epodoc"><doc-number>JPH09000004</doc-number><date>19970110</date></document-id>
+          </publication-reference>
+          <priority-claims><priority-claim sequence="1" kind="national"><document-id document-id-type="epodoc"><doc-number>XX1</doc-number><date>19950601</date></document-id></priority-claim></priority-claims>
+          <parties><applicants>
+            <applicant sequence="1" data-format="epodoc"><applicant-name><name>MADE UP FOUR [XX]</name></applicant-name></applicant>
+            <applicant sequence="1" data-format="original"><applicant-name><name>Made Up Four</name></applicant-name></applicant>
+          </applicants></parties>
+          <invention-title lang="en">Relay</invention-title>
+        </bibliographic-data>
+        
+      </exchange-document>
+      </exchange-documents>
+    </ops:search-result>
+  </ops:biblio-search>
+</ops:world-patent-data>
