@@ -776,6 +776,20 @@ def _typed_split_lines(notice: BackgroundNotice | None) -> list[str]:
                     f"carry it): attached to {_text(parent)}, not judged as a part of its "
                     "own; its sentence and features are features a source has to show."
                 )
+            elif part_kind == "WRAPPER":
+                lines.append(
+                    f"  - {_text(item)}: this reading gave your whole idea as one part holding "
+                    f"the others; it was read as your idea as a whole ({_text(parent)}), its "
+                    "sub-parts became parts, and its statement, features and links are "
+                    "features a source has to show; its open questions became questions about "
+                    "your idea as a whole."
+                )
+            elif depth == 1 and parent:
+                lines.append(
+                    f"  - {_text(item)} ({_KIND_WORDS.get(part_kind, 'part')}): given as a "
+                    f"sub-part of {_text(parent)}; judged as a part of its own, since the "
+                    "reading has 8 parts or fewer in all."
+                )
             elif part_kind in ("COMBINATION", "WHOLE_IDEA") and depth == 2:
                 lines.append(
                     f"  - {_text(item)} (a combination): read together with "

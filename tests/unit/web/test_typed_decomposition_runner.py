@@ -212,3 +212,24 @@ def test_c2_the_reader_lists_where_each_attached_step_went():
         "mcu\\_draw (a step this reading tied to the components that carry it): attached to "
         "comb\\_whole, not judged as a part of its own" in text
     )
+
+
+def test_the_reader_says_when_a_hierarchy_was_lifted_or_a_wrapper_converted():
+    """Lift review m2: the reader says a sub-part was lifted, and that a wrapper was read
+    as the idea as a whole."""
+    from novelty_harness.mcu.typed_decomposition import fold, typed_record
+    from novelty_harness.reporting.background_notice import BackgroundNotice, _typed_split
+    from novelty_harness.reporting.reader import _typed_split_lines
+    from tests.unit.mcu.test_typed_decomposition import _with_subs, _wrapped, typed
+
+    lifted = typed(_with_subs(("mcu_lid", "mcu_meter", "mcu_tank", "mcu_hose")))
+    wrapped = typed(_wrapped())
+    a = typed_record(lifted, fold(lifted)[1])
+    b = typed_record(wrapped, fold(wrapped)[1])
+    record = json.loads(json.dumps({"typed_decompositions": {"decompose_a": a, "decompose_b": b}}))
+    text = "\n".join(
+        _typed_split_lines(BackgroundNotice(items=(), typed_split=_typed_split(record)))
+    )
+    assert "mcu\\_carbon (content or material): given as a sub-part of mcu\\_filter; judged" in text
+    assert "mcu\\_purifier: this reading gave your whole idea as one part holding" in text
+    assert "comb\\_whole\\_mcu\\_purifier" in text
