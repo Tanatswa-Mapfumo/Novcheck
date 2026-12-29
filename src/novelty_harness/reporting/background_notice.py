@@ -37,6 +37,8 @@ TYPED_KEY = "typed_attributes"
 RANKED_CORE = "ranked-core-v1"  # ADR-134; the same name as the scope's
 RANKED_KEY = "ranked_elements"
 RANKED_TIERS = ("combination", "pair", "member", "step-like", "other")
+# (reading, id, label, kind, tier, rank, carried onto, features, cut pairs)
+RankedRow = tuple[str, str, str, str, str, int, tuple[str, ...], int, tuple[tuple[str, str], ...]]
 TYPED_KINDS = ("constraint", "benefit", "context")
 STRUCTURAL_RULES = frozenset({"step", "whole-configuration"})
 STRUCTURAL_KINDS = frozenset({"candidate", "combination"})
@@ -122,9 +124,9 @@ class BackgroundNotice:
     )
     typed_unreadable: bool = False
     # ADR-134 (research rule ranked-core-v1 only): each target beyond the cut kept as an
-    # element: (reading, id, label, kind, tier, rank, carried onto, features). None for
-    # every other run.
-    ranked: tuple[tuple[str, str, str, str, str, int, tuple[str, ...], int], ...] | None = None
+    # element: (reading, id, label, kind, tier, rank, carried onto, features, pairs the
+    # cut fell across as (core part "A:<id>", relation)). None for every other run.
+    ranked: tuple[RankedRow, ...] | None = None
     ranked_unreadable: bool = False
 
 
@@ -478,13 +480,13 @@ def _typed(
 
 def _ranked(
     record: object,
-) -> tuple[tuple[str, str, str, str, str, int, tuple[str, ...], int], ...]:
+) -> tuple[RankedRow, ...]:
     """ADR-134: every target beyond the cut kept as an element, as recorded."""
     root = _object(record)
     rows = _list(root.get(RANKED_KEY)) if root is not None else None
     if rows is None:
         raise _Unreadable("no ranked element list")
-    found: list[tuple[str, str, str, str, str, int, tuple[str, ...], int]] = []
+    found: list[RankedRow] = []
     for value in rows:
         row = _object(value)
         if row is None:
@@ -492,6 +494,18 @@ def _ranked(
         texts = [row.get(k) for k in ("reading", "item_id", "label", "kind", "tier")]
         rank, features = row.get("rank"), row.get("features")
         carried = _list(row.get("carried_to"))
+        cut = _list(row.get("cut_pairs"))
+        pairs: list[tuple[str, str]] = []
+        for item in cut or []:
+            pair = _list(item)
+            if (
+                pair is None
+                or len(pair) != 2
+                or not all(isinstance(x, str) and x for x in pair)
+                or not str(pair[0]).startswith(("A:", "B:"))
+            ):
+                raise _Unreadable("ranked row malformed")
+            pairs.append((str(pair[0]), str(pair[1])))
         if (
             not all(isinstance(t, str) and t for t in texts)
             or row.get("reading") not in ("A", "B")
@@ -504,6 +518,7 @@ def _ranked(
             or isinstance(features, bool)
             or features < 0
             or carried is None
+            or cut is None
             or not all(isinstance(x, str) and x for x in carried)
         ):
             raise _Unreadable("ranked row malformed")
@@ -513,6 +528,7 @@ def _ranked(
                 rank,
                 tuple(cast(list[str], carried)),
                 features,
+                tuple(pairs),
             )
         )
     return tuple(found)

@@ -34,8 +34,10 @@ Rule `ranked-core-v1`, named in `verdict_rules`. It is applied after the alignme
    - combinations by reading (A first), then id;
    - pairs are ordered by how many combination links name their two parts, then by their features;
    - an unpaired part comes first when the other reading has a part whose label shares a plain word with its own (ADR-120 amendment words), then by links, features, reading and id.
-3. **Step-like** means every quote of the part is written as a sequence: "step 2" anywhere, a numbered item at the start, or first, then, next, finally, afterwards, thereafter or subsequently where it opens the sentence or a clause (after ".", ";", ":" or ", and"). So "a first valve", "next to the tank" and "the pump then fills" are not step-like. Step-like is only a rank signal: it moves a part later in the order and never removes it. A wrong mark costs depth only above the maximum, and the report shows it.
-4. **Open pairs stay together.** Two parts that an open pair joins (UNRESOLVED or DISTINCT) are core together or elements together, so the cap never takes a core part's open question away. Such a group is taken whole when it fits in the places left, at the place of its first part; otherwise it goes beyond the cut whole, and later targets may still fill the places.
+3. **Step-like** means every quote of the part is written as a sequence: "step 2" or "step two" anywhere, a numbered or lettered item at the start ("1.", "(2)", "(i)", "(a)", "b)"), or first, then, next, finally, afterwards, thereafter or subsequently where it opens the sentence or a clause (after ".", ";", ":" or ", and"). So "a first valve", "next to the tank" and "the pump then fills" are not step-like. Step-like is only a rank signal: it moves a part later in the order and never removes it. A wrong mark costs depth only above the maximum, and the report shows it.
+4. **An open pair never moves a target** (review round 2, the owner thread's choice A). Every target keeps its own place. A weak open partner does not ride in on a true part, and does not drag one beyond the cut. When the cut falls between the two parts of any pair (open, shown as separate, or contained), the element's record names the core part and the relation (`cut_pairs`), and the report lists it under the elements: an open question as "set aside by the cap", any other pair as "shown here only".
+
+   **Step 2, required before merge or any full run:** a cut open pair must also withhold "new" on its core part, as a stated unknown does. Without it this rule loosens a check, so it is not mergeable on its own. Step 2 gets its own review round.
 5. **Combinations that lose their members.** A combination left with fewer than two core members is no longer a target, and its place goes to the next part in line. This repeats until nothing changes.
 6. **Nothing is lost.**
    - A part beyond the cut is an element. If it has features, its features are carried onto every remaining combination of its reading that held it, as ADR-128 carries features (feature id `rank:{reading}:{part}:{feature}`). A source must then show them before that combination is found to exist. It leaves the combination's members, and so do the combination's links that name it.
@@ -57,7 +59,7 @@ Gold is the hand-labelled set of true parts (runs 16 to 18).
 
 | Case | Before | After | Gold parts core | Gold pairs settled |
 |---|---|---|---|---|
-| run 16 | 31 | 8 | 5 of 6 present (the PIR sensor, which never settled, is demoted) | 3, unchanged |
+| run 16 | 31 | 8 | all present (none demoted) | 3, unchanged |
 | run 17 | 10 | 8 | 5 of 5 | 3, unchanged |
 | run 18 | 13 | 8 | 5 of 5 | 5, unchanged |
 | run 18, steps in both readings | 14 | 8 | 5 of 5 | 5 |
@@ -81,14 +83,17 @@ Minor findings fixed:
 - ordinal and spatial uses of "first" and "next" counted as sequence wording (rule 3);
 - the combination tie-break is now stated.
 
-In the scorer, mark 4 now checks every pair the replay treats as settled, and the text says what marks 2 and 3 measure. Writing the fix found one more bug: a group's places were not reserved when it was taken. It is fixed and tested. The fixes were not re-reviewed.
+In the scorer, mark 4 now checks every pair the replay treats as settled, and the text says what marks 2 and 3 measure. Writing the fix found one more bug: a group's places were not reserved when it was taken. It was fixed and tested.
+
+Round 2 (cloud, 29 Dec) was NOT CONFORMING. The cap held: a fuzz of 3,000 cases found no breach. But M3's groups had become the main way to demote a true part. A weak partner could ride in on a settled pair's place (F1). A group holding a gold pair could fail to fit (F2). Open pairs could chain settled pairs into a group that never fits (F3). Under the stop rule, the owner thread chose A+, in two steps. Step 1 (this commit) drops the groups for rule 4. It records and reports every pair the cut falls across, including the guard's separate pairs, which were dropped from the display before. It adds "step one" and lettered and roman items to the sequence wording. Step 2 (the verdict limit) follows with its own review.
 
 ## Risks
 
 - **A true part ranked beyond the cut** is judged only through the combination that holds it, or is listed only. The report shows it, with its place in the order. The sampling batch measures how often this happens to a gold part (mark 2, "none demoted").
 - **Sequence wording is a closed list.** A step written without it ranks like a component. A component written with it ("then a valve opens") ranks after components. Either way it is depth above the maximum, never removal.
 - **A link that names an element leaves the combination with it.** The element's features stay checked on the combination; its link is no longer compared.
-- **An open pair can push a group beyond the cut.** When a part both readings doubt has its group too big for the places left, the whole group becomes elements. On run 16 this demotes the PIR sensor.
+- **Until step 2, a core part can lose an open question's limit** when its open partner is beyond the cut. The report says so on the line naming the pair.
+- **Numbered component lists** ("1. The pump fills the tank.") are marked step-like and rank after combination members; "Pump: first stage" counts too (a word after a colon). Real steps written with "when", "after" or "once" are not marked, by choice: when in doubt, do not mark. Either way the cost is depth above the maximum.
 - **One place can go unused** when the reconciliation merges two readings' combinations into one.
 - **The order is fixed before the samples.** If the order changes after the sampling batch has been seen, a second small batch must confirm it.
 
@@ -107,7 +112,8 @@ In the scorer, mark 4 now checks every pair the replay treats as settled, and th
 - The rule is a known verdict rule name.
 - The restricted alignment keeps pairs between core parts only.
 - A member with no features is listed only.
-- An open pair keeps both parts on the same side of the cut.
+- An open pair never moves a part, and a cut one is reported.
+- A shown pair across the cut is still shown.
 - A reading left with no parts stops the run.
 - Ordinary component wording is not step-like.
 - An earlier rule's line says when its combination was cut.

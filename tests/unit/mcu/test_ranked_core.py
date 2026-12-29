@@ -128,6 +128,7 @@ def test_records_carry_rank_and_depth() -> None:
         "rank": rows[1].rank,
         "carried_to": [],
         "features": 1,
+        "cut_pairs": [],
     }
     assert [r.rank for r in rows] == sorted(r.rank for r in rows)
 
@@ -176,6 +177,7 @@ def test_a_carried_member_is_named_with_its_combination_in_the_report() -> None:
         "rank": 7,
         "carried_to": ["comb_device"],
         "features": 1,
+        "cut_pairs": [],
     }
     text = "\n".join(
         _ranked_lines(BackgroundNotice(items=(), ranked=_ranked({"ranked_elements": [row]})))
@@ -239,9 +241,11 @@ def test_a_member_with_no_features_is_listed_only() -> None:
     assert rows and all(r.carried_to == () and r.features == 0 for r in rows)
 
 
-def test_an_open_pair_keeps_both_parts_on_the_same_side_of_the_cut() -> None:
+def test_an_open_pair_never_moves_a_part_and_a_cut_one_is_reported() -> None:
     from novelty_harness.mcu.alignment import DecompositionAlignment
     from novelty_harness.mcu.ranked_core import restrict_alignment
+    from novelty_harness.reporting.background_notice import BackgroundNotice, _ranked
+    from novelty_harness.reporting.reader import _ranked_lines
 
     a, b, aligned, _ = _cases(8, [GAUGE_P, LID_P], [])
     pairs = [p.model_dump() for p in aligned.pairs]
@@ -257,15 +261,44 @@ def test_an_open_pair_keeps_both_parts_on_the_same_side_of_the_cut() -> None:
         {**aligned.model_dump(), "pairs": pairs, "unmatched_right": ["mcu_gauge"]}
     )
     assert upper_bound(a, b, opened) == 4
+    # Review round 2 (choice A): each part keeps its own place; the lid does not ride in
+    # on the valve, and the valve is never dragged out by the lid.
     left, right, rows = apply_ranked_core(a, b, opened, 3)
-    # The valve pair and the lid are core together (3 places), so the open question
-    # stays with the valve; the gauge goes beyond the cut.
-    assert [r.item_id for r in rows] == ["mcu_gauge"]
-    restricted = restrict_alignment(opened, left, right)
-    assert any(p.relation == "UNRESOLVED" for p in restricted.pairs)
-    # With only 2 places the group does not fit, so the pump and the gauge stay core.
+    assert [r.item_id for r in rows] == ["mcu_lid"]
+    assert rows[0].cut_pairs == (("A:mcu_valve", "UNRESOLVED"),)
+    assert not any(
+        p.relation == "UNRESOLVED" for p in restrict_alignment(opened, left, right).pairs
+    )
+    text = "\n".join(
+        _ranked_lines(
+            BackgroundNotice(
+                items=(), ranked=_ranked({"ranked_elements": [r.record() for r in rows]})
+            )
+        )
+    )
+    assert "Reading A's core part mcu\\_valve: the two readings left open whether it is " in text
+    assert "that open question was set aside by the cap." in text
     left, right, rows = apply_ranked_core(a, b, opened, 2)
-    assert {r.item_id for r in rows} == {"mcu_valve", "mcu_lid"}
+    assert {r.item_id for r in rows} == {"mcu_gauge", "mcu_lid"}
+
+
+def test_a_shown_pair_across_the_cut_is_still_shown() -> None:
+    from novelty_harness.reporting.background_notice import BackgroundNotice
+    from novelty_harness.reporting.reader import _ranked_lines
+
+    row = (
+        "B",
+        "mcu_lid",
+        "Lid",
+        "part",
+        "other",
+        6,
+        (),
+        1,
+        (("A:mcu_valve", "SEPARATE_PARTS_SHARED_TEXT"),),
+    )
+    text = "\n".join(_ranked_lines(BackgroundNotice(items=(), ranked=(row,))))
+    assert "were compared as separate parts shared text; shown here only." in text
 
 
 def test_a_reading_left_with_no_parts_stops_the_run() -> None:
@@ -285,7 +318,15 @@ def test_ordinary_component_wording_is_not_step_like() -> None:
         "The pump then fills the tank when the float drops.",
     ):
         assert not step_like(MCUCandidate.model_validate(part("mcu_c", [text], ["c"])))
-    for text in ("First, the pump runs.", "The pump runs; then the valve opens.", "Step 3 ends."):
+    for text in (
+        "First, the pump runs.",
+        "The pump runs; then the valve opens.",
+        "Step 3 ends.",
+        "Step one: the pump runs.",
+        "(i) The pump starts.",
+        "(a) The valve opens.",
+        "b) The valve closes.",
+    ):
         assert step_like(MCUCandidate.model_validate(part("mcu_c", [text], ["c"])))
 
 
@@ -293,7 +334,7 @@ def test_an_earlier_rules_line_says_when_its_combination_was_cut() -> None:
     from novelty_harness.reporting.background_notice import BackgroundNotice
     from novelty_harness.reporting.reader import _ranked_lines, _typed_lines
 
-    cut = (("A", "comb_x", "Together", "combination", "combination", 1, (), 2),)
+    cut = (("A", "comb_x", "Together", "combination", "combination", 1, (), 2, ()),)
     typed = (
         ("A", "constraint", "mcu_c", "Indoors", "constraints[0]", ("whole idea",), ("comb_x",)),
     )

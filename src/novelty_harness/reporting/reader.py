@@ -788,7 +788,23 @@ def _ranked_lines(notice: BackgroundNotice | None) -> list[str]:
         return [*lines, "- The record of these elements could not be read."]
     if not notice.ranked:
         return [*lines, "- none: every target was judged in full."]
-    for reading, item, label, kind, _tier, rank, carried, features in notice.ranked:
+    open_lines: list[str] = []
+    for reading, item, label, kind, _tier, rank, carried, features, cut in notice.ranked:
+        for core, relation in cut:
+            core_reading, _, core_id = core.partition(":")
+            if relation in ("UNRESOLVED", "DISTINCT"):
+                open_lines.append(
+                    f"- Reading {core_reading}'s core part {_text(core_id)}: the two readings "
+                    f"left open whether it is reading {reading}'s {_text(item)} "
+                    f"({_text(label)}), which is beyond the cut; that open question was "
+                    "set aside by the cap."
+                )
+            else:
+                open_lines.append(
+                    f"- Reading {core_reading}'s core part {_text(core_id)} and reading "
+                    f"{reading}'s {_text(item)} ({_text(label)}), beyond the cut, were "
+                    f"compared as {_text(relation.lower().replace('_', ' '))}; shown here only."
+                )
         what = "combination" if kind == "combination" else "part"
         line = f"- Reading {reading}'s {what} {_text(item)} ({_text(label)}), place {rank}: "
         if kind == "combination":
@@ -809,6 +825,14 @@ def _ranked_lines(notice: BackgroundNotice | None) -> list[str]:
         else:
             line += "listed only, not checked against sources."
         lines.append(line)
+    if open_lines:
+        lines += [
+            "",
+            "Pairs between a core part and a part beyond the cut (the cap did not settle "
+            "them; an open question here was not used to limit the core part's verdict):",
+            "",
+            *open_lines,
+        ]
     return lines
 
 

@@ -19,8 +19,11 @@ Inside a tier: pairs by how many combination links name them, then by features; 
 unpaired part first when the other reading has a part whose label shares a plain word
 with its label, then by links, features, reading and id. A combination left with fewer
 than two core members is no longer a target; its place goes to the next part in line.
-Two parts an open pair joins (UNRESOLVED or DISTINCT) are core together or elements
-together, so a core part keeps its open question.
+An open pair (UNRESOLVED or DISTINCT) never moves a target: each part keeps its own
+place, so a weak open partner neither rides in on a true part nor drags one out. When the
+cut falls between the two parts of any pair, the pair is written on the element's row
+(``cut_pairs``: the core part and the relation), and the report names it on the core
+part, so an open question the cap set aside is never dropped silently.
 
 Nothing leaves the record. A part beyond the cut is an element: its features are
 carried onto every remaining combination of its reading that held it (feature id
@@ -57,10 +60,11 @@ UNSETTLED = frozenset({"UNRESOLVED", "DISTINCT"})
 # Sequence wording, taken as written. Only lowers a part's rank; never removes it.
 # A sequence word counts only where it opens the sentence or clause, so "a first valve",
 # "next to the tank" or "the pump then fills" do not (review round 1, m5).
+_STEP_NUMBER = r"(\d+|one|two|three|four|five|six|seven|eight|nine|ten)"
 SEQUENCE_WORDING = re.compile(
-    r"\bstep\s*\d+"
+    r"\bstep\s*" + _STEP_NUMBER + r"\b"
     r"|(^|[.;:]\s*|,\s*and\s+)(first|then|next|finally|afterwards|thereafter|subsequently)\b"
-    r"|^\s*\(?\d+[.)]\s",
+    r"|^\s*\(?(\d+|[ivx]{1,4}|[a-h])[.)]\s",
     re.IGNORECASE,
 )
 
@@ -77,6 +81,9 @@ class RankedElement:
     rank: int  # its place in the order, from 1
     carried_to: tuple[str, ...]  # combinations its features were carried onto
     features: int
+    # Pairs the cut fell across: ("A:<core part id>", relation), so the report can name
+    # an open question (UNRESOLVED, DISTINCT) or a shown pair the cap set aside.
+    cut_pairs: tuple[tuple[str, str], ...] = ()
 
     def record(self) -> dict[str, object]:
         return {
@@ -88,6 +95,7 @@ class RankedElement:
             "rank": self.rank,
             "carried_to": list(self.carried_to),
             "features": self.features,
+            "cut_pairs": [list(p) for p in self.cut_pairs],
         }
 
 
@@ -202,50 +210,17 @@ def rank_units(
     return sorted(units, key=lambda u: (order[u.tier], u.key))
 
 
-def _open_groups(units: list[_Unit], aligned: DecompositionAlignment) -> dict[int, int]:
-    """Unit index -> group id. Two parts that an open pair joins (UNRESOLVED or
-    DISTINCT) are core together or elements together, so the cap never takes away a
-    core part's open question (review round 1, M3)."""
-    where: dict[tuple[Reading, str], int] = {}
-    for i, u in enumerate(units):
-        if not u.combination:
-            for m in u.members:
-                where[m] = i
-    parent = list(range(len(units)))
-
-    def find(i: int) -> int:
-        while parent[i] != i:
-            parent[i] = parent[parent[i]]
-            i = parent[i]
-        return i
-
+def _cut_pairs(
+    aligned: DecompositionAlignment, r: Reading, mid: str, kept: set[tuple[Reading, str]]
+) -> tuple[tuple[str, str], ...]:
+    """Every pair between this element and a core part, with its relation."""
+    found: list[tuple[str, str]] = []
     for p in aligned.pairs:
-        if p.relation not in UNSETTLED:
-            continue
-        x, y = where.get(("A", p.left_mcu_id)), where.get(("B", p.right_mcu_id))
-        if x is not None and y is not None:
-            parent[find(x)] = find(y)
-    return {i: find(i) for i in range(len(units))}
-
-
-def _select(live: list[tuple[int, _Unit]], maximum: int, together: dict[int, int]) -> list[_Unit]:
-    """The core: units in order. A group joined by open pairs is taken whole when it
-    fits and is otherwise left whole beyond the cut; later units may still fill the
-    places it did not take."""
-    size: dict[int, int] = {}
-    for i, _ in live:
-        size[together[i]] = size.get(together[i], 0) + 1
-    decided: dict[int, bool] = {}
-    used = 0  # places taken, a group's whole size reserved when it is taken
-    core: list[_Unit] = []
-    for i, u in live:
-        group = together[i]
-        if group not in decided:
-            decided[group] = used + size[group] <= maximum
-            used += size[group] if decided[group] else 0
-        if decided[group]:
-            core.append(u)
-    return core
+        if r == "A" and p.left_mcu_id == mid and ("B", p.right_mcu_id) in kept:
+            found.append((f"B:{p.right_mcu_id}", p.relation))
+        elif r == "B" and p.right_mcu_id == mid and ("A", p.left_mcu_id) in kept:
+            found.append((f"A:{p.left_mcu_id}", p.relation))
+    return tuple(sorted(found))
 
 
 def apply_ranked_core(
@@ -264,12 +239,11 @@ def apply_ranked_core(
     reads: dict[Reading, MCUDecomposition] = {"A": left, "B": right}
     units = rank_units(left, right, aligned)
     dropped: set[tuple[Reading, str]] = set()  # combinations no longer targets
-    together = _open_groups(units, aligned)
     while True:
         live = [
             (i, u) for i, u in enumerate(units) if not (u.combination and u.members[0] in dropped)
         ]
-        core = _select(live, maximum, together)
+        core = [u for _, u in live[:maximum]]
         kept = {m for u in core if not u.combination for m in u.members}
         newly = {
             u.members[0]
@@ -339,6 +313,7 @@ def apply_ranked_core(
                     rank_of[unit.members],
                     holders,
                     len(c.mcu.features),
+                    _cut_pairs(aligned, r, mid, kept),
                 )
             )
         combos: list[CombinationCandidate] = []
