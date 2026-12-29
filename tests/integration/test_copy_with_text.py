@@ -1,8 +1,11 @@
 """ADR-154: which copy of a work found by two providers gives its text, through Phase 5."""
 
-from datetime import UTC, datetime
+import json
+from datetime import UTC, date, datetime
+from pathlib import Path
 from types import SimpleNamespace
 
+import httpx
 import pytest
 
 from novelty_harness.application.evidence_phase5 import Phase5EvidenceComponents
@@ -10,12 +13,73 @@ from novelty_harness.domain.enums import EvidenceFamily
 from novelty_harness.evidence.normalization.models import SourceAccessState
 from novelty_harness.evidence.verification.gates import assess_chronology
 from novelty_harness.ports.models import SourceRef
+from novelty_harness.providers.crossref_pagination import CrossrefRetrievalProvider
+from novelty_harness.providers.http import HTTPRuntime
 from novelty_harness.research.fusion.clustering import cluster_candidates
+from novelty_harness.research.models import SearchIntent
+from novelty_harness.research.retrieval.executor import strategy_for
 from novelty_harness.research.retrieval.models import RetrievalCandidate, RetrievalStrategy
 from novelty_harness.runtime.artifacts.writer import RunArtifactWriter
 from novelty_harness.runtime.tracing.sinks import InMemoryTraceSink
 from novelty_harness.web.assessment import MetadataOnlyResolver
 from tests.fixtures.phase4 import assessment
+from tests.unit.research.test_search_planning import plan_data
+
+
+async def test_a_month_only_record_from_the_real_adapter_counts(tmp_path) -> None:
+    path = Path(__file__).parents[1] / "fixtures/provider_responses/crossref/works.json"
+    data = json.loads(path.read_text())
+    month = {"date-parts": [[2026, 10]]}
+    dates = dict.fromkeys(("published", "published-print", "published-online"), month)
+    data["message"]["items"] = [data["message"]["items"][0] | {"DOI": "10.5555/x1"} | dates]
+    transport = httpx.MockTransport(lambda _: httpx.Response(200, json=data))
+    async with httpx.AsyncClient(transport=transport) as client:
+        provider = CrossrefRetrievalProvider(HTTPRuntime(client))
+        asked = SearchIntent.model_validate(plan_data()["intents"][0])
+        batch = await provider.retrieve(
+            intent=asked, strategy=strategy_for(asked), as_of=date(2027, 1, 1)
+        )
+    (month_only,) = batch.candidates
+    # The legacy search pads such a date; the retrieval adapter leaves it out.
+    assert month_only.raw_metadata["publication_date"] is None
+    assert month_only.raw_metadata["date_parts"]["published"] == month
+    full = copy("openalex", "https://openalex.org/W1", "text", "2026-09-01", month_only.mcu_id)
+    (cluster,) = cluster_candidates([month_only, full])
+    evidence = await Phase5EvidenceComponents(copy_with_text=True).execute(
+        assessment=assessment(),
+        research=SimpleNamespace(candidate_clusters=(cluster,)),  # type: ignore[arg-type]
+        resolver=MetadataOnlyResolver(),
+        writer=RunArtifactWriter(tmp_path),
+        trace_sink=InMemoryTraceSink(),
+    )
+    (source,) = evidence.sources
+    assert assess_chronology(source, as_of=assessment().request.as_of).state == "UNCERTAIN"
+
+
+@pytest.mark.parametrize(
+    ("dates", "state"),
+    [
+        # Earliest public dates on one side, but the version cited would be either one.
+        ({"first_public_version": "2026-09-10", "publication_date": "2026-10-05"}, "UNCERTAIN"),
+        ({"first_public_version": "2026-10-01", "publication_date": "2026-10-05"}, "UNCERTAIN"),
+        ({"first_release_date": "2026-10-05"}, "UNCERTAIN"),
+        ({"first_public_version": "2026-08-10"}, "PREDATES_CUTOFF"),
+    ],
+)
+async def test_every_public_date_a_copy_carries_counts(tmp_path, dates, state) -> None:
+    other = copy("crossref", "10.5555/x1", None)
+    other = other.model_copy(update={"raw_metadata": other.raw_metadata | dates})
+    full = copy("openalex", "https://openalex.org/W1", "text", "2026-09-01")
+    (cluster,) = cluster_candidates([other, full])
+    evidence = await Phase5EvidenceComponents(copy_with_text=True).execute(
+        assessment=assessment(),
+        research=SimpleNamespace(candidate_clusters=(cluster,)),  # type: ignore[arg-type]
+        resolver=MetadataOnlyResolver(),
+        writer=RunArtifactWriter(tmp_path),
+        trace_sink=InMemoryTraceSink(),
+    )
+    (source,) = evidence.sources
+    assert assess_chronology(source, as_of=assessment().request.as_of).state == state
 
 
 def copy(
