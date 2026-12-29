@@ -1,0 +1,48 @@
+# ADR-140: A typed decomposition answer (decomposition v5)
+
+- Status: **Proposed**. Built at 0 paid calls on the build thread's order of 29 Dec 2026 (21:35 UTC), after the split sampling batch showed the excess targets come from how the answer is split (steps listed as parts, restating combinations, behaviours listed as parts, a host split from what runs in it), not from components. NOT approved for use or merge: it changes what each reading lists as a part, so it needs the cloud's adversarial review, the Mac's review and the owner's card.
+- Branch: `claude/v11-typed-decomposition`, on the merge ref `claude/v11-merge-card` d5250839.
+- Rule name `typed-decomposition-v1` under ADR-125's `verdict_rules` (needs `scoped-v1`, so part-scope-v3). It sits under ADR-134's cap of 8; it does not replace it.
+- Date: 29 December 2026.
+
+## Context
+
+The sampling batch's readings listed steps as parts (5 of 12 readings, 25 parts), 19 combinations that restate others, 6 behaviour parts and twice split a host from the timer it runs. ADR-119 sets some of these aside afterwards by text tests, and ADR-133's fold of steps was withdrawn after four review rounds. Here the reading itself says what each item is.
+
+## Decision
+
+With the rule named, `decompose_a` and `decompose_b` are asked for `decomposition-a-v5` / `decomposition-b-v5` (the v4 part-scope text plus a typed section). Without it every request, answer and file is byte-identical (tested: a v4 request carries no typed text).
+
+The answer adds:
+
+1. `idea_kind` (DEVICE, METHOD, SOFTWARE, MATERIAL, BUSINESS, MIXED), stated by each reading. It gates nothing. When the readings differ, each reading's own split is used, the record writes both kinds and `idea_kind_differs`, the reader says so, and the batch scorer counts it.
+2. A `kind` on every candidate: COMPONENT, FUNCTION, METHOD_STEP, CONTENT, SERVICE_ELEMENT.
+3. Steps, a local rule: a step stands as a METHOD_STEP part only when no listed COMPONENT carries it (its excerpt names the component). Otherwise it is attached, as an exact sentence in input order, to the operation list of the one whole-idea combination, with the ids it involves. The rule keys on COMPONENT only, whatever the idea's kind, so a material's novel making step stays a part even when it names an ingredient (CONTENT).
+4. Functions are parts. The test (stated in the prompt): a FUNCTION has its own input or trigger and its own result named in the input, and another part or the user calls on it. A behaviour says how an existing part acts or must not act toward other parts. Separate functions must not be folded into one part with behaviours.
+5. Behaviours are exact sentences on their part. They become features `behaviour:N` of the part and join its support, so a source has to show them; the reader says so.
+6. A limit of 8 top-level parts, worded as a limit and never a target: further parts get a `parent_id` and are sub-parts (one level), keeping their quotes; they are listed with depth 2.
+7. Exactly one combination with `whole_idea` true, whose members are every top-level part. Another combination with the same members is refused.
+
+Native checks at 0 calls (each a named re-ask inside the existing three attempts): the answer is first checked as v4 (grounding, graph and part scope on every candidate, positions as answered), then: behaviour and operation sentences are exact excerpts; a candidate whose every excerpt is worded as a step is a METHOD_STEP; a METHOD_STEP that names a listed COMPONENT is refused; more than 8 top-level parts; a bad parent; not exactly one whole-idea combination; its members not the top level; a repeat of it; operation steps elsewhere; an operation step naming an unknown id.
+
+The accepted answer is folded into v4's form, so every later step reads what it reads today: a sub-part's quotes join its parent's support and its statement and features become the parent's features `sub:<id>`, `sub:<id>:<feature>`; operation steps become the whole-idea combination's features `step:N` (ADR-128's carried-feature slot); a combination member that is a sub-part is replaced by its parent, and a combination left inside one parent is dropped (it is that parent's detail). The folded reading is checked again by v4's grounding. Provenance is set by the application.
+
+With the rule named, ADR-119's structural set-asides are not applied (the record is written, empty): the typed answer decides steps and the whole idea at source, and ADR-119's text test would set aside a step this rule keeps as a part. ADR-130 still runs after it.
+
+Recorded in part-scope-v1.json under `typed_decompositions` (per reading: rule, prompt version, idea kind, top-level and sub-part counts, rows of id, kind, depth, parent, behaviour and step counts; ids and counts only, no idea text) and `typed_idea_kinds`. The reader adds "How each reading split your idea"; an unreadable record is said to be unreadable.
+
+## Limits (stated)
+
+- A long idea's sub-parts are not judged as targets: their verdicts rest on the element test of their parent (their quotes and features are the parent's), and combinations across two parents are not judged.
+- The step test is by names: a METHOD_STEP whose excerpt names every word of a component's label (generic words left out) is carried. A label the step does not repeat escapes the check; it is then a part, the safe side (no part lost).
+- The function/behaviour test is in the prompt only; no native check can tell them apart. The batch marks D07's functions.
+- idea_kind is the model's statement; it is recorded and counted, never used.
+
+## Consequences
+
+- No new calls; a typed re-ask uses an attempt the loop already has. The answer is somewhat longer (kinds, operation list).
+- Batch: 5 relay samples plus D07 (software), D02 (a material whose novelty is a step), D05 (business), D10 (long); the record names this rule and ADR-139's two rules; the cap not selected.
+
+## Tests
+
+tests/unit/mcu/test_typed_decomposition.py (18), tests/unit/web/test_typed_decomposition_runner.py (8).

@@ -31,6 +31,7 @@ from novelty_harness.mcu.reconciliation import ReconciliationResult, reconcile_d
 from novelty_harness.mcu.reference_critic import reconcile_reference_decompositions
 from novelty_harness.mcu.reference_models import ReconciliationConstructionV1
 from novelty_harness.mcu.structural_scope import apply_structural_scope
+from novelty_harness.mcu.typed_decomposition import typed_record
 from novelty_harness.mcu.typed_parts import apply_typed_parts
 from novelty_harness.runtime.artifacts.writer import RunArtifactWriter
 from novelty_harness.runtime.semantic.structured import SemanticRunner
@@ -90,6 +91,7 @@ class UnderstandingComponents:
         links_to_combination: bool = False,
         separate_settled: bool = False,
         on_typed_attributes: Callable[[list[dict[str, object]]], None] | None = None,
+        on_typed_decomposition: Callable[[str, dict[str, object]], None] | None = None,
     ) -> None:
         if reconciliation_profile not in {"legacy-v1", "mcu-reference-plan-v1"}:
             raise ValueError("unsupported reconciliation profile")
@@ -149,6 +151,11 @@ class UnderstandingComponents:
         if on_typed_attributes is not None and not structural_scope:
             raise ValueError("typed parts need the structural scope")
         self.on_typed_attributes = on_typed_attributes
+        # ADR-140 (research rule typed-decomposition-v1): the typed answer (v5), folded
+        # into v4's form; what the fold did is written down per reading.
+        if on_typed_decomposition is not None and not structural_scope:
+            raise ValueError("the typed decomposition needs the structural scope")
+        self.on_typed_decomposition = on_typed_decomposition
         if intake_prompts not in INTAKE_PROMPTS:
             raise ValueError("unsupported intake prompts")
         # ADR-071: web/assessment.py selects intake-v2 on the reference profile only.
@@ -215,19 +222,30 @@ class UnderstandingComponents:
             if self.reconciliation_profile == "mcu-reference-plan-v1"
             else RelationshipFocusedDecomposer
         )
+        typed = self.on_typed_decomposition is not None  # ADR-140
         if self.part_scope:
-            self.decomposition_a = await ReferenceIndependenceFocusedDecomposer(
-                self.runner, part_scope=True
-            ).decompose_result(idea.model_copy(deep=True))
+            reading_a = ReferenceIndependenceFocusedDecomposer(
+                self.runner, part_scope=True, typed=typed
+            )
+            self.decomposition_a = await reading_a.decompose_result(idea.model_copy(deep=True))
+            if self.on_typed_decomposition is not None and reading_a.typed_answer is not None:
+                self.on_typed_decomposition(
+                    "decompose_a", typed_record(reading_a.typed_answer, reading_a.typed_rows)
+                )
         else:
             self.decomposition_a = await decomposer_a(self.runner).decompose_result(
                 idea.model_copy(deep=True)
             )
         self._pending.append(("mcu_candidates_A.json", self.decomposition_a))
         if self.part_scope:
-            self.decomposition_b = await ReferenceRelationshipFocusedDecomposer(
-                self.runner, part_scope=True
-            ).decompose_result(idea.model_copy(deep=True))
+            reading_b = ReferenceRelationshipFocusedDecomposer(
+                self.runner, part_scope=True, typed=typed
+            )
+            self.decomposition_b = await reading_b.decompose_result(idea.model_copy(deep=True))
+            if self.on_typed_decomposition is not None and reading_b.typed_answer is not None:
+                self.on_typed_decomposition(
+                    "decompose_b", typed_record(reading_b.typed_answer, reading_b.typed_rows)
+                )
         else:
             self.decomposition_b = await decomposer_b(self.runner).decompose_result(
                 idea.model_copy(deep=True)
@@ -245,13 +263,20 @@ class UnderstandingComponents:
         if tuple(candidates) != tuple(c.mcu for c in left.candidates):
             raise ValueError("reconciliation candidate snapshot mismatch")
         if self.structural_scope and self.on_structural_set_aside is not None:
-            left, right, set_aside = apply_structural_scope(
-                left,
-                right,
-                carry_features=self.carry_set_aside_features,
-                keep_shared_steps=self.keep_shared_steps,
-            )
-            self.on_structural_set_aside([row.record() for row in set_aside])
+            if self.on_typed_decomposition is not None:
+                # ADR-140: the typed answer decides steps and the whole idea at source,
+                # under its own native checks; ADR-119's text tests would set aside a
+                # step the typed rule keeps as a part (a material's novel step), so
+                # nothing is set aside here and the record says so (empty).
+                self.on_structural_set_aside([])
+            else:
+                left, right, set_aside = apply_structural_scope(
+                    left,
+                    right,
+                    carry_features=self.carry_set_aside_features,
+                    keep_shared_steps=self.keep_shared_steps,
+                )
+                self.on_structural_set_aside([row.record() for row in set_aside])
             if self.on_typed_attributes is not None:
                 left, right, typed = apply_typed_parts(left, right, idea)
                 self.on_typed_attributes([row.record() for row in typed])

@@ -22,6 +22,17 @@ from novelty_harness.mcu.reference_prompts import (
     REFERENCE_B_INSTRUCTION,
     REFERENCE_B_VERSION,
 )
+from novelty_harness.mcu.typed_decomposition import (
+    TYPED_A_INSTRUCTION,
+    TYPED_A_VERSION,
+    TYPED_B_INSTRUCTION,
+    TYPED_B_VERSION,
+    TypedDecomposition,
+    TypedRow,
+    fold,
+    plain,
+    validate_typed,
+)
 from novelty_harness.ports.models import ContextBlock
 from novelty_harness.runtime.semantic.structured import SemanticRunner, SemanticTaskSpec
 
@@ -170,21 +181,86 @@ class RelationshipFocusedDecomposer:
 
 
 class ReferenceIndependenceFocusedDecomposer(IndependenceFocusedDecomposer):
-    def __init__(self, runner: SemanticRunner, *, part_scope: bool = False) -> None:
+    def __init__(
+        self, runner: SemanticRunner, *, part_scope: bool = False, typed: bool = False
+    ) -> None:
         super().__init__(runner)
         self.part_scope = part_scope  # ADR-114
+        self.typed = typed  # ADR-140
+        self.typed_answer: TypedDecomposition | None = None
+        self.typed_rows: list[TypedRow] = []
 
     async def decompose_result(self, idea: CanonicalIdeaRepresentation) -> MCUDecomposition:
+        if self.typed:
+            folded, self.typed_answer, self.typed_rows = await _decompose_typed(
+                self.runner, idea, "a"
+            )
+            return folded
         return await _decompose(self.runner, idea, "a", reference=True, part_scope=self.part_scope)
 
 
 class ReferenceRelationshipFocusedDecomposer(RelationshipFocusedDecomposer):
-    def __init__(self, runner: SemanticRunner, *, part_scope: bool = False) -> None:
+    def __init__(
+        self, runner: SemanticRunner, *, part_scope: bool = False, typed: bool = False
+    ) -> None:
         super().__init__(runner)
         self.part_scope = part_scope  # ADR-114
+        self.typed = typed  # ADR-140
+        self.typed_answer: TypedDecomposition | None = None
+        self.typed_rows: list[TypedRow] = []
 
     async def decompose_result(self, idea: CanonicalIdeaRepresentation) -> MCUDecomposition:
+        if self.typed:
+            folded, self.typed_answer, self.typed_rows = await _decompose_typed(
+                self.runner, idea, "b"
+            )
+            return folded
         return await _decompose(self.runner, idea, "b", reference=True, part_scope=self.part_scope)
+
+
+async def _decompose_typed(
+    runner: SemanticRunner, idea: CanonicalIdeaRepresentation, strategy: str
+) -> tuple[MCUDecomposition, TypedDecomposition, list[TypedRow]]:
+    """ADR-140: ask for the typed answer, check it at 0 calls, fold it into v4's form."""
+    version = TYPED_A_VERSION if strategy == "a" else TYPED_B_VERSION
+    instruction = TYPED_A_INSTRUCTION if strategy == "a" else TYPED_B_INSTRUCTION
+    answer = await runner.run(
+        SemanticTaskSpec("decompose_" + strategy, version, TypedDecomposition),
+        instruction + f"\nprompt_version: {version}",
+        [ContextBlock(label="canonical_idea", text=idea.model_dump_json())],
+    )
+    expected = "INDEPENDENCE_FOCUSED" if strategy == "a" else "RELATIONSHIP_FOCUSED"
+    if answer.strategy != expected or answer.prompt_version != version:
+        raise ValueError("decomposition strategy or prompt mismatch")
+    flat = plain(answer)
+    refuse_answered_combination_features(flat.combinations)
+    validate_decomposition(flat, idea.original_input)
+    validate_part_scope(flat, idea)
+    validate_typed(answer, idea.original_input)
+    folded, rows = fold(answer)
+    validate_decomposition(folded, idea.original_input)  # the fold adds nothing ungrounded
+    return _with_provenance(folded, strategy, version), answer, rows
+
+
+def _with_provenance(result: MCUDecomposition, strategy: str, version: str) -> MCUDecomposition:
+    """Provenance is application-authored, never trusted from model output."""
+    candidates = tuple(
+        MCUCandidate.model_validate(
+            {
+                **c.model_dump(),
+                "mcu": {
+                    **c.mcu.model_dump(),
+                    "provenance": ArtifactProvenance(
+                        kind="implemented",
+                        component="decompose_" + strategy,
+                        detail=f"Grounded model-assisted decomposition; prompt {version}.",
+                    ),
+                },
+            }
+        )
+        for c in result.candidates
+    )
+    return MCUDecomposition.model_validate({**result.model_dump(), "candidates": candidates})
 
 
 async def _decompose(

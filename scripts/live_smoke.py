@@ -157,6 +157,7 @@ VERDICT_RULES = (
     "stated-unknown-limits-v1",
     "stated-unknown-limits-v2",
     "structural-scope-v2",
+    "typed-decomposition-v1",
     "typed-parts-v1",
 )
 GENERAL_NOTE_RULES = ("general-note-new-only-v1", "general-note-new-only-v2")  # one at most

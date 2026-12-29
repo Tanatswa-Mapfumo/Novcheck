@@ -34,6 +34,20 @@ SCOPED_V1 = "scoped-v1"
 SET_ASIDE_FEATURES = "set-aside-features-v1"  # ADR-128; the same name as the scope's
 TYPED_PARTS = "typed-parts-v1"  # ADR-130; the same name as the scope's
 TYPED_KEY = "typed_attributes"
+TYPED_DECOMPOSITION = "typed-decomposition-v1"  # ADR-140; the same name as the scope's
+TYPED_DECOMPOSITION_KEY = "typed_decompositions"
+TYPED_DECOMPOSITION_KINDS = frozenset(
+    {
+        "COMPONENT",
+        "FUNCTION",
+        "METHOD_STEP",
+        "CONTENT",
+        "SERVICE_ELEMENT",
+        "WHOLE_IDEA",
+        "COMBINATION",
+    }
+)
+IDEA_KINDS = frozenset({"DEVICE", "METHOD", "SOFTWARE", "MATERIAL", "BUSINESS", "MIXED"})
 TYPED_KINDS = ("constraint", "benefit", "context")
 STRUCTURAL_RULES = frozenset({"step", "whole-configuration"})
 STRUCTURAL_KINDS = frozenset({"candidate", "combination"})
@@ -118,6 +132,13 @@ class BackgroundNotice:
         None
     )
     typed_unreadable: bool = False
+    # ADR-140 (research rule typed-decomposition-v1 only): per reading, (reading, idea
+    # kind, rows) with rows (item id, kind, depth, parent, behaviours, steps). None for
+    # every other run.
+    typed_split: (
+        tuple[tuple[str, str, tuple[tuple[str, str, int, str, int, int], ...]], ...] | None
+    ) = None
+    typed_split_unreadable: bool = False
 
 
 class _Unreadable(ValueError):
@@ -306,6 +327,11 @@ def _load(job_dir: Path, asm_dir: Path) -> BackgroundNotice | None:
             notice = replace(notice, carried=_carried(asm_dir))
         except Exception:
             notice = replace(notice, carried=(), carried_unreadable=True)
+    if TYPED_DECOMPOSITION in notice.verdict_rules:
+        try:  # ADR-140: its own list
+            notice = replace(notice, typed_split=_typed_split(_read(record_path)))
+        except Exception:
+            notice = replace(notice, typed_split=(), typed_split_unreadable=True)
     if TYPED_PARTS in notice.verdict_rules:
         try:  # ADR-130: its own list
             notice = replace(notice, typed=_typed(_read(record_path)))
@@ -460,6 +486,51 @@ def _typed(
                 tuple(cast(list[str], carried)),
             )
         )
+    return tuple(found)
+
+
+def _typed_split(
+    record: object,
+) -> tuple[tuple[str, str, tuple[tuple[str, str, int, str, int, int], ...]], ...]:
+    """ADR-140: each reading's idea kind and what the fold did, as recorded. Both
+    readings must be there."""
+    root = _object(record)
+    readings = _object(root.get(TYPED_DECOMPOSITION_KEY)) if root is not None else None
+    if readings is None or set(readings) != set(_READINGS):
+        raise _Unreadable("no typed decomposition record for both readings")
+    found: list[tuple[str, str, tuple[tuple[str, str, int, str, int, int], ...]]] = []
+    for task in sorted(readings):
+        entry = _object(readings[task])
+        rows = _list(entry.get("rows")) if entry is not None else None
+        if entry is None or rows is None or entry.get("idea_kind") not in IDEA_KINDS:
+            raise _Unreadable("typed decomposition entry malformed")
+        parsed: list[tuple[str, str, int, str, int, int]] = []
+        for value in rows:
+            row = _object(value)
+            if row is None:
+                raise _Unreadable("typed decomposition row malformed")
+            item, kind, parent = row.get("item_id"), row.get("kind"), row.get("parent")
+            depth = row.get("depth")
+            if (
+                not isinstance(item, str)
+                or not item
+                or kind not in TYPED_DECOMPOSITION_KINDS
+                or not isinstance(parent, str)
+                or depth not in (1, 2)
+                or (depth == 2) != bool(parent)
+            ):
+                raise _Unreadable("typed decomposition row malformed")
+            parsed.append(
+                (
+                    item,
+                    cast(str, kind),
+                    cast(int, depth),
+                    parent,
+                    _count(row.get("behaviours")),
+                    _count(row.get("steps")),
+                )
+            )
+        found.append((_READINGS[task], cast(str, entry["idea_kind"]), tuple(parsed)))
     return tuple(found)
 
 

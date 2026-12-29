@@ -123,6 +123,11 @@ DIRECT_MATCH_THIN = "direct-match-thin-description-v1"
 #   partner, is two separate parts sharing text: shown, never merged or counted. Needs
 #   call-confirmed-v2. Applied at alignment.
 SETTLED_SEPARATE = "settled-partner-separate-v1"
+# - typed-decomposition-v1 (ADR-140): the two readings answer the typed decomposition
+#   (v5: idea kind, part kinds, steps attached to the whole-idea operation, behaviours
+#   carried as features, at most 8 top-level parts with sub-parts beyond). Folded into
+#   v4's form at 0 calls. Needs part-scope-v3. Applied at decomposition.
+TYPED_DECOMPOSITION = "typed-decomposition-v1"
 DIRECT_MATCH_THIN_LIMIT = "phase2_insufficient_direct_match_only"
 VERDICT_RULES = (
     CALL_CONFIRMED_V2,
@@ -137,6 +142,7 @@ VERDICT_RULES = (
     STATED_UNKNOWN_LIMITS,
     STATED_UNKNOWN_LIMITS_V2,
     STRUCTURAL_SCOPE_V2,
+    TYPED_DECOMPOSITION,
     TYPED_PARTS,
 )
 VerdictRule = Literal[
@@ -152,6 +158,7 @@ VerdictRule = Literal[
     "stated-unknown-limits-v1",
     "stated-unknown-limits-v2",
     "structural-scope-v2",
+    "typed-decomposition-v1",
     "typed-parts-v1",
 ]
 STATED_UNKNOWN_LIMIT = "stated_unknown_new_verdict_withheld"
