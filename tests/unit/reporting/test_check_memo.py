@@ -13,6 +13,11 @@ from novelty_harness.reporting.check_memo import (
     memoized,
     report_check_memo,
 )
+from tests.unit.reporting.test_obligations import report_case as _report_case
+from tests.unit.reporting.test_plan import compilation as _compilation
+
+report_case = _report_case
+compilation = _compilation
 
 
 def _counter() -> tuple[list[int], Any]:
@@ -95,3 +100,65 @@ def test_different_inputs_are_different_keys() -> None:
         ):
             memoized("report_ir", key, compute)
     assert len(calls) == 3
+
+
+def test_real_fallback_checks_are_reused_and_a_forgery_still_fails(
+    report_case, compilation
+) -> None:
+    """Reaches the memoized checks: the fallback section, directly and through the store."""
+    from novelty_harness.reporting.artifacts import ReportArtifactKind, make_report_artifact
+    from novelty_harness.reporting.fallback import (
+        FallbackRecord,
+        render_fallback_section,
+        validate_fallback_section,
+    )
+    from novelty_harness.reporting.models import ReportProposalError
+    from novelty_harness.reporting.repository import ReportAuthorityError
+
+    bundle = report_case.bundle
+    section = render_fallback_section(bundle, compilation, question_id=1)
+    forged_text = section.model_copy(
+        update={
+            "draft": section.draft.model_copy(
+                update={
+                    "blocks": (
+                        section.draft.blocks[0].model_copy(update={"text": "Definitely novel"}),
+                        *section.draft.blocks[1:],
+                    )
+                }
+            )
+        }
+    )
+    with report_check_memo() as memo:
+        validate_fallback_section(section, bundle, compilation)
+        validate_fallback_section(section, bundle, compilation)
+        assert (memo.hits, memo.misses) == (1, 1)
+        # the expected value is reused; the comparison is not, so a forgery still fails
+        for _ in range(2):
+            with pytest.raises(ReportProposalError):
+                validate_fallback_section(forged_text, bundle, compilation)
+
+        record = FallbackRecord(
+            scope=compilation.scope,
+            compilation_id=compilation.compilation_id,
+            question_id=1,
+            bundle_digest=bundle.bundle_digest,
+            section=section,
+        )
+        artifact = make_report_artifact(
+            compilation, ReportArtifactKind.FALLBACK, record, method_version="p8-fallback-v1"
+        )
+        repository = report_case.repository
+        before = memo.hits
+        repository.record_report_artifact(compilation.compilation_id, artifact)
+        assert artifact in repository.load_report_artifacts(compilation.compilation_id)
+        assert memo.hits > before  # the store's rebuilt bundle has the same content
+        forged = make_report_artifact(
+            compilation,
+            ReportArtifactKind.FALLBACK,
+            record.model_copy(update={"section": section.model_copy(update={"claims": ()})}),
+            method_version="p8-fallback-v1",
+        )
+        for _ in range(2):
+            with pytest.raises(ReportAuthorityError):
+                repository.record_report_artifact(compilation.compilation_id, forged)

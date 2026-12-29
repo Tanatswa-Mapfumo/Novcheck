@@ -52,6 +52,6 @@ Cloud review round 1: CONFORMING WITH FINDINGS, nothing material. No path found 
 
 ## Tests
 
-- `tests/unit/reporting/test_check_memo.py`: off by default; one computation per key; a failure is never stored; a bundle whose digest field differs from its content is never reused; a different compilation, closure or report is a different key.
+- `tests/unit/reporting/test_check_memo.py` (about 45 seconds): a real fallback section checked twice is computed once and reused, through `validate_fallback_section` and through the store's record and load path; a forged section and a forged stored artifact still fail every time with the memo open. Also: off by default; one computation per key; a failure is never stored; a bundle whose digest field differs from its content is never reused; a different compilation, closure or report is a different key.
 - `pytest --report-check-memo` (opens the memo around every test): `tests/unit/reporting/test_compiled_revalidation.py` 8 passed, but its fixtures never reach a memoized check (0 reused, 0 computed). The phase 8 adversarial suite (about 5 hours) and the phase 8 slice (over 11 GB) were not completed in the cloud: the first 8 adversarial tests passed; the slice file had one failure and one error in its first tests that were not checked against main (a symlinked virtual environment is known to break phase 8 tests in a second checkout). OWED: both files with and without the flag on the Mac.
 - The report step on frozen run 15 with `--report-check-memo`: see Consequences.
