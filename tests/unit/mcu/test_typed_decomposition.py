@@ -195,7 +195,7 @@ def test_the_fold_keeps_every_quote_and_lists_depth():
     # The carried step is a feature of the whole-idea combination.
     (whole,) = folded.combinations
     assert [(f.feature_id, f.concept) for f in whole.combination.features] == [
-        ("step:1", "Step 1: the pump draws water from the tank.")
+        ("step:A:1", "Step 1: the pump draws water from the tank.")
     ]
     assert "Step 1: the pump draws water from the tank." in whole.source_support
     depth = {r.item_id: (r.depth, r.parent, r.kind) for r in rows}
@@ -368,3 +368,89 @@ def test_the_record_holds_kinds_and_counts_and_the_idea_kind_note_counts_disagre
     assert (
         idea_kind_note({"decompose_a": record, "decompose_b": record})["idea_kind_differs"] is False
     )
+
+
+# Review round 1 (cloud, NOT CONFORMING): each finding's case.
+
+
+def test_m1_reserved_feature_ids_are_refused_by_name():
+    from novelty_harness.mcu.typed_decomposition import RESERVED_FEATURE_ID
+
+    for owner in (3, 2):  # a part with a behaviour; a sub-part with a behaviour
+        data = answer()
+        data["candidates"][owner]["mcu"]["features"].append(
+            {"feature_id": "behaviour:1", "concept": "valve"}
+        )
+        data["candidates"][owner]["behaviours"] = ["The valve never opens while the pump runs."]
+        assert refused(data) == RESERVED_FEATURE_ID
+
+
+def test_m1_m4_a_combination_naming_a_sub_part_is_refused_by_name():
+    from novelty_harness.mcu.typed_decomposition import SUB_PART_IN_COMBINATION
+
+    data = answer()
+    data["combinations"].append(
+        combo("comb_two", ["mcu_pump", "mcu_carbon"], ["The filter holds a carbon layer."])
+    )
+    assert refused(data) == SUB_PART_IN_COMBINATION
+    data = answer()
+    data["combinations"][0]["combination"]["relationships"] = [
+        {"subject": "mcu_pump", "relation": "feeds", "object": "mcu_carbon"}
+    ]
+    assert refused(data) == SUB_PART_IN_COMBINATION
+
+
+def test_m2_step_ids_are_named_by_reading_and_two_readings_merge():
+    from novelty_harness.domain.mcu import MCUCombination
+
+    a, _ = fold(typed(answer()))
+    data = answer(strategy="RELATIONSHIP_FOCUSED")
+    data["combinations"][0]["operation"] = [
+        {"quote": "Step 2: rinse the carbon layer with clean water.", "involves": ["mcu_rinse"]}
+    ]
+    b, _ = fold(typed(data))
+    fa, fb = a.combinations[0].combination.features, b.combinations[0].combination.features
+    assert [f.feature_id for f in fa] == ["step:A:1"] and [f.feature_id for f in fb] == ["step:B:1"]
+    merged = a.combinations[0].combination.model_dump()
+    merged["features"] = [f.model_dump() for f in (*fa, *fb)]
+    MCUCombination.model_validate(merged)  # reconciliation's merge re-validates this
+
+
+def test_m4_a_sub_parts_stated_fields_links_and_questions_stay():
+    data = answer()
+    sub = data["candidates"][2]
+    sub["mcu"]["features"].append({"feature_id": "f_layer", "concept": "carbon layer"})
+    sub["mcu"]["relationships"] = [
+        {"subject": "f_layer", "relation": "made of", "object": "f_shell"}
+    ]
+    sub["unresolved_questions"] = ["How thick is the layer?"]
+    model = typed(data)
+    validate_typed(model, TEXT)
+    folded, _ = fold(model)
+    filt = next(c for c in folded.candidates if c.mcu.mcu_id == "mcu_filter")
+    ids = {f.feature_id for f in filt.mcu.features}
+    assert "sub:mcu_carbon:mechanism" in ids
+    assert [(r.subject, r.object) for r in filt.mcu.relationships] == [
+        ("sub:mcu_carbon:f_layer", "sub:mcu_carbon:f_shell")
+    ]
+    assert "How thick is the layer?" in filt.unresolved_questions
+
+
+def test_m1_one_top_level_part_keeps_its_steps_as_behaviours():
+    text = "A pump moves water. Step 1: the pump draws water from the tank."
+    data = answer(
+        candidates=[
+            part(
+                "mcu_pump",
+                "Pump",
+                ["A pump moves water."],
+                features=(("f_pump", "pump"),),
+                behaviours=("Step 1: the pump draws water from the tank.",),
+            )
+        ],
+        combinations=[],
+    )
+    model = typed(data)
+    validate_typed(model, text)
+    folded, _ = fold(model)
+    assert "Step 1: the pump draws water from the tank." in folded.candidates[0].source_support

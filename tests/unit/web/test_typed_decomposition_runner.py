@@ -158,3 +158,67 @@ def test_the_report_reads_the_split_and_the_reader_says_what_was_carried():
         BackgroundNotice(items=(), typed_split=(), typed_split_unreadable=True)
     )
     assert unreadable[-1] == "- The record of how the idea was split could not be read."
+
+
+@pytest.mark.asyncio
+async def test_m3_a_step_moved_after_a_scope_re_ask_is_held_by_retention(tmp_path):
+    """Review round 1 M3: a framing re-ask, then STEP_CARRIED, then the step moved to
+    the operation list must be accepted, not refused as a lost candidate."""
+
+    def with_step(data):
+        data["candidates"].append(
+            part(
+                "mcu_draw",
+                "Draw",
+                ["Step 1: the pump draws water from the tank."],
+                kind="METHOD_STEP",
+                features=(("f_draw", "draws water"),),
+            )
+        )
+        data["combinations"][0]["combination"]["member_ids"].append("mcu_draw")
+        data["combinations"][0]["operation"] = []
+        return data
+
+    first = with_step(answer())
+    indoor = part("mcu_indoor", "Indoor use", ["Only indoors."])
+    indoor["mcu"]["mechanism"] = None  # framing only: ADR-114 names it
+    first["candidates"].append(indoor)
+    first["combinations"][0]["combination"]["member_ids"].append("mcu_indoor")
+    second = with_step(answer())
+    result, requests, _ = await run(tmp_path, [first, second, answer()])
+    assert len(requests) == 3
+    assert "Native rejection category PART_SCOPE_FRAMING" in str(requests[1]["context"])
+    assert "TYPED_A_METHOD_STEP_NAMES_A_LISTED_COMPONENT" in trusted(requests[2])
+    assert isinstance(result, TypedDecomposition)
+
+
+def test_m7_a_depth_that_is_not_an_integer_is_unreadable():
+    from novelty_harness.mcu.typed_decomposition import fold, typed_record
+    from novelty_harness.reporting.background_notice import _typed_split
+    from tests.unit.mcu.test_typed_decomposition import typed
+
+    model = typed(answer())
+    record = typed_record(model, fold(model)[1])
+    for bad in (True, 1.0):
+        rows = json.loads(json.dumps(record))
+        rows["rows"][0]["depth"] = bad
+        with pytest.raises(ValueError):
+            _typed_split({"typed_decompositions": {"decompose_a": rows, "decompose_b": record}})
+
+
+def test_m6_carried_list_leaves_operating_steps_to_the_split_section(tmp_path):
+    from novelty_harness.domain.mcu import MCUGraph
+    from novelty_harness.mcu.typed_decomposition import fold
+    from novelty_harness.reporting.background_notice import _carried
+    from tests.unit.mcu.test_typed_decomposition import typed
+
+    folded, _ = fold(typed(answer()))
+    graph = MCUGraph(
+        idea_id="idea_x",
+        mcus=tuple(c.mcu for c in folded.candidates),
+        combinations=tuple(k.combination for k in folded.combinations),
+        provenance=folded.candidates[0].mcu.provenance,
+    )
+    assert graph.combinations[0].features  # step:A:1 is there
+    (tmp_path / "mcu_graph.json").write_text(graph.model_dump_json())
+    assert _carried(tmp_path) == ()  # shown with the split, not as unreadable

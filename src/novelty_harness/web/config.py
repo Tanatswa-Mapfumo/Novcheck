@@ -159,7 +159,7 @@ class AlphaSettings(BaseSettings):
             LINKS_TO_COMBINATION,
             SETTLED_SEPARATE,
             STATED_UNKNOWN_RULES,
-    TYPED_PARTS,
+            TYPED_PARTS,
             VERDICT_RULES,
         )
 
