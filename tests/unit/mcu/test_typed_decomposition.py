@@ -19,6 +19,7 @@ from novelty_harness.mcu.typed_decomposition import (
     RESERVED_FEATURE_ID,
     TOO_MANY_TOP_LEVEL,
     TYPED_A_VERSION,
+    TYPED_B_VERSION,
     WHOLE_IDEA_COUNT,
     WHOLE_IDEA_MEMBERS,
     Shape,
@@ -856,9 +857,9 @@ def test_a_wrapper_becomes_the_whole_idea_combination_with_everything_it_states(
     assert combination.statement == "The purifier cleans water at home."
     assert "The purifier never runs dry." in whole.source_support
     concepts = {f.feature_id: f.concept for f in combination.features}
-    assert concepts["wrap:mcu_purifier:f_clean"] == "cleans water"
-    assert concepts["wrap:mcu_purifier:behaviour:1"] == "The purifier never runs dry."
-    assert concepts["wrap:mcu_purifier:link:1"] == "cleans water at home"
+    assert concepts["wrap:A:mcu_purifier:f_clean"] == "cleans water"
+    assert concepts["wrap:A:mcu_purifier:behaviour:1"] == "The purifier never runs dry."
+    assert concepts["wrap:A:link:mcu_purifier:1"] == "cleans water at home"
     assert "step:A:mcu_draw" in concepts and notes[0].went_to == combination.combination_id
     # Its questions, and those of a step it carried, are the reading's (strict side).
     assert folded.global_unknowns == ("What flow rate?", "How fast does it draw?")
@@ -916,3 +917,64 @@ def test_without_sub_parts_or_above_8_the_answer_is_read_as_answered():
     ]
     model = typed(plain_answer)
     assert reshape(model) == (model, Shape("AS_ANSWERED"))
+
+
+def test_two_wrapped_readings_merge_in_reconciliation_without_a_collision():
+    """Wrapper review MAT-1: wrapper features are named by reading, so reconciliation's
+    merge of two equal whole-idea combinations (union of features, re-validated) keeps
+    both readings' words, even where they differ."""
+    from novelty_harness.domain.mcu import MCUCombination
+
+    b = _wrapped(strategy="RELATIONSHIP_FOCUSED", prompt_version=TYPED_B_VERSION)
+    b["candidates"][0]["mcu"]["features"][1]["concept"] = "at home"
+    b["candidates"][0]["mcu"]["purpose"] = "cleans water"
+    folded = [fold(typed(d))[0] for d in (_wrapped(), b)]
+    for model in (typed(_wrapped()), typed(b)):
+        validate_typed(model, WRAP_TEXT)
+    (left,), (right,) = (f.combinations for f in folded)
+    merged = MCUCombination.model_validate(
+        {
+            **left.combination.model_dump(),
+            "features": tuple(
+                dict.fromkeys((*left.combination.features, *right.combination.features))
+            ),
+        }
+    )
+    ids_ = {f.feature_id for f in merged.features}
+    assert {"wrap:A:mcu_purifier:f_home", "wrap:B:mcu_purifier:f_home"} <= ids_
+    assert {"wrap:A:link:mcu_purifier:1", "wrap:B:link:mcu_purifier:1"} <= ids_
+
+
+def test_a_wrapper_feature_named_like_a_link_never_collides():
+    data = _wrapped()
+    data["candidates"][0]["mcu"]["features"][0]["feature_id"] = "link:1"
+    data["candidates"][0]["mcu"]["relationships"][0]["subject"] = "link:1"
+    model = typed(data)
+    validate_typed(model, WRAP_TEXT)
+    (whole,) = fold(model)[0].combinations
+    ids_ = [f.feature_id for f in whole.combination.features]
+    assert len(ids_) == len(set(ids_))
+
+
+def test_lift_review_m2_m3_lifted_parts_keep_the_parents_questions_and_counts_are_exact():
+    data = _wrapped()
+    data["candidates"][3]["carried_by"] = ["mcu_filter"]
+    data["combinations"] = [
+        combo(
+            "comb_w",
+            ["mcu_purifier", "mcu_pump"],
+            ["The purifier cleans water at home."],
+            whole=True,
+        )
+    ]
+    model = typed(data)
+    validate_typed(model, WRAP_TEXT)
+    assert shape_of(model).kind == "LIFTED"
+    folded, _ = fold(model)
+    questions = {c.mcu.mcu_id: c.unresolved_questions for c in folded.candidates}
+    assert (
+        "What flow rate?" in questions["mcu_pump"] and "What flow rate?" in questions["mcu_filter"]
+    )
+    repeated = _wrapped(global_unknowns=["What flow rate?"])
+    assert shape_of(typed(repeated)).questions_to_global == 1
+    assert fold(typed(repeated))[0].global_unknowns == ("What flow rate?", "How fast does it draw?")

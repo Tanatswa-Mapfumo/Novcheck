@@ -11,6 +11,7 @@ the existing MCUDecomposition contract, so every later step reads what it reads 
 Without the rule nothing here runs (decomposition-a/b-v4 stay byte-identical).
 """
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Literal
 
@@ -260,26 +261,48 @@ def shape_of(answer: TypedDecomposition) -> Shape:
     cid = f"comb_whole_{wid}"
     while cid in taken:
         cid += "_"
-    questions = sum(
-        len(c.unresolved_questions)
-        for c in answer.candidates
-        if c.mcu.mcu_id == wid or (c.carried_by and wid in c.carried_by)
+    # Lift review m3: the questions actually added to the reading's unknowns.
+    moved = _new_unknowns(
+        answer.global_unknowns,
+        (
+            q
+            for c in answer.candidates
+            if c.mcu.mcu_id == wid or wid in c.carried_by
+            for q in c.unresolved_questions
+        ),
     )
+    questions = len(moved) - len(answer.global_unknowns)
     return Shape(
         "WRAPPER", lifted=subs, wrapper=wid, combination_id=cid, questions_to_global=questions
     )
 
 
-def _wrapper_features(w: TypedCandidate, prefix: str) -> list[MCUFeature]:
+def _reading(answer: TypedDecomposition) -> str:
+    return "A" if answer.strategy == "INDEPENDENCE_FOCUSED" else "B"
+
+
+def _new_unknowns(known: tuple[str, ...], questions: Iterable[str]) -> list[str]:
+    out = list(known)
+    for q in questions:
+        if q not in out:
+            out.append(q)
+    return out
+
+
+def _wrapper_features(w: TypedCandidate, reading: str) -> list[MCUFeature]:
     """The wrapper's facts as whole-idea features, and each of its links between its own
     features as a feature in its own words (build thread change 1: a link a source had
-    to show stays something a source has to show)."""
+    to show stays something a source has to show). Named by reading (lift review MAT-1
+    of the wrapper round, as steps are), so two readings' wrappers never collide when
+    reconciliation merges equal whole-idea combinations; links have their own
+    namespace, so no feature id of the wrapper can collide with one."""
+    wid = w.mcu.mcu_id
     concepts = {f.feature_id: f.concept for f in w.mcu.features}
     return [
-        *_carried_facts(w, prefix),
+        *_carried_facts(w, f"wrap:{reading}:{wid}"),
         *(
             MCUFeature(
-                feature_id=f"{prefix}:link:{n}",
+                feature_id=f"wrap:{reading}:link:{wid}:{n}",
                 concept=f"{concepts[r.subject]} {r.relation} {concepts[r.object]}",
             )
             for n, r in enumerate(w.mcu.relationships, 1)
@@ -297,19 +320,25 @@ def reshape(answer: TypedDecomposition) -> tuple[TypedDecomposition, Shape]:
     candidates: list[TypedCandidate] = []
     unknowns = list(answer.global_unknowns)
     wrapper: TypedCandidate | None = None
+    by_id = {c.mcu.mcu_id: c for c in answer.candidates}
     for c in answer.candidates:
         cid = c.mcu.mcu_id
         if cid == wid:
             wrapper = c
-            unknowns += [q for q in c.unresolved_questions if q not in unknowns]
+            unknowns = _new_unknowns(tuple(unknowns), c.unresolved_questions)
             continue
         if cid in lifted:
-            c = c.model_copy(update={"parent_id": None})
+            # Lift review m2: a lifted sub-part keeps its answered parent's questions,
+            # which reached its content before the lift (strict side).
+            inherited = by_id[c.parent_id].unresolved_questions if c.parent_id else ()
+            questions = list(c.unresolved_questions)
+            questions += [q for q in inherited if q not in questions and shape.kind == "LIFTED"]
+            c = c.model_copy(update={"parent_id": None, "unresolved_questions": tuple(questions)})
         if wid and wid in c.carried_by:
             # A step the wrapper carries is carried by the whole idea: by its parts;
             # its questions were the whole idea's and go where the wrapper's go.
             carriers = [i for i in c.carried_by if i != wid] + list(shape.lifted)
-            unknowns += [q for q in c.unresolved_questions if q not in unknowns]
+            unknowns = _new_unknowns(tuple(unknowns), c.unresolved_questions)
             c = c.model_copy(
                 update={"carried_by": tuple(dict.fromkeys(carriers)), "unresolved_questions": ()}
             )
@@ -347,7 +376,7 @@ def reshape(answer: TypedDecomposition) -> tuple[TypedDecomposition, Shape]:
                     statement=wrapper.mcu.statement,
                     member_ids=parts,
                     provenance=wrapper.mcu.provenance,
-                    features=tuple(_wrapper_features(wrapper, f"wrap:{wid}")),
+                    features=tuple(_wrapper_features(wrapper, _reading(answer))),
                 ),
                 source_support=_with_support(wrapper.source_support, wrapper.behaviours),
                 whole_idea=True,
@@ -556,7 +585,7 @@ def fold_with_notes(
       that become the same members are one; one left inside a single part gives that
       part its quotes as ``assembly:<id>:N`` features.
     """
-    reading = "A" if answer.strategy == "INDEPENDENCE_FOCUSED" else "B"
+    reading = _reading(answer)
     lifted_from = {c.mcu.mcu_id: c.parent_id or "" for c in answer.candidates}
     answer, shape = reshape(answer)
     lifted = set(shape.lifted)
