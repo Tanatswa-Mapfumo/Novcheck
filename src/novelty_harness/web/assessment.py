@@ -27,6 +27,7 @@ from novelty_harness.adjudication.disagreement_scope import (
     COMBINATION_STATEMENT,
     LINKS_TO_COMBINATION,
     SET_ASIDE_FEATURES,
+    SETTLED_SEPARATE,
     STRUCTURAL_SCOPE_V2,
     TYPED_PARTS,
 )
@@ -1103,6 +1104,10 @@ async def _run_with_clients(
                 links_to_combination=reference_profile
                 and settings.decomposition_scope == "part-scope-v3"
                 and LINKS_TO_COMBINATION in settings.verdict_rule_names,
+                # ADR-132 (research rule settled-partner-separate-v1 only).
+                separate_settled=reference_profile
+                and settings.decomposition_scope == "part-scope-v3"
+                and SETTLED_SEPARATE in settings.verdict_rule_names,
                 # ADR-130 (research rule typed-parts-v1 only).
                 on_typed_attributes=understanding_runner.record_typed_attributes
                 if reference_profile

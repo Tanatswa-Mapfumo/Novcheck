@@ -605,6 +605,13 @@ compatibility_decisions:
     scope: 'alignment rule call-confirmed-v1 only (part-scope-v3): an alignment-call answer still refused after its one re-ask (reference check, step guard, or version echo) leaves every pair as the deterministic rule judged it, exactly as a call that maps nothing; recorded as call_refused in mcu_alignment.json (key left out when unset); provider failures and budget denials still end the run; other rules unchanged'
     user_approval: NONE (needs the owner card before any selection or merge)
     paid_calls: NONE
+  ADR-132:
+    status: PROPOSED
+    artifact: docs/architecture/decisions/ADR-132-settled-partner-separate.md
+    branch: claude/v11-pair-guard (on claude/v11-typed-parts 450e09b3)
+    scope: 'opt-in verdict rule settled-partner-separate-v1 (needs call-confirmed-v2): an unmapped SUBSUMES pair whose two parts each have another settled partner is SEPARATE_PARTS_SHARED_TEXT (shown, not merged or counted); gold runs 15-18: no true pair changed, run 18 A timer / B switch separated; unset byte-identical'
+    user_approval: NONE (build thread request of 29 Dec after run 18's gold labels; needs reviews and an owner card before any merge or use)
+    paid_calls: NONE
   ADR-131:
     status: PROPOSED
     artifact: docs/architecture/decisions/ADR-131-direct-match-despite-thin-description.md

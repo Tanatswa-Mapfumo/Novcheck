@@ -143,6 +143,7 @@ VERDICT_RULES = (
     "general-note-new-only-v2",
     "link-differences-to-combination-v1",
     "set-aside-features-v1",
+    "settled-partner-separate-v1",
     "stated-unknown-limits-v1",
     "stated-unknown-limits-v2",
     "structural-scope-v2",
@@ -154,15 +155,18 @@ STATED_UNKNOWN_RULES = ("stated-unknown-limits-v1", "stated-unknown-limits-v2") 
 LINK_RULE_NEEDS = ("link-differences-to-combination-v1", "combination-statement-v1")
 # ADR-131: the thin-description direct match needs typed parts (ADR-130).
 THIN_RULE_NEEDS = ("direct-match-thin-description-v1", "typed-parts-v1")
+# ADR-132: the settled-partner guard needs the ADR-120 amendment's pairing.
+SEPARATE_RULE_NEEDS = ("settled-partner-separate-v1", "call-confirmed-v2")
 
 
 def _rules_conflict(rules: tuple[str, ...] | list[str]) -> bool:
-    """Two versions of one rule, or a rule without the rule it needs (ADR-129, ADR-131)."""
+    """Two versions of one rule, or a rule without the rule it needs (ADR-129, 131, 132)."""
     return (
         set(GENERAL_NOTE_RULES) <= set(rules)
         or set(STATED_UNKNOWN_RULES) <= set(rules)
         or (LINK_RULE_NEEDS[0] in rules and LINK_RULE_NEEDS[1] not in rules)
         or (THIN_RULE_NEEDS[0] in rules and THIN_RULE_NEEDS[1] not in rules)
+        or (SEPARATE_RULE_NEEDS[0] in rules and SEPARATE_RULE_NEEDS[1] not in rules)
     )
 
 

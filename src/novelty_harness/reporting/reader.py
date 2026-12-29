@@ -847,6 +847,11 @@ _VERDICT_RULE_WORDS = {
         "another part equally well, the matching check's choice was used only when the "
         "parts' own names agreed with it; otherwise the pair stayed an open question."
     ),
+    "settled-partner-separate-v1": (
+        "Research rule settled-partner-separate-v1 (ADR-132): where a part of one reading "
+        "already had its own match in the other, it was never also counted as contained "
+        "in a different part that shares some of its text; the two were shown as separate."
+    ),
     "typed-parts-v1": (
         "Research rule typed-parts-v1 (ADR-130): something listed as a part that only "
         "repeats a constraint, a claimed benefit or the context of your idea was kept "

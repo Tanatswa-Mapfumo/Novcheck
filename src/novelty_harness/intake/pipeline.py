@@ -88,6 +88,7 @@ class UnderstandingComponents:
         keep_shared_steps: bool = False,
         combination_links_rule5: bool = False,
         links_to_combination: bool = False,
+        separate_settled: bool = False,
         on_typed_attributes: Callable[[list[dict[str, object]]], None] | None = None,
     ) -> None:
         if reconciliation_profile not in {"legacy-v1", "mcu-reference-plan-v1"}:
@@ -138,6 +139,11 @@ class UnderstandingComponents:
             raise ValueError("moving link differences needs call-confirmed alignment")
         self.combination_links_rule5 = combination_links_rule5
         self.links_to_combination = links_to_combination
+        # ADR-132: a "contained" pair whose parts each have a settled partner is two
+        # separate parts sharing text (call-confirmed-v2 only).
+        if separate_settled and alignment_rule != "call-confirmed-v2":
+            raise ValueError("the settled-partner guard needs call-confirmed-v2 alignment")
+        self.separate_settled = separate_settled
         # ADR-130 (research rule typed-parts-v1): constraints, benefits and context
         # become attributes of parts after the structural scope, each written down.
         if on_typed_attributes is not None and not structural_scope:
@@ -255,6 +261,7 @@ class UnderstandingComponents:
             runner=self.runner,
             rule=self.alignment_rule,
             links_to_combination=self.links_to_combination,
+            separate_settled=self.separate_settled,
         )
         self._pending.append(("mcu_alignment.json", aligned))
         if self.reconciliation_profile == "mcu-reference-plan-v1":

@@ -118,6 +118,11 @@ TYPED_PARTS = "typed-parts-v1"
 #   idea's framing, a part a disagreement reaches, and a part a role's or judge's
 #   request for input names (A7) never get it.
 DIRECT_MATCH_THIN = "direct-match-thin-description-v1"
+# - settled-partner-separate-v1 (ADR-132): a pair the feature rule calls "contained"
+#   (SUBSUMES), which the call did not map, whose two parts each already have a settled
+#   partner, is two separate parts sharing text: shown, never merged or counted. Needs
+#   call-confirmed-v2. Applied at alignment.
+SETTLED_SEPARATE = "settled-partner-separate-v1"
 DIRECT_MATCH_THIN_LIMIT = "phase2_insufficient_direct_match_only"
 VERDICT_RULES = (
     CALL_CONFIRMED_V2,
@@ -128,6 +133,7 @@ VERDICT_RULES = (
     GENERAL_NOTE_NEW_ONLY_V2,
     LINKS_TO_COMBINATION,
     SET_ASIDE_FEATURES,
+    SETTLED_SEPARATE,
     STATED_UNKNOWN_LIMITS,
     STATED_UNKNOWN_LIMITS_V2,
     STRUCTURAL_SCOPE_V2,
@@ -142,6 +148,7 @@ VerdictRule = Literal[
     "general-note-new-only-v2",
     "link-differences-to-combination-v1",
     "set-aside-features-v1",
+    "settled-partner-separate-v1",
     "stated-unknown-limits-v1",
     "stated-unknown-limits-v2",
     "structural-scope-v2",
@@ -323,6 +330,8 @@ class DisagreementScope(ContractModel):
             raise ValueError("link-differences-to-combination-v1 needs combination-statement-v1")
         if DIRECT_MATCH_THIN in value and TYPED_PARTS not in value:
             raise ValueError("direct-match-thin-description-v1 needs typed-parts-v1")
+        if SETTLED_SEPARATE in value and CALL_CONFIRMED_V2 not in value:
+            raise ValueError("settled-partner-separate-v1 needs call-confirmed-v2")
         return value
 
     @model_serializer(mode="wrap")
