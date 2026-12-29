@@ -93,3 +93,50 @@ def test_parse_compares_copies_canonically():
         parse_answer_object('{"a":1,"a":1}')  # default: every repeat refused
     assert parse_answer_object('{"a":1}') == ({"a": 1}, ())
     assert json.loads('{"a":1}') == {"a": 1}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "content", ['{"a":1e400,"a":2e400}', '{"a":NaN,"a":NaN}', '{"a":1,"b":Infinity}']
+)
+async def test_non_finite_values_stay_unparsable_and_are_never_journalled(content):
+    """Cloud review m1: read-once never lets a non-finite answer through or past A."""
+    kept: list = []
+    seen: list = []
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, json=completion(content)))
+    ) as client:
+        provider = DeepSeekProvider(
+            client,
+            api_key="recorded-key",
+            on_unreadable=kept.append,
+            identical_top_level_repeats=True,
+            on_repeated_keys=lambda h, keys: seen.append(keys),
+        )
+        result = await provider.generate_structured(
+            task="decompose_a", schema={}, context=[], config=LLMCallConfig()
+        )
+    assert result.call.failure_code == "DEEPSEEK_INVALID_RESPONSE"
+    assert seen == [] and [k.kind for k in kept] == ["UNPARSABLE"]
+
+
+@pytest.mark.asyncio
+async def test_a_failing_journal_does_not_fail_the_call():
+    def broken(_hash: str, _keys: tuple[str, ...]) -> None:
+        raise OSError("disk full")
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(
+            lambda _: httpx.Response(200, json=completion(DECOMPOSITION_REPEAT))
+        )
+    ) as client:
+        provider = DeepSeekProvider(
+            client,
+            api_key="recorded-key",
+            identical_top_level_repeats=True,
+            on_repeated_keys=broken,
+        )
+        result = await provider.generate_structured(
+            task="decompose_a", schema={}, context=[], config=LLMCallConfig()
+        )
+    assert result.call.failure_code is None

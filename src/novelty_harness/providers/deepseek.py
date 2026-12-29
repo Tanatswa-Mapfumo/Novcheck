@@ -106,7 +106,11 @@ def parse_answer_object(
     """
     if not identical_top_level_repeats:
         return json.loads(text, object_pairs_hook=_unique_object), ()
-    parsed = json.loads(text, object_pairs_hook=_pairs_noting_repeats)
+    parsed = json.loads(
+        text, object_pairs_hook=_pairs_noting_repeats, parse_constant=_refuse_constant
+    )
+    if _non_finite(parsed):  # cloud review m1: stays UNPARSABLE, never read once
+        raise ValueError("non-finite JSON number")
     if not isinstance(parsed, _RepeatedKeys):
         if _nested_repeat(parsed):
             raise ValueError("duplicate JSON field")
@@ -123,6 +127,22 @@ def parse_answer_object(
             continue
         result[key] = value
     return result, tuple(sorted(repeated))
+
+
+def _refuse_constant(name: str) -> object:
+    raise ValueError(f"non-finite JSON constant {name}")
+
+
+def _non_finite(value: object) -> bool:
+    if isinstance(value, float):
+        return value != value or value in (float("inf"), float("-inf"))
+    if isinstance(value, _RepeatedKeys):
+        return any(_non_finite(item) for _, item in value)
+    if isinstance(value, dict):
+        return any(_non_finite(item) for item in cast(dict[str, object], value).values())
+    if isinstance(value, list):
+        return any(_non_finite(item) for item in cast(list[object], value))
+    return False
 
 
 def _canonical(value: object) -> str:
@@ -620,8 +640,6 @@ class DeepSeekProvider:
             if not isinstance(parsed, dict):
                 raise ValueError("completion must be a JSON object")
             unparsable = False
-            if repeated and self._on_repeated_keys is not None:
-                self._on_repeated_keys(request_hash, repeated)  # ADR-139: keys only
             # The transport contract rejects non-finite/non-JSON values. Native
             # SemanticRunner independently validates the exact requested schema.
             checked = StructuredResult(
@@ -634,6 +652,11 @@ class DeepSeekProvider:
                     status=TraceStatus.SUCCESS,
                 ),
             )
+            if repeated and self._on_repeated_keys is not None:
+                try:  # ADR-139: key names only, after the answer is checked (review m1)
+                    self._on_repeated_keys(request_hash, repeated)
+                except OSError:
+                    pass  # the journal is a record, never a reason to fail the call
         except _CredentialReflection:
             return result(failure="DEEPSEEK_CREDENTIAL_REFLECTION")
         except (ValueError, TypeError, KeyError, UnicodeError):
