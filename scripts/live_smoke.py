@@ -1581,26 +1581,35 @@ def refusal(args: argparse.Namespace, checks: list[Check]) -> str | None:
 
 
 def job_models(job_dir: Path) -> set[str]:
-    """ADR-136: the models a saved job's calls were answered by (its usage journal)."""
-    path = job_dir / "model-usage-live.jsonl"
-    if not path.exists():
-        return set()
+    """ADR-136: the models a saved job's calls were answered by.
+
+    Read from the live usage journal and the end-of-run observations (same record
+    shape); a row without a model counts as the unknown model "".
+    """
     models: set[str] = set()
-    for line in path.read_text().splitlines():
-        if line.strip():
-            row: Any = json.loads(line)
-            models.add(
-                str(cast(dict[str, Any], row).get("actual_model")) if isinstance(row, dict) else ""
-            )
+    for name in ("model-usage-live.jsonl", "model-observations.jsonl"):
+        path = job_dir / name
+        if not path.exists():
+            continue
+        for line in path.read_text().splitlines():
+            if line.strip():
+                row: Any = json.loads(line)
+                value = (
+                    cast(dict[str, Any], row).get("actual_model") if isinstance(row, dict) else None
+                )
+                models.add(value if isinstance(value, str) else "")
     return models
 
 
 def other_model_refusal(job_dir: Path) -> str | None:
-    """Pro-only tools (continuation, final-stage probe) refuse a job another model ran."""
+    """Pro-only tools (continuation, final-stage probe) refuse a job another model ran,
+    and a job whose model cannot be shown (no journal, or a row without a model)."""
     try:
         models = job_models(job_dir)
     except (OSError, ValueError):
         return "the job's usage journal is unreadable, so its model is unknown"
+    if not models or "" in models:
+        return "the job's model is unknown (no usage journal or a row without a model)"
     other = models - {MODEL}
     if other:
         return f"the job ran on {', '.join(sorted(other))}; this tool runs {MODEL} only"
@@ -1612,11 +1621,20 @@ def resolve_model_prices(args: argparse.Namespace) -> str | None:
     model = getattr(args, "model", MODEL)
     if model not in MODEL_PRICES:
         return f"--model {model!r} is not in the kit's price table ({', '.join(MODEL_PRICES)})"
+    window = "peak" if args.peak_hours_permission is not None else "off_peak"
     if model == MODEL:
-        return None  # unchanged: the default model takes the price arguments as before
+        # The default model takes the price arguments as before, but never below the
+        # table's price for the window (Mac m1: a low price would under-count spend).
+        floor_in, floor_out = MODEL_PRICES[model][window]
+        given = (args.price_input_per_mtok, args.price_output_per_mtok)
+        if any(p is not None and p < f for p, f in zip(given, (floor_in, floor_out))):
+            return (
+                f"--price-input/output-per-mtok are below {model}'s {window} price "
+                f"({floor_in}/{floor_out} USD per million tokens)"
+            )
+        return None
     if args.price_input_per_mtok is not None or args.price_output_per_mtok is not None:
         return f"--model {model} takes its prices from the kit's table; give no price arguments"
-    window = "peak" if args.peak_hours_permission is not None else "off_peak"
     args.price_input_per_mtok, args.price_output_per_mtok = MODEL_PRICES[model][window]
     return None
 
