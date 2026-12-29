@@ -24,17 +24,29 @@ from tests.integration.test_phase4_unit_round_robin import (
 )
 from tests.unit.providers.test_openalex import no_sleep
 
-UNITS = tuple(f"mcu_unit{n}" for n in range(1, 4))
+ALL = tuple(f"mcu_unit{n}" for n in range(1, 9))
+UNITS = ALL[:3]
 
 
-async def search(tmp_path, *, empty=(), fail=False, first="openalex", requests=24, documents=36):
+async def search(
+    tmp_path,
+    *,
+    empty=(),
+    fail=False,
+    fail_once=False,
+    first="openalex",
+    requests=24,
+    documents=36,
+    units=UNITS,
+    attempts=1,
+):
     """The first round; OpenAlex has nothing for the units named in ``empty``."""
     sent: list[tuple[str, str, int]] = []
     serial, ticks = itertools.count(1), itertools.count()
 
     def respond(request: httpx.Request) -> httpx.Response:
         text = str(request.url.params)
-        unit = next(u for u in UNITS if u.removeprefix("mcu_") in text)
+        unit = next(u for u in units if u.removeprefix("mcu_") in text)
         if request.url.host == "api.crossref.org":
             size = int(request.url.params["rows"])
             sent.append(("crossref", unit, size))
@@ -52,8 +64,8 @@ async def search(tmp_path, *, empty=(), fail=False, first="openalex", requests=2
             return httpx.Response(200, json={"status": "ok", "message": {"items": items}})
         size = int(request.url.params["per_page"])
         sent.append(("openalex", unit, size))
-        if fail:
-            return httpx.Response(400)
+        if fail or (fail_once and len(sent) == 1):
+            return httpx.Response(503)
         works = [
             {
                 "id": f"https://openalex.org/W{next(serial)}",
@@ -73,7 +85,7 @@ async def search(tmp_path, *, empty=(), fail=False, first="openalex", requests=2
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
         runtime = HTTPRuntime(
             client,
-            policy=RetryPolicy(max_attempts=1),
+            policy=RetryPolicy(max_attempts=attempts),
             sleeper=no_sleep,
             clock=lambda: FIXED + timedelta(milliseconds=next(ticks)),
         )
@@ -94,8 +106,8 @@ async def search(tmp_path, *, empty=(), fail=False, first="openalex", requests=2
             **options,
         ).execute(
             assessment=assessment(),
-            mcus=[base.model_copy(update={"mcu_id": u}) for u in UNITS],
-            plan=five_unit_plan(UNITS),
+            mcus=[base.model_copy(update={"mcu_id": u}) for u in units],
+            plan=five_unit_plan(units),
             trace_sink=InMemoryTraceSink(),
             writer=RunArtifactWriter(tmp_path),
             clock=lambda: FIXED,
@@ -126,18 +138,32 @@ async def test_every_request_goes_to_the_source_with_text(tmp_path) -> None:
 async def test_a_part_without_a_result_is_asked_elsewhere_at_once(tmp_path) -> None:
     result, sent = await search(tmp_path, empty=("mcu_unit2",), documents=200)
     asked = [name for name, unit in sources(sent) if unit == "mcu_unit2"][:5]
-    assert asked == ["openalex", "openalex", "crossref", "openalex", "openalex"]
+    assert asked == ["openalex", "crossref", "openalex", "openalex", "openalex"]
     # Unit 2 now has documents, so its other queries stay with OpenAlex.
     assert ("crossref", "mcu_unit1") not in sources(sent)
     found = {c.mcu_id for b in result.batches for c in b.candidates}
     assert found == set(UNITS)
+    assert any("11 planned queries were not sent" in line for line in result.limitations)
 
 
-async def test_when_openalex_is_down_crossref_is_asked_for_every_part(tmp_path) -> None:
-    result, sent = await search(tmp_path, fail=True)
-    assert {unit for name, unit in sources(sent) if name == "crossref"} == set(UNITS)
+@pytest.mark.parametrize("parts", [3, 5, 8])
+async def test_an_outage_leaves_no_part_worse_off_than_today(tmp_path, parts) -> None:
+    """A 503 is tried three times, and every try uses up a request."""
+    outage = {"fail": True, "units": ALL[:parts], "attempts": 3}
+    before, _ = await search(tmp_path / "off", first=None, **outage)
+    after, sent = await search(tmp_path / "on", **outage)
+
+    def reached(result) -> set[str]:
+        return {c.mcu_id for b in result.batches for c in b.candidates}
+
+    assert reached(after) == set(ALL[:parts]) >= reached(before)
     assert len(sent) <= 24
-    assert all(c.provider_name == "crossref" for b in result.batches for c in b.candidates)
+
+
+async def test_one_failure_does_not_give_up_on_openalex(tmp_path) -> None:
+    _, sent = await search(tmp_path, fail_once=True)
+    names = [name for name, _ in sources(sent)]
+    assert names[:3] == ["openalex", "crossref", "openalex"] and names.count("crossref") == 1
 
 
 async def test_the_limits_hold_and_the_choice_is_deterministic(tmp_path) -> None:
@@ -151,6 +177,8 @@ async def test_a_first_source_needs_the_round_robin(tmp_path) -> None:
     from novelty_harness.research.adaptive.scheduling import split_first_source
 
     assert split_first_source((), None) == ([], [])
+    with pytest.raises(ValueError, match="not registered"):
+        await search(tmp_path, first="openalx")
     with pytest.raises(ValueError, match="first source"):
         await _plan_order(tmp_path)
 

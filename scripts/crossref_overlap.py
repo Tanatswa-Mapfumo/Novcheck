@@ -1,8 +1,9 @@
-"""ADR-155: how many works a saved run found only through Crossref does OpenAlex hold?
+"""ADR-155: how many Crossref works that OpenAlex did not return in a run does it hold?
 
 Zero model calls, no key, no idea text. It reads the saved first round of a run, takes the
-first ten different DOIs that came from Crossref, and asks OpenAlex for each. It prints
-counts only. Run it on the Mac (the cloud cannot reach the host):
+first ten different DOIs that came from Crossref and from no OpenAlex answer, and asks
+OpenAlex for each. It prints counts only. Run it on the Mac (the cloud cannot reach the
+host):
 
     .venv/bin/python scripts/crossref_overlap.py <run>/phase4/retrieval_batches.jsonl
 """
@@ -25,6 +26,7 @@ PAUSE_SECONDS = 1.0
 
 def crossref_dois(lines: Iterable[str], limit: int = LOOKUPS) -> list[str]:
     found: dict[str, None] = {}
+    both: set[str] = set()
     for line in lines:
         if not line.strip():
             continue
@@ -32,7 +34,11 @@ def crossref_dois(lines: Iterable[str], limit: int = LOOKUPS) -> list[str]:
         if batch["provider_name"] == "crossref":
             for row in batch["candidates"]:
                 found.setdefault(str(row["source"]["provider_source_id"]).casefold())
-    return list(found)[:limit]
+        else:
+            for row in batch["candidates"]:
+                doi = str(row.get("raw_metadata", {}).get("doi") or "").casefold()
+                both.add(doi.removeprefix("https://doi.org/"))
+    return [doi for doi in found if doi not in both][:limit]
 
 
 def overlap(dois: list[str], client: httpx.Client, pause: float = PAUSE_SECONDS) -> dict[str, int]:

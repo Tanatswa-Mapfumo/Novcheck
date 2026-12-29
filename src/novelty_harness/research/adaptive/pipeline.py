@@ -1,4 +1,3 @@
-from collections import Counter
 from collections.abc import Callable, Sequence
 from datetime import datetime
 from typing import Literal
@@ -22,7 +21,7 @@ from novelty_harness.research.adaptive.controller import AdaptiveController
 from novelty_harness.research.adaptive.escalation import multilingual_hook
 from novelty_harness.research.adaptive.models import BranchState, ResearchAction
 from novelty_harness.research.adaptive.scheduling import (
-    EMPTY_ANSWERS_BEFORE_NEXT_SOURCE,
+    FAILURES_BEFORE_SOURCES_SWAP,
     InitialScheduling,
     InitialScreeningSchedule,
     fair_page_size,
@@ -206,6 +205,9 @@ async def run_adaptive_research(
         f: tuple(p.descriptor.name for p in provider_registry.providers_for(f))
         for f in EvidenceFamily
     }
+    if first_source is not None and not any(first_source in n for n in names.values()):
+        raise ValueError("The first source is not registered")
+    not_sent = 0
     preflight = evaluate_coverage(plan, coverage_policy, names, review_failure=review_failure)
     providers: dict[str, NativeRetrievalProvider] = {}
     capabilities: dict[str, RetrievalCapabilities] = {}
@@ -653,26 +655,31 @@ async def run_adaptive_research(
                     initial_actions=len(initial),
                 ),
             )
-            asked: Counter[tuple[str, EvidenceFamily]] = Counter()
+            asked: set[tuple[str, EvidenceFamily]] = set()
+            failures = 0  # of the first source, in a row
             while initial or held:
                 if not initial:  # ADR-155: the rest goes only to branches still without a result
                     initial = [a for a in held if not found(branch_of(a))]
-                    held = []
+                    not_sent += len(held) - len(initial)
+                    held.clear()
                     continue
                 pending_initial = len(initial)
                 action = initial.pop(0)
                 await execute(action, screening=True)
-                key = branch_of(action)
-                asked[key] += 1
-                last = all(branch_of(a) != key for a in initial)
-                if (
-                    action.provider_name == first_source
-                    and (asked[key] == EMPTY_ANSWERS_BEFORE_NEXT_SOURCE or last)
-                    and not found(key)
-                    and (spare := next((a for a in held if branch_of(a) == key), None))
-                ):
-                    held.remove(spare)
-                    initial.insert(0, spare)
+                if not held or action.provider_name != first_source:
+                    continue
+                key, down = branch_of(action), action_key(action) in failed
+                failures = failures + 1 if down else 0
+                if (down or key not in asked) and not found(key):
+                    same = [a for a in held if a.query_id == action.query_id]
+                    held = [a for a in held if a not in same]
+                    initial = same + initial
+                asked.add(key)
+                if failures == FAILURES_BEFORE_SOURCES_SWAP:
+                    # It is down: the other sources go first now, and it is tried again last.
+                    others = [a for a in initial if a.provider_name != first_source] + held
+                    initial = others + [a for a in initial if a.provider_name == first_source]
+                    held.clear()
             pending_initial = None
         terminal: dict[tuple[str, EvidenceFamily], StopAssessment] = {}
         while True:
@@ -778,7 +785,11 @@ async def run_adaptive_research(
                     if initial_scheduling is None
                     else (schedule_limitation(initial_scheduling, initial_page_floor),)
                 ),
-                *(() if first_source is None else (first_source_limitation(first_source),)),
+                *(
+                    ()
+                    if first_source is None
+                    else (first_source_limitation(first_source, not_sent),)
+                ),
             ),
         )
         if artifact_writer is not None:
