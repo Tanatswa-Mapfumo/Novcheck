@@ -759,8 +759,17 @@ def _typed_lines(notice: BackgroundNotice | None) -> list[str]:
         line = (
             f"- Reading {reading}'s {_text(item)} ({_text(label)}): {_TYPED_WORDS[kind]} of {whom}"
         )
-        if carried:
-            line += "; checked with combinations " + ", ".join(_text(c) for c in carried)
+        if kind == "constraint" and carried:
+            # The Mac's review of ADR-130: a component stated only inside a constraint
+            # sentence is checked as a condition of the device, never as a part.
+            line += (
+                "; checked as a condition of the device with combinations "
+                + ", ".join(_text(c) for c in carried)
+                + " (a component named only here was not judged as a part of its own)"
+            )
+        else:
+            # The Mac's review of ADR-130: each benefit or context line says so itself.
+            line += "; not checked against sources"
         lines.append(line + ".")
     return lines
 

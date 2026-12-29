@@ -55,6 +55,8 @@ One adversarial round (cloud, 29 Dec) found four ways a real part could be lost,
 
 A second round confirmed those fixes and found one more, also fixed with tests: a combination that held a typed member could lose it with nothing carried in its place (a constraint naming a part of another combination, or a benefit inside a combination). Its minors are fixed or stated (the kind follows the field order when one sentence is both a constraint and the user's evidence; the heading split differs from ADR-114's in rare cases, always keeping the part).
 
+The Mac's independent review (29 Dec) found ADR-130 conforming with findings, both about the report, both fixed: a constraint's line now says it was checked as a condition of the device, and that a component named only in it was not judged as a part of its own; every benefit or context line now says itself that it was not checked against sources.
+
 ## Risks
 
 - **A component stated only as a constraint sentence, with no mechanism and no role filled in, is typed.** Its features are still carried onto the combinations, so a source must show them there, but it is no longer judged alone.
