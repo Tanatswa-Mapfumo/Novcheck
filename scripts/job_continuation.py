@@ -560,6 +560,9 @@ class Job:
             raise ContinuationRefused(f"job folder unreadable: {type(error).__name__}") from error
         if len(contexts) != 1:
             raise ContinuationRefused("job graph must hold exactly one root Phase 7 context")
+        other_model = live_smoke.other_model_refusal(job)  # ADR-136
+        if other_model is not None:
+            raise ContinuationRefused(other_model)
         if not isinstance(request, dict) or not isinstance(
             cast(dict[str, Any], request).get("idea"), str
         ):

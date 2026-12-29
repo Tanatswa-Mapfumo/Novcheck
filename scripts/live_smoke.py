@@ -68,6 +68,15 @@ def load_idea(path: Path | None, as_of: str | None) -> tuple[str, str, str]:
 
 PROFILE = "private-alpha-reference-batch-v1"
 MODEL = "deepseek-v4-pro"
+# ADR-136 (Proposed): the model a run uses, with the prices its spend check uses, per
+# million tokens, every input priced as a cache miss: (input, output) off-peak and peak.
+# DeepSeek's pricing page, read 29 Dec 2026. A model not named here is refused. Only the
+# default model takes --price-input/--price-output (unchanged); any other model's prices
+# come from this table alone and price arguments are refused.
+MODEL_PRICES: dict[str, dict[str, tuple[float, float]]] = {
+    "deepseek-v4-pro": {"off_peak": (0.66, 1.98), "peak": (1.32, 3.96)},
+    "deepseek-flash": {"off_peak": (0.15, 0.60), "peak": (0.30, 1.20)},
+}
 MAX_OUTPUT_TOKENS = 32768
 MAX_REPORT_CALLS = 0
 # Owner-approved 2026-12-13T04:01Z, up to 60 calls a run (ADR-054). 75 (ADR-106, Accepted:
@@ -260,10 +269,13 @@ def overrides(
     probe_full_run_cap: int | None = None,
     disagreement_scope: str = DEFAULT_DISAGREEMENT_SCOPE,
     verdict_rules: tuple[str, ...] = (),
+    model: str = MODEL,
 ) -> dict[str, str]:
     validate_run_bounds(cap, deadline)
+    if model not in MODEL_PRICES:
+        raise ValueError(f"model {model!r} is not in the kit's price table")
     values = {
-        "NOVCHECK_ALPHA_MODEL": MODEL,
+        "NOVCHECK_ALPHA_MODEL": model,
         "NOVCHECK_ALPHA_MAX_MODEL_CALLS": str(cap),
         "NOVCHECK_ALPHA_MAX_OUTPUT_TOKENS": str(MAX_OUTPUT_TOKENS),
         "NOVCHECK_ALPHA_MAX_REPORT_CALLS": str(MAX_REPORT_CALLS),
@@ -430,13 +442,14 @@ def validate_approval(
     probe_full_run_cap: int | None = None,
     disagreement_scope: str = DEFAULT_DISAGREEMENT_SCOPE,
     verdict_rules: tuple[str, ...] = (),
+    model: str = MODEL,
 ) -> list[str]:
     """Return every mismatch between the owner approval record and this run."""
     expected: dict[str, Any] = {
         "status": "EXPLICITLY_APPROVED",
         "input_sha256": input_sha256,
         "execution_profile": PROFILE,
-        "model": MODEL,
+        "model": model,
         "authorized_submissions": 1,
         "automatic_resubmission": False,
         "maximum_output_tokens_per_call": MAX_OUTPUT_TOKENS,
@@ -898,6 +911,7 @@ def preflight(
             and set(rules) <= set(VERDICT_RULES)
             and not _rules_conflict(rules)
             else (),
+            model=getattr(args, "model", MODEL),
         ).items()
     }
     checks.append(
@@ -986,6 +1000,9 @@ def preflight(
     checks.append(Check("platform_darwin", sys.platform == "darwin", sys.platform))
     bound = token_bound(args.cap, input_tokens_per_call=args.assumed_input_tokens_per_call)
     facts["token_bound"] = bound
+    if getattr(args, "model", MODEL) != MODEL:  # ADR-136; no line for the default model
+        facts["model"] = args.model
+        facts["model_prices_per_mtok"] = [args.price_input_per_mtok, args.price_output_per_mtok]
     if args.price_input_per_mtok is not None and args.price_output_per_mtok is not None:
         spend = spend_bound(
             args.cap,
@@ -1049,6 +1066,7 @@ def preflight(
                 probe_full_run_cap=args.probe_full_run_cap,
                 disagreement_scope=getattr(args, "disagreement_scope", DEFAULT_DISAGREEMENT_SCOPE),
                 verdict_rules=tuple(getattr(args, "verdict_rule", None) or ()),
+                model=getattr(args, "model", MODEL),
             )
             consumed = consumed_approvals(args.evidence_root)
             digest = hashlib.sha256(args.approval_record.read_bytes()).hexdigest()
@@ -1280,6 +1298,7 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
         probe_full_run_cap=args.probe_full_run_cap,
         disagreement_scope=getattr(args, "disagreement_scope", DEFAULT_DISAGREEMENT_SCOPE),
         verdict_rules=tuple(getattr(args, "verdict_rule", None) or ()),
+        model=getattr(args, "model", MODEL),
     )
     write_smoke_overlay(args.config, derived, values)
     settings = read_private_settings(derived)
@@ -1315,7 +1334,14 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
     if settings.verdict_rule_names:  # ADR-125 onward; absent by default
         effective["verdict_rules"] = list(settings.verdict_rule_names)
     print("effective settings: " + json.dumps(effective))
-    wanted = (PROFILE, MODEL, args.cap, MAX_OUTPUT_TOKENS, MAX_REPORT_CALLS, args.deadline_seconds)
+    wanted = (
+        PROFILE,
+        getattr(args, "model", MODEL),  # ADR-136 (review F1): the run's own model
+        args.cap,
+        MAX_OUTPUT_TOKENS,
+        MAX_REPORT_CALLS,
+        args.deadline_seconds,
+    )
     if (
         settings.execution_profile,
         settings.model,
@@ -1458,6 +1484,9 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--price-input-per-mtok", type=float)
     parser.add_argument("--price-output-per-mtok", type=float)
     parser.add_argument("--max-spend", type=float)
+    # ADR-136: the record's model must equal it; a model other than the default takes
+    # its prices from MODEL_PRICES only.
+    parser.add_argument("--model", default=MODEL)
     parser.add_argument("--native-guard-dir", type=Path)
     # The owner-approved overall ledger ceiling; the approval record must name it.
     parser.add_argument("--overall-cap", type=int, default=OVERALL_CALL_CAP)
@@ -1528,8 +1557,53 @@ def refusal(args: argparse.Namespace, checks: list[Check]) -> str | None:
     return None
 
 
+def job_models(job_dir: Path) -> set[str]:
+    """ADR-136: the models a saved job's calls were answered by (its usage journal)."""
+    path = job_dir / "model-usage-live.jsonl"
+    if not path.exists():
+        return set()
+    models: set[str] = set()
+    for line in path.read_text().splitlines():
+        if line.strip():
+            row: Any = json.loads(line)
+            models.add(
+                str(cast(dict[str, Any], row).get("actual_model")) if isinstance(row, dict) else ""
+            )
+    return models
+
+
+def other_model_refusal(job_dir: Path) -> str | None:
+    """Pro-only tools (continuation, final-stage probe) refuse a job another model ran."""
+    try:
+        models = job_models(job_dir)
+    except (OSError, ValueError):
+        return "the job's usage journal is unreadable, so its model is unknown"
+    other = models - {MODEL}
+    if other:
+        return f"the job ran on {', '.join(sorted(other))}; this tool runs {MODEL} only"
+    return None
+
+
+def resolve_model_prices(args: argparse.Namespace) -> str | None:
+    """ADR-136: refuse an unknown model; price any non-default model from the table only."""
+    model = getattr(args, "model", MODEL)
+    if model not in MODEL_PRICES:
+        return f"--model {model!r} is not in the kit's price table ({', '.join(MODEL_PRICES)})"
+    if model == MODEL:
+        return None  # unchanged: the default model takes the price arguments as before
+    if args.price_input_per_mtok is not None or args.price_output_per_mtok is not None:
+        return f"--model {model} takes its prices from the kit's table; give no price arguments"
+    window = "peak" if args.peak_hours_permission is not None else "off_peak"
+    args.price_input_per_mtok, args.price_output_per_mtok = MODEL_PRICES[model][window]
+    return None
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse(argv)
+    model_refusal = resolve_model_prices(args)
+    if model_refusal is not None:
+        print("REFUSED: " + model_refusal)
+        return 2
     args.config = args.config.absolute()
     checks, facts = preflight(args)
     for check in checks:
