@@ -70,5 +70,8 @@ def test_it_counts_the_shapes_of_the_abstracts_and_not_their_words() -> None:
         "latex_only_formula": 1,
         "mathml": 1,
         "sup": 1,
+        "fraction": 0,
+        "limits_or_fence": 0,
+        "digit_after_sub": 0,
         "failed": 1,
     }

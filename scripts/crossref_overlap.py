@@ -3,8 +3,8 @@ it hold, and what do their Crossref abstracts look like?
 
 Zero model calls, no key, no idea text. It reads the saved first round of a run, takes the
 first ten different DOIs that came from Crossref and from no OpenAlex answer, and asks
-OpenAlex and then Crossref for each (two free requests a work). It prints counts only. Run it on the Mac (the cloud cannot reach the
-host):
+OpenAlex and then Crossref for each (two free requests a work). It prints counts only.
+Run it on the Mac (the cloud cannot reach the hosts):
 
     .venv/bin/python scripts/crossref_overlap.py <run>/phase4/retrieval_batches.jsonl
 """
@@ -67,7 +67,12 @@ def abstracts(
     dois: list[str], client: httpx.Client, pause: float = PAUSE_SECONDS
 ) -> dict[str, int]:
     names = ("asked", "with_abstract", "kept_as_text", "latex_only_formula", "mathml", "sup")
-    counts = dict.fromkeys((*names, "failed"), 0)
+    shapes = {
+        "fraction": r"<(?:\w+:)?mfrac\b",
+        "limits_or_fence": r"<(?:\w+:)?(?:munderover|munder|mfenced)\b",
+        "digit_after_sub": r"</(?:\w+:)?sub>\d",
+    }
+    counts = dict.fromkeys((*names, *shapes, "failed"), 0)
     for doi in dois:
         counts["asked"] += 1
         try:
@@ -80,6 +85,8 @@ def abstracts(
                 mathml = re.search(r"<(?:\w+:)?math\b", markup) is not None
                 counts["latex_only_formula"] += "tex-math" in markup and not mathml
                 counts["mathml"] += mathml
+                for name, pattern in shapes.items():
+                    counts[name] += re.search(pattern, markup) is not None
                 counts["sup"] += re.search(r"<(?:\w+:)?sup\b", markup) is not None
         except (httpx.HTTPError, ValueError, KeyError, AttributeError):
             counts["failed"] += 1
