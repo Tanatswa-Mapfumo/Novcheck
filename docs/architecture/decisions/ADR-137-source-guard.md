@@ -20,10 +20,10 @@ Only OpenAlex and Crossref are registered on the live path (`web/assessment.py`)
 
 1. **`research/source_guard.py`.** For each provider page, before any result reaches screening or retrieval, a result is dropped when:
    - its id, DOI or URL is on the exclusion list (ids are lower-cased, and DOI and OpenAlex prefixes are removed), or
-   - its publication date is after the run's `as_of`, or
+   - its publication period does not lie wholly on or before the run's `as_of`, or
    - it has no readable publication date (a yardstick run must prove chronology).
 
-   A result dated on the cut-off day is kept. Each drop is appended to `source-guard-v1.jsonl` in the job, with the provider, the source id and the reason. No text is written.
+   **Date precision (round 2, the Mac's finding).** A date is read at the precision the provider gave. Crossref results carry their `date_parts`; a year counts to 31 December and a month to its last day, and the work's latest possible first-publication day is the earliest of its published, online, print and issued periods. The plain Crossref parser pads partial dates, so when a guard is set it attaches the date parts (`date_parts`) for the guard; with no guard its output is unchanged. OpenAlex gives a full day, but pads month-only records to the 1st and year-only records to 1 January, so a date on the 1st of a month counts to that month's end and 1 January to the year's end. A full day on the cut-off day itself is kept; a 1st-of-month date in the cut-off month is not. The cost is that some genuinely dated works near the cut-off are dropped; the "reachable" gold answer is computed the same way. Each drop is appended to `source-guard-v1.jsonl` in the job, with the provider, the source id and the reason. No text is written.
 2. **Every page passes it.** `HTTPSearchAdapter.search` and `NativeRequests.native_batch` (all retrieval paths) apply the guard when one is set (`set_source_guard`). With none set, the page is returned unchanged.
 3. **Settings.** `source_guard` is `off` or `source-guard-v1`; `excluded_sources` is a comma-separated string of ids. The guard is refused outside a marked reference-profile live smoke run, and an exclusion list without the guard is refused. The assessment sets one guard on both providers, with the request's `as_of` as the cut-off.
 4. **Kit.**
@@ -37,7 +37,8 @@ Only OpenAlex and Crossref are registered on the live path (`web/assessment.py`)
 
 - **A wrong date in a provider record** (for example a reprint dated later) drops a real prior source, or lets a later one in. The guard trusts the provider's date. The lookup script shows each gold source's date before a run.
 - **Undated records are dropped.** That can hide a real prior source with no date. On a yardstick run this is a cost, not an error: the "reachable" gold answer counts only dated sources.
-- **Year-only dates.** OpenAlex writes a year-only work as YYYY-01-01, which the guard cannot tell from a real 1 January date; such a work of the cut-off year is kept at a cut-off on or after 1 January. Yardstick cut-offs should not fall early in a year a source of the idea's field is likely to appear in; the lookup script shows each gold source's date. (Crossref year-only records are dropped as undated, as the search's Crossref parser keeps full dates only.)
+- **Partial dates** (closed in round 2). Before the fix a year-only date padded to 1 January passed a cut-off later in the same year (the Mac's example: as_of 2025-06-01, date-parts [[2025]], kept). Now every partial date counts to the end of its period, for both providers. The yardstick cut-off 2024-03-01 stays.
+- **Paths checked by the cloud (round 2), as the Mac asked.** Every provider the live search registers is OpenAlex or Crossref (`web/assessment.py`); Semantic Scholar, GitHub and patent adapters are not registered, so they cannot reach a run. Search goes through `HTTPSearchAdapter.search`, which returns `self.guarded(page)`; every retrieval path (lexical `text_retrieve`, OpenAlex semantic `retrieve`, OpenAlex `expand` for backward, forward and related works, Crossref pagination) returns through `native_batch`, whose first line applies the guard; Crossref has no expansion. No provider module keeps a cache or store of earlier pages that a later call returns without passing the adapter: grep finds no cache in `providers/`, `research/` or the assessment, and recorded responses are used only by tests. With the flags absent no guard is set: `guarded` returns the page object itself, the Crossref parser adds no field, and no record file is written, so a run without the flags is byte-identical.
 - **Ids in notes.** Provider notes are made before the guard, so a dropped work's id (never its text) can appear in the run's limitation notes.
 - **An excluded work can reach the run under another id**, such as a preprint, a second DOI or a repository copy. The write-up should list every known id of its source.
 
@@ -45,8 +46,10 @@ Only OpenAlex and Crossref are registered on the live path (`web/assessment.py`)
 
 Cloud review round 1: CONFORMING WITH FINDINGS, nothing material; no route found by which a result bypasses the guard. Minors fixed: more id spellings normalised (www.doi.org, api.openalex.org, percent-encoding), comment lines in the exclusion file ignored, the lookup script reads Crossref dates as the search does (full dates only) and detects OpenAlex ids exactly. Minors stated: year-only OpenAlex dates and ids in notes (Risks); preprint or second DOIs (Risks).
 
+Round 2 (the Mac's partial review by reading, 18:39 UTC 29 Dec): one possible MATERIAL finding, partial dates padded to the first day; fixed as above with tests. The Mac has not yet run the tests.
+
 ## Tests
 
-- `tests/unit/research/test_source_guard.py`: id spellings; late, undated and excluded results dropped and recorded; the cut-off day kept; off by default; settings bounds.
+- `tests/unit/research/test_source_guard.py`: id spellings; late, undated and excluded results dropped and recorded; the cut-off day kept; off by default; settings bounds; partial dates count to the end of their period (Crossref year and month, a padded day without parts not trusted, OpenAlex 1 January and 1st of month); the plain Crossref parser attaches date parts only when guarded.
 - `tests/unit/web/test_kit_source_guard.py`: off by default (overlay and record unchanged); the guard needs a dated idea file; exclusions read, normalised and carried; the record names both exactly.
 - `tests/unit/test_gold_source_lookup.py`: reachable, late and missing sources, against a mock transport.

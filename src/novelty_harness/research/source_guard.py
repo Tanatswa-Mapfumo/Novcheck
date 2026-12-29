@@ -2,8 +2,12 @@
 
 Applied to every provider page before any result reaches screening or retrieval:
 
-- a result dated after the run's cut-off (its ``as_of``) is dropped, and so is a
-  result with no publication date (a yardstick run must prove chronology);
+- a result is kept only when its whole publication period lies on or before the
+  run's cut-off (its ``as_of``): a Crossref date keeps the precision the provider
+  gave (a year or a month is its last day), and a date on the first of a month,
+  which OpenAlex also uses for month-only and (on 1 January) year-only records, is
+  read the same way; a result with no publication date is dropped (a yardstick run
+  must prove chronology);
 - a result whose id, DOI or URL is on the run's exclusion list is dropped.
 
 Off unless the run settings select it. Each drop is appended to
@@ -12,8 +16,10 @@ Off unless the run settings select it. Each drop is appended to
 
 from __future__ import annotations
 
+import calendar
 import json
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -56,14 +62,69 @@ def parse_exclusions(raw: str) -> frozenset[str]:
     )
 
 
-def _publication_date(result: SearchResult) -> date | None:
-    value = result.metadata.get("publication_date")
+_DATE_FIELDS = ("published", "published-online", "published-print", "issued")
+
+
+def _period_end(parts: list[int]) -> date | None:
+    """The last day a Crossref date-part can mean, at the precision the provider gave."""
+    try:
+        if len(parts) == 3:
+            return date(parts[0], parts[1], parts[2])
+        if len(parts) == 2:
+            return date(parts[0], parts[1], calendar.monthrange(parts[0], parts[1])[1])
+        if len(parts) == 1:
+            return date(parts[0], 12, 31)
+    except (ValueError, OverflowError, TypeError, calendar.IllegalMonthError):
+        return None
+    return None
+
+
+def _crossref_latest(date_parts: object) -> date | None:
+    """Latest possible first-publication day from Crossref date-parts, or None."""
+    if not isinstance(date_parts, dict):
+        return None
+    ends: list[date] = []
+    for key in _DATE_FIELDS:
+        entry = date_parts.get(key)  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+        if not isinstance(entry, dict):
+            continue
+        listed = entry.get("date-parts")  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+        if not isinstance(listed, list):
+            continue
+        for item in listed:  # pyright: ignore[reportUnknownVariableType]
+            if isinstance(item, list) and all(isinstance(v, int) for v in item):  # pyright: ignore[reportUnknownVariableType]
+                end = _period_end([int(v) for v in item])  # pyright: ignore[reportUnknownVariableType, reportUnknownArgumentType]
+                if end is not None:
+                    ends.append(end)
+    return min(ends) if ends else None
+
+
+def _latest_publication(result: SearchResult) -> date | None:
+    return latest_publication_day(result.metadata)
+
+
+def latest_publication_day(metadata: Mapping[str, object]) -> date | None:
+    """The last day the result's publication period can end on, or None if undated.
+
+    Crossref results carry ``date_parts``; their precision is kept. Any other date
+    is a full day, except that a date on the first of a month may be a padded
+    month-only record, and 1 January a padded year-only record, so its period runs
+    to the end of that month or year.
+    """
+    if "date_parts" in metadata:
+        return _crossref_latest(metadata["date_parts"])
+    value = metadata.get("publication_date")
     if not isinstance(value, str) or not value:
         return None
     try:
-        return date.fromisoformat(value[:10])
+        day = date.fromisoformat(value[:10])
     except ValueError:
         return None
+    if day.day != 1:
+        return day
+    if day.month == 1:
+        return date(day.year, 12, 31)
+    return _period_end([day.year, day.month])
 
 
 @dataclass
@@ -80,7 +141,7 @@ class SourceGuard:
             names.add(doi)
         if {normalize_source_id(n) for n in names if n} & self.excluded:
             return "EXCLUDED"
-        published = _publication_date(result)
+        published = _latest_publication(result)
         if published is None:
             return "UNDATED"
         if published > self.cutoff:

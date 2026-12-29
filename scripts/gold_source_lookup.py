@@ -27,7 +27,10 @@ import httpx
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from novelty_harness.research.source_guard import normalize_source_id  # noqa: E402
+from novelty_harness.research.source_guard import (  # noqa: E402
+    latest_publication_day,
+    normalize_source_id,
+)
 
 USER_AGENT = "novcheck-yardstick-lookup/1"
 PAUSE_SECONDS = 1.0
@@ -61,34 +64,30 @@ def _crossref(client: httpx.Client, source: str) -> dict[str, Any]:
         return {"found": False}
     response.raise_for_status()
     message: dict[str, Any] = response.json().get("message", {})
-    # As the search's Crossref parser does: the earliest FULL date of published,
-    # published-online and published-print; a partial date counts as undated.
-    full: list[str] = []
-    for key in ("published", "published-online", "published-print"):
-        dated: dict[str, Any] = message.get(key) or {}
-        listed: list[Any] = dated.get("date-parts") or []
-        for item in listed:
-            parts: list[Any] = item if isinstance(item, list) else []  # pyright: ignore[reportUnknownVariableType]
-            head: list[Any] = parts[:3]
-            if len(head) == 3 and all(isinstance(p, int) for p in head):
-                full.append(f"{head[0]:04d}-{head[1]:02d}-{head[2]:02d}")
-    published = min(full) if full else ""
+    # As the source guard reads it: the date parts at the precision Crossref gave.
+    date_parts = {
+        key: message[key]
+        for key in ("published", "published-online", "published-print", "issued")
+        if isinstance(message.get(key), dict)
+    }
+    latest = latest_publication_day({"date_parts": date_parts})
     return {
         "found": True,
         "doi": message.get("DOI"),
         "title": (message.get("title") or [None])[0],
-        "publication_date": published or None,
+        "publication_date": latest.isoformat() if latest else None,
+        "date_parts": date_parts,
     }
 
 
-def _before(published: str | None, cutoff: date) -> bool | None:
-    if not published:
-        return None
-    padded = (published + "-01-01")[:10] if len(published) < 10 else published[:10]
-    try:
-        return date.fromisoformat(padded) <= cutoff
-    except ValueError:
-        return None
+def _before(found: dict[str, Any], cutoff: date) -> bool | None:
+    """Whether the work's whole publication period lies on or before the cut-off,
+    read exactly as the source guard reads it (ADR-137 round 2)."""
+    if "date_parts" in found:
+        latest = latest_publication_day({"date_parts": found["date_parts"]})
+    else:
+        latest = latest_publication_day({"publication_date": found.get("publication_date")})
+    return None if latest is None else latest <= cutoff
 
 
 def lookup(gold: dict[str, Any], client: httpx.Client) -> list[dict[str, Any]]:
@@ -103,7 +102,7 @@ def lookup(gold: dict[str, Any], client: httpx.Client) -> list[dict[str, Any]]:
                     found: dict[str, Any] = ask(client, source)
                 except (httpx.HTTPError, ValueError) as error:
                     found = {"found": None, "error": type(error).__name__}
-                found["before_cutoff"] = _before(found.get("publication_date"), cutoff)
+                found["before_cutoff"] = _before(found, cutoff)
                 row[name] = found
                 time.sleep(PAUSE_SECONDS)
             row["reachable"] = any(
