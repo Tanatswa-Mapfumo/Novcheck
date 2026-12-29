@@ -132,6 +132,10 @@ def arguments(base: Path, step: str, *more: str):
 def read(base: Path, number: int, idea: str, shows) -> None:
     sheet = json.loads((base / f"test/reading-{number}/{idea}.json").read_text())
     marks = {d["document"]: shows(d) for d in sheet["documents"]}
+    if number == 2:  # a list of parts stands for FULL
+        marks = {
+            d: m if isinstance(m, dict) else dict.fromkeys(m, "FULL") for d, m in marks.items()
+        }
     (base / f"test/reading-{number}/{idea}.marks.json").write_text(json.dumps(marks))
 
 
@@ -143,7 +147,8 @@ async def first(base: Path, *, shows=lambda d: ["P1"] if "relay" in d["abstract"
 
 
 def approve(base: Path, **changes) -> Path:
-    record = script.run(arguments(base, "record"))
+    with gold_client() as client:
+        record = script.approval_template(arguments(base, "record"), client)
     assert record["status"] == "NOT_APPROVED"
     record |= {"status": "EXPLICITLY_APPROVED", "owner_card_id": "cmsg_madeup12345"} | changes
     path = base / "approval.json"
@@ -183,8 +188,9 @@ def second(base: Path, shows) -> None:
 
 
 def by_text(d):
-    """Relay documents read as showing nothing the second time, as a control must."""
-    return ["P1", "P2"] if "bimetal" in d["abstract"] else ["P1"] if "gold" in d["abstract"] else []
+    """Relay documents show nothing, as an unrelated control must; gold is a near match."""
+    text = d["abstract"]
+    return ["P1", "P2"] if "bimetal" in text else {"P1": "MAIN"} if "gold" in text else []
 
 
 def test_the_queries_use_only_the_parts_own_words() -> None:
@@ -206,21 +212,17 @@ def test_from_labels_to_marks(base, capsys) -> None:
 
     second(base, by_text)
     sheet = (base / "test/reading-2/D04.json").read_text()
-    # The reader sees neither why a document is there nor its id.
-    assert not any(word in sheet for word in ("added", "again", "unrelated", "W900", "gold+"))
-    kinds = [
-        why
-        for why, _ in json.loads((base / "test/key/2-D04.json").read_text())["documents"].values()
-    ]
+    # The reader sees neither why a document is there nor its id, but what the levels mean.
+    assert not any(word in sheet for word in ("added", "kept", "unrelated", "W900", "gold+"))
+    assert "named method" in sheet
+    rows = json.loads((base / "test/key/2-D04.json").read_text())["documents"].values()
+    kinds = [why for why, _ in rows]
     assert kinds.count("gold") == 2 and kinds.count("unrelated") == 3
-    assert kinds.count("added") == kinds.count("again") > 0
+    # Every document of the first round and every added one is read again.
+    first_works = script.documents(script.result_of(base / "test", "first", "D04"))
+    assert {n for why, n in rows if why in {"kept", "added"}} >= set(first_works)
+    assert kinds.count("kept") == len(first_works) and kinds.count("added") > 0
     assert "w8004" not in (base / "test/key/2-D04.json").read_text()  # excluded, so no control
-
-    sheets = [
-        {source for _, source in json.loads(p.read_text())["documents"].values()}
-        for p in (base / "test/key").glob("2-*.json")
-    ]
-    assert not sheets[0] & sheets[1] | sheets[1] & sheets[2] | sheets[0] & sheets[2]
     # What was sent holds the idea's words: it stays in the test's own folder.
     assert len(list((base / "test/paid/sent").iterdir())) == 3
     assert not any(
@@ -228,7 +230,9 @@ def test_from_labels_to_marks(base, capsys) -> None:
     )
     out = script.score(arguments(base, "score"))
     assert out["readings_count"] and out["controls"] == {"gold": 6, "unrelated": 9}
-    assert out["parts_newly_covered_and_lost"] == [3, 0]
+    assert out["parts_newly_covered_and_lost"] == [6, 0]  # the second reading alone decides
+    assert out["parts_whose_best_level_rose_and_fell"] == [6, 0]
+    assert out["ideas"]["D04"]["documents_the_two_readings_mark_differently_at_full"] > 0
     assert out["passes"], out
     printed = json.dumps([summary, out]) + capsys.readouterr().out
     assert not any(word in printed.casefold() for word in (*SECRET_WORDS, KEY))
@@ -296,7 +300,7 @@ def test_a_wrong_folder_is_refused_before_the_permission_is_used(base, option, p
             config.touch(mode=0o600)
         more = ("--jobs-dir", str(jobs), "--evidence-root", str(evidence), "--config", str(config))
     with pytest.raises(script.Refused, match=text):
-        script.approval_template(arguments(base, "record", *more))
+        script.approval_template(arguments(base, "record", *more), gold_client())
     before = sorted(base.parent.rglob("*"))
     paid = arguments(
         base, "paid", "--i-approve-paid-probe", "--approval-record", str(record), *more
@@ -396,11 +400,10 @@ def test_a_stop_at_any_other_limit_is_not_a_clean_round(base, monkeypatch) -> No
         )
 
 
-def test_no_work_stands_in_two_ideas_sheets(base) -> None:
+def test_an_unrelated_control_is_never_gold_of_any_test_idea(base) -> None:
     asyncio.run(first(base))
     pay(base, [])
-    # Every work of D06's first round but three is made gold for D06, and D04 (whose
-    # unrelated controls come from D06) must leave those alone.
+    # All but three works of D06's first round (which gives D04 its controls) are D06's gold.
     path = base / "gold/GOLD.json"
     kept = sorted(script.documents(script.result_of(base / "test", "first", "D06")))
     gold = json.loads(path.read_text())
@@ -408,36 +411,77 @@ def test_no_work_stands_in_two_ideas_sheets(base) -> None:
         if row["idea"] == "D06":
             row["sources"] = [w.upper() for w in kept[3:]]
     path.write_text(json.dumps(gold))
-    args = arguments(base, "second")
     with gold_client() as client:
-        for idea in script.IDEAS:
-            script.second_sheet(args, idea, script.IDEAS, client)
-    keys = {
-        i: json.loads((base / f"test/key/2-{i}.json").read_text())["documents"].values()
-        for i in script.IDEAS
-    }
-    assert {n for why, n in keys["D04"] if why == "unrelated"} == set(kept[:3])
-    shown = [n for rows in keys.values() for _, n in rows]
-    assert len(shown) == len(set(shown))
-    # A gold source that another sheet already shows is passed over.
-    (base / "test/key/2-D06.json").unlink()
-    (base / "test/reading-2/D06.json").unlink()
-    first_two = [w for w in kept[3:]][:2]
-    other = json.loads((base / "test/key/2-D04.json").read_text())
-    other["documents"] |= {f"x{n}": ["unrelated", n] for n in first_two}
-    (base / "test/key/2-D04.json").write_text(json.dumps(other))
-    with gold_client() as client:
-        script.second_sheet(args, "D06", script.IDEAS, client)
-    again = json.loads((base / "test/key/2-D06.json").read_text())["documents"].values()
-    assert not set(first_two) & {n for _, n in again}
+        script.second_sheet(arguments(base, "second"), "D04", script.IDEAS, client)
+    rows = json.loads((base / "test/key/2-D04.json").read_text())["documents"].values()
+    assert {n for why, n in rows if why == "unrelated"} == set(kept[:3])
 
 
-def test_ideas_that_share_their_gold_are_refused_before_the_paid_step(base) -> None:
+def test_gold_without_an_abstract_is_refused_before_the_paid_step(base) -> None:
     asyncio.run(first(base))
-    path = base / "gold/GOLD.json"
-    path.write_text(path.read_text().replace("W8011", "W8001").replace("W8012", "W8002"))
-    with pytest.raises(script.Refused, match="gold sources of its own"):
-        script.approval_template(arguments(base, "record"))
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        number = int(request.url.path.rsplit("/", 1)[-1][1:])
+        # D06 (its gold is W8011 to W8013) keeps one gold source with an abstract.
+        return httpx.Response(200, json=work(number, "" if number in {8011, 8012} else "gold"))
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(respond)) as client,
+        pytest.raises(script.Refused, match="D06: fewer than 2 gold sources with an abstract"),
+    ):
+        script.approval_template(arguments(base, "record"), client)
+
+
+@pytest.mark.parametrize("which", ["harness", "yardstick"])
+def test_a_linked_private_folder_is_refused(tmp_path, monkeypatch, which) -> None:
+    real = tmp_path / "public"
+    real.mkdir()
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    link = checkout / ".novelty-harness"
+    if which == "yardstick":
+        link.mkdir()
+        link = link / "yardstick"
+    link.symlink_to(real)
+    monkeypatch.setattr(script, "ROOT", checkout)
+    folder = checkout / ".novelty-harness/yardstick/test"
+    with pytest.raises(SystemExit):
+        script.parse(["status", "--dir", str(folder)])
+
+
+def test_an_existing_ledger_folder_does_not_use_the_permission(base, monkeypatch) -> None:
+    asyncio.run(first(base))
+    record = approve(base)
+    kit = base.parent
+    real = probe._execution_lock
+
+    def lock_then_folder(jobs):  # it appears only after the last check of the gates
+        gates = probe.gates
+
+        def late(*args, **kwargs):
+            answer = gates(*args, **kwargs)
+            (jobs / "probe-loop-test-1").mkdir(exist_ok=True)
+            return answer
+
+        monkeypatch.setattr(probe, "gates", late)
+        return real(jobs)
+
+    monkeypatch.setattr(probe, "_execution_lock", lock_then_folder)
+    with pytest.raises(script.Refused, match="exists already"):
+        pay(base, [], record=record)
+    assert not list((kit / "alpha-evidence").iterdir())
+
+
+@pytest.mark.parametrize("entry", [["P1"], {"P9": "FULL"}, {"P1": "SOME"}, {"P1": None}], ids=str)
+def test_a_second_reading_needs_known_levels(base, entry) -> None:
+    asyncio.run(first(base))
+    pay(base, [])
+    second(base, by_text)
+    path = base / "test/reading-2/D04.marks.json"
+    marks = json.loads(path.read_text())
+    path.write_text(json.dumps(marks | {"d01": entry}))
+    with pytest.raises(script.Refused):
+        script.score(arguments(base, "score"))
 
 
 def test_a_work_added_for_a_second_part_counts_as_added(base) -> None:
@@ -455,6 +499,95 @@ def test_a_work_added_for_a_second_part_counts_as_added(base) -> None:
     out = script.score(arguments(base, "score"))
     on_topic, total = out["added_on_topic_of_added"]
     assert total == on_topic + 1
+
+
+@pytest.mark.parametrize(
+    ("added", "kept", "covers"),
+    [
+        ({"P1": "FULL"}, {}, True),  # three new full matches, one an idea
+        ({"P1": "MAIN"}, {}, True),  # three parts rise
+        ({"P1": "MAIN"}, {"P1": "MAIN"}, False),  # no better than before
+        ({"P1": "FULL"}, {"P1": "MAIN"}, True),
+        ({}, {"P1": "FULL"}, False),
+    ],
+)
+def test_mark_four_counts_best_levels(base, added, kept, covers) -> None:
+    asyncio.run(first(base))
+    pay(base, [])
+
+    def shows(d):
+        text = d["abstract"]
+        if "gold" in text:
+            return {"P2": "MAIN"}
+        return added if "bimetal" in text else kept
+
+    second(base, shows)
+    # The unrelated controls are read as nothing, so that the readings count.
+    for idea in script.IDEAS:
+        key = json.loads((base / f"test/key/2-{idea}.json").read_text())["documents"]
+        path = base / f"test/reading-2/{idea}.marks.json"
+        marks = json.loads(path.read_text())
+        path.write_text(
+            json.dumps({d: {} if key[d][0] == "unrelated" else m for d, m in marks.items()})
+        )
+    out = script.score(arguments(base, "score"))
+    assert out["readings_count"]
+    assert out["marks"]["4 it covers more (deciding)"] is covers
+
+
+@pytest.mark.parametrize(
+    ("full_ideas", "main_ideas", "passes", "ways"),
+    [(2, 0, True, [True, False]), (1, 1, False, [False, False]), (1, 2, True, [False, True])],
+)
+def test_mark_four_has_two_ways(base, full_ideas, main_ideas, passes, ways) -> None:
+    asyncio.run(first(base))
+    pay(base, [])
+    levels = ["FULL"] * full_ideas + ["MAIN"] * main_ideas + [None] * 3
+    with gold_client() as client:
+        for idea, level in zip(script.IDEAS, levels, strict=False):
+            script.second_sheet(arguments(base, "second"), idea, script.IDEAS, client)
+            read(
+                base,
+                2,
+                idea,
+                lambda d, level=level: (
+                    {"P1": level}
+                    if level and "bimetal" in d["abstract"]
+                    else {"P2": "MAIN"}
+                    if "gold" in d["abstract"]
+                    else {}
+                ),
+            )
+    out = script.score(arguments(base, "score"))
+    assert out["marks"]["4 it covers more (deciding)"] is passes
+    assert list(out["mark_4_by"].values()) == ways
+
+
+def test_a_part_that_falls_fails_mark_four(base) -> None:
+    asyncio.run(first(base))
+    pay(base, [])
+    second(base, by_text)
+    works = [script.documents(script.result_of(base / "test", s, "D04")) for s in ("first", "paid")]
+    lost = sorted(set(works[0]) - set(works[1]))
+    if not lost:  # nothing gave way here: take one kept document out of the final result
+        path = base / "test/paid/D04/result.json"
+        result = json.loads(path.read_text())
+        gone = next(c for b in result["batches"] for c in b["candidates"])["source"]
+        for b in result["batches"]:
+            b["candidates"] = [c for c in b["candidates"] if c["source"] != gone]
+        path.write_text(json.dumps(result))
+        lost = [gone["provider_source_id"].rsplit("/", 1)[-1].lower()]
+    key = json.loads((base / "test/key/2-D04.json").read_text())["documents"]
+    path = base / "test/reading-2/D04.marks.json"
+    marks = json.loads(path.read_text())
+    for name, (_, source) in key.items():
+        marks[name] = {k: "MAIN" for k in marks[name]}
+        if source == lost[0]:
+            marks[name] = {"P1": "FULL"}
+    path.write_text(json.dumps(marks))
+    out = script.score(arguments(base, "score"))
+    assert out["parts_whose_best_level_rose_and_fell"][1] == 1
+    assert out["marks"]["4 it covers more (deciding)"] is False
 
 
 def test_a_first_reading_changed_after_the_approval_is_refused(base) -> None:

@@ -10,18 +10,22 @@ ids and counts where every paid step does.
     first      free: the first round per idea (OpenAlex only), and the first reading sheet;
                the queries sent stand in first/<idea>/plan.json. Try one idea first.
     status     which ideas the first reading leaves open, and which spare idea to run next
-    record     the approval record for the paid step, not approved, to fill in after the card
+    record     free: the approval record for the paid step, not approved, to fill in after the
+               card; it first looks up that every idea has two gold sources with an abstract
     paid       PAID: one model call per idea (one re-ask at most) and up to 16 free searches
-    second     free: the second reading sheet, the added documents mixed with controls
+    second     free: the second reading sheet, every kept and added document and the controls
     score      the six marks
 
-The blind reader gets one folder, ``reading-1/`` or ``reading-2/``. For every sheet
-``<idea>.json`` in it the reader writes ``<idea>.marks.json``: {"d01": ["P1"], "d02": [], ...},
-naming for each document the parts its title or abstract shows. The second reading needs a
-FRESH reader (a new session that has not seen ``reading-1/``), or the documents read
-before and the controls can be told apart. No reader opens ``key/``, which says which
-document is which. The first reading is fixed by the approval record: a later change to it
-is refused.
+First reading: a blind reader gets ``reading-1/`` and for every sheet ``<idea>.json`` writes
+``<idea>.marks.json``: {"d01": ["P1"], "d02": [], ...}, naming for each document the parts
+it shows in FULL. Second reading: each idea's sheet goes to its own FRESH reader, who gets
+that one file of ``reading-2/`` and nothing else, and writes a level for each part:
+{"d01": {"P1": "FULL", "P2": "MAIN"}, "d02": {}, ...}. What the levels mean stands in the
+sheet. No reader opens ``key/``, which says which document is which. The first reading is
+fixed by the approval record: a later change to it is refused.
+
+Order of the paid step: every check, then the one-use permission is used, and the key file is
+read last. A key file that cannot be read therefore costs the permission, but no call.
 """
 
 from __future__ import annotations
@@ -36,7 +40,7 @@ import random
 import re
 import secrets
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -112,6 +116,16 @@ QUERIES_PER_PART = 4
 GOLD_CONTROLS, UNRELATED_CONTROLS = 2, 3
 # Per number of ideas: gold controls that must show a part, unrelated ones that must not.
 CONTROLS_NEEDED = {3: (5, 8), 2: (3, 5)}
+FULL, MAIN = "FULL", "MAIN"
+RANK = {None: 0, MAIN: 1, FULL: 2}
+NEW_FULL, RISES = 2, 3  # mark 4: either is enough, if no part's best level falls
+LEVELS = {
+    FULL: "the title or abstract shows every element of the part's statement, including a "
+    "named method, component or condition",
+    MAIN: "it is about the same thing as the part, used for the same purpose, but at least one "
+    "element of the statement is missing, different or not stated",
+    "nothing (leave the part out)": "it shares only the field, the application or a keyword",
+}
 OPENALEX = "https://api.openalex.org/works/"
 WORK_ID = re.compile(r"w\d+")  # kept documents are known by this id
 _COMMON = frozenset(
@@ -388,6 +402,7 @@ def write_sheet(
     store(
         folder / f"reading-{number}" / f"{idea}.json",
         {
+            **({"levels": LEVELS} if number == 2 else {}),
             "parts": [{"part": p, "name": n, "statement": s} for p, n, s in parts],
             "documents": [
                 {"document": name, "title": title, "abstract": abstract}
@@ -404,23 +419,44 @@ def write_sheet(
     )
 
 
-def read_marks(folder: Path, number: int, idea: str) -> dict[str, tuple[str, frozenset[str]]]:
-    """Per source id why it was in the sheet, and the parts the reader marked."""
+def read_marks(folder: Path, number: int, idea: str) -> dict[str, tuple[str, dict[str, str]]]:
+    """Per source id why it was in the sheet, and the level the reader gave each part.
+
+    The first reading names parts without a level: it was done at FULL."""
     key = load(folder / "key" / f"{number}-{idea}.json")["documents"]
     marks = load(folder / f"reading-{number}" / f"{idea}.marks.json")
     parts = {row[0] for row in load(folder / "first" / idea / "parts.json")}
     if not isinstance(marks, dict) or set(marks) != set(key):
         raise Refused(f"{number}-{idea}: every document needs exactly one entry")
-    if any(not isinstance(v, list) or not set(v) <= parts for v in marks.values()):
-        raise Refused(f"{number}-{idea}: a mark names something that is not a part")
-    return {source: (why, frozenset(marks[name])) for name, (why, source) in key.items()}
+    if any(not isinstance(v, list if number == 1 else dict) for v in marks.values()):
+        raise Refused(f"{number}-{idea}: an entry has the wrong form")
+    levels = {n: v if number == 2 else dict.fromkeys(v, FULL) for n, v in marks.items()}
+    if any(not set(v) <= parts or not set(v.values()) <= {FULL, MAIN} for v in levels.values()):
+        raise Refused(f"{number}-{idea}: a mark names something that is not a part or a level")
+    return {source: (why, levels[name]) for name, (why, source) in key.items()}
+
+
+def best_levels(
+    marks: dict[str, tuple[str, dict[str, str]]], documents: Iterable[str]
+) -> dict[str, str]:
+    """The best level each part reaches in these documents."""
+    best: dict[str, str] = {}
+    for name in documents:
+        for part, level in marks[name][1].items():
+            if RANK[level] > RANK[best.get(part)]:
+                best[part] = level
+    return best
+
+
+def full(levels: dict[str, str]) -> set[str]:
+    return {part for part, level in levels.items() if level == FULL}
 
 
 def is_open(folder: Path, idea: str) -> bool:
     """Whether the first reading leaves a part of the idea uncovered."""
     parts = {row[0] for row in load(folder / "first" / idea / "parts.json")}
-    shown = {p for _, marks in read_marks(folder, 1, idea).values() for p in marks}
-    return not parts <= shown
+    marks = read_marks(folder, 1, idea)
+    return not parts <= full(best_levels(marks, marks))
 
 
 def chosen(folder: Path) -> tuple[list[str], str | None]:
@@ -501,14 +537,19 @@ def real_places(args: argparse.Namespace) -> int:
     return calls
 
 
-def approval_template(args: argparse.Namespace) -> dict[str, Any]:
+def approval_template(args: argparse.Namespace, client: httpx.Client) -> dict[str, Any]:
     prior = real_places(args)
     ideas = ready(args.dir)
-    gold = {i: set(gold_of(args.gold, i)[1]) for i in ideas}
     for idea in ideas:  # found before the paid step, not after it
-        own = gold[idea].difference(*(gold[i] for i in ideas if i != idea))
-        if len(own) < GOLD_CONTROLS:
-            raise Refused(f"{idea}: fewer than {GOLD_CONTROLS} gold sources of its own")
+        kept = documents(result_of(args.dir, "first", idea))
+        found = 0
+        for source in gold_of(args.gold, idea)[1]:
+            text = kept.get(source) or _gold_text(client, source)
+            found += bool(text and text[1])
+            if found == GOLD_CONTROLS:
+                break
+        else:
+            raise Refused(f"{idea}: fewer than {GOLD_CONTROLS} gold sources with an abstract")
     return {
         "status": "NOT_APPROVED",  # EXPLICITLY_APPROVED only after the owner's card
         "owner_card_id": None,
@@ -648,9 +689,11 @@ def paid(
             raise Refused("the approval record changed")
         started = now or datetime.now(UTC)
         evidence = probe.next_probe_dir(args.evidence_root, started.strftime("%Y%m%d"))
+        ledger_dir = args.jobs_dir / f"probe-{args.probe_permission}"
+        if ledger_dir.exists():
+            raise Refused("the permission's folder in the ledger exists already")
         evidence.mkdir(parents=True, mode=0o700)
         (evidence / "probe-approval.json").write_bytes(approved.data)  # uses the permission
-        ledger_dir = args.jobs_dir / f"probe-{args.probe_permission}"
         ledger_dir.mkdir(mode=0o700)
         ledger = probe.ProbeLedger(
             directory=ledger_dir,
@@ -743,20 +786,11 @@ def second_sheet(
     first, after = (documents(result_of(folder, s, idea)) for s in ("first", "paid"))
     pick = secrets.SystemRandom()
     added = added_by_round(folder, idea)
-    # No control stands in two ideas' sheets: that would point it out. (A work the round
-    # added for two ideas does stand in both, because every added work must be read.)
-    elsewhere = {
-        source
-        for path in (folder / "key").glob("2-*.json")
-        for _, source in load(path)["documents"].values()
-    }
-    # Nor may a control here be a work that another idea's sheet has to show.
-    others = [i for i in ideas if i != idea]
-    elsewhere |= {n for i in others for n in added_by_round(folder, i)}
-    earlier = sorted(set(first) - set(added) - elsewhere)
-    again = pick.sample(earlier, min(len(added), len(earlier)))
-    rows = [("added", n, after[n]) for n in added] + [("again", n, first[n]) for n in again]
-    used = {*added, *again}
+    # Every document of the first round and every added one: the deciding mark rests on this
+    # reading alone. Another idea's sheet may show one of these too: it has its own reader.
+    rows = [("added", n, after[n]) for n in added]
+    rows += [("kept", n, text) for n, text in first.items() if n not in added]
+    used = {n for _, n, _ in rows}
 
     gold = list(gold_of(args.gold, idea)[1])
     pick.shuffle(gold)
@@ -770,8 +804,6 @@ def second_sheet(
             if not text[1]:
                 continue
             rows = [("gold+" + w if n == source else w, n, t) for w, n, t in rows]
-        elif source in elsewhere:
-            continue
         else:
             text = after.get(source) or first.get(source) or _gold_text(client, source)
             if text is None or not text[1]:
@@ -787,21 +819,21 @@ def second_sheet(
     strangers = {
         n: t
         for n, t in documents(result_of(folder, "first", other)).items()
-        if t[1] and n not in first and n not in after and n not in any_gold | elsewhere
+        if t[1] and n not in first and n not in after and n not in any_gold
     }
     if len(strangers) < UNRELATED_CONTROLS:
         raise Refused(f"{idea}: too few documents of {other} for the controls")
     for name in pick.sample(sorted(strangers), UNRELATED_CONTROLS):
         rows.append(("unrelated", name, strangers[name]))
     write_sheet(folder, 2, idea, load(folder / "first" / idea / "parts.json"), rows)
-    return {"documents": len(rows), "added": len(added), "read_again": len(again)}
+    return {"documents": len(rows), "added": len(added), "kept": len(set(first) - set(added))}
 
 
 def score(args: argparse.Namespace) -> dict[str, Any]:
     folder: Path = args.dir
     ideas = tested(args)
     usable = nothing_lost = cheap = True
-    held = returned = newly = lost = added_total = added_on_topic = 0
+    held = returned = newly = lost = rose = fell = added_total = added_on_topic = 0
     gold_right = strangers_right = 0
     per_idea: dict[str, Any] = {}
     for idea in ideas:
@@ -809,7 +841,7 @@ def score(args: argparse.Namespace) -> dict[str, Any]:
         usage = load(folder / "paid" / idea / "usage.json")
         first, after = (documents(result_of(folder, s, idea)) for s in ("first", "paid"))
         one, two = read_marks(folder, 1, idea), read_marks(folder, 2, idea)
-        marks = {n: m for n, (_, m) in one.items()} | {n: m for n, (_, m) in two.items()}
+        before, now = best_levels(two, first), best_levels(two, after)  # the second reading only
         gold = set(gold_of(args.gold, idea)[1])
 
         accepted = bool(record["targets"]) and usage["calls"] <= 2
@@ -820,12 +852,14 @@ def score(args: argparse.Namespace) -> dict[str, Any]:
         kept_gold = gold & set(first)
         whole = record["documents_after"] >= record["documents_before"] and kept_gold <= set(after)
         nothing_lost &= whole
-        covered = {p for n in first for p in marks[n]}
-        covered_after = {p for n in after for p in marks[n]}
+        covered, covered_after = full(before), full(now)
+        parts = [row[0] for row in load(folder / "first" / idea / "parts.json")]
+        rose += sum(RANK[now.get(p)] > RANK[before.get(p)] for p in parts)
+        fell += sum(RANK[now.get(p)] < RANK[before.get(p)] for p in parts)
         newly, lost = newly + len(covered_after - covered), lost + len(covered - covered_after)
         added = added_by_round(folder, idea)
         added_total += len(added)
-        added_on_topic += sum(bool(marks[n]) for n in added)
+        added_on_topic += sum(bool(two[n][1]) for n in added)
         gold_right += sum(w.startswith("gold") and bool(m) for w, m in two.values())
         strangers_right += sum(w == "unrelated" and not m for w, m in two.values())
         # A call without a usage row has an unknown price, and so does not pass.
@@ -841,19 +875,24 @@ def score(args: argparse.Namespace) -> dict[str, Any]:
             "dollars": round(dollars, 4),
             "queries": len(record["queries"]),
             "documents_before_after": [record["documents_before"], record["documents_after"]],
-            "parts": len(load(folder / "first" / idea / "parts.json")),
+            "parts": len(parts),
             "covered_before_after": [len(covered), len(covered_after)],
+            "covered_at_main_or_full_before_after": [len(before), len(now)],
+            "documents_the_two_readings_mark_differently_at_full": sum(
+                full(marks) != full(two[n][1]) for n, (_, marks) in one.items()
+            ),
             "gold_kept_before_after": [len(kept_gold), len(gold & set(after))],
             "added": len(added),
             "set_aside": len(record["set_aside_sources"]),
         }
     need_gold, need_strangers = CONTROLS_NEEDED[len(ideas)]
     valid = gold_right >= need_gold and strangers_right >= need_strangers
+    covers = {"a new full matches": newly >= NEW_FULL, "b best levels rose": rose >= RISES}
     results = {
         "1 the answer is usable": usable,
         "2 the items hold": returned > 0 and held >= 0.8 * returned,
         "3 nothing is lost": nothing_lost,
-        "4 it covers more (deciding)": (newly >= 2 and lost == 0) if valid else None,
+        "4 it covers more (deciding)": (fell == 0 and any(covers.values())) if valid else None,
         "5 it is on topic": (added_total > 0 and 2 * added_on_topic >= added_total)
         if valid
         else None,
@@ -865,7 +904,9 @@ def score(args: argparse.Namespace) -> dict[str, Any]:
         "readings_count": valid,
         "controls": {"gold": gold_right, "unrelated": strangers_right},
         "items_held_of_returned": [held, returned],
+        "mark_4_by": covers if valid else None,
         "parts_newly_covered_and_lost": [newly, lost],
+        "parts_whose_best_level_rose_and_fell": [rose, fell],
         "added_on_topic_of_added": [added_on_topic, added_total],
         "ideas": per_idea,
     }
@@ -895,8 +936,12 @@ def parse(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument("--i-approve-paid-probe", action="store_true")
     args = parser.parse_args(argv)
     args.assumed_input_tokens_per_call = probe.DEFAULT_ASSUMED_INPUT_TOKENS  # the gate's floor
-    yardstick = (private / "yardstick").resolve()
-    if yardstick not in args.dir.resolve().parents:  # it holds the ideas' own words
+    yardstick = private / "yardstick"
+    if (  # it holds the ideas' own words: no way out of the ignored folder, by link or path
+        private.is_symlink()
+        or yardstick.is_symlink()
+        or yardstick.resolve() not in args.dir.resolve().parents
+    ):
         parser.error("--dir must lie inside this repository's .novelty-harness/yardstick")
     if args.step != "status" and args.gold is None:
         parser.error("--gold is required")
@@ -914,7 +959,8 @@ def run(args: argparse.Namespace) -> Any:
         kept, missing = chosen(args.dir)
         return {"ideas_with_an_open_part": kept, "run_first_and_read": missing}
     if args.step == "record":
-        return approval_template(args)
+        with httpx.Client(timeout=30, follow_redirects=True) as client:
+            return approval_template(args, client)
     if args.step == "paid":
         return paid(args)
     if args.step == "second":
