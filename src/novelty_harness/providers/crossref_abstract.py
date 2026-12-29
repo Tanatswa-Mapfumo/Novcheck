@@ -23,11 +23,9 @@ _CONTROL: Final = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ud800-\udfff
 # A tag has a name and well-formed attributes, so "a <b and c> d" is text.
 _TAG: Final = re.compile(
     r"<(?P<close>/?)(?:[A-Za-z][\w.-]*:)?(?P<name>[A-Za-z][\w.-]*)"
-    r"(?:\s+[\w:.-]+\s*=\s*(?:\"[^\"<]*\"|'[^'<]*'))*\s*(?P<empty>/?)>"
+    r"(?:\s+[\w:.-]+\s*=\s*(?:\"[^\"<]*\"|'[^'<]*'|[^\s\"'<>=]+))*\s*(?P<empty>/?)>"
 )
-_MATH_INLINE: Final = frozenset(
-    "mi mn mo mrow mstyle mtext semantics msub mover munder mpadded".split()
-)
+_MATH_INLINE: Final = frozenset("mi mn mo mrow mstyle mtext semantics msub mover mpadded".split())
 # These stand inside a word or sentence and leave no gap.
 _INLINE: Final = _MATH_INLINE | frozenset(
     "italic bold sup sub sc underline overline monospace roman sans-serif strike i b u s em "
@@ -38,9 +36,17 @@ _FORMULA: Final = frozenset({"alternatives", "inline-formula", "disp-formula"})
 _EMPTY: Final = frozenset({"br", "hr", "break", "graphic", "inline-graphic", "mspace"})
 # Tags removed when a publisher sent its markup escaped a second time. Any other name in
 # angle brackets is then taken for the publisher's own words.
-_ESCAPED: Final = _INLINE | _EMPTY | frozenset({"p", "sec", "title", "div", "abstract"})
+_ESCAPED: Final = (
+    _INLINE
+    | _EMPTY
+    | _FORMULA
+    | frozenset(
+        "p sec title div abstract ul ol li list list-item math mfrac msup msubsup msqrt mroot "
+        "munder munderover mfenced mtable mtr mtd tex-math annotation".split()
+    )
+)
 _HEADING: Final = re.compile(r"(?:abstract|summary)\s?[.:]?", re.IGNORECASE)
-_SIMPLE: Final = re.compile(r"[-+\u2212]?[\w.,]+")
+_SIMPLE: Final = re.compile(r"[-+\u2212\u2013]?[\w.,]+")
 
 type _Piece = tuple[str, str]  # the name of the element it came from ("" for text), its text
 
@@ -56,9 +62,8 @@ def abstract_text(markup: JsonValue) -> str | None:
     for start, end in (("<!--", "-->"), ("<?", "?>")):
         text = _without(text, start, end)
     text = _plain(text.replace("<![CDATA[", "").replace("]]>", ""), None)
-    text = html.unescape(text)
-    if "</" in text:
-        text = html.unescape(_plain(text, _ESCAPED))
+    # Escaped a second time: tags only if one is closed (or a line break), entities always.
+    text = _plain(text, _ESCAPED if "</" in text or "<br" in text else frozenset())
     text = " ".join(_CONTROL.sub(" ", text).split())
     words = len(text.split()) + len(_UNSPACED.findall(text)) // 2
     return text if words >= MIN_ABSTRACT_WORDS else None
@@ -74,21 +79,27 @@ def _without(text: str, start: str, end: str) -> str:
 
 
 def _plain(markup: str, names: frozenset[str] | None) -> str:
-    """The text of the elements; ``names`` limits which tags are taken for markup."""
+    """The text of the elements, its entities decoded once; ``names`` limits which tags are
+    taken for markup."""
     stack: list[tuple[str, list[_Piece]]] = [("", [])]
     open_names: dict[str, int] = {}
 
-    def close() -> None:
+    def close(*, forced: bool = False) -> None:
         name, pieces = stack.pop()
         open_names[name] -= 1
-        stack[-1][1].append((name, _render(name, pieces)))
+        text = _render(name, pieces)
+        if name == "sup" and any(kind == "xref" for kind, _ in pieces):
+            name = "xref"  # a citation, not a power
+        elif forced and name == "tex-math":
+            name = ""  # never closed: it may hold the rest of the abstract
+        stack[-1][1].append((name, text))
 
     at = 0
     for tag in _TAG.finditer(markup):
         name = tag["name"].lower()
         if names is not None and name not in names:
             continue
-        stack[-1][1].append(("", markup[at : tag.start()]))
+        stack[-1][1].append(("", html.unescape(markup[at : tag.start()])))
         at = tag.end()
         if name in _EMPTY or tag["empty"]:
             stack[-1][1].append((name, " "))
@@ -97,13 +108,13 @@ def _plain(markup: str, names: frozenset[str] | None) -> str:
             open_names[name] = open_names.get(name, 0) + 1
         elif open_names.get(name):
             while stack[-1][0] != name:
-                close()
+                close(forced=True)
             close()
         else:
             stack[-1][1].append(("", " "))
-    stack[-1][1].append(("", markup[at:]))
+    stack[-1][1].append(("", html.unescape(markup[at:])))
     while len(stack) > 1:
-        close()
+        close(forced=True)
     return _join(stack[0][1])
 
 
@@ -114,17 +125,25 @@ def _render(name: str, pieces: Sequence[_Piece]) -> str:
     if name == "msup" and len(parts) == 2:
         return f"{_group(parts[0])}^{_group(parts[1])}"
     if name == "msubsup" and len(parts) == 3:
-        return f"{parts[0].strip()}{parts[1].strip()}^{_group(parts[2])}"
+        return f"{_join([('', parts[0].strip()), ('sub', parts[1].strip())])}^{_group(parts[2])}"
+    if name == "msub" and len(parts) == 2:
+        return _join([("", parts[0].strip()), ("sub", parts[1].strip())])
+    if name in {"munder", "munderover", "mfenced"}:
+        return " ".join(p.strip() for p in parts)
     if name in {"msqrt", "mroot"}:
         return f"sqrt({' '.join(p.strip() for p in parts)})" if name == "msqrt" else " ".join(parts)
-    if name.startswith("annotation"):  # a second copy of the formula, for machines
-        return ""
-    if name in _FORMULA and any(k in {"math", "alternatives"} and t.strip() for k, t in pieces):
-        pieces = [p for p in pieces if p[0] != "tex-math"]
-    if name == "tex-math":
+    if name in {"semantics", "math"} and any(
+        text.strip() and not kind.startswith("annotation") for kind, text in pieces
+    ):  # an annotation is a second copy of the formula, for machines
+        pieces = [p for p in pieces if not p[0].startswith("annotation")]
+    if name in _FORMULA:  # LaTeX goes only where each has its MathML copy beside it
+        kinds = [kind for kind, text in pieces if text.strip()]
+        if kinds.count("tex-math") <= kinds.count("math"):
+            pieces = [p for p in pieces if p[0] != "tex-math"]
+    if name == "tex-math" or name.startswith("annotation"):
         return f" {_latex(''.join(text for _, text in pieces))} "
     if name in _MATH_INLINE:  # line breaks between its elements are layout
-        pieces = [p for p in pieces if p[1].strip()]
+        pieces = [p for p in pieces if p[0] or p[1].strip()]
     text = _join(pieces)
     if name == "title" and _HEADING.fullmatch(" ".join(text.split())):
         return " "
@@ -135,11 +154,14 @@ def _join(pieces: Sequence[_Piece]) -> str:
     out: list[str] = []
     last = ""  # the end of what stands so far
     heavy = False
-    for name, text in pieces:
-        if not text:
-            continue
-        if name == "sup" and last.isdigit() and re.match(r"\s*[-+\u2212\d]", text):
-            text = "^" + text.strip()
+    pieces = [p for p in pieces if p[1]]
+    for index, (name, text) in enumerate(pieces):
+        after = pieces[index + 1][1] if index + 1 < len(pieces) else ""
+        if name == "sup" and last.isdigit() and re.match(r"\s*[-+\u2212\u2013\d]", text):
+            # 2<sup>1</sup>/<sub>2</sub> is two and a half, not a power.
+            text = (" " if after[:1] in {"/", "\u2044"} else "^") + text.strip()
+        elif last.isdigit() and text[0].isdigit():
+            text = ("_" if name == "sub" else " ") + text
         elif heavy and text[0].isupper():  # a bold heading run into its paragraph
             text = " " + text
         out.append(text)
@@ -157,4 +179,6 @@ def _latex(source: str) -> str:
     """The formula itself: without the document some publishers wrap around it."""
     _, begun, body = source.partition("\\begin{document}")
     source = body.partition("\\end{document}")[0] if begun else source
-    return source.strip().strip("$").strip()
+    source = source.strip()
+    wrapped = source.startswith("$") and source.endswith("$")
+    return source.strip("$").strip() if wrapped else source

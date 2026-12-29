@@ -14,8 +14,8 @@ Crossref sends an abstract with a record when the publisher deposited one: about
 1. The adapter keeps the abstract as `abstract` in the record's metadata, the field Phase 5 already reads, and names its origin `crossref-jats-text-v1`.
 2. The markup is removed and every word kept (`providers/crossref_abstract.py`):
    - Marks inside a word leave no gap (CO2, pH); any other tag is a space. Names are read without regard to case. A bare "<" in the text stays. Comments and control characters go.
-   - A formula with a MathML copy is read from that copy. One with LaTeX only keeps its LaTeX. No formula vanishes.
-   - Digits that stood apart are not joined into another number: a fraction reads 1/2, a power in MathML or a raised number after a digit reads 10^-3, a root reads sqrt(x).
+   - A formula with a MathML copy is read from that copy. One with LaTeX only keeps its LaTeX, and so does a formula block with more LaTeX formulas than MathML ones.
+   - Digits that stood apart are not joined into another number: a fraction reads 1/2, a power in MathML or a raised number after a digit reads 10^-3, a lowered number after a digit 10_2, a root sqrt(x), and any other two digits from neighbouring elements get a space. A raised citation link after a digit gets a space too.
    - A heading that says only "Abstract" or "Summary" is left out.
    - Markup that was sent escaped a second time is removed too, if it is one of the known tags and one is closed.
    - At most the first 50,000 characters are read; the time grows with the length alone.
@@ -41,6 +41,8 @@ Crossref sends an abstract with a record when the publisher deposited one: about
 ## Review
 
 Cloud review, round 1 (at 50dbddc): NOT CONFORMING, two material findings, both fixed: a formula given only in LaTeX vanished, and joined digits could make a number the abstract does not contain. Eight minors, fixed or stated above.
+
+Round 2 (at 4d1c83c): numbers from neighbouring elements were still joined outside powers and fractions (a mixed number, a sum's limits, a citation after a digit). Fixed by one rule wherever two pieces meet. Minors fixed: a dash as a minus sign, MathML escaped twice, a formula held only in an annotation, an unclosed LaTeX tag.
 
 ## Tests
 

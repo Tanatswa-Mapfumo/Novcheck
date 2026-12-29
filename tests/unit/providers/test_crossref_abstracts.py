@@ -85,6 +85,44 @@ def test_a_hostile_abstract_takes_no_time(piece) -> None:
         ),
         (f"<p>10<sup>-3</sup> and 2<jats:sup>10</jats:sup> {WORDS}</p>", f"10^-3 and 2^10 {WORDS}"),
         (f"<p>Na<sup>+</sup> on the 5<sup>th</sup> day {WORDS}</p>", f"Na+ on the 5th day {WORDS}"),
+        (
+            formula("<math><mn>2</mn><mfrac><mn>1</mn><mn>2</mn></mfrac></math>"),
+            f"{WORDS} 2 1/2 now",
+        ),
+        (
+            formula(
+                "<math><munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow>"
+                "<mn>10</mn></munderover></math>"
+            ),
+            f"{WORDS} ∑ i=1 10 now",
+        ),
+        (
+            formula("<math><mfenced><mn>0.5</mn><mn>1.5</mn></mfenced></math>"),
+            f"{WORDS} 0.5 1.5 now",
+        ),
+        (formula("<math><mrow><mn>5</mn><mspace/><mn>10</mn></mrow></math>"), f"{WORDS} 5 10 now"),
+        (
+            formula("<math><mrow><mn>5</mn><mtext> </mtext><mn>10</mn></mrow></math>"),
+            f"{WORDS} 5 10 now",
+        ),
+        (formula("<math><msub><mn>10</mn><mn>2</mn></msub></math>"), f"{WORDS} 10_2 now"),
+        (formula("<math><mn>0</mn><mo>.</mo><mn>5</mn></math>"), f"{WORDS} 0.5 now"),
+        (f"<p>log<sub>2</sub>8 and 5<xref>3</xref> {WORDS}</p>", f"log2 8 and 5 3 {WORDS}"),
+        (f"<p>5<sup><xref>3</xref></sup> {WORDS}</p>", f"5 3 {WORDS}"),
+        (f"<p>10<sup>–3</sup>, 10<sup>&#x2212;4</sup> {WORDS}</p>", f"10^–3, 10^−4 {WORDS}"),
+        (f"<p>2<sup>1</sup>/<sub>2</sub> {WORDS}</p>", f"2 1/2 {WORDS}"),
+        (
+            f"&lt;p&gt;{WORDS} &lt;mml:math&gt;&lt;mml:msup&gt;&lt;mml:mn&gt;10&lt;/mml:mn&gt;"
+            "&lt;mml:mn&gt;5&lt;/mml:mn&gt;&lt;/mml:msup&gt;&lt;/mml:math&gt;&lt;/p&gt;",
+            f"{WORDS} 10^5",
+        ),
+        (
+            formula("<math><semantics><annotation>$k$</annotation></semantics></math>"),
+            f"{WORDS} k now",
+        ),
+        (formula(MATH + TEX + TEX.replace("x", "y")), None),
+        (f"{WORDS} <alternatives>{MATH}<tex-math>$x$ the rest", f"{WORDS} x/2 $x$ the rest"),
+        (f"{WORDS} &amp;amp; more&lt;br/&gt;lines <p class=x>on</p>", f"{WORDS} & more lines on"),
         (f"<P>{WORDS} <Span class='x'>micro</Span>meter</P>", f"{WORDS} micrometer"),
         (f"<p>{WORDS} <styled-content style='a'>p</styled-content>H</p>", f"{WORDS} pH"),
         (f"<p><b>Methods</b>We say {WORDS}</p>", f"Methods We say {WORDS}"),
@@ -105,6 +143,10 @@ def test_a_hostile_abstract_takes_no_time(piece) -> None:
     ],
 )
 def test_the_words_are_kept_and_the_markup_is_not(markup, text) -> None:
+    if text is None and isinstance(markup, str) and "now" in markup:
+        # Two LaTeX formulas and one MathML copy: which is which is unknown, so all stay.
+        assert "x/2" in str(abstract_text(markup)) and "{y}" in str(abstract_text(markup))
+        return
     assert abstract_text(markup) == text
 
 
