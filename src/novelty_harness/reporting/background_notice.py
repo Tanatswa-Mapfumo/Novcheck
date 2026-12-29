@@ -46,6 +46,7 @@ TYPED_DECOMPOSITION_KINDS = frozenset(
         "WHOLE_IDEA",
         "COMBINATION",
         "ATTACHED_STEP",
+        "WRAPPER",
     }
 )
 IDEA_KINDS = frozenset({"DEVICE", "METHOD", "SOFTWARE", "MATERIAL", "BUSINESS", "MIXED"})
@@ -353,12 +354,12 @@ def _carried(asm_dir: Path) -> tuple[tuple[str, str, tuple[tuple[str, str], ...]
         if not combination.features:
             continue
         features: list[tuple[str, str]] = []
-        if all(f.feature_id.startswith("step:") for f in combination.features):
-            continue  # ADR-140: operating steps, listed with how the idea was split
+        if all(f.feature_id.startswith(("step:", "wrap:")) for f in combination.features):
+            continue  # ADR-140: steps and a wrapper's facts, listed with the split
         for feature in combination.features:
             if feature.feature_id.startswith("typed:"):
                 continue  # ADR-130: listed with the typed attributes
-            if feature.feature_id.startswith("step:"):
+            if feature.feature_id.startswith(("step:", "wrap:")):
                 continue  # ADR-140: listed with how the idea was split
             parts = feature.feature_id.split(":")
             if len(parts) < 4 or parts[0] != "carried":
@@ -523,7 +524,7 @@ def _typed_split(
                 or not isinstance(parent, str)
                 or type(depth) is not int
                 or depth not in (1, 2)
-                or (depth == 2) != bool(parent)
+                or (depth == 2 and not parent)
             ):
                 raise _Unreadable("typed decomposition row malformed")
             parsed.append(

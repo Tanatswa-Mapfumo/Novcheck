@@ -21,11 +21,14 @@ from novelty_harness.mcu.typed_decomposition import (
     TYPED_A_VERSION,
     WHOLE_IDEA_COUNT,
     WHOLE_IDEA_MEMBERS,
+    Shape,
     TypedDecomposition,
     fold,
     fold_with_notes,
     idea_kind_note,
     plain,
+    reshape,
+    shape_of,
     typed_record,
     validate_typed,
 )
@@ -718,3 +721,198 @@ def test_r2_a_step_note_names_the_combination_that_stands():
     assert kept.combination.combination_id == "comb_first"
     assert notes[0].went_to == "comb_first"
     assert "step:A:mcu_draw" in {f.feature_id for f in kept.combination.features}
+
+
+def test_lift_review_mat1_the_whole_idea_holds_every_part_after_the_lift():
+    """Lift review MAT-1, repro 1: the whole-idea combination named the sub-part in place
+    of its parent; after the lift it holds every part, answered and lifted."""
+    data = answer()
+    data["candidates"] = [c for c in data["candidates"] if c["mcu"]["mcu_id"] not in FILLER_IDS]
+    data["combinations"][0]["combination"]["member_ids"] = [
+        "mcu_pump",
+        "mcu_carbon",
+        "mcu_valve",
+        "mcu_rinse",
+    ]
+    model = typed(data)
+    validate_typed(model, TEXT)
+    folded, _, _ = fold_with_notes(model)
+    (whole,) = folded.combinations
+    assert (
+        set(whole.combination.member_ids)
+        == set(ids(folded))
+        == {
+            "mcu_pump",
+            "mcu_filter",
+            "mcu_carbon",
+            "mcu_valve",
+            "mcu_rinse",
+        }
+    )
+    assert shape_of(model).kind == "LIFTED"
+
+
+def test_lift_review_mat1_a_step_tied_to_a_lifted_part_stays_on_the_whole_idea():
+    """Lift review MAT-1, repro 2: one answered part, its sub-part, a step tied to the
+    sub-part and a whole-idea combination naming only those: after the lift the whole
+    idea is a combination of both parts, and the step and operation sentence are its
+    features, never a component's (condition 3)."""
+    text = (
+        "The filter holds a carbon layer. The carbon layer is made of coconut shell. "
+        "Step 1: the pump draws water from the tank. A lid covers the tank."
+    )
+    data = answer(
+        candidates=[
+            part("mcu_filter", "Filter", ["The filter holds a carbon layer."]),
+            part(
+                "mcu_carbon",
+                "Carbon",
+                ["The carbon layer is made of coconut shell."],
+                parent="mcu_filter",
+            ),
+            part("mcu_draw", "Draw", [DRAW], kind="METHOD_STEP", carried_by=("mcu_carbon",)),
+        ],
+        combinations=[
+            combo(
+                "comb_whole",
+                ["mcu_carbon", "mcu_draw"],
+                ["The filter holds a carbon layer."],
+                whole=True,
+                operation=(("A lid covers the tank.", ("mcu_filter",)),),
+            )
+        ],
+    )
+    model = typed(data)
+    validate_typed(model, text)
+    folded, rows, notes = fold_with_notes(model)
+    assert ids(folded) == ["mcu_filter", "mcu_carbon"]
+    (whole,) = folded.combinations
+    assert set(whole.combination.member_ids) == {"mcu_filter", "mcu_carbon"}
+    fids = {f.feature_id for f in whole.combination.features}
+    assert {"step:A:1", "step:A:mcu_draw"} <= fids
+    assert not any(
+        f.feature_id.startswith(("step:", "assembly:"))
+        for c in folded.candidates
+        for f in c.mcu.features
+    )
+    assert notes[0].went_to == "comb_whole"
+    assert ("mcu_carbon", "COMPONENT", 1, "mcu_filter") in {
+        (r.item_id, r.kind, r.depth, r.parent) for r in rows
+    }
+
+
+WRAP_TEXT = (
+    "The purifier cleans water at home. A pump moves water through a filter. "
+    "The filter holds a carbon layer. The purifier never runs dry. "
+    "Step 1: the pump draws water from the tank."
+)
+
+
+def _wrapped(**kw: Any) -> dict[str, Any]:
+    wrapper = part(
+        "mcu_purifier",
+        "Purifier",
+        ["The purifier cleans water at home."],
+        features=(("f_clean", "cleans water"), ("f_home", "home")),
+        behaviours=("The purifier never runs dry.",),
+    )
+    wrapper["mcu"]["relationships"] = [{"subject": "f_clean", "relation": "at", "object": "f_home"}]
+    wrapper["unresolved_questions"] = ["What flow rate?"]
+    step = part("mcu_draw", "Draw", [DRAW], kind="METHOD_STEP", carried_by=("mcu_purifier",))
+    step["unresolved_questions"] = ["How fast does it draw?"]
+    return answer(
+        candidates=[
+            wrapper,
+            part(
+                "mcu_pump",
+                "Pump",
+                ["A pump moves water through a filter."],
+                parent="mcu_purifier",
+                features=(("f_pump", "pump"),),
+            ),
+            part(
+                "mcu_filter",
+                "Filter",
+                ["The filter holds a carbon layer."],
+                parent="mcu_purifier",
+                features=(("f_filter", "filter"),),
+            ),
+            step,
+        ],
+        combinations=[],
+        **kw,
+    )
+
+
+def test_a_wrapper_becomes_the_whole_idea_combination_with_everything_it_states():
+    model = typed(_wrapped())
+    validate_typed(model, WRAP_TEXT)
+    folded, rows, notes = fold_with_notes(model)
+    assert ids(folded) == ["mcu_pump", "mcu_filter"]  # the wrapper is not a target
+    (whole,) = folded.combinations
+    combination = whole.combination
+    assert combination.combination_id == "comb_whole_mcu_purifier"
+    assert combination.member_ids == ("mcu_pump", "mcu_filter")
+    assert combination.statement == "The purifier cleans water at home."
+    assert "The purifier never runs dry." in whole.source_support
+    concepts = {f.feature_id: f.concept for f in combination.features}
+    assert concepts["wrap:mcu_purifier:f_clean"] == "cleans water"
+    assert concepts["wrap:mcu_purifier:behaviour:1"] == "The purifier never runs dry."
+    assert concepts["wrap:mcu_purifier:link:1"] == "cleans water at home"
+    assert "step:A:mcu_draw" in concepts and notes[0].went_to == combination.combination_id
+    # Its questions, and those of a step it carried, are the reading's (strict side).
+    assert folded.global_unknowns == ("What flow rate?", "How fast does it draw?")
+    assert not any(c.unresolved_questions for c in folded.candidates)
+    record = typed_record(model, rows, notes)
+    assert record["shape"] == "WRAPPER" and record["wrapper"] == "mcu_purifier"
+    assert record["wrapper_questions_to_global"] == 2
+    assert record["lifted_sub_parts"] == ["mcu_pump", "mcu_filter"]
+    assert record["top_level_parts"] == 2
+    assert ("mcu_purifier", "WRAPPER", 1, "comb_whole_mcu_purifier") in {
+        (r.item_id, r.kind, r.depth, r.parent) for r in rows
+    }
+
+
+def test_a_wrappers_link_stays_something_a_source_has_to_show():
+    """Build thread change 1: the wrapper's link between its own features is a feature
+    commitment of the whole-idea combination, so a source lacking it does not meet it."""
+    from novelty_harness.evidence.mapping.dimensions import (
+        build_combination_comparison_profile,
+        build_proposition,
+    )
+
+    folded, _ = fold(typed(_wrapped()))
+    (whole,) = folded.combinations
+    profile = build_combination_comparison_profile(
+        whole.combination, tuple(c.mcu for c in folded.candidates)
+    )
+    commitments = [c.text for c in build_proposition(profile).commitments]
+    assert "cleans water at home" in commitments
+
+
+def test_a_wrapper_that_cannot_be_converted_is_kept_and_counted():
+    one = _wrapped()
+    one["candidates"] = [c for c in one["candidates"] if c["mcu"]["mcu_id"] != "mcu_filter"]
+    assert shape_of(typed(one)) == Shape(
+        "WRAPPED_KEPT", wrapper="mcu_purifier", reason="ONE_SUB_PART"
+    )
+    folded, _ = fold(typed(one))
+    assert ids(folded) == ["mcu_purifier"]
+    linked = _wrapped()
+    linked["combinations"] = [combo("comb_x", ["mcu_pump", "mcu_filter"], [DRAW])]
+    linked["combinations"][0]["combination"]["relationships"] = [
+        {"subject": "mcu_purifier", "relation": "draws", "object": "mcu_pump"}
+    ]
+    model = typed(linked)
+    assert shape_of(model).reason == "LINK_NAMES_WRAPPER"
+    assert typed_record(model, fold(model)[1])["shape"] == "WRAPPED_KEPT"
+
+
+def test_without_sub_parts_or_above_8_the_answer_is_read_as_answered():
+    assert shape_of(typed(answer())) == Shape("AS_ANSWERED")  # 9 parts in total
+    plain_answer = answer()
+    plain_answer["candidates"] = [
+        c for c in plain_answer["candidates"] if c["mcu"]["mcu_id"] != "mcu_carbon"
+    ]
+    model = typed(plain_answer)
+    assert reshape(model) == (model, Shape("AS_ANSWERED"))

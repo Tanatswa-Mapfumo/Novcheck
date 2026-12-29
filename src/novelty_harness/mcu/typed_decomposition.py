@@ -19,7 +19,7 @@ from pydantic import ConfigDict, Field
 from novelty_harness.domain.base import ContractModel
 from novelty_harness.domain.idea import NonBlankText
 from novelty_harness.domain.ids import MCUId
-from novelty_harness.domain.mcu import MCUFeature, MCURelationship
+from novelty_harness.domain.mcu import MCUCombination, MCUFeature, MCURelationship
 from novelty_harness.mcu.models import (
     CombinationCandidate,
     MCUCandidate,
@@ -72,18 +72,21 @@ to list "a step of its operation" as a candidate; everything else above still ap
    timer, with the microcontroller as a feature). When the idea gives the host its own
    job, that job is a behaviour of the same part.
 5. Combinations: exactly one combination has whole_idea true; its members are every
-   top-level candidate. With a single top-level candidate there is no whole-idea
-   combination. A combination may name any candidate: a sub-part is read as its parent
-   and an attached step as the components that carry it. Add another combination only
-   for a sub-assembly the idea itself calls new. "What is new", "how the parts work
-   together" and "the architecture" are the whole-idea combination.
+   top-level candidate. A single top-level candidate is only for an idea that really is
+   one part with nothing under it; then there is no whole-idea combination. An idea with
+   two or more parts in all is stated as those parts plus the whole-idea combination,
+   never as one part that holds the others. A combination may name any candidate: a
+   sub-part is read as its parent and an attached step as the components that carry
+   it. Add another combination only for a sub-assembly the idea itself calls new.
+   "What is new", "how the parts work together" and "the architecture" are the
+   whole-idea combination.
 6. Limit: at most 8 top-level candidates (attached steps and sub-parts not counted).
    This is a limit, not a target: never merge or drop parts to meet it. When the idea
-   has more, give the further parts a parent_id naming a top-level candidate they belong
-   to; such a sub-part keeps its own quotes and is listed in the report with its depth.
-   Sub-parts have no sub-parts.
-Feature ids starting with "behaviour:", "sub:", "step:", "field:" or "assembly:" are
-reserved. No answer is ever asked to move a part.
+   has more, and only then, give the further parts a parent_id naming a top-level
+   candidate they belong to; such a sub-part keeps its own quotes and is listed in the
+   report with its depth. Sub-parts have no sub-parts.
+Feature ids starting with "behaviour:", "sub:", "step:", "field:", "assembly:" or
+"wrap:" are reserved. No answer is ever asked to move a part.
 Native checks: every behaviour and operation sentence is an exact excerpt of the input;
 a carried_by id must name a listed COMPONENT, and only a top-level METHOD_STEP has
 carried_by; more than 8 top-level candidates, a parent_id that names no top-level part,
@@ -152,7 +155,7 @@ TYPED_MESSAGES = (
     RESERVED_FEATURE_ID,
     FOLD_REFUSED,
 )
-_RESERVED = ("behaviour:", "sub:", "step:", "field:", "assembly:")
+_RESERVED = ("behaviour:", "sub:", "step:", "field:", "assembly:", "wrap:")
 _FIELDS = ("mechanism", "purpose", "object_or_target", "intended_effect", "context")
 
 
@@ -190,39 +193,189 @@ def attached_steps(answer: TypedDecomposition) -> tuple[TypedCandidate, ...]:
     )
 
 
-def promoted_sub_parts(answer: TypedDecomposition) -> tuple[str, ...]:
-    """The lift (build thread's rule after option A review round 2): parent_id is the
-    way out of the limit only, and the application never chooses which sub-parts get
-    a slot. All or nothing:
+@dataclass(frozen=True)
+class Shape:
+    """What the application did with the answer's hierarchy before the fold (ids and
+    counts only). ``kind``: AS_ANSWERED, LIFTED, WRAPPER (a wrapper became the
+    whole-idea combination) or WRAPPED_KEPT (a wrapper that could not be converted,
+    counted by the scorer)."""
 
-    - 8 parts or fewer in total (top-level plus sub-parts; attached steps are not parts):
-      every sub-part is lifted to the top level (each is also added to the whole-idea
-      combination, which held it through its parent), recorded;
-    - more than 8 in total: the hierarchy is honoured as answered; nothing is lifted;
-    - no whole-idea combination (one part as answered): nothing is lifted; the one part
-      holds the whole idea, as the prompt asks (lifting would leave two targets and no
-      whole-idea combination)."""
-    if not any(k.whole_idea for k in answer.combinations):
-        return ()
+    kind: Literal["AS_ANSWERED", "LIFTED", "WRAPPER", "WRAPPED_KEPT"]
+    lifted: tuple[str, ...] = ()
+    wrapper: str = ""
+    combination_id: str = ""
+    questions_to_global: int = 0
+    reason: str = ""
+
+    def record(self) -> dict[str, object]:
+        return {
+            "shape": self.kind,
+            "lifted_sub_parts": list(self.lifted),
+            "wrapper": self.wrapper or None,
+            "wrapper_combination": self.combination_id or None,
+            "wrapper_questions_to_global": self.questions_to_global,
+            "wrapped_kept_reason": self.reason or None,
+        }
+
+
+def _parts(answer: TypedDecomposition) -> list[TypedCandidate]:
     attached = {c.mcu.mcu_id for c in attached_steps(answer)}
-    parts = [c for c in answer.candidates if c.mcu.mcu_id not in attached]
-    if len(parts) > TOP_LEVEL_LIMIT:
-        return ()
-    return tuple(c.mcu.mcu_id for c in parts if c.parent_id is not None)
+    return [c for c in answer.candidates if c.mcu.mcu_id not in attached]
 
 
-def _homes(answer: TypedDecomposition, *, promote: bool = True) -> dict[str, tuple[str, ...]]:
-    """Where each candidate stands after the fold: a top-level part (or a promoted
-    sub-part) at itself, a sub-part at its parent, an attached step at the top-level
-    parts of its carriers. ``promote=False`` reads the answer as answered."""
+def shape_of(answer: TypedDecomposition) -> Shape:
+    """The lift (build thread's rule), all or nothing, on the answer's shape only; the
+    application never chooses which sub-parts get a slot. Parts are the candidates
+    less attached steps.
+
+    - more than 8 parts in total, or no sub-part: as answered (nothing lifted);
+    - 8 or fewer with a whole-idea combination: every sub-part is lifted and the
+      whole-idea combination holds every part (LIFTED);
+    - 8 or fewer, exactly one top-level part and no whole-idea combination (the idea
+      wrapped in a part): the sub-parts are lifted and the wrapper becomes the whole-idea
+      combination (WRAPPER), unless it cannot be converted: a single sub-part (a
+      combination needs two members) or a combination link naming the wrapper
+      (WRAPPED_KEPT, nothing lifted, counted)."""
+    parts = _parts(answer)
+    subs = tuple(c.mcu.mcu_id for c in parts if c.parent_id is not None)
+    if not subs or len(parts) > TOP_LEVEL_LIMIT:
+        return Shape("AS_ANSWERED")
+    if any(k.whole_idea for k in answer.combinations):
+        return Shape("LIFTED", lifted=subs)
+    tops = [c for c in parts if c.parent_id is None]
+    if len(tops) != 1:  # refused by the native checks before the fold
+        return Shape("AS_ANSWERED")
+    wid = tops[0].mcu.mcu_id
+    if len(subs) < 2:
+        return Shape("WRAPPED_KEPT", wrapper=wid, reason="ONE_SUB_PART")
+    if any(
+        wid in (r.subject, r.object)
+        for k in answer.combinations
+        for r in k.combination.relationships
+    ):
+        return Shape("WRAPPED_KEPT", wrapper=wid, reason="LINK_NAMES_WRAPPER")
+    taken = {k.combination.combination_id for k in answer.combinations} | {
+        c.mcu.mcu_id for c in answer.candidates
+    }
+    cid = f"comb_whole_{wid}"
+    while cid in taken:
+        cid += "_"
+    questions = sum(
+        len(c.unresolved_questions)
+        for c in answer.candidates
+        if c.mcu.mcu_id == wid or (c.carried_by and wid in c.carried_by)
+    )
+    return Shape(
+        "WRAPPER", lifted=subs, wrapper=wid, combination_id=cid, questions_to_global=questions
+    )
+
+
+def _wrapper_features(w: TypedCandidate, prefix: str) -> list[MCUFeature]:
+    """The wrapper's facts as whole-idea features, and each of its links between its own
+    features as a feature in its own words (build thread change 1: a link a source had
+    to show stays something a source has to show)."""
+    concepts = {f.feature_id: f.concept for f in w.mcu.features}
+    return [
+        *_carried_facts(w, prefix),
+        *(
+            MCUFeature(
+                feature_id=f"{prefix}:link:{n}",
+                concept=f"{concepts[r.subject]} {r.relation} {concepts[r.object]}",
+            )
+            for n, r in enumerate(w.mcu.relationships, 1)
+        ),
+    ]
+
+
+def reshape(answer: TypedDecomposition) -> tuple[TypedDecomposition, Shape]:
+    """The answer the fold reads, after the lift (deterministic, replayable)."""
+    shape = shape_of(answer)
+    if shape.kind in ("AS_ANSWERED", "WRAPPED_KEPT"):
+        return answer, shape
+    lifted = set(shape.lifted)
+    wid = shape.wrapper
+    candidates: list[TypedCandidate] = []
+    unknowns = list(answer.global_unknowns)
+    wrapper: TypedCandidate | None = None
+    for c in answer.candidates:
+        cid = c.mcu.mcu_id
+        if cid == wid:
+            wrapper = c
+            unknowns += [q for q in c.unresolved_questions if q not in unknowns]
+            continue
+        if cid in lifted:
+            c = c.model_copy(update={"parent_id": None})
+        if wid and wid in c.carried_by:
+            # A step the wrapper carries is carried by the whole idea: by its parts;
+            # its questions were the whole idea's and go where the wrapper's go.
+            carriers = [i for i in c.carried_by if i != wid] + list(shape.lifted)
+            unknowns += [q for q in c.unresolved_questions if q not in unknowns]
+            c = c.model_copy(
+                update={"carried_by": tuple(dict.fromkeys(carriers)), "unresolved_questions": ()}
+            )
+        candidates.append(c)
+    parts = tuple(
+        c.mcu.mcu_id
+        for c in candidates
+        if c.mcu.mcu_id
+        not in {
+            s.mcu.mcu_id
+            for s in candidates
+            if s.kind == "METHOD_STEP" and s.parent_id is None and s.carried_by
+        }
+    )
+    combinations: list[TypedCombination] = []
+    for k in answer.combinations:
+        members = k.combination.member_ids
+        if k.whole_idea:
+            members = parts
+        elif wid and wid in members:
+            members = tuple(
+                dict.fromkeys(m for x in members for m in (shape.lifted if x == wid else (x,)))
+            )
+        combinations.append(
+            k.model_copy(
+                update={"combination": k.combination.model_copy(update={"member_ids": members})}
+            )
+        )
+    if wrapper is not None:
+        combinations.append(
+            TypedCombination(
+                combination=MCUCombination(
+                    combination_id=shape.combination_id,
+                    label=wrapper.mcu.label,
+                    statement=wrapper.mcu.statement,
+                    member_ids=parts,
+                    provenance=wrapper.mcu.provenance,
+                    features=tuple(_wrapper_features(wrapper, f"wrap:{wid}")),
+                ),
+                source_support=_with_support(wrapper.source_support, wrapper.behaviours),
+                whole_idea=True,
+            )
+        )
+    return (
+        answer.model_copy(
+            update={
+                "candidates": tuple(candidates),
+                "combinations": tuple(combinations),
+                "global_unknowns": tuple(unknowns),
+            }
+        ),
+        shape,
+    )
+
+
+def _homes(answer: TypedDecomposition) -> dict[str, tuple[str, ...]]:
+    """Where each candidate stands after the fold, reading the answer it is given: a
+    top-level part at itself, a sub-part at its parent, an attached step at the
+    top-level parts of its carriers."""
     by_id = {c.mcu.mcu_id: c for c in answer.candidates}
-    raised = set(promoted_sub_parts(answer)) if promote else set[str]()
     homes: dict[str, tuple[str, ...]] = {}
     attached = {c.mcu.mcu_id for c in attached_steps(answer)}
 
     def top(cid: str) -> str:
         parent = by_id[cid].parent_id
-        return cid if parent is None or cid in raised else parent
+        return cid if parent is None else parent
 
     for c in answer.candidates:
         cid = c.mcu.mcu_id
@@ -259,7 +412,7 @@ def validate_typed(answer: TypedDecomposition, original: str) -> None:
     top_ids = {c.mcu.mcu_id for c in answer.candidates if c.parent_id is None} - attached
     if len(top_ids) > TOP_LEVEL_LIMIT:
         raise ValueError(TOO_MANY_TOP_LEVEL)
-    homes = _homes(answer, promote=False)  # the whole-idea members as answered
+    homes = _homes(answer)  # the whole-idea members as answered
     wholes = [k for k in answer.combinations if k.whole_idea]
     if (len(top_ids) >= 2 and len(wholes) != 1) or len(wholes) > 1:
         raise ValueError(WHOLE_IDEA_COUNT)
@@ -379,6 +532,7 @@ class _Group:
     quotes: list[str] = field(default_factory=lambda: [])
     whole: bool = False
     ids: list[str] = field(default_factory=lambda: [])
+    carried: list[MCUFeature] = field(default_factory=lambda: [])
 
 
 def fold_with_notes(
@@ -403,19 +557,21 @@ def fold_with_notes(
       part its quotes as ``assembly:<id>:N`` features.
     """
     reading = "A" if answer.strategy == "INDEPENDENCE_FOCUSED" else "B"
+    lifted_from = {c.mcu.mcu_id: c.parent_id or "" for c in answer.candidates}
+    answer, shape = reshape(answer)
+    lifted = set(shape.lifted)
     homes = _homes(answer)
     steps = attached_steps(answer)
     attached = {c.mcu.mcu_id for c in steps}
-    raised = promoted_sub_parts(answer)
     subs: dict[str, list[TypedCandidate]] = {}
     for c in answer.candidates:
-        if c.parent_id is not None and c.mcu.mcu_id not in raised:
+        if c.parent_id is not None:
             subs.setdefault(c.parent_id, []).append(c)
     rows: list[TypedRow] = []
     notes: list[FoldNote] = []
     parts: dict[str, _Part] = {}
     for c in answer.candidates:
-        if (c.parent_id is not None and c.mcu.mcu_id not in raised) or c.mcu.mcu_id in attached:
+        if c.parent_id is not None or c.mcu.mcu_id in attached:
             continue
         part = _Part(
             c,
@@ -439,11 +595,15 @@ def fold_with_notes(
             ]
             part.questions += [q for q in sub.unresolved_questions if q not in part.questions]
             rows.append(TypedRow(sid, sub.kind, 2, c.mcu.mcu_id, len(sub.behaviours), 0))
-        rows.append(TypedRow(c.mcu.mcu_id, c.kind, 1, "", len(c.behaviours), 0))
+        # A lifted sub-part names the parent it was answered under (depth 1).
+        parent = lifted_from[c.mcu.mcu_id] if c.mcu.mcu_id in lifted else ""
+        rows.append(TypedRow(c.mcu.mcu_id, c.kind, 1, parent, len(c.behaviours), 0))
         parts[c.mcu.mcu_id] = part
+    if shape.kind == "WRAPPER":
+        rows.append(TypedRow(shape.wrapper, "WRAPPER", 1, shape.combination_id, 0, 0))
 
     def held(k: TypedCombination) -> tuple[str, ...]:
-        members = (*k.combination.member_ids, *(raised if k.whole_idea else ()))
+        members = k.combination.member_ids
         return tuple(dict.fromkeys(h for m in members for h in homes.get(m, (m,))))
 
     wholes = [k for k in answer.combinations if k.whole_idea]
@@ -517,13 +677,15 @@ def fold_with_notes(
             )
         group.support = _with_support(group.support, k.source_support)
         group.quotes += [s.quote for s in k.operation]
+        group.carried += [f for f in k.combination.features if f not in group.carried]
         group.whole = group.whole or k.whole_idea
         group.ids.append(cid)
     combinations: list[CombinationCandidate] = []
     for group in groups.values():
         fid = group.first.combination.combination_id
         quotes = tuple(dict.fromkeys(group.quotes))
-        features = [
+        features = [*group.carried]  # the wrapper's facts (WRAPPER only; no answer gives any)
+        features += [
             # Review round 1 M2: named by reading, so two readings' steps never collide
             # when reconciliation merges equal whole-idea combinations.
             MCUFeature(feature_id=f"step:{reading}:{n}", concept=q)
@@ -563,7 +725,9 @@ def fold_with_notes(
     survivor = {cid: g.first.combination.combination_id for g in groups.values() for cid in g.ids}
     notes = [replace(n, went_to=survivor.get(n.went_to, n.went_to)) for n in notes]
     rows = [
-        replace(r, parent=survivor.get(r.parent, r.parent)) if r.kind == "ATTACHED_STEP" else r
+        replace(r, parent=survivor.get(r.parent, r.parent))
+        if r.kind in ("ATTACHED_STEP", "WRAPPER")
+        else r
         for r in rows
     ]
     candidates = tuple(
@@ -604,12 +768,14 @@ def typed_record(
         "top_level_parts": sum(
             1
             for row in rows
-            if row.depth == 1 and row.item_id in {c.mcu.mcu_id for c in answer.candidates}
+            if row.depth == 1
+            and row.kind != "WRAPPER"
+            and row.item_id in {c.mcu.mcu_id for c in answer.candidates}
         ),
         "sub_parts": sum(1 for c in answer.candidates if c.parent_id is not None),
         "rows": [row.record() for row in rows],
         "fold_notes": [note.record() for note in notes],
-        "lifted_sub_parts": list(promoted_sub_parts(answer)),
+        **shape_of(answer).record(),
     }
 
 
