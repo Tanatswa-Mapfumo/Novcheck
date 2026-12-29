@@ -27,11 +27,13 @@ In `AlphaSemanticRunner`'s native recovery loop, for `decompose_a` and `decompos
 
 The DeepSeek adapter reads an answer once when its only fault is a key repeated AT THE TOP LEVEL with every copy the same JSON value (compared as canonical JSON: key order inside a value does not matter, 1 and 1.0 differ). A repeat with any differing copy, and any repeat inside a nested object (at any depth), still makes the answer UNPARSABLE. The read is journalled in model-repeated-keys.jsonl (request hash and key names only, never text). It applies to every model step, so a judge answer with a differing duplicate field still fails (tested).
 
+What "the same" means, plainly (Mac review m2): the copies are compared after parsing, as canonical JSON of the parsed value, not as the characters the model wrote. So B ACCEPTS copies that differ only in how they are written: string escapes (`"\u0041"` against `"A"`), a number spelled differently that parses to the same double (`1e2` against `100.0`), and key order inside a nested object. B REFUSES copies whose parsed values differ in type or sign: an integer against a float (`1` against `1.0`), and `-0.0` against `0.0`. The first copy's value is the one kept.
+
 ## Consequences
 
 - Sample 3 would have been read at attempt 2 by B alone (no extra call); A alone would have cost one more call (about 0.03 to 0.04 USD on Pro).
 - Nothing else changes: no prompt, schema or validator text; the step's verdict-free answer is checked by the same native grounding and retention after a retry.
-- Limits: A covers the two decomposition steps only; other steps keep their present behaviour (ADR-060 where opted in). B never repairs anything else (fences, prose, cut answers, nested repeats).
+- Limits: A covers the two decomposition steps only, and the runner passes a kept unreadable answer on only when the call it belongs to was one of those two steps (Mac review m1): for every other step the kept answer stays with the provider, unread and unconsumed, exactly as without the rule (tested on sufficiency and alignment); other steps keep their present behaviour (ADR-060 where opted in). B never repairs anything else (fences, prose, cut answers, nested repeats).
 
 ## Review
 

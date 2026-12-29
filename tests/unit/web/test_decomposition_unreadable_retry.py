@@ -5,6 +5,8 @@ from typing import Any
 
 import pytest
 
+from novelty_harness.intake.sufficiency import SufficiencyReasoning
+from novelty_harness.mcu.alignment import ALIGNMENT_V3_VERSION, AlignmentProposal
 from novelty_harness.mcu.models import MCUDecomposition
 from novelty_harness.ports.models import ContextBlock
 from novelty_harness.runtime.semantic.reask import UNREADABLE_CATEGORY, UNREADABLE_NOTE
@@ -118,3 +120,28 @@ async def test_the_three_attempt_limit_holds(tmp_path):
 async def test_other_kinds_of_provider_failure_are_not_retried(tmp_path):
     result, requests, _ = await run(tmp_path, [Cut(SECRET_CUT, "OTHER"), good()])
     assert isinstance(result, SemanticOutputValidationError) and len(requests) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("task", "version", "model"),
+    [
+        ("assess_sufficiency", "sufficiency-v2", SufficiencyReasoning),
+        ("align_decompositions", ALIGNMENT_V3_VERSION, AlignmentProposal),
+    ],
+)
+async def test_the_rule_on_another_step_ends_at_once_and_leaves_the_kept_answer(
+    tmp_path, task, version, model
+):
+    """Mac review m1: with the rule named, only the two decomposition steps read a kept
+    unreadable answer; any other step ends at once and its entry stays unconsumed."""
+    provider = TruncatingLLM({}, {task: [Cut(SECRET_CUT, "UNPARSABLE"), Cut(SECRET_CUT)]})
+    runner = AlphaSemanticRunner(
+        provider, recovery_dir=tmp_path, step_guards=True, decomposition_unreadable_retry=True
+    )
+    with pytest.raises(SemanticOutputValidationError) as caught:
+        await runner.run(SemanticTaskSpec(task, version, model), "Do it.", [])
+    assert len(provider.requests) == 1
+    assert caught.value.audit.validation_state == "PROVIDER_FAILURE"
+    assert caught.value.unreadable is None
+    assert list(provider.kept) == ["cut-1"]  # never read, so never consumed
