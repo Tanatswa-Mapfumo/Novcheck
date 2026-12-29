@@ -79,21 +79,18 @@ from novelty_harness.mcu.reference_prompts import (
     REFERENCE_B_VERSION,
 )
 from novelty_harness.mcu.typed_decomposition import (
+    CARRIER_MISPLACED,
+    CARRIER_UNKNOWN,
     FOLD_REFUSED,
     QUOTE_NOT_IN_INPUT,
     RESERVED_FEATURE_ID,
-    STEP_CARRIED,
-    STEP_NOT_TYPED,
-    SUB_PART_IN_COMBINATION,
     TOO_MANY_TOP_LEVEL,
     TYPED_A_VERSION,
     TYPED_B_VERSION,
     TYPED_MESSAGES,
     TypedDecomposition,
     idea_kind_note,
-    moved_to_operation,
     plain,
-    retention_view,
     validate_typed,
 )
 from novelty_harness.ports.llm import LLMProvider, UnreadableAnswer, UnreadableAnswerSource
@@ -293,14 +290,12 @@ _TYPED_NOTES: dict[str, tuple[str, str]] = {
         + ". "
         + {
             QUOTE_NOT_IN_INPUT: "Copy each behaviour and operation sentence exactly.",
-            STEP_NOT_TYPED: "Give such a candidate kind METHOD_STEP, or attach it as an "
-            "operation step of the whole-idea combination.",
-            STEP_CARRIED: "Attach that step to the whole-idea combination's operation list "
-            "with the ids it involves; do not list it as a candidate.",
+            CARRIER_UNKNOWN: "List in carried_by only ids of COMPONENT candidates of this "
+            "answer, or leave it empty for a step no listed component carries.",
+            CARRIER_MISPLACED: "Give carried_by only on a top-level METHOD_STEP; leave it "
+            "empty everywhere else.",
             TOO_MANY_TOP_LEVEL: "Give the further parts a parent_id naming the top-level "
-            "part they belong to; never merge or drop a part.",
-            SUB_PART_IN_COMBINATION: "Name only top-level candidates in combinations, their "
-            "members and relationships; keep the sub-part and its quotes as they are.",
+            "part they belong to; never merge or drop a part, and keep every combination.",
             RESERVED_FEATURE_ID: "Rename those features; keep their concepts.",
             FOLD_REFUSED: "Keep every part and sentence; check that feature ids are unique "
             "within each part and that links name features of their own part.",
@@ -1017,18 +1012,12 @@ class AlphaSemanticRunner(SemanticRunner):
                     step_guards=self.step_guards,
                 )
                 if scoped_run and isinstance(result, _DECOMPOSITION_MODELS):
+                    # ADR-140: a typed answer is held as v4 holds it (no exemptions; no
+                    # typed re-ask asks a part to move).
                     flat = plain(result) if isinstance(result, TypedDecomposition) else result
-                    held_by = (  # ADR-140, review round 2 MAT-3
-                        retention_view(result) if isinstance(result, TypedDecomposition) else flat
-                    )
                     if flagged:
-                        held = (  # ADR-140, review round 1 M3
-                            list(moved_to_operation(flagged, result))
-                            if isinstance(result, TypedDecomposition)
-                            else flagged
-                        )
                         try:
-                            validate_retention(held, held_by, flagged_combinations)
+                            validate_retention(flagged, flat, flagged_combinations)
                         except ValueError as error:
                             raise _ScopeRejection(str(error)) from error
                     self._record_part_scope(spec.task_name, scope_outcomes(flagged, flat))
@@ -1118,14 +1107,7 @@ class AlphaSemanticRunner(SemanticRunner):
                         text = canonical_json(self.capture.result.data)
                         named = _as_decomposition(self.capture.result.data, spec.prompt_version)
                         if str(error) == RETENTION_MESSAGE:
-                            kept, view = flagged, named
-                            if spec.prompt_version in {TYPED_A_VERSION, TYPED_B_VERSION}:
-                                typed_answer = TypedDecomposition.model_validate_json(
-                                    canonical_json(self.capture.result.data), strict=True
-                                )
-                                kept = list(moved_to_operation(flagged, typed_answer))
-                                view = retention_view(typed_answer)  # rounds 1 and 2
-                            faults = retention_faults(kept, view, flagged_combinations)
+                            faults = retention_faults(flagged, named, flagged_combinations)
                             scope_detail = describe_faults(faults, DECOMPOSITION_RULE, limit=None)
                             # Show the earlier answers those positions refer to.
                             used = sorted({f.answer for f in flagged})
