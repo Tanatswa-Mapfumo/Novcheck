@@ -323,6 +323,11 @@ def overrides(
             disagreement_scope != "scoped-v1"
             or not set(verdict_rules) <= set(VERDICT_RULES)
             or _rules_conflict(verdict_rules)
+            # ADR-134 (the Mac's review, m1): the cap needs the v3 parts and the maximum.
+            or (
+                "ranked-core-v1" in verdict_rules
+                and (decomposition_scope != "part-scope-v3" or max_targets is None)
+            )
         ):
             raise ValueError(f"verdict rules need scoped-v1 and must be in {VERDICT_RULES}")
         values[VERDICT_RULES_KEY] = ",".join(sorted(set(verdict_rules)))

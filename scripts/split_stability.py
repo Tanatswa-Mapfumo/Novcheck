@@ -29,15 +29,24 @@ seen, a second small batch must confirm the change. All six marks are on the REP
 5. Stable count: the core count is the same in at least ``SAME_AT_LEAST[N]`` of the N
    samples (4 of 5; 2 of 3) and within ``WITHIN`` in the others.
 6. Few refusals (ADR-134 step 2, added before any sample exists): a run whose cap would
-   cut an open pair is refused at the finish check. No such refusal in at least
-   ``SAME_AT_LEAST[N]`` of the N samples (4 of 5; 2 of 3). Marks 1 to 5 still score
-   such a sample's capped replay, so the order is judged on every sample.
+   cut a tie between an element and a core part (any alignment pair, a shared quote, or
+   an open pair with either side beyond the cut) is refused at the finish check. No
+   such refusal in at least ``SAME_AT_LEAST[N]`` of the N samples (4 of 5; 2 of 3).
+   Marks 1 to 5 still score such a sample's capped replay, so the order is judged on
+   every sample.
 
 A sample whose replay stops (the cap would leave a reading with no parts, ADR-134 rule
 8) is a FAILED sample too. The replay uses a maximum of 8, the batch's setting.
 A sample that stopped before the finish check for any other reason is a FAILED sample:
 it fails every mark and is reported with the kind of error that stopped it (the error's
 type only, never its text). N must be 3 or 5, as the card offers.
+
+SECONDARY ANALYSIS (fixed in writing before any sample was seen; it changes nothing in
+the pipeline, in marks 1 to 6 or in the exit code): the same replay under a "pull-in"
+order. Combinations; settled pairs not step-like; then the open partners (UNRESOLVED
+or DISTINCT) of parts already core, in the order of their core partner; then unpaired
+members not step-like; step-like parts; the rest. The refusal test is the same. It is
+printed after the primary marks as "secondary" rows and "secondary mark" lines.
 
 Marks 1, 2 and 4 need the labels file (``--labels``): JSON of
 ``{"<sample>": {"A:<part id>": "<gold label>", "B:<part id>": ..., ...}, ...}``, every
@@ -56,8 +65,10 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
+from unittest import mock
 
 from novelty_harness.domain.idea import CanonicalIdeaRepresentation
+from novelty_harness.mcu import ranked_core
 from novelty_harness.mcu.alignment import (
     ALIGNMENT_V3_VERSION,
     CONFIRMED_NOTE,
@@ -68,7 +79,7 @@ from novelty_harness.mcu.models import MCUDecomposition
 from novelty_harness.mcu.ranked_core import (
     UNSETTLED,
     apply_ranked_core,
-    open_pairs_across_cut,
+    cut_ties,
     restrict_alignment,
     upper_bound,
 )
@@ -103,7 +114,7 @@ class Sample:
     elements: int
     typed: int
     labels: dict[str, str]  # "A:<id>" -> the part's label, for the sheet
-    refused: tuple[tuple[str, str, str], ...] = ()  # open pairs the cap would cut
+    refused: tuple[tuple[str, str, str], ...] = ()  # ties the cap would cut
 
 
 def _json(path: Path) -> dict[str, Any]:
@@ -178,7 +189,44 @@ async def _align(a: MCUDecomposition, b: MCUDecomposition, runner: _SavedAnswer)
     )
 
 
-def load(job: Path) -> Sample:
+def pull_in_units(left: MCUDecomposition, right: MCUDecomposition, aligned: Any) -> list[Any]:
+    """The secondary order: the primary one, with the open partners of the settled pairs'
+    parts moved up right after the settled pairs, in the order of their core partner."""
+    units = _PRIMARY_RANK_UNITS(left, right, aligned)
+    head = [u for u in units if u.tier in ("combination", "pair")]
+    placed = {id(u) for u in head}
+    single: dict[Any, Any] = {
+        u.members[0]: u for u in units if not u.combination and len(u.members) == 1
+    }
+    pulled: list[Any] = []
+    for u in head:
+        if u.combination:
+            continue
+        for reading, mid in u.members:
+            partners = sorted(
+                (
+                    ("B", p.right_mcu_id) if reading == "A" else ("A", p.left_mcu_id)
+                    for p in aligned.pairs
+                    if p.relation in UNSETTLED
+                    and (p.left_mcu_id if reading == "A" else p.right_mcu_id) == mid
+                ),
+                key=lambda m: units.index(single[m]) if m in single else len(units),
+            )
+            for partner in partners:
+                unit = single.get(partner)
+                if unit is not None and id(unit) not in placed:
+                    placed.add(id(unit))
+                    pulled.append(unit)
+    return [*head, *pulled, *(u for u in units if id(u) not in placed)]
+
+
+_PRIMARY_RANK_UNITS = ranked_core.rank_units
+
+
+def load(job: Path, secondary: bool = False) -> Sample:
+    if secondary:
+        with mock.patch.object(ranked_core, "rank_units", pull_in_units):
+            return load(job)
     if not (job / "finish-check-v1.json").exists():
         raise FailedSample(_cause(job))
     prep = job / "preparation"
@@ -229,7 +277,7 @@ def load(job: Path) -> Sample:
         elements=len(rows),
         typed=len(typed),
         labels=labels,
-        refused=open_pairs_across_cut(aligned, a2, b2),
+        refused=cut_ties(aligned, (a, b), (a2, b2)),
     )
 
 
@@ -305,7 +353,7 @@ def main(argv: list[str] | None = None) -> int:
         print(
             f"{s.name} | {s.as_run_targets} | {s.before_cap} | {s.core} | {s.elements} | "
             f"{s.typed} | {len(s.settled)} | "
-            + (f"refused: the cap would cut an open pair {list(s.refused)}" if s.refused else "no")
+            + (f"refused: the cap would cut a tie {list(s.refused)}" if s.refused else "no")
         )
     for name, cause in failed.items():
         print(f"{name} | FAILED SAMPLE: {cause}")
@@ -321,12 +369,49 @@ def main(argv: list[str] | None = None) -> int:
     for name in MARKS:
         ok, why = marks[name]
         print(f"mark {name}: {'PASS' if ok else 'FAIL'} ({why})")
+    _secondary(args, n)
     if args.sheet:
         for s in samples:
             print(f"\nsheet {s.name}: replay settled pairs {list(s.settled)}")
             for key, label in sorted(s.labels.items()):
                 print(f"  {key}: {label}{'' if key in s.core_parts else '  [element]'}")
     return 0 if all(ok for ok, _ in marks.values()) else 1
+
+
+def _secondary(args: argparse.Namespace, n: int) -> None:
+    """The secondary analysis: printed only, never part of the exit code."""
+    print("\nSECONDARY (pull-in order; analysis only)")
+    samples: list[Sample] = []
+    failed: list[str] = []
+    for job in args.jobs:
+        try:
+            samples.append(load(job, secondary=True))
+        except FailedSample as error:
+            failed.append(_name(job))
+            print(f"secondary {_name(job)} | FAILED SAMPLE: {error}")
+    for s in samples:
+        print(
+            f"secondary {s.name} | core {s.core} | elements {s.elements} | "
+            + (f"refused: the cap would cut a tie {list(s.refused)}" if s.refused else "no")
+        )
+    marks = count_marks(samples, n)
+    if failed:
+        for name in LABEL_MARKS:
+            marks[name] = (False, f"{len(failed)} failed sample(s)")
+    elif args.labels:
+        sheet = json.loads(args.labels.read_text())
+        marks |= label_marks(samples, sheet)
+        for s in samples:
+            gold = {k: v for k, v in sheet.get(s.name, {}).items() if v and k in s.all_parts}
+            core = sorted({v for k, v in gold.items() if k in s.core_parts})
+            lost = sorted(set(gold.values()) - set(core))
+            print(f"secondary {s.name} | gold core {core} | demoted {lost}")
+    else:
+        for name in LABEL_MARKS:
+            marks[name] = (False, "needs labels")
+    for name in MARKS:
+        ok, why = marks[name]
+        print(f"secondary mark {name}: {'PASS' if ok else 'FAIL'} ({why})")
 
 
 if __name__ == "__main__":

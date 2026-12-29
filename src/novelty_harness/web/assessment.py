@@ -1176,8 +1176,8 @@ async def _run_with_clients(
                 assumed_input_tokens_per_call=settings.assumed_input_tokens_per_call,
                 full_run_calls=settings.probe_full_run_calls if probe else None,
                 every_target_judged=settings.disagreement_scope == "scoped-v1",
-                # ADR-134 step 2: the cap would have cut an open pair.
-                open_pairs_across_cut=len(understanding_runner.ranked_refusal or ()),
+                # ADR-134 step 2: the cap would have cut a tie to a core part.
+                cap_ties_cut=len(understanding_runner.ranked_refusal or ()),
             )
             record = check.as_json()
             if reference_profile and settings.decomposition_scope in PART_SCOPES:

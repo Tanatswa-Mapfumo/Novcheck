@@ -85,9 +85,9 @@ def test_each_refusal_stands_alone() -> None:
         return finish_check(_plan(6, 9, 54), **values).refusals
 
     assert refusals(max_targets=5) == ("TARGETS_ABOVE_MAXIMUM",)
-    # ADR-134 step 2: the ranking cap would have cut an open pair.
-    assert refusals(open_pairs_across_cut=1) == ("OPEN_PAIR_ACROSS_CUT",)
-    assert refusals(open_pairs_across_cut=0) == ()
+    # ADR-134 step 2: the ranking cap would have cut a tie to a core part.
+    assert refusals(cap_ties_cut=1) == ("CAP_WOULD_CUT_A_TIE",)
+    assert refusals(cap_ties_cut=0) == ()
     assert refusals(sources_per_part=3) == ()  # 9 + 2 + 30 + 2 + 8 = 51 <= 54
     assert finish_check(
         _plan(6, 9, 50),

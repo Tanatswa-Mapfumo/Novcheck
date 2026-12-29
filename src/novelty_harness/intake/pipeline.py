@@ -29,7 +29,7 @@ from novelty_harness.mcu.models import MCUDecomposition
 from novelty_harness.mcu.overrides import MCUVersion, create_mcu_version
 from novelty_harness.mcu.ranked_core import (
     apply_ranked_core,
-    open_pairs_across_cut,
+    cut_ties,
     restrict_alignment,
 )
 from novelty_harness.mcu.reconciliation import ReconciliationResult, reconcile_decompositions
@@ -288,10 +288,11 @@ class UnderstandingComponents:
             and self.on_ranked_refusal is not None
         ):
             capped_l, capped_r, ranked = apply_ranked_core(left, right, aligned, self.ranked_core)
-            crossing = open_pairs_across_cut(aligned, capped_l, capped_r)
+            crossing = cut_ties(aligned, (left, right), (capped_l, capped_r))
             if crossing:
-                # Step 2: the cap would cut an open pair. Nothing is cut; the readings go
-                # on whole and the finish check refuses the run with its own reason.
+                # Step 2: the cap would cut a tie between an element and a core part (or
+                # an open pair). Nothing is cut; the readings go on whole and the finish
+                # check refuses the run with its own reason.
                 self.on_ranked_elements([])
                 self.on_ranked_refusal([list(p) for p in crossing])
             else:

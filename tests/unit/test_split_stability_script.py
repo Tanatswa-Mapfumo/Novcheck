@@ -53,7 +53,11 @@ def test_five_samples_within_the_cap_pass_every_mark(tmp_path, capsys) -> None:
     assert score.main([*map(str, jobs), "--labels", str(labels)]) == 0
     out = capsys.readouterr().out
     assert "s0 | 3 | 4 | 4 | 0 | 0 | 2" in out
-    assert out.count("PASS") == 6
+    primary = [line for line in out.splitlines() if line.startswith("mark ")]
+    assert len(primary) == 6 and all("PASS" in line for line in primary)
+    # The secondary analysis is printed after, and never changes the exit code.
+    assert "SECONDARY (pull-in order; analysis only)" in out
+    assert sum(line.startswith("secondary mark ") for line in out.splitlines()) == 6
     assert "mark 6 few refusals: PASS (none refused)" in out
 
 
@@ -127,24 +131,22 @@ def test_a_sample_whose_cap_would_cut_an_open_pair_is_refused(
     """ADR-134 step 2: the run would be refused at the finish check. Marks 1 to 5 still
     score its capped replay; mark 6 counts the refusals (4 of 5, 2 of 3 must have none)."""
     jobs = [_job(tmp_path, f"s{i}") for i in range(3)]
-    real = score.open_pairs_across_cut
+    real = score.cut_ties
 
-    def refuse_s2(aligned, left, right):
-        found = real(aligned, left, right)
+    def refuse_s2(aligned, before, after):
+        found = real(aligned, before, after)
         return (("A:mcu_valve", "B:mcu_x0", "UNRESOLVED"),) if refuse_s2.calls == 2 else found
 
-    def counted(aligned, left, right):
-        result = refuse_s2(aligned, left, right)
+    def counted(aligned, before, after):
+        result = refuse_s2(aligned, before, after)
         refuse_s2.calls += 1
         return result
 
     refuse_s2.calls = 0
-    monkeypatch.setattr(score, "open_pairs_across_cut", counted)
+    monkeypatch.setattr(score, "cut_ties", counted)
     score.main([str(j) for j in jobs])
     out = capsys.readouterr().out
-    assert (
-        "refused: the cap would cut an open pair [('A:mcu_valve', 'B:mcu_x0', 'UNRESOLVED')]" in out
-    )
+    assert "refused: the cap would cut a tie [('A:mcu_valve', 'B:mcu_x0', 'UNRESOLVED')]" in out
     assert "mark 6 few refusals: PASS (refused ['s2'])" in out
 
 
@@ -161,3 +163,21 @@ def test_count_marks_refusals() -> None:
     assert not score.count_marks(samples(((), (), (), one, one)), 5)[mark][0]
     assert score.count_marks(samples(((), (), one)), 3)[mark][0]
     assert not score.count_marks(samples(((), one, one)), 3)[mark][0]
+
+
+def test_the_secondary_order_pulls_in_open_partners_of_core_parts() -> None:
+    from novelty_harness.mcu.ranked_core import apply_ranked_core
+    from tests.unit.mcu.test_ranked_core import _lid_open
+
+    a, b, opened = _lid_open()
+    primary = [u.members for u in score._PRIMARY_RANK_UNITS(a, b, opened)]
+    secondary = [u.members for u in score.pull_in_units(a, b, opened)]
+    assert sorted(primary) == sorted(secondary)
+    assert secondary.index((("B", "mcu_lid"),)) < secondary.index((("B", "mcu_gauge"),))
+    assert primary.index((("B", "mcu_gauge"),)) < primary.index((("B", "mcu_lid"),))
+    with __import__("unittest").mock.patch.object(
+        score.ranked_core, "rank_units", score.pull_in_units
+    ):
+        _, right, _ = apply_ranked_core(a, b, opened, 3)
+    assert {c.mcu.mcu_id for c in right.candidates} == {"mcu_pump", "mcu_valve", "mcu_lid"}
+    assert score.ranked_core.rank_units is score._PRIMARY_RANK_UNITS

@@ -480,3 +480,108 @@ def test_the_pipeline_cuts_nothing_and_records_the_refusal(monkeypatch) -> None:
     assert seen["refusal"] == []
     assert {r["item_id"] for r in seen["rows"]} >= {"mcu_gauge", "mcu_lid"}  # type: ignore[union-attr]
     assert seen["right"] != b
+
+
+def test_any_tie_between_an_element_and_a_core_part_is_found() -> None:
+    """The Mac's review (M1): any alignment pair with a core part, or a shared quote
+    (one excerpt holding the other), ties an element to the core; so does an open pair
+    with either side beyond the cut."""
+    from novelty_harness.mcu.ranked_core import cut_ties
+
+    a, b, opened = _lid_open()
+    left, right, _ = apply_ranked_core(a, b, opened, 3)
+    assert cut_ties(opened, (a, b), (left, right)) == (("A:mcu_valve", "B:mcu_lid", "UNRESOLVED"),)
+    shown = opened.model_copy(
+        update={
+            "pairs": (
+                *opened.pairs[:2],
+                opened.pairs[2].model_copy(update={"relation": "SUBSUMES"}),
+            )
+        }
+    )
+    left, right, _ = apply_ranked_core(a, b, shown, 3)
+    assert ("A:mcu_valve", "B:mcu_lid", "SUBSUMES") in cut_ties(shown, (a, b), (left, right))
+    # A shared quote: the lid's excerpt lies inside a core part's excerpt.
+    _, b2, aligned, _ = _cases(8, [GAUGE_P, _named(part("mcu_lid", [PUMP], ["x"]), "Lid")], [])
+    left, right, _ = apply_ranked_core(a, b2, aligned, 3)
+    ties = cut_ties(aligned, (a, b2), (left, right))
+    assert ("B:mcu_lid", "A:mcu_pump", "SHARED_QUOTE") in ties
+    # Nothing tied: the cap applies.
+    _, b3, aligned, _ = _cases(8, [GAUGE_P, LID_P], [])
+    left, right, rows = apply_ranked_core(a, b3, aligned, 3)
+    assert rows and cut_ties(aligned, (a, b3), (left, right)) == ()
+
+
+def test_the_rule_is_refused_where_it_would_do_nothing() -> None:
+    """The Mac's review (m1): ranked-core-v1 without part-scope-v3 or a maximum is
+    refused by the kit (settings refuse it the same way; see config.py)."""
+    import pytest
+
+    from scripts import live_smoke
+
+    with pytest.raises(ValueError, match="part-scope-v3|verdict rules"):
+        live_smoke.overrides(
+            33, 5400, disagreement_scope="scoped-v1", verdict_rules=("ranked-core-v1",)
+        )
+    with pytest.raises(ValueError, match="part-scope-v3|verdict rules"):
+        live_smoke.overrides(
+            33,
+            5400,
+            max_targets=8,
+            decomposition_scope="part-scope-v2",
+            disagreement_scope="scoped-v1",
+            verdict_rules=("ranked-core-v1",),
+        )
+    named = live_smoke.overrides(
+        33,
+        5400,
+        max_targets=8,
+        decomposition_scope="part-scope-v3",
+        disagreement_scope="scoped-v1",
+        verdict_rules=("ranked-core-v1",),
+    )
+    assert named[live_smoke.VERDICT_RULES_KEY] == "ranked-core-v1"
+
+
+def test_an_element_held_by_a_kept_combination_is_a_tie() -> None:
+    """Review round 8: cutting a member (or a link's part) out of a combination that
+    stays a target changes what reconciliation compares, so it is a tie too."""
+    from novelty_harness.mcu.ranked_core import cut_ties
+
+    a, b, aligned, (left, right, rows) = _cases(3, [GAUGE_P], [DEVICE])
+    assert [r.item_id for r in rows] == ["mcu_gauge"]
+    assert any(k.combination.combination_id == "comb_device" for k in right.combinations)
+    assert ("B:mcu_gauge", "B:comb_device", "COMBINATION_MEMBER") in cut_ties(
+        aligned, (a, b), (left, right)
+    )
+
+
+def test_routes_found_by_review_round_9_are_ties() -> None:
+    """An element's own question, a cut pair with link differences, and a combination
+    the cap drops whose members are paired with another reading's combination."""
+    from novelty_harness.mcu.alignment import LINK_DIFFERENCE_PREFIX
+    from novelty_harness.mcu.ranked_core import cut_ties
+
+    asked = {**LID_P, "unresolved_questions": ["Is the lid sealed?"]}
+    a, b, aligned, (left, right, rows) = _cases(3, [GAUGE_P, asked])
+    assert "mcu_lid" in {r.item_id for r in rows}
+    ties = cut_ties(aligned, (a, b), (left, right))
+    assert ("B:mcu_lid", "B:mcu_lid", "ELEMENT_QUESTION") in ties
+
+    # a pair whose links differ, with one side beyond the cut
+    p0 = aligned.pairs[0]
+    moved = p0.model_copy(update={"relationship_differences": (f"{LINK_DIFFERENCE_PREFIX}x",)})
+    linked = aligned.model_copy(update={"pairs": (moved, *aligned.pairs[1:])})
+    cut_left = left.model_copy(
+        update={"candidates": tuple(c for c in left.candidates if c.mcu.mcu_id != p0.left_mcu_id)}
+    )
+    found = cut_ties(linked, (a, b), (cut_left, right))
+    assert any(kind == "LINK_DIFFERENCE" for *_, kind in found)
+
+    # both readings hold a combination of paired parts; the cap drops one of them
+    both = combo("comb_x", ["mcu_pump", "mcu_valve"], [f"{PUMP} {VALVE}"])
+    a2 = reading("INDEPENDENCE_FOCUSED", _shared(), [both])
+    b2 = reading("RELATIONSHIP_FOCUSED", _shared(), [both])
+    aligned2 = asyncio.run(align_decompositions(a2, b2))
+    dropped = cut_ties(aligned2, (a2, b2), (a2.model_copy(update={"combinations": ()}), b2))
+    assert ("A:comb_x", "B:comb_x", "DROPPED_COMBINATION") in dropped

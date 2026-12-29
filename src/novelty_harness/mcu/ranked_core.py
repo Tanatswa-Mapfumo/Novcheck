@@ -46,6 +46,7 @@ from typing import Literal
 from novelty_harness.domain.mcu import MCUFeature
 from novelty_harness.mcu.alignment import (
     CONFIRMED_NOTE,
+    LINK_DIFFERENCE_PREFIX,
     DecompositionAlignment,
     _plain_words,  # pyright: ignore[reportPrivateUsage]
 )
@@ -359,12 +360,15 @@ def apply_ranked_core(
     return result["A"], result["B"], tuple(rows)
 
 
-# Step 2 (the owner thread, 29 Dec): the cap changes depth, never a verdict limit. An
-# open pair (UNRESOLVED or DISTINCT) with either part, or both, beyond the cut would lose
-# the disagreement that limits its parts, and the uncapped graph's limits cannot be
-# rebuilt once reconciliation sees fewer parts. So such a run is refused at the finish
-# check with this reason, where it stops today for too many targets.
-OPEN_PAIR_ACROSS_CUT = "OPEN_PAIR_ACROSS_CUT"
+# Step 2 (the owner thread and the Mac's review, 29 Dec): the cap changes depth, never a
+# verdict limit, as judged against the same run uncapped at a larger maximum. Most verdict
+# limits come after the alignment (the reconciliation plan and the structural review),
+# and those cannot arise between an element and a core part once the element is cut. So
+# the cap applies only when no element is tied to a core part: no alignment pair of any
+# relation between them, no shared quote (one excerpt holding the other), and no open
+# pair with either side beyond the cut. Otherwise the run is refused at the finish check
+# with this reason, where it stops today for too many targets.
+CAP_WOULD_CUT_A_TIE = "CAP_WOULD_CUT_A_TIE"
 
 
 def open_pairs_across_cut(
@@ -384,6 +388,97 @@ def open_pairs_across_cut(
             }
         )
     )
+
+
+def cut_ties(
+    aligned: DecompositionAlignment,
+    before: tuple[MCUDecomposition, MCUDecomposition],
+    after: tuple[MCUDecomposition, MCUDecomposition],
+) -> tuple[tuple[str, str, str], ...]:
+    """Every tie the cap would cut, sorted: an open pair with either side beyond the cut,
+    any other pair between an element and a core part (its relation), and an element and
+    a core part (either reading) where one quote holds the other ("SHARED_QUOTE"). Parts
+    are named "A:<id>" / "B:<id>"; ``before`` and ``after`` are the readings around the
+    cap, and ``aligned`` the alignment as the call left it."""
+    kept = {
+        f"{r}:{c.mcu.mcu_id}" for r, d in zip(READINGS, after, strict=True) for c in d.candidates
+    }
+    found: set[tuple[str, str, str]] = set()
+    for p in aligned.pairs:
+        a, b = f"A:{p.left_mcu_id}", f"B:{p.right_mcu_id}"
+        cut = (a not in kept) + (b not in kept)
+        if (p.relation in UNSETTLED and cut) or cut == 1:
+            found.add((a, b, p.relation))
+    parts = {
+        f"{r}:{c.mcu.mcu_id}": c
+        for r, d in zip(READINGS, before, strict=True)
+        for c in d.candidates
+    }
+    for e, element in parts.items():
+        if e in kept:
+            continue
+        for k in sorted(kept):
+            core = parts.get(k)
+            if core is not None and any(
+                t in u or u in t for t in element.source_support for u in core.source_support
+            ):
+                found.add((e, k, "SHARED_QUOTE"))
+    # Review round 8: a combination that stays a target and held an element (as a member
+    # or in a link) loses it, which can change what reconciliation compares between the
+    # readings' combinations (members and links). So that membership is a tie too.
+    for r, d_before, d_after in zip(READINGS, before, after, strict=True):
+        kept_k = {k.combination.combination_id for k in d_after.combinations}
+        for k in d_before.combinations:
+            kid = k.combination.combination_id
+            if kid not in kept_k:
+                continue
+            named = set(k.combination.member_ids) | {
+                x for link in k.combination.relationships for x in (link.subject, link.object)
+            }
+            for mid in sorted(named):
+                if f"{r}:{mid}" not in kept and f"{r}:{mid}" in parts:
+                    found.add((f"{r}:{mid}", f"{r}:{kid}", "COMBINATION_MEMBER"))
+    # Review round 9 (each only adds refusals; the owner thread's standing permission):
+    # (a) an element's own open question is an unresolved item uncapped, which reaches
+    # every output and lowers the run's ceiling;
+    for e, element in parts.items():
+        if e not in kept and element.unresolved_questions:
+            found.add((e, e, "ELEMENT_QUESTION"))
+    # (b) a pair with a part beyond the cut whose link differences reconciliation would
+    # move onto combinations or keep as an item (ADR-129);
+    for p in aligned.pairs:
+        a, b = f"A:{p.left_mcu_id}", f"B:{p.right_mcu_id}"
+        if (a not in kept or b not in kept) and any(
+            n.startswith(LINK_DIFFERENCE_PREFIX) for n in p.relationship_differences
+        ):
+            found.add((a, b, "LINK_DIFFERENCE"))
+    # (c) a combination the cap drops that the other reading could group with one of
+    # its own (a member of each joined by any alignment pair): uncapped, their links are
+    # compared and a difference is an unresolved item.
+    joined = {(f"A:{p.left_mcu_id}", f"B:{p.right_mcu_id}") for p in aligned.pairs}
+    for r, other, d_before, d_after, o_before in (
+        ("A", "B", before[0], after[0], before[1]),
+        ("B", "A", before[1], after[1], before[0]),
+    ):
+        kept_k = {k.combination.combination_id for k in d_after.combinations}
+        for k in d_before.combinations:
+            if k.combination.combination_id in kept_k:
+                continue
+            for o_k in o_before.combinations:
+                if any(
+                    ((f"{r}:{m}", f"{other}:{n}") if r == "A" else (f"{other}:{n}", f"{r}:{m}"))
+                    in joined
+                    for m in k.combination.member_ids
+                    for n in o_k.combination.member_ids
+                ):
+                    found.add(
+                        (
+                            f"{r}:{k.combination.combination_id}",
+                            f"{other}:{o_k.combination.combination_id}",
+                            "DROPPED_COMBINATION",
+                        )
+                    )
+    return tuple(sorted(found))
 
 
 def ranked_records(rows: Sequence[RankedElement]) -> list[dict[str, object]]:

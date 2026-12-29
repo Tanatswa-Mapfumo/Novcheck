@@ -610,7 +610,7 @@ class AlphaSemanticRunner(SemanticRunner):
         self._write_part_scope()
 
     def record_ranked_refusal(self, pairs: list[list[str]]) -> None:
-        """ADR-134 step 2: the open pairs the cap would have cut (ids and relations)."""
+        """ADR-134 step 2: the ties the cap would have cut (ids and relations only)."""
         self.ranked_refusal = [list(p) for p in pairs]
         self._write_part_scope()
 

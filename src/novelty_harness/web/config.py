@@ -131,6 +131,7 @@ class AlphaSettings(BaseSettings):
             DIRECT_MATCH_THIN,
             GENERAL_NOTE_RULES,
             LINKS_TO_COMBINATION,
+            RANKED_CORE,
             SETTLED_SEPARATE,
             STATED_UNKNOWN_RULES,
             TYPED_PARTS,
@@ -153,6 +154,14 @@ class AlphaSettings(BaseSettings):
             or (  # ADR-132 needs the ADR-120 amendment
                 SETTLED_SEPARATE in self.verdict_rule_names
                 and CALL_CONFIRMED_V2 not in self.verdict_rule_names
+            )
+            or (  # ADR-134 (the Mac's review, m1): explicit, never accepted as a no-op
+                RANKED_CORE in self.verdict_rule_names
+                and (
+                    self.decomposition_scope != "part-scope-v3"
+                    or self.max_targets is None
+                    or self.execution_profile != "private-alpha-reference-batch-v1"
+                )
             )
         ):
             raise ValueError("research verdict rules need scoped-v1 and known rule names")

@@ -359,7 +359,7 @@ def finish_check(
     assumed_input_tokens_per_call: int | None,
     full_run_calls: int | None = None,
     every_target_judged: bool = False,
-    open_pairs_across_cut: int = 0,
+    cap_ties_cut: int = 0,
 ) -> FinishCheck:
     """``full_run_calls`` (a probe only): count the calls left against the cap of the
     full run the probe stands in for, not the probe's own small cap.
@@ -369,9 +369,9 @@ def finish_check(
     floor counts the judges' two calls for every target, not two in three. Stricter
     only.
 
-    ``open_pairs_across_cut`` (ADR-134 step 2, rule ranked-core-v1): the ranking cap
-    would have cut that many open pairs, so it cut nothing; the run is refused with its
-    own reason (beside the target count, which is then above the maximum)."""
+    ``cap_ties_cut`` (ADR-134 step 2, rule ranked-core-v1): the ranking cap would have
+    cut that many ties between an element and a core part, so it cut nothing; the run is
+    refused with its own reason (usually beside the target count)."""
     if parts < 1 or sources_per_part < 1 or documents < 1 or max_targets < 1:
         raise ValueError("finish check needs positive parts, sources, documents and maximum")
     targets = len(plan.partition.target_ids)
@@ -389,8 +389,8 @@ def finish_check(
     refusals: list[str] = []
     if targets > max_targets:
         refusals.append("TARGETS_ABOVE_MAXIMUM")
-    if open_pairs_across_cut:
-        refusals.append("OPEN_PAIR_ACROSS_CUT")
+    if cap_ties_cut:
+        refusals.append("CAP_WOULD_CUT_A_TIE")
     if floor > remaining:
         refusals.append("FINISH_FLOOR_ABOVE_CALLS_LEFT")
     if assumed_input_tokens_per_call is not None and expected > assumed_input_tokens_per_call:
