@@ -33,6 +33,14 @@ The DeepSeek adapter reads an answer once when its only fault is a key repeated 
 - Nothing else changes: no prompt, schema or validator text; the step's verdict-free answer is checked by the same native grounding and retention after a retry.
 - Limits: A covers the two decomposition steps only; other steps keep their present behaviour (ADR-060 where opted in). B never repairs anything else (fences, prose, cut answers, nested repeats).
 
+## Review
+
+Cloud adversarial review at bb719277: CONFORMING WITH FINDINGS, two minors, fixed in the next commit:
+- m1: under B an answer with non-finite numbers (`{"a":1e400,"a":2e400}`, NaN) was journalled as read once and then refused as kind OTHER, so A would not retry it. Now B refuses non-finite values while parsing (the answer stays UNPARSABLE), and the journal is written only after the answer passes the transport check; a journal write error never fails the call.
+- m2: with no rule named, a record that names `answer_recovery` is now refused (before, the key was ignored). Intended: it fails closed like `verdict_rules`; it is the one approval-check change when no rule is named.
+
+Stated limits: the continuation and final-stage probe tools (scripts/job_continuation.py, final_stage_probe.py) build the adapter without B, so a step re-run there still refuses repeats even if the original run named B (fails closed). With A named, the capture forwards kept answers for every understanding step; steps other than decomposition re-raise exactly as before.
+
 ## Tests
 
-tests/unit/web/test_decomposition_unreadable_retry.py (8), tests/contract/test_deepseek_repeated_keys.py (9), tests/unit/web/test_answer_recovery_settings.py (5).
+tests/unit/web/test_decomposition_unreadable_retry.py (8), tests/contract/test_deepseek_repeated_keys.py (13), tests/unit/web/test_answer_recovery_settings.py (5).
