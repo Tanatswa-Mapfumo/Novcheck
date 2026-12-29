@@ -82,6 +82,8 @@ from novelty_harness.mcu.typed_decomposition import (
     CARRIER_MISPLACED,
     CARRIER_UNKNOWN,
     FOLD_REFUSED,
+    ONE_PARENT_NO_WHOLE,
+    ONE_PARENT_TOO_MANY,
     QUOTE_NOT_IN_INPUT,
     RESERVED_FEATURE_ID,
     TOO_MANY_TOP_LEVEL,
@@ -294,6 +296,11 @@ _TYPED_NOTES: dict[str, tuple[str, str]] = {
             "empty everywhere else.",
             TOO_MANY_TOP_LEVEL: "Give the further parts a parent_id naming the top-level "
             "part they belong to; never merge or drop a part, and keep every combination.",
+            ONE_PARENT_NO_WHOLE: "Keep every part, sub-part and sentence as they are; add "
+            "the whole-idea combination (whole_idea true) holding every part.",
+            ONE_PARENT_TOO_MANY: "Give up to 8 top-level parts and the whole-idea "
+            "combination holding them; parts beyond 8 keep a parent_id naming one of them. "
+            "Never merge or drop a part, and keep every combination.",
             RESERVED_FEATURE_ID: "Rename those features; keep their concepts.",
             FOLD_REFUSED: "Keep every part and sentence; check that feature ids are unique "
             "within each part and that links name features of their own part.",

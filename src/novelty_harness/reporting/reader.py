@@ -752,10 +752,12 @@ def _typed_split_lines(notice: BackgroundNotice | None) -> list[str]:
         "Each reading stated what kind of idea this is and gave every part a kind. A step "
         "the reading itself tied to listed components was attached to your idea as a "
         "whole, not judged as a part; a step tied to none stayed a part. A behaviour "
-        "(how a part acts or must not act) was kept as a feature "
-        "of its part, so a source has to show it too. Parts beyond the limit of 8 are "
-        "sub-parts of the part named on their line: their verdict rests on that part's "
-        "element test, and combinations across two parents were not judged.",
+        "(how a part acts or must not act toward other parts) was attached the same way, "
+        "to your idea as a whole: a source showing your idea has to show it, while the "
+        "part is judged on its own statement and features. Parts beyond the limit of 8 "
+        "are sub-parts of the part named on their line: a part with sub-parts is judged "
+        "as a group, so it is harder to find as already existing until each sub-part's "
+        "own element test; combinations across two parents were not judged.",
         "",
     ]
     if notice.typed_split_unreadable:
@@ -776,14 +778,6 @@ def _typed_split_lines(notice: BackgroundNotice | None) -> list[str]:
                     f"carry it): attached to {_text(parent)}, not judged as a part of its "
                     "own; its sentence and features are features a source has to show."
                 )
-            elif part_kind == "WRAPPER":
-                lines.append(
-                    f"  - {_text(item)}: this reading gave your whole idea as one part holding "
-                    f"the others; it was read as your idea as a whole ({_text(parent)}), its "
-                    "sub-parts became parts, and its statement, features and links are "
-                    "features a source has to show; its open questions became questions about "
-                    "your idea as a whole."
-                )
             elif depth == 1 and parent:
                 lines.append(
                     f"  - {_text(item)} ({_KIND_WORDS.get(part_kind, 'part')}): given as a "
@@ -800,15 +794,17 @@ def _typed_split_lines(notice: BackgroundNotice | None) -> list[str]:
                     f"  - {_text(item)} ({_KIND_WORDS.get(part_kind, 'part')}): a sub-part of "
                     f"{_text(parent)}, depth 2."
                 )
+            elif part_kind == "WHOLE_IDEA" and (steps or behaviours):
+                lines.append(
+                    f"  - {_text(item)} (your idea as a whole): {steps} feature(s) from "
+                    f"operating steps and {behaviours} behaviour(s) attached, each a "
+                    "feature a source has to show."
+                )
             elif behaviours:
                 lines.append(
                     f"  - {_text(item)} ({_KIND_WORDS.get(part_kind, 'part')}): {behaviours} "
-                    "behaviour(s) kept as features a source has to show."
-                )
-            elif part_kind == "WHOLE_IDEA" and steps:
-                lines.append(
-                    f"  - {_text(item)} (your idea as a whole): {steps} operating step(s) "
-                    "attached, each a feature a source has to show."
+                    "behaviour(s), attached to your idea as a whole (or kept on this part "
+                    "when it is the only one), each a feature a source has to show."
                 )
     return lines
 
