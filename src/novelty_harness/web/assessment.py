@@ -28,6 +28,7 @@ from novelty_harness.adjudication.disagreement_scope import (
     LINKS_TO_COMBINATION,
     SET_ASIDE_FEATURES,
     STRUCTURAL_SCOPE_V2,
+    TYPED_PARTS,
 )
 from novelty_harness.adjudication.judge_no_decision import JUDGE_NO_DECISION_KEY, RECORD_NOTE
 from novelty_harness.adjudication.packet import AdjudicationCasePacket
@@ -1102,6 +1103,12 @@ async def _run_with_clients(
                 links_to_combination=reference_profile
                 and settings.decomposition_scope == "part-scope-v3"
                 and LINKS_TO_COMBINATION in settings.verdict_rule_names,
+                # ADR-130 (research rule typed-parts-v1 only).
+                on_typed_attributes=understanding_runner.record_typed_attributes
+                if reference_profile
+                and settings.decomposition_scope == "part-scope-v3"
+                and TYPED_PARTS in settings.verdict_rule_names
+                else None,
             ),
             failure_dir=data_dir / "preparation",
         )

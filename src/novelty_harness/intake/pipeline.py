@@ -31,6 +31,7 @@ from novelty_harness.mcu.reconciliation import ReconciliationResult, reconcile_d
 from novelty_harness.mcu.reference_critic import reconcile_reference_decompositions
 from novelty_harness.mcu.reference_models import ReconciliationConstructionV1
 from novelty_harness.mcu.structural_scope import apply_structural_scope
+from novelty_harness.mcu.typed_parts import apply_typed_parts
 from novelty_harness.runtime.artifacts.writer import RunArtifactWriter
 from novelty_harness.runtime.semantic.structured import SemanticRunner
 from novelty_harness.runtime.tracing.hashing import canonical_hash
@@ -87,6 +88,7 @@ class UnderstandingComponents:
         keep_shared_steps: bool = False,
         combination_links_rule5: bool = False,
         links_to_combination: bool = False,
+        on_typed_attributes: Callable[[list[dict[str, object]]], None] | None = None,
     ) -> None:
         if reconciliation_profile not in {"legacy-v1", "mcu-reference-plan-v1"}:
             raise ValueError("unsupported reconciliation profile")
@@ -136,6 +138,11 @@ class UnderstandingComponents:
             raise ValueError("moving link differences needs call-confirmed alignment")
         self.combination_links_rule5 = combination_links_rule5
         self.links_to_combination = links_to_combination
+        # ADR-130 (research rule typed-parts-v1): constraints, benefits and context
+        # become attributes of parts after the structural scope, each written down.
+        if on_typed_attributes is not None and not structural_scope:
+            raise ValueError("typed parts need the structural scope")
+        self.on_typed_attributes = on_typed_attributes
         if intake_prompts not in INTAKE_PROMPTS:
             raise ValueError("unsupported intake prompts")
         # ADR-071: web/assessment.py selects intake-v2 on the reference profile only.
@@ -239,6 +246,9 @@ class UnderstandingComponents:
                 keep_shared_steps=self.keep_shared_steps,
             )
             self.on_structural_set_aside([row.record() for row in set_aside])
+            if self.on_typed_attributes is not None:
+                left, right, typed = apply_typed_parts(left, right, idea)
+                self.on_typed_attributes([row.record() for row in typed])
         aligned = await align_decompositions(
             left,
             right,

@@ -728,6 +728,43 @@ def _carried_lines(notice: BackgroundNotice | None) -> list[str]:
     return lines
 
 
+_TYPED_WORDS = {"constraint": "a constraint", "benefit": "a claimed benefit", "context": "context"}
+
+
+def _typed_lines(notice: BackgroundNotice | None) -> list[str]:
+    """ADR-130 (research rule typed-parts-v1 only): constraints, benefits and context
+    kept as attributes of parts, never judged alone."""
+    if notice is None or notice.typed is None:
+        return []
+    lines = [
+        "",
+        "## Constraints, benefits and context, kept with the parts",
+        "",
+        "Each line is something one reading listed as a part that only repeats a "
+        "constraint, a claimed benefit or the context of your idea. It was not judged on "
+        "its own. A constraint was checked as part of the combinations named on its "
+        "line; a benefit or context was not checked against sources.",
+        "",
+    ]
+    if notice.typed_unreadable:
+        return [*lines, "- The record of these items could not be read."]
+    if not notice.typed:
+        return [*lines, "- none"]
+    for reading, kind, item, label, _path, attached, carried in notice.typed:
+        whom = (
+            "your idea as a whole"
+            if attached == ("whole idea",)
+            else "parts " + ", ".join(_text(a) for a in attached)
+        )
+        line = (
+            f"- Reading {reading}'s {_text(item)} ({_text(label)}): {_TYPED_WORDS[kind]} of {whom}"
+        )
+        if carried:
+            line += "; checked with combinations " + ", ".join(_text(c) for c in carried)
+        lines.append(line + ".")
+    return lines
+
+
 def _structural_lines(notice: BackgroundNotice | None) -> list[str]:
     """ADR-119 (part-scope-v3 only): steps and whole-configuration items set aside."""
     if notice is None or notice.structural is None:
@@ -809,6 +846,18 @@ _VERDICT_RULE_WORDS = {
         "Research rule call-confirmed-v2 (ADR-120 amendment): where two parts matched "
         "another part equally well, the matching check's choice was used only when the "
         "parts' own names agreed with it; otherwise the pair stayed an open question."
+    ),
+    "typed-parts-v1": (
+        "Research rule typed-parts-v1 (ADR-130): something listed as a part that only "
+        "repeats a constraint, a claimed benefit or the context of your idea was kept "
+        "with the parts it concerns, not judged on its own; a constraint was checked "
+        "with its combinations."
+    ),
+    "direct-match-thin-description-v1": (
+        "Research rule direct-match-thin-description-v1 (ADR-131): where your idea as a "
+        "whole was judged too thin to assess, a part that one checked source shows with "
+        "every feature you state could still be found to exist already, at the level "
+        "you state it; it could never be called new."
     ),
     "structural-scope-v2": (
         "Research rule structural-scope-v2 (ADR-119 amendment): had both readings "
@@ -1009,6 +1058,7 @@ def _summary(
     lines += _background_lines(background)
     lines += _structural_lines(background)
     lines += _carried_lines(background)
+    lines += _typed_lines(background)
     lines += _wording_lines(background)
     lines += _disagreement_lines(background)
     lines += ["", *_questions(view, sources_per_unit)]

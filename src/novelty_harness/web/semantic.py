@@ -597,6 +597,13 @@ class AlphaSemanticRunner(SemanticRunner):
         # ADR-119 (part-scope-v3 only): steps and whole-configuration candidates set
         # aside before alignment. None until recorded, so other runs write no key.
         self.structural_set_asides: list[dict[str, str]] | None = None
+        # ADR-130 (typed-parts-v1 only): constraints, benefits and context kept as
+        # attributes. None until recorded, so other runs write no key.
+        self.typed_attributes: list[dict[str, object]] | None = None
+
+    def record_typed_attributes(self, rows: list[dict[str, object]]) -> None:
+        self.typed_attributes = list(rows)
+        self._write_part_scope()
 
     def record_structural_set_asides(self, rows: list[dict[str, str]]) -> None:
         self.structural_set_asides = list(rows)
@@ -621,6 +628,8 @@ class AlphaSemanticRunner(SemanticRunner):
         }
         if self.structural_set_asides is not None:
             record["structural_set_asides"] = self.structural_set_asides
+        if self.typed_attributes is not None:
+            record["typed_attributes"] = self.typed_attributes
         self.recovery_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         path = self.recovery_dir / "part-scope-v1.json"
         temporary = path.with_name(path.name + ".tmp")

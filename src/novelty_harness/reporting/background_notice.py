@@ -32,6 +32,9 @@ UNREADABLE_RULES = "(unreadable)"  # ADR-125 onward: a malformed verdict_rules v
 DISAGREEMENT_SCOPE_RECORD = "disagreement_scope.json"  # ADR-121, in the assessment folder
 SCOPED_V1 = "scoped-v1"
 SET_ASIDE_FEATURES = "set-aside-features-v1"  # ADR-128; the same name as the scope's
+TYPED_PARTS = "typed-parts-v1"  # ADR-130; the same name as the scope's
+TYPED_KEY = "typed_attributes"
+TYPED_KINDS = ("constraint", "benefit", "context")
 STRUCTURAL_RULES = frozenset({"step", "whole-configuration"})
 STRUCTURAL_KINDS = frozenset({"candidate", "combination"})
 ALIGNMENT_RECORD = "mcu_alignment.json"
@@ -108,6 +111,13 @@ class BackgroundNotice:
     # ...)) where source is "reading:candidate". None for every other run.
     carried: tuple[tuple[str, str, tuple[tuple[str, str], ...]], ...] | None = None
     carried_unreadable: bool = False
+    # ADR-130 (research rule typed-parts-v1 only): each constraint, benefit or context
+    # kept as an attribute: (reading, kind, id, label, CIR path, attached to, carried
+    # onto). None for every other run.
+    typed: tuple[tuple[str, str, str, str, str, tuple[str, ...], tuple[str, ...]], ...] | None = (
+        None
+    )
+    typed_unreadable: bool = False
 
 
 class _Unreadable(ValueError):
@@ -296,6 +306,11 @@ def _load(job_dir: Path, asm_dir: Path) -> BackgroundNotice | None:
             notice = replace(notice, carried=_carried(asm_dir))
         except Exception:
             notice = replace(notice, carried=(), carried_unreadable=True)
+    if TYPED_PARTS in notice.verdict_rules:
+        try:  # ADR-130: its own list
+            notice = replace(notice, typed=_typed(_read(record_path)))
+        except Exception:
+            notice = replace(notice, typed=(), typed_unreadable=True)
     try:  # ADR-121: its own list; the rule is named even when the list is unreadable
         return replace(notice, disagreements=_disagreements(asm_dir))
     except Exception:
@@ -312,6 +327,8 @@ def _carried(asm_dir: Path) -> tuple[tuple[str, str, tuple[tuple[str, str], ...]
             continue
         features: list[tuple[str, str]] = []
         for feature in combination.features:
+            if feature.feature_id.startswith("typed:"):
+                continue  # ADR-130: listed with the typed attributes
             parts = feature.feature_id.split(":")
             if len(parts) < 4 or parts[0] != "carried":
                 raise _Unreadable("a combination feature that was not carried")
@@ -409,6 +426,40 @@ def _structural(record: object) -> tuple[tuple[str, str, str, str, str, str, str
         ):
             raise _Unreadable("structural row malformed")
         found.append(cast(tuple[str, str, str, str, str, str, str], tuple(fields)))
+    return tuple(found)
+
+
+def _typed(
+    record: object,
+) -> tuple[tuple[str, str, str, str, str, tuple[str, ...], tuple[str, ...]], ...]:
+    """ADR-130: every constraint, benefit or context kept as an attribute, as recorded."""
+    root = _object(record)
+    rows = _list(root.get(TYPED_KEY)) if root is not None else None
+    if rows is None:
+        raise _Unreadable("no typed attribute list")
+    found: list[tuple[str, str, str, str, str, tuple[str, ...], tuple[str, ...]]] = []
+    for value in rows:
+        row = _object(value)
+        if row is None:
+            raise _Unreadable("typed row malformed")
+        texts = [row.get(k) for k in ("reading", "kind", "item_id", "label", "framing_field")]
+        attached, carried = _list(row.get("attached_to")), _list(row.get("carried_onto"))
+        if (
+            not all(isinstance(t, str) and t for t in texts)
+            or row.get("reading") not in ("A", "B")
+            or row.get("kind") not in TYPED_KINDS
+            or not attached
+            or carried is None
+            or not all(isinstance(x, str) and x for x in (*attached, *carried))
+        ):
+            raise _Unreadable("typed row malformed")
+        found.append(
+            (
+                *cast(tuple[str, str, str, str, str], tuple(texts)),
+                tuple(cast(list[str], attached)),
+                tuple(cast(list[str], carried)),
+            )
+        )
     return tuple(found)
 
 

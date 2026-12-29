@@ -141,4 +141,9 @@ class Phase7Ports:
             and "combination-statement-v1" not in self.verdict_rules
         ):
             raise ValueError("link-differences-to-combination-v1 needs combination-statement-v1")
+        if (
+            "direct-match-thin-description-v1" in self.verdict_rules
+            and "typed-parts-v1" not in self.verdict_rules
+        ):
+            raise ValueError("direct-match-thin-description-v1 needs typed-parts-v1")
         object.__setattr__(self, "target_roles", MappingProxyType(dict(self.target_roles)))

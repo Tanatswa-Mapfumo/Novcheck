@@ -16,6 +16,8 @@ from novelty_harness.adjudication.disagreement_scope import (
     COMBINATION_EXISTENCE_ONLY_LIMIT,
     COMBINATION_STATED_LIMIT,
     COMBINATION_STATEMENT,
+    DIRECT_MATCH_THIN,
+    DIRECT_MATCH_THIN_LIMIT,
     EXISTENCE_ONLY_LIMIT,
     EXISTENCE_ONLY_MECHANISM,
     G1_LIMIT,
@@ -46,6 +48,7 @@ from novelty_harness.domain.mcu import MCUGraph
 from novelty_harness.domain.part_kinds import part_kind_name, part_kind_unknowns, part_named_in
 from novelty_harness.evidence.graph.assessment_view import CommittedComparisonView
 from novelty_harness.evidence.graph.models import GraphEdgeKind
+from novelty_harness.mcu.part_scope import framing_fields, framing_path
 from novelty_harness.research.adaptive.stopping import StopReason
 from novelty_harness.research.coverage import CoverageState
 from novelty_harness.research.models import FamilyApplicability
@@ -276,7 +279,9 @@ def _evaluate_gate_a_json(
         ):
             missing.append("relationship_direction")
             limits.append("unresolved_relationship_direction")
-        if blocked and not missing:
+        if blocked and (not missing or (scope is not None and DIRECT_MATCH_THIN in scope.rules)):
+            # ADR-131 (selected runs only): a disagreement reaching the part is kept
+            # even beside a missing field, so a thin-description direct match sees it.
             limits.append("unresolved_graph_decomposition")
     if shown_global and scope is not None:
         limits.append(G1_LIMIT if scope.global_mode == "g1" else G2_LIMIT)
@@ -846,6 +851,44 @@ def evaluate_gate_c(
     )
 
 
+def restates_framing(packet: AdjudicationCasePacket, target_id: str) -> bool:
+    """ADR-131: the part's statement only restates framing fields of the idea (ADR-114's
+    reading). Such a part is kept by the typed step in a few cases (a link names it, a
+    combination needs it, nothing carries it), and is never a thin-description match."""
+    graph = packet.manifest.mcu_graph
+    if not isinstance(graph, MCUGraph):
+        return False
+    mcu = next((m for m in graph.mcus if m.mcu_id == target_id), None)
+    if mcu is None:
+        return False
+    cir = packet.manifest.cir
+    return (
+        framing_path(
+            mcu.statement,
+            framing_fields(cir),
+            original=cir.original_input,
+            concepts=[f.concept for f in mcu.features],
+        )
+        is not None
+    )
+
+
+def every_feature_shown(packet: AdjudicationCasePacket, gate_c: GateCFinding) -> bool:
+    """ADR-131: each comparison Gate C chose names no missing element, relationship or
+    configuration gap (a direct precedent already requires every commitment supported;
+    this is checked again here, not assumed)."""
+    chosen = set(gate_c.comparison_ids)
+    found = [
+        item.comparison.classification
+        for item in packet.comparisons
+        if str(item.comparison.classification.classification_id) in chosen
+    ]
+    return len(found) == len(chosen) and all(
+        not c.missing_elements and not c.missing_relationships and not c.configuration_gap
+        for c in found
+    )
+
+
 def evaluate_gate_d(
     packet: AdjudicationCasePacket,
     target: TargetRef,
@@ -853,6 +896,7 @@ def evaluate_gate_d(
     localization: CounterfactualLocalization | None,
     *,
     disagreement_scope: DisagreementScope | None = None,
+    proposed_needs: tuple[InputClarificationNeed, ...] = (),
 ) -> GateDFinding:
     """Localize the surviving claim difference without using value claims."""
 
@@ -868,7 +912,31 @@ def evaluate_gate_d(
     counterfactual_id: str | None = None
     differentiator: str | None = None
     judge_accepted = False
-    if gate_a.state == "INSUFFICIENT" or input_needs:
+    scope = disagreement_scope or packet.manifest.disagreement_scope
+    if (
+        scope is not None
+        and DIRECT_MATCH_THIN in scope.rules
+        # Gate A's own need for the sufficiency check is the only need here; a role's
+        # or judge's request is refused again by the policy (A7 unchanged).
+        and all(n.missing_input_fields == ("phase2_sufficiency",) for n in input_needs)
+        and not proposed_needs  # a role's or judge's request for input (A7)
+        and gate_a.missing_fields == ("phase2_sufficiency",)
+        and "unresolved_graph_decomposition" not in gate_a.limiting_factors
+        # A part that only restates the idea's framing (a constraint, benefit, context,
+        # evidence or unknown the typed step kept as a part) never gets it.
+        and not restates_framing(packet, target.id)
+        and gate_c.state == "DIRECT_ESTABLISHED"
+        and gate_c.comparison_ids
+        and every_feature_shown(packet, gate_c)
+    ):
+        # ADR-131 (research rule direct-match-thin-description-v1 only): the idea-wide
+        # sufficiency check is the one thing missing, and one verified source shows
+        # every stated feature of this part, so the direct match stands at the level
+        # stated. Only "already exists" can follow (the policy allows nothing else).
+        state = "NOT_APPLICABLE_TO_DIRECT"
+        nearest = gate_c.comparison_ids
+        limits.append(DIRECT_MATCH_THIN_LIMIT)
+    elif gate_a.state == "INSUFFICIENT" or input_needs:
         limits.append("input_clarification_required")
     elif gate_c.state == "DIRECT_ESTABLISHED":
         state = "NOT_APPLICABLE_TO_DIRECT"

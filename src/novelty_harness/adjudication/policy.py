@@ -2,6 +2,7 @@
 
 from novelty_harness.adjudication.disagreement_scope import (
     COMBINATION_EXISTENCE_ONLY_LIMIT,
+    DIRECT_MATCH_THIN_LIMIT,
     EXISTENCE_ONLY_LIMIT,
     G1_LIMIT,
     STATED_UNKNOWN_LIMIT,
@@ -12,6 +13,8 @@ from novelty_harness.adjudication.gates import (
     GateBFinding,
     GateCFinding,
     GateDFinding,
+    every_feature_shown,
+    restates_framing,
 )
 from novelty_harness.adjudication.judge import JudgeStability
 from novelty_harness.adjudication.packet import AdjudicationCasePacket
@@ -81,6 +84,16 @@ class VerdictPermissionPolicy:
             and not gate_a.missing_fields
             and "unresolved_graph_decomposition" not in gate_a.limiting_factors
         )
+        # ADR-131 (research rule direct-match-thin-description-v1 only): Gate D marks a
+        # direct match that stands although the idea-wide sufficiency check failed; it
+        # opens the "already exists" branch alone, never a "new" one.
+        thin_direct = (
+            DIRECT_MATCH_THIN_LIMIT in gate_d.limiting_factors
+            and gate_a.missing_fields == ("phase2_sufficiency",)
+            and "unresolved_graph_decomposition" not in gate_a.limiting_factors
+            and not restates_framing(packet, target_id)
+            and every_feature_shown(packet, gate_c)  # checked again, never trusted
+        )
         direct_negative = (
             gate_c.state == "DIRECT_ESTABLISHED"
             and gate_d.state == "NOT_APPLICABLE_TO_DIRECT"
@@ -133,7 +146,7 @@ class VerdictPermissionPolicy:
             and negative_permission
             and stable
             and (direct_negative or (partial_negative and not existence_only))
-        ):
+        ) or (thin_direct and direct_negative and negative_permission and stable):
             verdict = VerdictState.NOT_NOVEL_AT_CLAIMED_LEVEL
             language = (LanguagePermissionClass.CLAIM_SPECIFIC_NEGATIVE,)
             decisive = gate_c.comparison_ids
