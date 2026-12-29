@@ -44,3 +44,13 @@ def test_lookup_reports_reachable_and_late_sources(monkeypatch) -> None:
     assert rows[1]["openalex"]["before_cutoff"] is False
     assert rows[1]["crossref"]["found"] is None  # an OpenAlex id is not asked of Crossref
     assert all("openalex.org" in u or "crossref.org" in u for u in seen)
+
+
+def test_a_partial_date_in_the_cut_off_year_is_not_before_it() -> None:
+    """ADR-137 round 2: the lookup reads dates exactly as the guard does."""
+    cutoff = __import__("datetime").date(2025, 6, 1)
+    year_only = {"date_parts": {"published": {"date-parts": [[2025]]}}}
+    assert lookup._before(year_only, cutoff) is False  # pyright: ignore[reportPrivateUsage]
+    assert lookup._before({"publication_date": "2025-01-01"}, cutoff) is False  # pyright: ignore[reportPrivateUsage]
+    assert lookup._before({"publication_date": "2025-05-20"}, cutoff) is True  # pyright: ignore[reportPrivateUsage]
+    assert lookup._before({"publication_date": None}, cutoff) is None  # pyright: ignore[reportPrivateUsage]

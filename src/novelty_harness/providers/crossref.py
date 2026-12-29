@@ -161,6 +161,13 @@ class CrossrefProvider(HTTPSearchAdapter):
                     },
                 )
             )
+            if self._source_guard is not None and "date_parts" not in hits[-1].metadata:
+                # ADR-137: the guard reads the precision Crossref gave, not the padded day.
+                hits[-1].metadata["date_parts"] = {
+                    key: value
+                    for key, value in work.model_dump(mode="json", by_alias=True).items()
+                    if key in {"published", "published-online", "published-print"}
+                }
         return SearchPage(
             results=hits, next_cursor=wire.message.next_cursor, call=result.call
         ), tuple(notes)

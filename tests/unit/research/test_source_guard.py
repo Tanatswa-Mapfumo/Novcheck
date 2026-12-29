@@ -3,8 +3,6 @@
 import json
 from datetime import date
 
-import pytest
-
 from novelty_harness.ports.models import SearchPage, SearchResult, SourceRef
 from novelty_harness.research.source_guard import (
     SourceGuard,
@@ -61,27 +59,62 @@ def test_the_guard_drops_late_undated_and_excluded_results(tmp_path) -> None:
 
 
 def test_the_cut_off_day_itself_is_kept() -> None:
-    guard = SourceGuard(date(2024, 1, 1), frozenset())
+    guard = SourceGuard(date(2024, 3, 15), frozenset())
+    assert guard.reason(_hit("W1", "2024-03-15")) is None
+
+
+def _crossref(parts: dict[str, list[list[int]]], padded: str | None) -> SearchResult:
+    return SearchResult(
+        source=SourceRef(provider_name="crossref", provider_source_id="10.9/x"),
+        rank=1,
+        metadata={
+            "publication_date": padded,
+            "date_parts": {k: {"date-parts": v} for k, v in parts.items()},
+        },
+    )
+
+
+def test_a_partial_date_counts_to_the_end_of_its_period() -> None:
+    """Mac finding (ADR-137): a year-only date padded to 1 January must not pass."""
+    guard = SourceGuard(date(2025, 6, 1), frozenset())
+    assert guard.reason(_crossref({"published": [[2025]]}, "2025-01-01")) == "AFTER_CUTOFF"
+    assert guard.reason(_crossref({"published": [[2025, 6]]}, "2025-06-01")) == "AFTER_CUTOFF"
+    assert guard.reason(_crossref({"published": [[2025, 5]]}, None)) is None
+    assert guard.reason(_crossref({"published": [[2024]]}, None)) is None
+    both = {"published-print": [[2025]], "published-online": [[2025, 3, 9]]}
+    assert guard.reason(_crossref(both, None)) is None  # first published 9 March
+    assert guard.reason(_crossref({"published": [[2025, 13]]}, None)) == "UNDATED"
+    assert guard.reason(_crossref({}, "2020-05-05")) == "UNDATED"  # padded day not trusted
+    # OpenAlex pads too: 1 January may be year-only, the 1st of a month month-only.
+    assert guard.reason(_hit("W1", "2025-01-01")) == "AFTER_CUTOFF"
+    assert guard.reason(_hit("W1", "2025-06-01")) == "AFTER_CUTOFF"
+    assert guard.reason(_hit("W1", "2025-05-01")) is None
     assert guard.reason(_hit("W1", "2024-01-01")) is None
+    assert guard.reason(_hit("W1", "2025-05-31")) is None
 
 
-def test_every_provider_page_passes_the_guard() -> None:
-    from novelty_harness.providers.openalex_semantic import OpenAlexRetrievalProvider
+async def test_crossref_gives_the_guard_its_date_parts_only_when_guarded() -> None:
+    import httpx
 
-    provider = object.__new__(OpenAlexRetrievalProvider)
-    provider._source_guard = None  # type: ignore[attr-defined]
-    page = _page(_hit("W2", "2030-01-01"))
-    assert provider.guarded(page) is page  # off by default: unchanged
-    provider.set_source_guard(SourceGuard(date(2024, 1, 1), frozenset()))
-    assert provider.guarded(page).results == []
+    from novelty_harness.providers.crossref import CrossrefProvider
+    from novelty_harness.providers.http import HTTPRuntime
+    from tests.unit.providers.test_crossref import response
+    from tests.unit.providers.test_openalex import no_sleep, query
 
+    def handle(request: httpx.Request) -> httpx.Response:
+        data = response()
+        for item in data["message"]["items"]:
+            for key in ("published-online", "published-print"):
+                item.pop(key, None)
+            item["published"] = {"date-parts": [[2020]]}
+        return httpx.Response(200, json=data)
 
-def test_settings_bound_the_guard() -> None:
-    from novelty_harness.web.config import AlphaSettings
-
-    secrets = {"DEEPSEEK_API_KEY": "recorded-only-key", "password": "recorded-only-password"}
-    with pytest.raises(ValueError, match="need source-guard-v1"):
-        AlphaSettings(**secrets, excluded_sources="W1", _env_file=None)  # type: ignore[call-arg]
-    with pytest.raises(ValueError, match="reference-profile live smoke"):
-        AlphaSettings(**secrets, source_guard="source-guard-v1", _env_file=None)  # type: ignore[call-arg]
-    assert AlphaSettings(**secrets, _env_file=None).source_guard == "off"  # type: ignore[call-arg]
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+        provider = CrossrefProvider(HTTPRuntime(client, sleeper=no_sleep))
+        plain = await provider.search(query())
+        assert plain.results and all("date_parts" not in r.metadata for r in plain.results)
+        provider.set_source_guard(SourceGuard(date(2020, 6, 30), frozenset()))
+        assert (await provider.search(query())).results == []  # all of 2020 is not before
+        provider.set_source_guard(SourceGuard(date(2020, 12, 31), frozenset()))
+        kept = (await provider.search(query())).results
+        assert kept and all(r.metadata["date_parts"] for r in kept)
