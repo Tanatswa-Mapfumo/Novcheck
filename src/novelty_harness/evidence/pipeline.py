@@ -353,23 +353,23 @@ def _merge_source_group(
     return merged, tuple(dict.fromkeys(conflicts)), tuple(dict.fromkeys(unresolved))
 
 
-def _public_period(copy: RetrievalCandidate) -> tuple[date, date] | None:
-    """The first and last day a copy's public date can mean.
+def _public_periods(copy: RetrievalCandidate) -> tuple[tuple[date, date], ...]:
+    """The first and last day a copy's public date can mean, in each way the chronology
+    check reads one: the earliest of the disclosure fields, and the cited version's date.
 
-    The date is the one the chronology check would read: the first of its disclosure
-    fields, in that check's own order. A Crossref copy with no full date has a month or a
-    year, kept at the precision the provider gave.
+    A Crossref copy with no full date has a month or a year, kept at the precision the
+    provider gave.
     """
-    chronology = capture_chronology(copy)
-    known = (getattr(chronology, field, None) for field in PUBLIC_DISCLOSURE_FIELDS)
-    day = next((value for value in known if isinstance(value, date)), None)
-    if day is not None:
-        day = day.date() if isinstance(day, datetime) else day
-        return day, day
+    dates = capture_chronology(copy)
+    known = [getattr(dates, field, None) for field in PUBLIC_DISCLOSURE_FIELDS]
+    days = [day for day in known if isinstance(day, date)]
+    if days:
+        cited = dates.publication_date or dates.first_public_version or min(days)
+        return (min(days), min(days)), (cited, cited)
     given = copy.raw_metadata.get("date_parts")
     last = latest_publication_day({"date_parts": given})
     if last is None or not isinstance(given, dict):
-        return None
+        return ()
     starts: list[date] = []
     for name in ("published", "published-online", "published-print", "issued"):
         entry = given.get(name)
@@ -380,13 +380,17 @@ def _public_period(copy: RetrievalCandidate) -> tuple[date, date] | None:
                 starts.append(date(*(*numbers, 1, 1)[:3]))
             except (ValueError, OverflowError, TypeError):
                 continue
-    return min((*starts, last)), last
+    period = (min((*starts, last)), last)
+    return period, period
 
 
 def _dates_disagree(copies: Sequence[RetrievalCandidate], as_of: date) -> bool:
     """Whether one joined copy is surely public by ``as_of`` and another surely only later."""
-    periods = [period for c in copies if (period := _public_period(c)) is not None]
-    return any(end <= as_of for _, end in periods) and any(start > as_of for start, _ in periods)
+    readings = zip(*(periods for c in copies if (periods := _public_periods(c))), strict=True)
+    return any(
+        any(end <= as_of for _, end in periods) and any(start > as_of for start, _ in periods)
+        for periods in readings
+    )
 
 
 def _withhold_dates(
