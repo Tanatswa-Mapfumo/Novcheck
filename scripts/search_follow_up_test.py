@@ -472,6 +472,12 @@ def inputs_digest(folder: Path, gold: Path, ideas: Sequence[str]) -> str:
 
 def approval_template(args: argparse.Namespace) -> dict[str, Any]:
     prior, _ = live_smoke.ledger_total(args.jobs_dir)
+    ideas = ready(args.dir)
+    gold = {i: set(gold_of(args.gold, i)[1]) for i in ideas}
+    for idea in ideas:  # found before the paid step, not after it
+        own = gold[idea].difference(*(gold[i] for i in ideas if i != idea))
+        if len(own) < GOLD_CONTROLS:
+            raise Refused(f"{idea}: fewer than {GOLD_CONTROLS} gold sources of its own")
     return {
         "status": "NOT_APPROVED",  # EXPLICITLY_APPROVED only after the owner's card
         "owner_card_id": None,
@@ -705,7 +711,8 @@ def second_sheet(
     first, after = (documents(result_of(folder, s, idea)) for s in ("first", "paid"))
     pick = secrets.SystemRandom()
     added = added_by_round(folder, idea)
-    # Nothing stands in two ideas' sheets: that would point out the unrelated controls.
+    # No control stands in two ideas' sheets: that would point it out. (A work the round
+    # added for two ideas does stand in both, because every added work must be read.)
     elsewhere = {
         source
         for path in (folder / "key").glob("2-*.json")

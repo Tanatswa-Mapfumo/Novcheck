@@ -379,6 +379,14 @@ def test_no_work_stands_in_two_ideas_sheets(base) -> None:
     assert not set(first_two) & {n for _, n in again}
 
 
+def test_ideas_that_share_their_gold_are_refused_before_the_paid_step(base) -> None:
+    asyncio.run(first(base))
+    path = base / "gold/GOLD.json"
+    path.write_text(path.read_text().replace("W8011", "W8001").replace("W8012", "W8002"))
+    with pytest.raises(script.Refused, match="gold sources of its own"):
+        script.approval_template(arguments(base, "record"))
+
+
 def test_a_work_added_for_a_second_part_counts_as_added(base) -> None:
     asyncio.run(first(base))
     pay(base, [])
