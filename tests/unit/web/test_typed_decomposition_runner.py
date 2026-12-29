@@ -10,7 +10,7 @@ from novelty_harness.mcu.typed_decomposition import TYPED_A_VERSION, TypedDecomp
 from novelty_harness.ports.models import ContextBlock
 from novelty_harness.runtime.semantic.structured import SemanticTaskSpec
 from novelty_harness.web.semantic import AlphaSemanticRunner
-from tests.unit.mcu.test_typed_decomposition import answer, idea, part
+from tests.unit.mcu.test_typed_decomposition import answer, idea, part, with_draw
 from tests.unit.web.test_semantic_recovery import SequentialProvider
 
 
@@ -35,24 +35,19 @@ async def test_a_good_typed_answer_is_accepted_first_time(tmp_path):
     assert isinstance(result, TypedDecomposition) and len(requests) == 1
     contract = trusted(requests[0])
     assert "prompt_version=decomposition-a-v5" in contract
-    assert "attach it as an operation step" in contract  # the typed notes are stated
+    assert "carried_by" in contract  # the typed notes are stated
     record = json.loads((tmp_path / "part-scope-v1.json").read_text())
     assert "decompose_a" in record["decompositions"]
 
 
 @pytest.mark.asyncio
 async def test_a_typed_fault_is_re_asked_by_name_and_then_accepted(tmp_path):
-    bad = answer()
-    bad["candidates"].append(
-        part(
-            "mcu_draw", "Draw", ["Step 1: the pump draws water from the tank."], kind="METHOD_STEP"
-        )
-    )
-    bad["combinations"][0]["combination"]["member_ids"].append("mcu_draw")
-    result, requests, _ = await run(tmp_path, [bad, answer()])
+    bad = with_draw(answer(), carried_by=("mcu_ghost",))
+    good = with_draw(answer(), carried_by=("mcu_pump",))
+    result, requests, _ = await run(tmp_path, [bad, good])
     assert isinstance(result, TypedDecomposition) and len(requests) == 2
     retry = trusted(requests[1])
-    assert "Native rejection category TYPED_A_METHOD_STEP_NAMES_A_LISTED_COMPONENT" in retry
+    assert "Native rejection category TYPED_A_CARRIED_BY_ID_IS_NOT_A_LISTED_COMPONENT" in retry
     rows = [json.loads(x) for x in (tmp_path / "recovery-attempts.jsonl").read_text().splitlines()]
     assert len(rows) == 1
 
@@ -79,7 +74,7 @@ async def test_a_v4_request_carries_no_typed_text(tmp_path):
         [ContextBlock(label="canonical_idea", text=v4_idea().model_dump_json())],
     )
     contract = trusted(provider.requests[0])
-    assert "TYPED" not in contract and "operation step" not in contract
+    assert "TYPED" not in contract and "carried_by" not in contract
 
 
 @pytest.mark.asyncio
@@ -161,34 +156,18 @@ def test_the_report_reads_the_split_and_the_reader_says_what_was_carried():
 
 
 @pytest.mark.asyncio
-async def test_m3_a_step_moved_after_a_scope_re_ask_is_held_by_retention(tmp_path):
-    """Review round 1 M3: a framing re-ask, then STEP_CARRIED, then the step moved to
-    the operation list must be accepted, not refused as a lost candidate."""
-
-    def with_step(data):
-        data["candidates"].append(
-            part(
-                "mcu_draw",
-                "Draw",
-                ["Step 1: the pump draws water from the tank."],
-                kind="METHOD_STEP",
-                features=(("f_draw", "draws water"),),
-            )
-        )
-        data["combinations"][0]["combination"]["member_ids"].append("mcu_draw")
-        data["combinations"][0]["operation"] = []
-        return data
-
-    first = with_step(answer())
+async def test_a_scope_re_ask_then_a_tied_step_passes_retention_as_v4(tmp_path):
+    """Review rounds 1 to 3 (M3, MAT-2, MAT-A): no typed re-ask asks a part to move, so
+    retention reads the answer as v4 does and a tied step is still a candidate there."""
+    first = with_draw(answer())
     indoor = part("mcu_indoor", "Indoor use", ["Only indoors."])
     indoor["mcu"]["mechanism"] = None  # framing only: ADR-114 names it
     first["candidates"].append(indoor)
     first["combinations"][0]["combination"]["member_ids"].append("mcu_indoor")
-    second = with_step(answer())
-    result, requests, _ = await run(tmp_path, [first, second, answer()])
-    assert len(requests) == 3
+    later = with_draw(answer(), carried_by=("mcu_pump",))
+    result, requests, _ = await run(tmp_path, [first, later])
+    assert len(requests) == 2
     assert "Native rejection category PART_SCOPE_FRAMING" in str(requests[1]["context"])
-    assert "TYPED_A_METHOD_STEP_NAMES_A_LISTED_COMPONENT" in trusted(requests[2])
     assert isinstance(result, TypedDecomposition)
 
 
@@ -222,3 +201,19 @@ def test_m6_carried_list_leaves_operating_steps_to_the_split_section(tmp_path):
     assert graph.combinations[0].features  # step:A:1 is there
     (tmp_path / "mcu_graph.json").write_text(graph.model_dump_json())
     assert _carried(tmp_path) == ()  # shown with the split, not as unreadable
+
+
+def test_c2_the_reader_lists_where_each_attached_step_went():
+    from novelty_harness.mcu.typed_decomposition import fold, typed_record
+    from novelty_harness.reporting.background_notice import BackgroundNotice, _typed_split
+    from novelty_harness.reporting.reader import _typed_split_lines
+    from tests.unit.mcu.test_typed_decomposition import typed
+
+    model = typed(with_draw(answer(), carried_by=("mcu_pump",)))
+    record = typed_record(model, fold(model)[1])
+    split = _typed_split({"typed_decompositions": {"decompose_a": record, "decompose_b": record}})
+    text = "\n".join(_typed_split_lines(BackgroundNotice(items=(), typed_split=split)))
+    assert (
+        "mcu\\_draw (a step this reading tied to the components that carry it): attached to "
+        "comb\\_whole, not judged as a part of its own" in text
+    )

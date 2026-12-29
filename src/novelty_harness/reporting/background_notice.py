@@ -45,6 +45,7 @@ TYPED_DECOMPOSITION_KINDS = frozenset(
         "SERVICE_ELEMENT",
         "WHOLE_IDEA",
         "COMBINATION",
+        "ATTACHED_STEP",
     }
 )
 IDEA_KINDS = frozenset({"DEVICE", "METHOD", "SOFTWARE", "MATERIAL", "BUSINESS", "MIXED"})

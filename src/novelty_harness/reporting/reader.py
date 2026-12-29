@@ -750,8 +750,9 @@ def _typed_split_lines(notice: BackgroundNotice | None) -> list[str]:
         "## How each reading split your idea",
         "",
         "Each reading stated what kind of idea this is and gave every part a kind. A step "
-        "that a listed component carries was attached to your idea as a whole, not judged "
-        "as a part. A behaviour (how a part acts or must not act) was kept as a feature "
+        "the reading itself tied to listed components was attached to your idea as a "
+        "whole, not judged as a part; a step tied to none stayed a part. A behaviour "
+        "(how a part acts or must not act) was kept as a feature "
         "of its part, so a source has to show it too. Parts beyond the limit of 8 are "
         "sub-parts of the part named on their line: their verdict rests on that part's "
         "element test, and combinations across two parents were not judged.",
@@ -769,7 +770,18 @@ def _typed_split_lines(notice: BackgroundNotice | None) -> list[str]:
     for reading, kind, rows in notice.typed_split:
         lines.append(f"- Reading {reading} read it as a {kind.lower()} idea.")
         for item, part_kind, depth, parent, behaviours, steps in rows:
-            if depth == 2:
+            if part_kind == "ATTACHED_STEP":
+                lines.append(
+                    f"  - {_text(item)} (a step this reading tied to the components that "
+                    f"carry it): attached to {_text(parent)}, not judged as a part of its "
+                    "own; its sentence and features are features a source has to show."
+                )
+            elif part_kind in ("COMBINATION", "WHOLE_IDEA") and depth == 2:
+                lines.append(
+                    f"  - {_text(item)} (a combination): read together with "
+                    f"{_text(parent)}, where its quotes went."
+                )
+            elif depth == 2:
                 lines.append(
                     f"  - {_text(item)} ({_KIND_WORDS.get(part_kind, 'part')}): a sub-part of "
                     f"{_text(parent)}, depth 2."
