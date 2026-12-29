@@ -156,6 +156,7 @@ class Phase5EvidenceComponents:
                 graph_ref=GRAPH_REF,
                 clock=clock,
                 copy_with_text=self.copy_with_text,
+                as_of=assessment.request.as_of,
             )
         finally:
             repository.close()

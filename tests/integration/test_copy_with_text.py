@@ -8,6 +8,7 @@ import pytest
 from novelty_harness.application.evidence_phase5 import Phase5EvidenceComponents
 from novelty_harness.domain.enums import EvidenceFamily
 from novelty_harness.evidence.normalization.models import SourceAccessState
+from novelty_harness.evidence.verification.gates import assess_chronology
 from novelty_harness.ports.models import SourceRef
 from novelty_harness.research.fusion.clustering import cluster_candidates
 from novelty_harness.research.retrieval.models import RetrievalCandidate, RetrievalStrategy
@@ -17,7 +18,9 @@ from novelty_harness.web.assessment import MetadataOnlyResolver
 from tests.fixtures.phase4 import assessment
 
 
-def copy(provider: str, name: str, text: str | None) -> RetrievalCandidate:
+def copy(
+    provider: str, name: str, text: str | None, day: str | None = None, mcu="mcu_a"
+) -> RetrievalCandidate:
     return RetrievalCandidate(
         candidate_key=provider,
         source=SourceRef(
@@ -26,14 +29,16 @@ def copy(provider: str, name: str, text: str | None) -> RetrievalCandidate:
             title="One work",
             canonical_url="https://doi.org/10.5555/x1",
         ),
-        mcu_id="mcu_a",
+        mcu_id=mcu,
         evidence_family=EvidenceFamily.SCHOLARLY,
         provider_name=provider,
         strategy=RetrievalStrategy.LEXICAL,
         query_id="qry_1",
         local_rank=1,
         discovered_at=datetime(2026, 1, 1, tzinfo=UTC),
-        raw_metadata={"doi": "10.5555/x1"} | ({"abstract": text} if text else {}),
+        raw_metadata={"doi": "10.5555/x1"}
+        | ({"abstract": text} if text else {})
+        | ({"publication_date": day} if day else {}),
     )
 
 
@@ -70,3 +75,48 @@ async def test_the_copy_with_text_is_read_and_provider_order_decides_the_rest(
         ids.append(source.source_id)
         assert (source.access_state == SourceAccessState.ABSTRACT_ONLY) is (expected is not None)
     assert ids[0] == ids[1]
+
+
+@pytest.mark.parametrize("joined_in", ["one part", "two parts"])
+@pytest.mark.parametrize(
+    ("crossref", "openalex", "state"),
+    [
+        ("2026-09-01", "2026-10-01", "UNCERTAIN"),  # the assessment date is 26 September
+        ("2026-10-01", "2026-09-01", "UNCERTAIN"),
+        ("2026-08-01", "2026-09-01", "PREDATES_CUTOFF"),
+        ("2026-10-01", "2026-10-02", "POST_CUTOFF"),
+        (None, "2026-09-01", "PREDATES_CUTOFF"),
+    ],
+)
+async def test_the_choice_of_copy_never_moves_a_work_across_the_date(
+    tmp_path, joined_in, crossref, openalex, state
+) -> None:
+    rows = [
+        copy("crossref", "10.5555/x1", None, crossref),
+        copy(
+            "openalex",
+            "https://openalex.org/W1",
+            "from openalex",
+            openalex,
+            "mcu_a" if joined_in == "one part" else "mcu_b",
+        ),
+    ]
+    clusters = (
+        cluster_candidates(rows)
+        if joined_in == "one part"
+        else [c for r in rows for c in cluster_candidates([r])]
+    )
+    evidence = await Phase5EvidenceComponents(copy_with_text=True).execute(
+        assessment=assessment(),
+        research=SimpleNamespace(candidate_clusters=tuple(clusters)),  # type: ignore[arg-type]
+        resolver=MetadataOnlyResolver(),
+        writer=RunArtifactWriter(tmp_path),
+        trace_sink=InMemoryTraceSink(),
+    )
+    (source,) = evidence.sources
+    as_of = assessment().request.as_of
+    version = next(iter(evidence.versions), None)
+    assert assess_chronology(source, as_of=as_of, version=version).state == state
+    assert assess_chronology(source, as_of=as_of).state == state
+    withheld = any("date is withheld" in line for line in source.limitations)
+    assert withheld is (state == "UNCERTAIN")
