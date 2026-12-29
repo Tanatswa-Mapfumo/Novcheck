@@ -190,21 +190,37 @@ def attached_steps(answer: TypedDecomposition) -> tuple[TypedCandidate, ...]:
     )
 
 
-def _homes(answer: TypedDecomposition) -> dict[str, tuple[str, ...]]:
-    """Where each candidate stands after the fold: a top-level part at itself, a
-    sub-part at its parent, an attached step at the top-level parts of its carriers."""
+def promoted_sub_parts(answer: TypedDecomposition) -> tuple[str, ...]:
+    """Option A review round 1 MAT-2: parent_id is the way out of the limit only. While
+    fewer than 8 parts stand at the top level, the application keeps the first answered
+    sub-parts (in answer order) as top-level parts, so no component or function stops
+    being a target below the limit; only the parts beyond 8 stay sub-parts."""
+    attached = {c.mcu.mcu_id for c in attached_steps(answer)}
+    top = [c for c in answer.candidates if c.parent_id is None and c.mcu.mcu_id not in attached]
+    room = max(0, TOP_LEVEL_LIMIT - len(top))
+    subs = [c.mcu.mcu_id for c in answer.candidates if c.parent_id is not None]
+    return tuple(subs[:room])
+
+
+def _homes(answer: TypedDecomposition, *, promote: bool = True) -> dict[str, tuple[str, ...]]:
+    """Where each candidate stands after the fold: a top-level part (or a promoted
+    sub-part) at itself, a sub-part at its parent, an attached step at the top-level
+    parts of its carriers. ``promote=False`` reads the answer as answered."""
     by_id = {c.mcu.mcu_id: c for c in answer.candidates}
+    raised = set(promoted_sub_parts(answer)) if promote else set[str]()
     homes: dict[str, tuple[str, ...]] = {}
     attached = {c.mcu.mcu_id for c in attached_steps(answer)}
+
+    def top(cid: str) -> str:
+        parent = by_id[cid].parent_id
+        return cid if parent is None or cid in raised else parent
+
     for c in answer.candidates:
         cid = c.mcu.mcu_id
         if cid in attached:
-            tops = (by_id[i].parent_id or i for i in c.carried_by)
-            homes[cid] = tuple(dict.fromkeys(tops))
-        elif c.parent_id is not None:
-            homes[cid] = (c.parent_id,)
+            homes[cid] = tuple(dict.fromkeys(top(i) for i in c.carried_by))
         else:
-            homes[cid] = (cid,)
+            homes[cid] = (top(cid),)
     return homes
 
 
@@ -234,7 +250,7 @@ def validate_typed(answer: TypedDecomposition, original: str) -> None:
     top_ids = {c.mcu.mcu_id for c in answer.candidates if c.parent_id is None} - attached
     if len(top_ids) > TOP_LEVEL_LIMIT:
         raise ValueError(TOO_MANY_TOP_LEVEL)
-    homes = _homes(answer)
+    homes = _homes(answer, promote=False)  # the whole-idea members as answered
     wholes = [k for k in answer.combinations if k.whole_idea]
     if (len(top_ids) >= 2 and len(wholes) != 1) or len(wholes) > 1:
         raise ValueError(WHOLE_IDEA_COUNT)
@@ -381,15 +397,16 @@ def fold_with_notes(
     homes = _homes(answer)
     steps = attached_steps(answer)
     attached = {c.mcu.mcu_id for c in steps}
+    raised = promoted_sub_parts(answer)
     subs: dict[str, list[TypedCandidate]] = {}
     for c in answer.candidates:
-        if c.parent_id is not None:
+        if c.parent_id is not None and c.mcu.mcu_id not in raised:
             subs.setdefault(c.parent_id, []).append(c)
     rows: list[TypedRow] = []
     notes: list[FoldNote] = []
     parts: dict[str, _Part] = {}
     for c in answer.candidates:
-        if c.parent_id is not None or c.mcu.mcu_id in attached:
+        if (c.parent_id is not None and c.mcu.mcu_id not in raised) or c.mcu.mcu_id in attached:
             continue
         part = _Part(
             c,
@@ -416,7 +433,18 @@ def fold_with_notes(
         rows.append(TypedRow(c.mcu.mcu_id, c.kind, 1, "", len(c.behaviours), 0))
         parts[c.mcu.mcu_id] = part
 
-    whole_ids = [k.combination.combination_id for k in answer.combinations if k.whole_idea]
+    def held(k: TypedCombination) -> tuple[str, ...]:
+        members = (*k.combination.member_ids, *(raised if k.whole_idea else ()))
+        return tuple(dict.fromkeys(h for m in members for h in homes.get(m, (m,))))
+
+    wholes = [k for k in answer.combinations if k.whole_idea]
+    # MAT-1: where the whole idea lands: its combination, or the one part it folds into.
+    whole_dest = ""
+    if wholes:
+        whole_members = held(wholes[0])
+        whole_dest = (
+            whole_members[0] if len(whole_members) == 1 else wholes[0].combination.combination_id
+        )
     step_features: list[MCUFeature] = []
     step_support: tuple[str, ...] = ()
     for c in steps:
@@ -425,10 +453,13 @@ def fold_with_notes(
         quotes = (*c.source_support, *c.behaviours)
         first = parts[homes[sid][0]]
         first.questions += [q for q in c.unresolved_questions if q not in first.questions]
-        if whole_ids:
+        if whole_dest and whole_dest not in parts:
             step_features += facts
             step_support = _with_support(step_support, quotes)
-            went_to = whole_ids[0]
+            went_to = whole_dest
+        elif whole_dest:  # the whole idea folds into one part: the step is that part's
+            parts[whole_dest].add(facts, quotes)
+            went_to = whole_dest
         else:  # one top-level part: the step is that part's
             first.add(facts, quotes)
             went_to = homes[sid][0]
@@ -439,11 +470,17 @@ def fold_with_notes(
     groups: dict[frozenset[str], _Group] = {}
     for k in answer.combinations:
         cid = k.combination.combination_id
-        members: tuple[str, ...] = tuple(
-            dict.fromkeys(h for m in k.combination.member_ids for h in homes.get(m, (m,)))
-        )
+        members: tuple[str, ...] = held(k)
         if len(members) == 1:
             only = members[0]
+            if k.whole_idea:  # MAT-1: its operation sentences stay, on that part
+                parts[only].add(
+                    [
+                        MCUFeature(feature_id=f"step:{reading}:{n}", concept=s.quote)
+                        for n, s in enumerate(k.operation, 1)
+                    ],
+                    tuple(s.quote for s in k.operation),
+                )
             parts[only].add(
                 [
                     MCUFeature(feature_id=f"assembly:{cid}:{n}", concept=t)
@@ -555,6 +592,7 @@ def typed_record(
         "sub_parts": sum(1 for c in answer.candidates if c.parent_id is not None),
         "rows": [row.record() for row in rows],
         "fold_notes": [note.record() for note in notes],
+        "promoted_sub_parts": list(promoted_sub_parts(answer)),
     }
 
 

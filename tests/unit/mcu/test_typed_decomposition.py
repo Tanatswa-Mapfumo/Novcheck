@@ -37,8 +37,19 @@ TEXT = (
     "The valve never opens while the pump runs. "
     "Step 1: the pump draws water from the tank. "
     "Step 2: rinse the carbon layer with clean water. "
-    "First sensor reads the tank level. Only indoors."
+    "First sensor reads the tank level. A tank holds the water. A hose links the pump. "
+    "A lid covers the tank. A meter shows the flow. Only indoors."
 )
+# Four more top-level parts, so the base answer stands at the limit of 8 and its
+# sub-part stays a sub-part (option A review MAT-2: below 8 a sub-part is promoted).
+FILLERS = (
+    ("mcu_tank", "Tank", "A tank holds the water.", "tank"),
+    ("mcu_hose", "Hose", "A hose links the pump.", "hose"),
+    ("mcu_lid", "Lid", "A lid covers the tank.", "lid"),
+    ("mcu_meter", "Meter", "A meter shows the flow.", "meter"),
+)
+FILLER_IDS = [f[0] for f in FILLERS]
+BASE = ["mcu_pump", "mcu_filter", "mcu_valve", "mcu_rinse", *FILLER_IDS]
 DRAW = "Step 1: the pump draws water from the tank."
 
 
@@ -141,12 +152,13 @@ def answer(**changes: Any) -> dict[str, Any]:
                 ["Step 2: rinse the carbon layer with clean water."],
                 kind="METHOD_STEP",
             ),
+            *(part(i, label, [text], features=((f"f_{w}", w),)) for i, label, text, w in FILLERS),
         ],
         "global_unknowns": [],
         "combinations": [
             combo(
                 "comb_whole",
-                ["mcu_pump", "mcu_filter", "mcu_valve", "mcu_rinse"],
+                list(BASE),
                 ["A pump moves water through a filter."],
                 whole=True,
                 operation=((DRAW, ("mcu_pump",)),),
@@ -195,13 +207,20 @@ def test_a_good_answer_passes_v4_checks_and_the_typed_checks():
     validate_decomposition(flat, TEXT)
     validate_part_scope(flat, idea())
     validate_typed(model, TEXT)
-    assert ids(flat) == ["mcu_pump", "mcu_filter", "mcu_carbon", "mcu_valve", "mcu_rinse"]
+    assert ids(flat) == [
+        "mcu_pump",
+        "mcu_filter",
+        "mcu_carbon",
+        "mcu_valve",
+        "mcu_rinse",
+        *FILLER_IDS,
+    ]
 
 
 def test_the_fold_keeps_every_quote_and_lists_depth():
     folded, rows = fold(typed(answer()))
     validate_decomposition(folded, TEXT)
-    assert ids(folded) == ["mcu_pump", "mcu_filter", "mcu_valve", "mcu_rinse"]
+    assert ids(folded) == BASE
     by_id = {c.mcu.mcu_id: c for c in folded.candidates}
     valve = by_id["mcu_valve"]
     assert ("behaviour:1", "The valve never opens while the pump runs.") in {
@@ -238,7 +257,7 @@ def test_c1_c2_c3_a_step_the_model_tied_is_attached_with_everything_it_states():
     assert features["step:A:mcu_draw:f_draw"] == "draws water"
     assert features["step:A:mcu_draw:f_tank"] == "tank"
     assert DRAW in whole.source_support
-    assert set(whole.combination.member_ids) == {"mcu_pump", "mcu_filter", "mcu_valve", "mcu_rinse"}
+    assert set(whole.combination.member_ids) == set(BASE)
     # Condition 3: the step's facts go to the whole idea, never onto the component.
     pump = next(c for c in folded.candidates if c.mcu.mcu_id == "mcu_pump")
     assert [f.feature_id for f in pump.mcu.features] == ["f_pump"]
@@ -266,6 +285,8 @@ def test_c1_only_a_method_step_can_be_tied(kind):
 def test_c1_a_component_worded_as_a_step_is_never_folded():
     """Round 3 NEW-1: a component whose sentences all read like steps stays a part."""
     data = answer()
+    data["candidates"] = [c for c in data["candidates"] if c["mcu"]["mcu_id"] != "mcu_meter"]
+    data["combinations"][0]["combination"]["member_ids"].remove("mcu_meter")
     data["candidates"].append(
         part(
             "mcu_sensor",
@@ -328,31 +349,103 @@ def test_functions_stand_as_parts():
 
 
 def test_the_limit_of_8_has_sub_parts_as_its_way_out_and_attached_steps_do_not_count():
-    extra = [
-        part(
-            f"mcu_x{n}",
-            f"Extra {n}",
-            ["A pump moves water through a filter."],
-            features=((f"f_x{n}", "pump"),),
-        )
-        for n in range(5)
-    ]
+    extra = part(
+        "mcu_x", "Extra", ["A pump moves water through a filter."], features=(("f_x", "pump"),)
+    )
     data = answer()
-    data["candidates"] += extra
-    data["combinations"][0]["combination"]["member_ids"] += [f"mcu_x{n}" for n in range(5)]
+    data["candidates"].append(extra)
+    data["combinations"][0]["combination"]["member_ids"].append("mcu_x")
     assert refused(data) == TOO_MANY_TOP_LEVEL  # 9 top-level
     data = with_draw(answer(), carried_by=("mcu_pump",))
-    data["candidates"] += extra[:4]
-    data["combinations"][0]["combination"]["member_ids"] += [f"mcu_x{n}" for n in range(4)]
-    validate_typed(typed(data), TEXT)  # 9 listed, one attached: 8 top-level
+    validate_typed(typed(data), TEXT)  # 9 top-level listed, one attached: 8
     data = answer()
-    for c in extra:
-        c["parent_id"] = "mcu_pump"
-    data["candidates"] += extra
+    extra["parent_id"] = "mcu_pump"
+    data["candidates"].append(extra)
     model = typed(data)
     validate_typed(model, TEXT)
     folded, rows = fold(model)
-    assert len(folded.candidates) == 4 and sum(1 for r in rows if r.depth == 2) == 6
+    assert ids(folded) == BASE and sum(1 for r in rows if r.depth == 2) == 2
+
+
+def test_mat2_below_the_limit_a_sub_part_stays_a_target():
+    """Option A review MAT-2: parent_id is the way out of the limit only. Below 8 the
+    first answered sub-parts stay top-level parts (in answer order), so a function or
+    component given a parent is still judged on its own; the rest stay sub-parts."""
+    data = answer()
+    for drop in ("mcu_lid", "mcu_meter"):
+        data["candidates"] = [c for c in data["candidates"] if c["mcu"]["mcu_id"] != drop]
+        data["combinations"][0]["combination"]["member_ids"].remove(drop)
+    data["candidates"] += [
+        part(
+            "mcu_sense",
+            "Sense",
+            ["First sensor reads the tank level."],
+            kind="FUNCTION",
+            parent="mcu_valve",
+            features=(("f_sense", "tank level"),),
+        ),
+        part(
+            "mcu_cap",
+            "Cap",
+            ["A lid covers the tank."],
+            parent="mcu_pump",
+            features=(("f_cap", "lid"),),
+        ),
+    ]
+    model = typed(data)
+    validate_typed(model, TEXT)  # 6 top-level as answered, three sub-parts
+    folded, rows, _ = fold_with_notes(model)
+    # Room for two: carbon and sense are raised in answer order; cap stays a sub-part.
+    assert ids(folded) == [
+        "mcu_pump",
+        "mcu_filter",
+        "mcu_carbon",
+        "mcu_valve",
+        "mcu_rinse",
+        "mcu_tank",
+        "mcu_hose",
+        "mcu_sense",
+    ]
+    (whole,) = folded.combinations
+    assert {"mcu_carbon", "mcu_sense"} <= set(whole.combination.member_ids)
+    assert {r.item_id: (r.depth, r.parent) for r in rows}["mcu_cap"] == (2, "mcu_pump")
+    assert typed_record(model, rows)["promoted_sub_parts"] == ["mcu_carbon", "mcu_sense"]
+
+
+def test_mat1_with_one_part_the_whole_ideas_step_and_operation_stay_on_it():
+    text = "A pump moves water. Step 1: the pump draws water from the tank. A lid covers the tank."
+    step = part(
+        "mcu_draw",
+        "Draw",
+        [DRAW],
+        kind="METHOD_STEP",
+        carried_by=("mcu_pump",),
+        features=(("f_draw", "draws water"),),
+    )
+    data = answer(
+        candidates=[
+            part("mcu_pump", "Pump", ["A pump moves water."], features=(("f_pump", "pump"),)),
+            step,
+        ],
+        combinations=[
+            combo(
+                "comb_whole",
+                ["mcu_pump", "mcu_draw"],
+                ["A pump moves water."],
+                whole=True,
+                operation=(("A lid covers the tank.", ("mcu_pump",)),),
+            )
+        ],
+    )
+    model = typed(data)
+    validate_typed(model, text)
+    folded, _, notes = fold_with_notes(model)
+    (pump,) = folded.candidates
+    fids = {f.feature_id: f.concept for f in pump.mcu.features}
+    assert fids["step:A:mcu_draw"] == DRAW and fids["step:A:mcu_draw:f_draw"] == "draws water"
+    assert fids["step:A:1"] == "A lid covers the tank."
+    assert {DRAW, "A lid covers the tank."} <= set(pump.source_support)
+    assert notes[0].went_to == "mcu_pump"
 
 
 @pytest.mark.parametrize(
@@ -466,7 +559,7 @@ def test_a_combination_that_becomes_a_copy_is_merged_with_its_quotes():
     data["combinations"].append(
         combo(
             "comb_again",
-            ["mcu_pump", "mcu_filter", "mcu_valve", "mcu_rinse"],
+            list(BASE),
             ["The filter holds a carbon layer."],
         )
     )
@@ -535,7 +628,7 @@ def test_the_record_holds_ids_and_counts_only_and_the_idea_kind_note_counts_disa
     model = typed(with_draw(answer(), carried_by=("mcu_pump",)))
     _, rows = fold(model)
     record = typed_record(model, rows)
-    assert record["idea_kind"] == "DEVICE" and record["top_level_parts"] == 4
+    assert record["idea_kind"] == "DEVICE" and record["top_level_parts"] == 8
     assert record["fold_notes"][0]["item_id"] == "mcu_draw"
     text = json.dumps(record)
     assert "pump moves" not in text and "draws water" not in text
