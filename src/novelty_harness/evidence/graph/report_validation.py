@@ -1,6 +1,7 @@
 """Shared in-transaction report closure validation; no semantic calls or providers."""
 
 from collections.abc import Callable
+from functools import partial
 
 from sqlalchemy.orm import Session
 
@@ -8,6 +9,14 @@ from novelty_harness.evidence.graph.assessment_view import Phase6AssessmentView
 from novelty_harness.reporting.artifacts import (
     ReportAttemptState,
     ReportStatusEvent,
+)
+from novelty_harness.reporting.check_memo import (
+    active,
+    bundle_key,
+    forget_bundles,
+    keyed,
+    memoized,
+    model_key,
 )
 from novelty_harness.reporting.ir import (
     CompiledAssessmentReport,
@@ -21,6 +30,7 @@ from novelty_harness.reporting.rendering import (
     validation_yaml_projection,
 )
 from novelty_harness.reporting.repository import ReportAuthorityError
+from novelty_harness.runtime.tracing.hashing import canonical_hash
 
 
 def validate_compiled_report_in_session(
@@ -69,7 +79,23 @@ def validate_compiled_report_in_session(
                 and a.document.next_state == ReportAttemptState.ACCEPTED
             )
         )
-        validate_report_ir(proposed.ir, bundle, compilation, closure)
+        # ADR-135: with the memo open, the IR check and the render parity below run
+        # once per identical report, bundle, compilation and artifact closure.
+        report_key = (
+            keyed(
+                canonical_hash(proposed.model_dump(mode="json")),
+                bundle_key(bundle),
+                model_key(compilation),
+                tuple(a.artifact_id for a in closure),
+            )
+            if active()
+            else None
+        )
+        memoized(
+            "report_ir",
+            report_key,
+            partial(validate_report_ir, proposed.ir, bundle, compilation, closure),
+        )
         expected = (
             *proposed.ir.source_dependency_manifest,
             *proposed.ir.report_artifact_dependencies,
@@ -84,11 +110,20 @@ def validate_compiled_report_in_session(
         ):
             raise ReportAuthorityError("compiled method, configuration or execution refs differ")
         del bundle, artifacts, closure, provenance, expected
-        with validation_yaml_projection():
-            renditions = render_compiled_report(
-                proposed, renderer_version=compilation.options.render_policy_version
-            )
-            validate_rendition_parity(proposed, renditions)
+        forget_bundles()
+        renderer_version = compilation.options.render_policy_version
+
+        def parity() -> bool:
+            with validation_yaml_projection():
+                renditions = render_compiled_report(proposed, renderer_version=renderer_version)
+                validate_rendition_parity(proposed, renditions)
+            return True
+
+        memoized(
+            "rendition_parity",
+            None if report_key is None else (report_key[0], renderer_version),
+            parity,
+        )
         return proposed, current
     except ValueError as error:
         if isinstance(error, ReportAuthorityError):

@@ -20,6 +20,11 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         default="all",
         help="core: skip tests listed in tests/slow_tests.txt; slow: run only those",
     )
+    parser.addoption(
+        "--report-check-memo",
+        action="store_true",
+        help="ADR-135: run every test with the report check memo open",
+    )
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
@@ -40,3 +45,28 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     if dropped:
         config.hook.pytest_deselected(items=dropped)
         items[:] = kept
+
+
+_MEMO_COUNTS = {"reused": 0, "computed": 0}
+
+
+@pytest.fixture(autouse=True)
+def _report_check_memo(request: pytest.FixtureRequest):  # type: ignore[no-untyped-def]
+    """ADR-135: with --report-check-memo, every check must still pass or fail as without it."""
+    if not request.config.getoption("--report-check-memo"):
+        yield
+        return
+    from novelty_harness.reporting.check_memo import report_check_memo
+
+    with report_check_memo() as memo:
+        yield
+        _MEMO_COUNTS["reused"] += memo.hits
+        _MEMO_COUNTS["computed"] += memo.misses
+
+
+def pytest_terminal_summary(terminalreporter, config) -> None:  # type: ignore[no-untyped-def]
+    if config.getoption("--report-check-memo"):
+        terminalreporter.write_line(
+            f"report-check-memo-v1: {_MEMO_COUNTS['reused']} reused, "
+            f"{_MEMO_COUNTS['computed']} computed"
+        )

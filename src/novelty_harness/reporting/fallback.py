@@ -12,6 +12,7 @@ from novelty_harness.adjudication.roles import DefenseCase, ProsecutionCase
 from novelty_harness.domain.reporting import CANONICAL_QUESTIONS
 from novelty_harness.evidence.passages.models import PassageRecord
 from novelty_harness.reporting.bundle import ReportBundle, is_role_ref, native_ref, role_ref
+from novelty_harness.reporting.check_memo import active, bundle_key, keyed, memoized, model_key
 from novelty_harness.reporting.claims import (
     ClaimBasisLink,
     ClaimTarget,
@@ -707,7 +708,12 @@ def validate_fallback_section(
     section: VerifiedSection, bundle: ReportBundle, compilation: ReportCompilationRecord
 ) -> None:
     section = VerifiedSection.model_validate(section.model_dump(mode="json"))
-    expected = render_fallback_section(bundle, compilation, question_id=section.draft.question_id)
+    question_id = section.draft.question_id
+    expected = memoized(
+        "fallback_section",
+        keyed(bundle_key(bundle), model_key(compilation) if active() else None, question_id),
+        lambda: render_fallback_section(bundle, compilation, question_id=question_id),
+    )
     if section != expected:
         raise ReportProposalError("fallback differs from exact pinned transformation")
 

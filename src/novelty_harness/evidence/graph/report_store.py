@@ -39,6 +39,7 @@ from novelty_harness.reporting.artifacts import (
     report_status_event_id,
 )
 from novelty_harness.reporting.bundle import ReportBundle
+from novelty_harness.reporting.check_memo import active, bundle_key, keyed, memoized, model_key
 from novelty_harness.reporting.claims import ClaimExtractionProposal, validate_claim_extraction
 from novelty_harness.reporting.drafts import (
     SectionDraft,
@@ -469,7 +470,11 @@ def _validate_artifact_bindings(
         if artifact.method_version != "p8-plan-firewall-v1":
             raise ReportAuthorityError("validated plan firewall method differs")
         if document.origin == "COVERAGE_FALLBACK":
-            expected = build_coverage_plan(bundle, compilation)
+            expected = memoized(
+                "coverage_plan",
+                keyed(bundle_key(bundle), model_key(compilation) if active() else None),
+                lambda: build_coverage_plan(bundle, compilation),
+            )
         else:
             proposal = ReportPlanProposal(
                 scope=document.scope,
