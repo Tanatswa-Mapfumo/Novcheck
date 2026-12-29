@@ -78,12 +78,14 @@ from novelty_harness.mcu.reference_prompts import (
     REFERENCE_A_VERSION,
     REFERENCE_B_VERSION,
 )
-from novelty_harness.ports.llm import LLMProvider
+from novelty_harness.ports.llm import LLMProvider, UnreadableAnswer, UnreadableAnswerSource
 from novelty_harness.ports.models import ContextBlock, LLMCallConfig, StructuredResult
 from novelty_harness.runtime.semantic.fault_text import describe as describe_faults
 from novelty_harness.runtime.semantic.reask import (
     STEP_POLICY,
     STEP_VERDICT_CATEGORY,
+    UNREADABLE_CATEGORY,
+    UNREADABLE_NOTE,
     FactsUnreadable,
     StepVerdictChanged,
 )
@@ -394,6 +396,14 @@ class _Capture:
     def __init__(self, provider: LLMProvider) -> None:
         self.provider = provider
         self.result: StructuredResult | None = None
+        # ADR-139: pass the provider's kept unreadable answers on (opt-in only, so
+        # without the rule no kept answer is read and nothing changes).
+        self.forward_unreadable = False
+
+    def unreadable_answer(self, request_hash: str) -> UnreadableAnswer | None:
+        if not self.forward_unreadable or not isinstance(self.provider, UnreadableAnswerSource):
+            return None
+        return self.provider.unreadable_answer(request_hash)
 
     @property
     def name(self) -> str:
@@ -579,8 +589,13 @@ class AlphaSemanticRunner(SemanticRunner):
         *,
         recovery_dir: Path,
         step_guards: bool = False,
+        decomposition_unreadable_retry: bool = False,
     ) -> None:
         self.capture = _Capture(provider)
+        # ADR-139 (Proposed, opt-in): one retry of an unreadable decomposition answer
+        # (cut off, or not one JSON object), within the loop's three attempts.
+        self.decomposition_unreadable_retry = decomposition_unreadable_retry
+        self.capture.forward_unreadable = decomposition_unreadable_retry
         super().__init__(self.capture, config)
         self.recovery_dir = recovery_dir
         # ADR-056 (reference profile only): a sufficiency re-proposal may not change
@@ -835,6 +850,7 @@ class AlphaSemanticRunner(SemanticRunner):
         guard_review = self.step_guards and spec.task_name == "review_mcu_structure"
         review_pinned: dict[str, tuple[bool | None, str]] = {}
         last_attempt = 3
+        unreadable_retried = False  # ADR-139: at most one per step
         for attempt in range(1, 4):
             offset = len(self.audits)
             blocks = (*context, *named_blocks, *((rejected,) if rejected is not None else ()))
@@ -891,6 +907,46 @@ class AlphaSemanticRunner(SemanticRunner):
                     raise RuntimeError("native recovery invocation/audit binding failed") from error
                 audit = audits[0]
                 if audit.validation_state == "PROVIDER_FAILURE":
+                    kept = (
+                        error.unreadable
+                        if isinstance(error, SemanticOutputValidationError)
+                        else None
+                    )
+                    if (
+                        self.decomposition_unreadable_retry
+                        and spec.output_model is MCUDecomposition
+                        and spec.task_name in {"decompose_a", "decompose_b"}
+                        and kept is not None
+                        and kept.kind in {"OUTPUT_LIMIT", "UNPARSABLE"}
+                        and not unreadable_retried
+                        and attempt < last_attempt
+                    ):
+                        # ADR-139: the answer is not shown; the earlier rejection (if
+                        # any) and its rejected proposal stay, so retention still holds.
+                        unreadable_retried = True
+                        self._append_recovery_row(
+                            {
+                                "policy": POLICY,
+                                "task": spec.task_name,
+                                "attempt": attempt,
+                                "max_attempts": last_attempt,
+                                "will_retry": True,
+                                "error_type": type(error).__name__,
+                                "native_category": UNREADABLE_CATEGORY,
+                                "unreadable_kind": kept.kind,
+                                "schema_issues": [],
+                                "semantic_request_hash": audit.request_hash,
+                                "provider_request_hash": audit.call.request_hash,
+                                "response_hash": audit.response_hash,
+                            }
+                        )
+                        feedback = (
+                            feedback
+                            + f"\nRecovery policy {POLICY}: the preceding answer could not "
+                            "be read; it is not shown. This is the only retry of an unreadable "
+                            f"answer. Rejection category {UNREADABLE_CATEGORY}: {UNREADABLE_NOTE}"
+                        )
+                        continue
                     raise
                 issues = (
                     _safe_schema_issues(error, spec.output_model)

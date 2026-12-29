@@ -1,0 +1,56 @@
+"""ADR-139: the answer recovery rules are opt-in, named by the record, reference only."""
+
+import pytest
+from pydantic import ValidationError
+
+from novelty_harness.web.config import ANSWER_RECOVERY_RULES, AlphaSettings
+from scripts import live_smoke
+from tests.unit.web.test_live_smoke_kit import SECRETS, approval, by_name, namespace
+
+RUN = {"cap": 33, "deadline": 5400, "prior_calls": 136}
+
+
+def test_both_lists_of_rule_names_agree():
+    assert live_smoke.ANSWER_RECOVERY_RULES == ANSWER_RECOVERY_RULES
+
+
+def test_settings_accept_known_rules_on_the_reference_profile_only():
+    base = {**SECRETS, "_env_file": None, "execution_profile": "private-alpha-reference-batch-v1"}
+    settings = AlphaSettings(**base, answer_recovery=",".join(ANSWER_RECOVERY_RULES))
+    assert settings.answer_recovery_names == tuple(sorted(ANSWER_RECOVERY_RULES))
+    assert AlphaSettings(**base).answer_recovery_names == ()
+    with pytest.raises(ValidationError, match="answer recovery"):
+        AlphaSettings(**base, answer_recovery="retry-everything-v1")
+    with pytest.raises(ValidationError, match="answer recovery"):
+        AlphaSettings(**SECRETS, _env_file=None, answer_recovery=ANSWER_RECOVERY_RULES[0])
+
+
+def test_the_kit_sets_the_rules_only_when_named():
+    assert live_smoke.ANSWER_RECOVERY_KEY not in live_smoke.overrides(33, 5400)
+    values = live_smoke.overrides(33, 5400, answer_recovery=tuple(reversed(ANSWER_RECOVERY_RULES)))
+    assert values[live_smoke.ANSWER_RECOVERY_KEY] == ",".join(sorted(ANSWER_RECOVERY_RULES))
+    with pytest.raises(ValueError, match="answer recovery"):
+        live_smoke.overrides(33, 5400, answer_recovery=("retry-everything-v1",))
+
+
+def test_the_record_must_name_exactly_the_rules_of_the_run():
+    rules = tuple(ANSWER_RECOVERY_RULES)
+    assert live_smoke.validate_approval(approval(), **RUN) == []
+    assert any(
+        "answer_recovery" in p
+        for p in live_smoke.validate_approval(approval(), **RUN, answer_recovery=rules)
+    )
+    named = approval(answer_recovery=sorted(rules))
+    assert live_smoke.validate_approval(named, **RUN, answer_recovery=rules) == []
+    assert any("answer_recovery" in p for p in live_smoke.validate_approval(named, **RUN))
+
+
+def test_preflight_lists_the_rules_only_when_named(tmp_path):
+    plain, _ = live_smoke.preflight(namespace(tmp_path))
+    assert "answer_recovery" not in by_name(plain)
+    checks, facts = live_smoke.preflight(
+        namespace(tmp_path, answer_recovery=list(ANSWER_RECOVERY_RULES))
+    )
+    assert by_name(checks)["answer_recovery"].ok
+    overlay = facts["effective_overlay"]
+    assert overlay[live_smoke.ANSWER_RECOVERY_KEY] == ",".join(sorted(ANSWER_RECOVERY_RULES))
