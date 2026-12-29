@@ -20,7 +20,8 @@ The run settings already accept `deepseek-flash` and `deepseek-v4-pro` (`web/con
 
    A model not in the table is refused before the pre-flight, and `overrides()` refuses it too.
 3. **Any model other than the default** takes its prices from the table alone. Price arguments are refused, even one of the two. The kit uses the off-peak pair, or the peak pair when a peak-hours permission is named; the existing peak record check then requires the record's peak prices to equal it. The pre-flight facts name the model and its prices.
-4. **The default model is unchanged.** It still takes the price arguments as before, with no new check line and no new fact. Its overlay, record check and spend check are byte-identical. The table's Pro row is documentation for now: enforcing it on Pro would change Pro's command line, so that is left for its own decision.
+4. **The default model is unchanged except for a price floor.** It still takes the price arguments as before, with no new check line and no new fact, and its overlay, record check and spend check are byte-identical. Round 2 (the Mac's m1): a Pro price argument below the table's Pro price for the window (off-peak, or peak when a permission is named) is refused, because a low price would under-count spend against the run's limit. Prices at or above the table pass as before.
+5. **Pro-only tools refuse a job whose model is not shown to be Pro** (round 2, the Mac's m2). The continuation and final-stage probe tools read the models from the job's live usage journal and its end-of-run observations (`model-usage-live.jsonl`, `model-observations.jsonl`). They refuse when either names another model, when neither file exists, or when a row names no model. Every real job writes its observations at the end of the run; on the Mac, check that the job folders these tools will read (frozen run 15, run 18) hold one of the two files.
 
 ## Review
 
@@ -42,6 +43,8 @@ The batch says nothing about judges, search critics or Phase 7 roles; each needs
 - One probe sample (run 18's tokens: about 177,000 input and 85,000 output): about 0.08 dollars on Flash, against about 0.285 on Pro, off-peak.
 - 5 Flash samples: about 0.40 dollars and 40 calls. A ceiling of 1.00 dollar is suggested for the card.
 
+Round 2 (the Mac's partial review by reading, 18:39 UTC 29 Dec): m1 and m2 fixed as items 4 and 5, with tests; m3, the Flash prices, checked by the Mac against the pricing page of 28 December (0.15 and 0.60 off-peak, doubled at peak) and matching the table. The run 11 test job now carries an observations file naming Pro, as a real job does.
+
 ## Risks
 
 - The table goes stale if DeepSeek changes its prices. The kit then over-states or under-states spend. Read the pricing page again before each Flash card, and change the table only by a commit.
@@ -53,6 +56,8 @@ The batch says nothing about judges, search critics or Phase 7 roles; each needs
 - the default is unchanged, and keeps its price arguments and facts;
 - an unknown model is refused, by the script and by `overrides()`;
 - Flash refuses price arguments, takes the off-peak or peak pair from the table, and names model and prices in the facts and the overlay;
-- the record must name the run's model.
+- the record must name the run's model;
+- Pro price arguments below the table are refused, at or above pass;
+- a job with no journal, a row without a model, or another model is refused by the Pro-only tools.
 
 The existing kit tests (`test_live_smoke_kit`, `test_part_scope_kit`, `test_peak_hours_permission_worker`, `test_search_review_failure_permission`) pass unchanged: 94 passed.

@@ -72,7 +72,14 @@ def test_the_flash_overlay_reaches_the_settings(tmp_path) -> None:
 def test_pro_only_tools_refuse_a_job_another_model_ran(tmp_path) -> None:
     import json
 
-    assert live_smoke.other_model_refusal(tmp_path) is None  # no journal: nothing to check
+    # Mac m2: no journal means the model cannot be shown, so the job is refused.
+    assert "unknown" in (live_smoke.other_model_refusal(tmp_path) or "")
+    observed = tmp_path / "model-observations.jsonl"
+    observed.write_text(json.dumps({"actual_model": "deepseek-v4-pro"}) + "\n")
+    assert live_smoke.other_model_refusal(tmp_path) is None
+    observed.write_text(json.dumps({"tokens": 3}) + "\n")  # a row without a model
+    assert "unknown" in (live_smoke.other_model_refusal(tmp_path) or "")
+    observed.unlink()
     journal = tmp_path / "model-usage-live.jsonl"
     journal.write_text(json.dumps({"actual_model": "deepseek-v4-pro"}) + "\n")
     assert live_smoke.other_model_refusal(tmp_path) is None
@@ -88,3 +95,24 @@ def test_the_paid_run_compares_the_effective_model_with_the_run_model() -> None:
     source = inspect.getsource(live_smoke.paid_run)
     wanted = source.split("wanted = (", 1)[1].split("    )", 1)[0]
     assert 'getattr(args, "model", MODEL)' in wanted
+
+
+def test_pro_price_arguments_are_never_below_the_table(tmp_path) -> None:
+    """Mac m1: a low Pro price would under-count spend against the run's limit."""
+    low = namespace(
+        tmp_path, model="deepseek-v4-pro", price_input_per_mtok=0.10, price_output_per_mtok=1.98
+    )
+    assert "below" in (live_smoke.resolve_model_prices(low) or "")
+    high = namespace(
+        tmp_path, model="deepseek-v4-pro", price_input_per_mtok=0.70, price_output_per_mtok=2.50
+    )
+    assert live_smoke.resolve_model_prices(high) is None
+    assert (high.price_input_per_mtok, high.price_output_per_mtok) == (0.70, 2.50)
+    peak_low = namespace(
+        tmp_path,
+        model="deepseek-v4-pro",
+        price_input_per_mtok=0.66,
+        price_output_per_mtok=1.98,
+        peak_hours_permission="owner card",
+    )
+    assert "peak" in (live_smoke.resolve_model_prices(peak_low) or "")
