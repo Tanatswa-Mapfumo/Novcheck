@@ -261,7 +261,7 @@ def shape_of(answer: TypedDecomposition) -> Shape:
     cid = f"comb_whole_{wid}"
     while cid in taken:
         cid += "_"
-    # Lift review m3: the questions actually added to the reading's unknowns.
+    # Wrapper review m3: the questions actually added to the reading's unknowns.
     moved = _new_unknowns(
         answer.global_unknowns,
         (
@@ -292,8 +292,8 @@ def _new_unknowns(known: tuple[str, ...], questions: Iterable[str]) -> list[str]
 def _wrapper_features(w: TypedCandidate, reading: str) -> list[MCUFeature]:
     """The wrapper's facts as whole-idea features, and each of its links between its own
     features as a feature in its own words (build thread change 1: a link a source had
-    to show stays something a source has to show). Named by reading (lift review MAT-1
-    of the wrapper round, as steps are), so two readings' wrappers never collide when
+    to show stays something a source has to show). Named by reading (wrapper review MAT-1;
+    as steps are), so two readings' wrappers never collide when
     reconciliation merges equal whole-idea combinations; links have their own
     namespace, so no feature id of the wrapper can collide with one."""
     wid = w.mcu.mcu_id
@@ -328,7 +328,7 @@ def reshape(answer: TypedDecomposition) -> tuple[TypedDecomposition, Shape]:
             unknowns = _new_unknowns(tuple(unknowns), c.unresolved_questions)
             continue
         if cid in lifted:
-            # Lift review m2: a lifted sub-part keeps its answered parent's questions,
+            # Wrapper review m2: a lifted sub-part keeps its answered parent's questions,
             # which reached its content before the lift (strict side).
             inherited = by_id[c.parent_id].unresolved_questions if c.parent_id else ()
             questions = list(c.unresolved_questions)
