@@ -15,8 +15,14 @@ sequence when all of these hold:
 2. no candidate of the other reading quotes a sentence a step quotes, unless it is itself
    a step of a sequence that folds there (a sentence the other reading makes a part of its own keeps
    the steps where they are);
-3. the reading has exactly one other combination (the device), and that combination
-   keeps at least two members that are not steps.
+3. the reading has exactly one other combination (the device), which keeps at least two
+   members that are not steps and has a link of its own between two of its members
+   (shape alone cannot tell steps from components; the device is the one with structure),
+   and every member of which shares text with a part of the other reading that is not a
+   step there (both readings agree the device's members are parts).
+
+A sentence counts as shared when one quote holds the other, or a run of words they share
+covers at least half of the shorter quote.
 
 A sequence is folded into the device: its steps leave the parts, the sequence leaves
 the combinations, and every feature of every step (and any feature already carried onto
@@ -26,6 +32,7 @@ Nothing is dropped: each step is recorded as an element of the device and listed
 report with the depth it received. Otherwise everything stays as it was (the safe side).
 """
 
+import re
 from dataclasses import dataclass
 from typing import Literal
 
@@ -58,6 +65,38 @@ class FoldedElement:
 
 def _inside(texts: tuple[str, ...], holders: tuple[str, ...]) -> bool:
     return bool(texts) and all(any(t in h for h in holders) for t in texts)
+
+
+_WORD = re.compile(r"[a-z0-9]+")
+
+
+def _longest_run(left: list[str], right: list[str]) -> int:
+    best = 0
+    previous = [0] * (len(right) + 1)
+    for word in left:
+        current = [0] * (len(right) + 1)
+        for j, other in enumerate(right, 1):
+            if word == other:
+                current[j] = previous[j - 1] + 1
+                best = max(best, current[j])
+        previous = current
+    return best
+
+
+def _shares_text(left: str, right: str) -> bool:
+    """One quote holds the other, or a run of words they share covers at least half of
+    the shorter one (review round 2: a partial overlap counts; a shared component name
+    alone does not)."""
+    if left in right or right in left:
+        return True
+    a, b = _WORD.findall(left.casefold()), _WORD.findall(right.casefold())
+    shorter = min(len(a), len(b))
+    return shorter > 0 and _longest_run(a, b) * 2 >= shorter
+
+
+def _has_member_link(k: CombinationCandidate) -> bool:
+    members = set(k.combination.member_ids)
+    return any(r.subject in members and r.object in members for r in k.combination.relationships)
 
 
 def _homes(d: MCUDecomposition, mcu_id: str) -> list[CombinationCandidate]:
@@ -122,8 +161,21 @@ def _fold(
         (device,) = devices
         if len([m for m in device.combination.member_ids if m not in steps_of]) < 2:
             continue
+        # Review round 2 (H1): shape alone cannot tell steps from components, so the
+        # device must be the one with structure: a link of its own between members.
+        if not _has_member_link(device):
+            continue
+        # ...and the other reading must list every device member as a part of its own
+        # (it shares text with a part there that is not a step), so the components are
+        # what both readings agree on (review round 2, H1).
+        if not all(
+            any(_shares_text(q, e) for q in by_id[m].source_support for e in elsewhere)
+            for m in device.combination.member_ids
+            if m in by_id
+        ):
+            continue
         if any(
-            q in e or e in q for m in members for q in by_id[m].source_support for e in elsewhere
+            _shares_text(q, e) for m in members for q in by_id[m].source_support for e in elsewhere
         ):
             continue
         did = device.combination.combination_id

@@ -161,3 +161,32 @@ def test_features_already_on_the_sequence_go_to_the_device() -> None:
     _, b, _ = apply_core_targets(_a(), _b(combos=[DEVICE, sequence]))
     (device,) = b.combinations
     assert "typed:B:mcu_c:F1" in [f.feature_id for f in device.combination.features]
+
+
+def test_components_never_fold_into_a_linked_step_combination() -> None:
+    """Review round 2 (H1): with no link in the device and a link between the steps,
+    the shape test alone would fold the components into the steps. The device must be
+    what the other reading lists as parts, so nothing folds here."""
+    bare_device = combo("comb_device", ["mcu_pump", "mcu_valve"], [f"{PUMP} {VALVE}"])
+    linked_steps = combo("comb_steps", ["mcu_s1", "mcu_s2"], [SEQ], [("mcu_s1", "mcu_s2")])
+    for a_parts in ([part("mcu_tank", ["The tank is steel."], ["tank"])], [*PARTS, *STEPS]):
+        a = reading("INDEPENDENCE_FOCUSED", a_parts, [])
+        _, b, rows = apply_core_targets(a, _b(combos=[bare_device, linked_steps]))
+        assert set(ids(b)[0]) >= {"mcu_pump", "mcu_valve"} and rows == ()
+
+
+def test_a_device_without_a_link_of_its_own_folds_nothing() -> None:
+    bare_device = combo("comb_device", ["mcu_pump", "mcu_valve"], [f"{PUMP} {VALVE}"])
+    _, b, rows = apply_core_targets(_a(), _b(combos=[bare_device, SEQUENCE]))
+    assert "mcu_s1" in ids(b)[0] and rows == ()
+
+
+def test_a_partial_overlap_with_a_part_of_the_other_reading_keeps_the_steps() -> None:
+    """Review round 2: a partial overlap with a part of the other reading."""
+    a = reading(
+        "INDEPENDENCE_FOCUSED",
+        [*PARTS, part("mcu_float", ["The pump runs until the float"], ["float"])],
+        [DEVICE],
+    )
+    _, b, rows = apply_core_targets(a, _b())
+    assert "mcu_s1" in ids(b)[0] and rows == ()

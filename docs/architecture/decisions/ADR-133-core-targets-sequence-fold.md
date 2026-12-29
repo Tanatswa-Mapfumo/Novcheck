@@ -21,7 +21,14 @@ Rule `core-targets-v1`, named in `verdict_rules`. It is applied to each reading 
 1. A combination is a **sequence** when all of these hold:
    - every member is a step: a member of this combination only, with at least one feature to carry and no open questions, named by no link of the combination, and every quote of it lies inside the combination's quotes. A step with no features stays a part: folded, it would be checked nowhere. A part's own links name features, never parts, so only combination links can name a step;
    - no candidate of the other reading quotes a step's sentence, unless that candidate is itself a step of a sequence that FOLDS there. The folds of the two readings are settled together: begin with every sequence that could fold, and drop any that does not, until nothing changes. So one reading never folds steps that the other keeps as parts, and true pairs still meet.
-2. A sequence folds into the **device** when its reading has exactly one other combination, which keeps at least two members.
+2. A sequence folds into the **device** when its reading has exactly one other combination, and that combination:
+   - keeps at least two members that are not steps;
+   - has a link of its own between two of its members;
+   - has every member sharing text with a part of the other reading that is not a step there.
+
+   Shape alone cannot tell steps from components. The device is the combination with structure whose members both readings list as parts.
+
+   A sentence counts as shared when one quote holds the other, or when a run of words they share covers at least half of the shorter quote.
    - The steps leave the parts and the sequence leaves the combinations.
    - Every feature of every step is carried onto the device, as ADR-128 carries features (feature id `seq:{reading}:{step}:{feature}`). Any feature already carried onto the sequence (ADR-128, ADR-130) moves with it. So a source must show them all before the device is found to exist. This is only stricter for the device.
 3. Nothing is dropped.
@@ -55,6 +62,8 @@ One adversarial round (cloud, 29 Dec) found three ways a step could be lost or a
 - a step with no features was folded with nothing carried;
 - features already carried onto the sequence were dropped.
 
+A second round confirmed those fixes and found that shape alone could pick the device itself as the "sequence". With no link in the device and a link between the steps, components would have folded into the steps. It also found that a partial quote overlap slipped past the cross-reading test. Both are fixed with tests: the device needs a member link and members the other reading lists as parts, and partial overlaps count. A four-words-in-a-row overlap was tried first and dropped, because on run 18 a shared component name in one step's quote blocked the fold.
+
 Minors fixed:
 
 - a dead check on parts' own links was removed;
@@ -66,6 +75,8 @@ Minors fixed:
 - **A step's own links leave with it.** The device keeps its own links, and the step's features stay checked on the device.
 - **A real component written as a step of the sequence is folded.** The cross-reading test keeps it when the other reading lists that sentence as a part. If both readings write it only as a step that folds, it is checked only through its features on the device.
 - **A typed constraint's record can name the sequence as where it was carried.** After the fold, those features are on the device. The record is not rewritten.
+- **When the other reading lists the step-like members as its parts and the device's members too,** the steps are quoted elsewhere and nothing folds (safe side). When neither reading's structure shows which combination is the device, nothing folds.
+- **The rule named without part-scope-v3 and the reference profile does nothing,** and the report then says the record could not be read. This is the same pattern as the sibling rules.
 - **A reading with two device-like combinations folds nothing.** This is the safe side; the count stays as today.
 
 ## Tests
@@ -79,6 +90,9 @@ Minors fixed:
 - A sequence folds only when the other reading folds its own (or has no such steps).
 - Steps with no features stay parts.
 - Features already on the sequence go to the device.
+- Components never fold into a linked step combination.
+- A device without a member link folds nothing.
+- A partial overlap with a part of the other reading keeps the steps.
 - A step quoting outside the sequence keeps it.
 - An open question keeps it.
 - A sentence the other reading makes a part keeps it.
