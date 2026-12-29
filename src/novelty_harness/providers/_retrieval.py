@@ -180,6 +180,7 @@ class NativeRequests(HTTPSearchAdapter):
         next_cursor: str | None = None,
         rank_span: int | None = None,
     ) -> RetrievalBatch:
+        page = self.guarded(page)  # ADR-137: no-op unless a source guard is set
         try:
             if page.call.status != TraceStatus.SUCCESS or rank_offset < 0:
                 raise ValueError("Invalid native response")

@@ -150,6 +150,8 @@ from novelty_harness.research.review_failure import (
 )
 from novelty_harness.research.revision import SearchPlanReviser
 from novelty_harness.research.screening import ScreeningExecutor
+from novelty_harness.research.source_guard import RECORD as SOURCE_GUARD_RECORD
+from novelty_harness.research.source_guard import SourceGuard, parse_exclusions
 from novelty_harness.runtime.artifacts.writer import RunArtifactWriter
 from novelty_harness.runtime.config.models import BudgetLimits
 from novelty_harness.runtime.dispatch_identity import (
@@ -1179,6 +1181,15 @@ async def _run_with_clients(
         registry = ProviderRegistry()
         openalex = OpenAlexRetrievalProvider(runtime)
         crossref = CrossrefRetrievalProvider(runtime)
+        if reference_profile and settings.source_guard == "source-guard-v1":
+            # ADR-137: every page from either provider passes the guard first.
+            guard = SourceGuard(
+                cutoff=request.as_of,
+                excluded=parse_exclusions(settings.excluded_sources),
+                record=data_dir / SOURCE_GUARD_RECORD,
+            )
+            for search in (openalex, crossref):
+                search.set_source_guard(guard)
         for search in (openalex, crossref):
             registry.register(search, search.descriptor, compiler=search.compiler)
         policy = CoveragePolicy.standard()

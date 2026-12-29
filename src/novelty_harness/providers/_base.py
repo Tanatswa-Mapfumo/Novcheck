@@ -16,6 +16,7 @@ from novelty_harness.providers.registry import CredentialRef, ProviderDescriptor
 from novelty_harness.research.models import SearchIntent
 from novelty_harness.research.provider_queries import ProviderQueryCompiler, compile_intent
 from novelty_harness.research.query_taxonomy import QueryFamily
+from novelty_harness.research.source_guard import SourceGuard
 
 
 class WireModel(BaseModel):
@@ -52,6 +53,14 @@ class HTTPSearchAdapter(ABC):
         self.runtime, self.credential = runtime, credential
         self._limitations: dict[str, tuple[str, ...]] = {}
         self._diagnostics: dict[str, ScreeningDiagnostics] = {}
+        self._source_guard: SourceGuard | None = None
+
+    def set_source_guard(self, guard: SourceGuard | None) -> None:
+        """ADR-137: every page this adapter returns passes the guard first."""
+        self._source_guard = guard
+
+    def guarded(self, page: SearchPage) -> SearchPage:
+        return page if self._source_guard is None else self._source_guard.apply(page)
 
     async def capabilities(self) -> ProviderCapabilities:
         return ProviderCapabilities(
@@ -143,7 +152,7 @@ class HTTPSearchAdapter(ABC):
                 openalex_abstract_positions=self.openalex_abstract_positions,
             )
             page, notes = self.parse(data, result, query, cutoff)
-            return page
+            return self.guarded(page)
         finally:
             attempts = tuple(
                 a
