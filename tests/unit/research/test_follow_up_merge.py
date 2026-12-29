@@ -11,6 +11,7 @@ from novelty_harness.research.follow_up import (
     MAX_NEW_DOCUMENTS,
     PROTECTED_PER_UNIT,
     _has_term,
+    _shown,
     merge_round,
 )
 from novelty_harness.research.retrieval.models import (
@@ -115,6 +116,13 @@ def test_when_every_slot_holds_text_the_worst_placed_beyond_the_third_give_way()
 )
 def test_a_field_term_is_whole_words(term, text, found) -> None:
     assert _has_term(term, text) is found
+
+
+def test_a_long_abstract_is_cut_between_words() -> None:
+    assert _shown("a relay") == "a relay"
+    assert _shown("x" * 894 + " relays here") == "x" * 894
+    assert _shown("x" * 893 + " relays here") == "x" * 893 + " relays"
+    assert len(_shown("x" * 2000)) == 900
 
 
 def test_with_only_protected_documents_nothing_changes() -> None:

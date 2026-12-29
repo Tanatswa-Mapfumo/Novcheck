@@ -19,7 +19,7 @@ from tests.fixtures.phase4 import assessment
 
 
 def copy(
-    provider: str, name: str, text: str | None, day: str | None = None, mcu="mcu_a"
+    provider: str, name: str, text: str | None, day: str | list[int] | None = None, mcu="mcu_a"
 ) -> RetrievalCandidate:
     return RetrievalCandidate(
         candidate_key=provider,
@@ -38,7 +38,13 @@ def copy(
         discovered_at=datetime(2026, 1, 1, tzinfo=UTC),
         raw_metadata={"doi": "10.5555/x1"}
         | ({"abstract": text} if text else {})
-        | ({"publication_date": day} if day else {}),
+        | (
+            {"publication_date": day}
+            if isinstance(day, str)
+            else {"publication_date": None, "date_parts": {"issued": {"date-parts": [day]}}}
+            if day
+            else {}
+        ),
     )
 
 
@@ -86,6 +92,11 @@ async def test_the_copy_with_text_is_read_and_provider_order_decides_the_rest(
         ("2026-08-01", "2026-09-01", "PREDATES_CUTOFF"),
         ("2026-10-01", "2026-10-02", "POST_CUTOFF"),
         (None, "2026-09-01", "PREDATES_CUTOFF"),
+        ([2026, 10], "2026-09-01", "UNCERTAIN"),  # a month wholly after the date
+        ([2027], "2026-09-01", "UNCERTAIN"),
+        ([2026, 8], "2026-10-01", "UNCERTAIN"),
+        ([2026, 9], "2026-09-01", "PREDATES_CUTOFF"),  # the month holds the date
+        ([2026, 13], "2026-09-01", "PREDATES_CUTOFF"),  # no such month
     ],
 )
 async def test_the_choice_of_copy_never_moves_a_work_across_the_date(

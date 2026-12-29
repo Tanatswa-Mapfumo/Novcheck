@@ -35,7 +35,7 @@ Three facts shape the design:
    - *Errors.* Any failure, its own time box included, leaves the first round standing. The run's own deadline and any cancellation still stop the run.
    - The setting therefore needs the finish check.
 7. **It is always visible.** `phase4/follow_up.json` records what ran, what was dropped, sent, added and set aside, or why nothing was. The research result's limitations say the same in one sentence, including that the search-plan critic did not see these queries. They are not added to the plan and count toward no coverage cell.
-8. **Limits sealed for Phase 7** are the first round's plus the requests this round really sent and the documents they returned. Usage counts the same requests and documents, so the room left for a Phase 7 request is exactly what the first round left. A round that is skipped or sends nothing leaves the limits as they were.
+8. **Limits sealed for Phase 7** are the first round's plus the requests this round really sent and the documents they returned. Usage counts the same requests and documents, so the requests and documents left for a Phase 7 request are exactly what the first round left. Search time is really spent and is not given back. A round that is skipped or sends nothing leaves the limits as they were.
 
 ## Risks
 
@@ -44,7 +44,7 @@ Three facts shape the design:
 - **The model can be led by what was found.** The prompt asks for what is missing, and forbids reading an empty result as absence.
 - **Slots are not distinct works.** One work found by four queries, or for two parts, holds that many slots, today and with the round. A run can therefore end with fewer distinct works than its first round had, though never fewer slots.
 - **The trace shows the first round only.** The round writes no trace events. Its requests are in `request_events.jsonl` and its choices in `follow_up.json`; the Phase 4 files are rewritten with the final documents.
-- **Budget gate.** Gate B's budget check gives the answer it would have given after the first round alone: usage and limits rise by the same amount. (In every live run today that answer is "not allowed", because the full-text limit is zero.)
+- **Budget gate.** Gate B's budget check gives the answer it would have given after the first round alone: requests and documents rise by the same amount in usage and limits. (In every live run today that answer is "not allowed", because the full-text limit is zero.)
 - **Cost.** One call of roughly 15,000 input tokens, about 0.03 dollars off peak (an estimate, not measured), and up to 16 free requests. Phase 7 sees no more documents than the run's limit already allowed. It does see more text: a record without text becomes one with an abstract, and up to 16 query rows are added. The spend stop's assumed input is set by the document limit and does not change; the paid test must report the real size.
 
 ## Marks before any paid test
