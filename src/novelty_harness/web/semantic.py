@@ -79,15 +79,19 @@ from novelty_harness.mcu.reference_prompts import (
     REFERENCE_B_VERSION,
 )
 from novelty_harness.mcu.typed_decomposition import (
+    FOLD_REFUSED,
     QUOTE_NOT_IN_INPUT,
+    RESERVED_FEATURE_ID,
     STEP_CARRIED,
     STEP_NOT_TYPED,
+    SUB_PART_IN_COMBINATION,
     TOO_MANY_TOP_LEVEL,
     TYPED_A_VERSION,
     TYPED_B_VERSION,
     TYPED_MESSAGES,
     TypedDecomposition,
     idea_kind_note,
+    moved_to_operation,
     plain,
     validate_typed,
 )
@@ -292,6 +296,11 @@ _TYPED_NOTES: dict[str, tuple[str, str]] = {
             "with the ids it involves; do not list it as a candidate.",
             TOO_MANY_TOP_LEVEL: "Give the further parts a parent_id naming the top-level "
             "part they belong to; never merge or drop a part.",
+            SUB_PART_IN_COMBINATION: "Name only top-level candidates in combinations, their "
+            "members and relationships; keep the sub-part and its quotes as they are.",
+            RESERVED_FEATURE_ID: "Rename those features; keep their concepts.",
+            FOLD_REFUSED: "Keep every part and sentence; check that feature ids are unique "
+            "within each part and that links name features of their own part.",
         }.get(message, _TYPED_DEFAULT_NOTE),
     )
     for message in TYPED_MESSAGES
@@ -982,8 +991,13 @@ class AlphaSemanticRunner(SemanticRunner):
                 if scoped_run and isinstance(result, _DECOMPOSITION_MODELS):
                     flat = plain(result) if isinstance(result, TypedDecomposition) else result
                     if flagged:
+                        held = (  # ADR-140, review round 1 M3
+                            list(moved_to_operation(flagged, result))
+                            if isinstance(result, TypedDecomposition)
+                            else flagged
+                        )
                         try:
-                            validate_retention(flagged, flat, flagged_combinations)
+                            validate_retention(held, flat, flagged_combinations)
                         except ValueError as error:
                             raise _ScopeRejection(str(error)) from error
                     self._record_part_scope(spec.task_name, scope_outcomes(flagged, flat))
@@ -1033,7 +1047,17 @@ class AlphaSemanticRunner(SemanticRunner):
                         text = canonical_json(self.capture.result.data)
                         named = _as_decomposition(self.capture.result.data, spec.prompt_version)
                         if str(error) == RETENTION_MESSAGE:
-                            faults = retention_faults(flagged, named, flagged_combinations)
+                            kept = flagged
+                            if spec.prompt_version in {TYPED_A_VERSION, TYPED_B_VERSION}:
+                                kept = list(  # review round 1 M3
+                                    moved_to_operation(
+                                        flagged,
+                                        TypedDecomposition.model_validate_json(
+                                            canonical_json(self.capture.result.data), strict=True
+                                        ),
+                                    )
+                                )
+                            faults = retention_faults(kept, named, flagged_combinations)
                             scope_detail = describe_faults(faults, DECOMPOSITION_RULE, limit=None)
                             # Show the earlier answers those positions refer to.
                             used = sorted({f.answer for f in flagged})

@@ -10,8 +10,9 @@ Without the rule nothing here runs (decomposition-a/b-v4 stay byte-identical).
 """
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from pydantic import ConfigDict, Field
 
@@ -28,6 +29,9 @@ from novelty_harness.mcu.reference_prompts import (
     PART_SCOPE_A_INSTRUCTION,
     PART_SCOPE_B_INSTRUCTION,
 )
+
+if TYPE_CHECKING:
+    from novelty_harness.mcu.part_scope import ScopeFlag
 
 TYPED_A_VERSION = "decomposition-a-v5"
 TYPED_B_VERSION = "decomposition-b-v5"
@@ -66,14 +70,19 @@ to list "a step of its operation" as a candidate; everything else above still ap
    timer, with the microcontroller as a feature). When the idea gives the host its own
    job, that job is a behaviour of the same part.
 5. Combinations: exactly one combination has whole_idea true; its members are every
-   top-level candidate. Add another combination only for a sub-assembly the idea itself
-   calls new; a combination with the same members as the whole-idea one is refused.
+   top-level candidate. With a single top-level candidate there is no whole-idea
+   combination: put the steps it carries, exactly, in its behaviours list instead.
+   Combinations, their members and their relationships name top-level candidates
+   only; a sub-part's place in its parent is told by its own quotes. Add another
+   combination only for a sub-assembly of top-level parts the idea itself calls new;
+   a combination with the same members as the whole-idea one is refused.
    "What is new", "how the parts work together" and "the architecture" are the
    whole-idea combination, not further combinations.
 6. Limit: at most 8 top-level candidates. This is a limit, not a target: never merge
    or drop parts to meet it. When the idea has more, give the further parts a parent_id
    naming a top-level candidate they belong to; such a sub-part keeps its own quotes and
    is listed in the report with its depth. Sub-parts have no sub-parts.
+Feature ids starting with "behaviour:", "sub:" or "step:" are reserved; do not use them.
 Native checks: every behaviour and operation sentence is an exact excerpt of the input;
 a candidate whose every excerpt is worded as a step is a METHOD_STEP; a METHOD_STEP that
 names a listed COMPONENT is refused (attach it as an operation step); more
@@ -124,6 +133,9 @@ WHOLE_IDEA_MEMBERS = "typed: the whole-idea combination's members are not the to
 WHOLE_IDEA_REPEATED = "typed: another combination has the whole-idea members"
 OPERATION_ELSEWHERE = "typed: operation steps outside the whole-idea combination"
 OPERATION_UNKNOWN_ID = "typed: an operation step involves an unknown candidate"
+SUB_PART_IN_COMBINATION = "typed: a combination names a sub-part"
+RESERVED_FEATURE_ID = "typed: a feature id uses a reserved prefix"
+FOLD_REFUSED = "typed: the folded reading does not hold together"
 TYPED_MESSAGES = (
     QUOTE_NOT_IN_INPUT,
     STEP_NOT_TYPED,
@@ -135,7 +147,11 @@ TYPED_MESSAGES = (
     WHOLE_IDEA_REPEATED,
     OPERATION_ELSEWHERE,
     OPERATION_UNKNOWN_ID,
+    SUB_PART_IN_COMBINATION,
+    RESERVED_FEATURE_ID,
+    FOLD_REFUSED,
 )
+_RESERVED = ("behaviour:", "sub:", "step:")
 
 _NUMBER = r"(\d+|one|two|three|four|five|six|seven|eight|nine|ten)"
 # The same sequence wording ADR-134 uses for "step-like" (at the start of the excerpt).
@@ -225,6 +241,23 @@ def validate_typed(answer: TypedDecomposition, original: str) -> None:
             raise ValueError(OPERATION_ELSEWHERE)
         if any(i not in by_id for step in k.operation for i in step.involves):
             raise ValueError(OPERATION_UNKNOWN_ID)
+    subs = {c.mcu.mcu_id for c in answer.candidates if c.parent_id is not None}
+    for k in answer.combinations:
+        named = set(k.combination.member_ids) | {
+            x for r in k.combination.relationships for x in (r.subject, r.object)
+        }
+        if named & subs:
+            raise ValueError(SUB_PART_IN_COMBINATION)
+    if any(f.feature_id.startswith(_RESERVED) for c in answer.candidates for f in c.mcu.features):
+        raise ValueError(RESERVED_FEATURE_ID)
+    # Review round 1 M1: whatever the fold builds is checked here, inside the re-ask
+    # loop, so an answer the runner accepts never fails later outside it.
+    from novelty_harness.mcu.decomposition import validate_decomposition
+
+    try:
+        validate_decomposition(fold(answer)[0], original)
+    except ValueError as error:
+        raise ValueError(FOLD_REFUSED) from error
 
 
 @dataclass(frozen=True)
@@ -249,6 +282,9 @@ class TypedRow:
         }
 
 
+_SUB_FIELDS = ("mechanism", "purpose", "object_or_target", "intended_effect", "context")
+
+
 def _with_support(support: tuple[str, ...], extra: tuple[str, ...]) -> tuple[str, ...]:
     return support + tuple(t for t in dict.fromkeys(extra) if t not in support)
 
@@ -265,6 +301,7 @@ def fold(answer: TypedDecomposition) -> tuple[MCUDecomposition, list[TypedRow]]:
       ADR-128 carried-feature slot), and their sentences join its support.
     - A combination member that is a sub-part is replaced by its parent.
     """
+    reading = "A" if answer.strategy == "INDEPENDENCE_FOCUSED" else "B"
     parent_of = {c.mcu.mcu_id: c.parent_id for c in answer.candidates if c.parent_id}
     subs: dict[str, list[TypedCandidate]] = {}
     for c in answer.candidates:
@@ -276,6 +313,8 @@ def fold(answer: TypedDecomposition) -> tuple[MCUDecomposition, list[TypedRow]]:
         if c.parent_id is not None:
             continue
         features = list(c.mcu.features)
+        relationships = list(c.mcu.relationships)
+        questions = list(c.unresolved_questions)
         support = _with_support(c.source_support, c.behaviours)
         for n, sentence in enumerate(c.behaviours, 1):
             features.append(MCUFeature(feature_id=f"behaviour:{n}", concept=sentence))
@@ -291,14 +330,29 @@ def fold(answer: TypedDecomposition) -> tuple[MCUDecomposition, list[TypedRow]]:
                 MCUFeature(feature_id=f"sub:{sid}:behaviour:{n}", concept=b)
                 for n, b in enumerate(sub.behaviours, 1)
             )
+            # Review round 1 M4b: the sub-part's stated fields, links and questions stay.
+            features.extend(
+                MCUFeature(feature_id=f"sub:{sid}:{name}", concept=value)
+                for name in _SUB_FIELDS
+                if (value := getattr(sub.mcu, name))
+            )
+            relationships.extend(
+                r.model_copy(
+                    update={"subject": f"sub:{sid}:{r.subject}", "object": f"sub:{sid}:{r.object}"}
+                )
+                for r in sub.mcu.relationships
+            )
+            questions.extend(q for q in sub.unresolved_questions if q not in questions)
             rows.append(TypedRow(sid, sub.kind, 2, c.mcu.mcu_id, len(sub.behaviours), 0))
         rows.append(TypedRow(c.mcu.mcu_id, c.kind, 1, "", len(c.behaviours), 0))
         candidates.append(
             MCUCandidate(
-                mcu=c.mcu.model_copy(update={"features": tuple(features)}),
+                mcu=c.mcu.model_copy(
+                    update={"features": tuple(features), "relationships": tuple(relationships)}
+                ),
                 source_support=support,
                 rationale=c.rationale,
-                unresolved_questions=c.unresolved_questions,
+                unresolved_questions=tuple(questions),
             )
         )
     combinations: list[CombinationCandidate] = []
@@ -307,7 +361,9 @@ def fold(answer: TypedDecomposition) -> tuple[MCUDecomposition, list[TypedRow]]:
         if len(members) < 2:
             continue  # a sub-assembly inside one parent is that parent's detail
         steps = tuple(
-            MCUFeature(feature_id=f"step:{n}", concept=s.quote)
+            # Review round 1 M2: named by reading, so two readings' steps never collide
+            # when reconciliation merges equal whole-idea combinations.
+            MCUFeature(feature_id=f"step:{reading}:{n}", concept=s.quote)
             for n, s in enumerate(k.operation, 1)
         )
         combination = k.combination.model_copy(update={"member_ids": members, "features": steps})
@@ -354,3 +410,18 @@ def idea_kind_note(records: dict[str, dict[str, object]]) -> dict[str, object]:
     used to choose a reading)."""
     kinds = {task: str(record.get("idea_kind", "")) for task, record in records.items()}
     return {"idea_kinds": kinds, "idea_kind_differs": len(set(kinds.values())) > 1}
+
+
+def moved_to_operation(
+    flags: "Iterable[ScopeFlag]", answer: TypedDecomposition
+) -> "tuple[ScopeFlag, ...]":
+    """Review round 1 M3: the earlier candidates ADR-114's retention rule may not hold
+    against this answer because the step rule moved them. A candidate of an earlier
+    answer whose statement is, as a whole, one of this answer's operation steps (the
+    move STEP_CARRIED asks for) is held there: its sentence is a feature of the
+    whole-idea combination that a source has to show. Every other candidate is checked
+    exactly as before."""
+    from novelty_harness.mcu.part_scope import _fold  # pyright: ignore[reportPrivateUsage]
+
+    steps = {_fold(s.quote) for k in answer.combinations for s in k.operation}
+    return tuple(f for f in flags if f.statement not in steps)

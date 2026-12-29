@@ -352,9 +352,13 @@ def _carried(asm_dir: Path) -> tuple[tuple[str, str, tuple[tuple[str, str], ...]
         if not combination.features:
             continue
         features: list[tuple[str, str]] = []
+        if all(f.feature_id.startswith("step:") for f in combination.features):
+            continue  # ADR-140: operating steps, listed with how the idea was split
         for feature in combination.features:
             if feature.feature_id.startswith("typed:"):
                 continue  # ADR-130: listed with the typed attributes
+            if feature.feature_id.startswith("step:"):
+                continue  # ADR-140: listed with how the idea was split
             parts = feature.feature_id.split(":")
             if len(parts) < 4 or parts[0] != "carried":
                 raise _Unreadable("a combination feature that was not carried")
@@ -516,6 +520,7 @@ def _typed_split(
                 or not item
                 or kind not in TYPED_DECOMPOSITION_KINDS
                 or not isinstance(parent, str)
+                or type(depth) is not int
                 or depth not in (1, 2)
                 or (depth == 2) != bool(parent)
             ):
