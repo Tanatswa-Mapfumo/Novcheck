@@ -54,6 +54,7 @@ from novelty_harness.research.query_validation import normalized_query_text
 from novelty_harness.research.retrieval.executor import strategy_for
 from novelty_harness.research.retrieval.models import RetrievalBatch, RetrievalCandidate
 from novelty_harness.runtime.artifacts.writer import RunArtifactWriter
+from novelty_harness.runtime.budgets.controller import BudgetUsage
 from novelty_harness.runtime.config.models import BudgetLimits
 from novelty_harness.runtime.semantic.structured import (
     SemanticOutputValidationError,
@@ -179,15 +180,16 @@ class _Target(ContractModel):
     combination_id: str | None = None
 
 
-def follow_up_limits(limits: BudgetLimits, requests: int) -> BudgetLimits:
-    """The run's limits with the round's own requests, and what they may return, added."""
+def follow_up_limits(limits: BudgetLimits, first: BudgetUsage, after: BudgetUsage) -> BudgetLimits:
+    """The first round's limits plus what the round really used, so that the room left for a
+    Phase 7 request is exactly the first round's."""
+    requests = after.provider_calls - first.provider_calls
+    returned = after.retrieved_documents - first.retrieved_documents
     calls, documents = limits.max_provider_calls, limits.max_retrieved_documents
     return limits.model_copy(
         update={
             "max_provider_calls": None if calls is None else calls + requests,
-            "max_retrieved_documents": None
-            if documents is None
-            else documents + requests * PAGE_SIZE,
+            "max_retrieved_documents": None if documents is None else documents + returned,
         }
     )
 
@@ -254,6 +256,32 @@ def _identities(candidate: RetrievalCandidate) -> frozenset[str]:
     return frozenset(names)
 
 
+def _works(*rounds: Sequence[RetrievalBatch]) -> dict[str, frozenset[str]]:
+    """Each name's work: every name Phase 5 will know the same document by.
+
+    Copies are joined as Phase 4 clusters them within one unit (id, DOI, web address or
+    bibliography) and as Phase 5 joins the clusters of different units (id or DOI). A join
+    any of the rounds makes counts, whatever a later one adds.
+    """
+    work: dict[str, set[str]] = {}
+    for end in range(1, len(rounds) + 1):
+        units: dict[tuple[str | None, EvidenceFamily], list[RetrievalCandidate]] = {}
+        for batch in (b for found in rounds[:end] for b in found):
+            for c in batch.candidates:
+                units.setdefault((c.mcu_id, c.evidence_family), []).append(c)
+        for rows in units.values():
+            for cluster in cluster_candidates(rows):
+                names = {n for c in cluster.discoveries for n in _identities(c)}
+                joined = names.union(*(work[n] for n in names if n in work))
+                for name in joined:
+                    work[name] = joined
+    return {name: frozenset(names) for name, names in work.items()}
+
+
+def _names(candidate: RetrievalCandidate, works: dict[str, frozenset[str]]) -> frozenset[str]:
+    return frozenset(n for name in _identities(candidate) for n in works[name])
+
+
 def _count(batches: Sequence[RetrievalBatch]) -> int:
     return sum(len(b.candidates) for b in batches)
 
@@ -281,19 +309,14 @@ def merge_round(
     """
     # The names of every work some first-round copy of which has text: Phase 5 joins the
     # copies of one work, across providers and units, and keeps that text (ADR-154).
+    before_round = _works(first)
+    works = _works(first, second)
     texted = {
         name
         for batch in first
         for c in batch.candidates
         if _abstract(c) is not None
-        for name in _identities(c)
-    }
-    texted |= {
-        name
-        for batch in first
-        for c in batch.candidates
-        if _identities(c) & texted
-        for name in _identities(c)
+        for name in _names(c, before_round)
     }
     known: dict[UnitKey, set[str]] = {}
     units_of: dict[str, set[UnitKey]] = {}
@@ -301,9 +324,9 @@ def merge_round(
         for c in batch.candidates:
             assert c.mcu_id is not None
             key = (c.mcu_id, c.evidence_family)
-            for name in _identities(c):
+            for name in _names(c, works):
                 units_of.setdefault(name, set()).add(key)
-                if _identities(c) & texted:
+                if _names(c, before_round) & texted:
                     known.setdefault(key, set()).add(name)
     repeated = textless = 0
     offers: list[tuple[int, int, RetrievalCandidate]] = []
@@ -312,12 +335,12 @@ def merge_round(
         for c in sorted(batch.candidates, key=lambda c: c.local_rank):
             assert c.mcu_id is not None
             names = known.setdefault((c.mcu_id, c.evidence_family), set())
-            if _identities(c) & names:
+            if _names(c, works) & names:
                 repeated += 1
             elif _abstract(c) is None:
                 textless += 1
             else:
-                names |= _identities(c)
+                names |= _names(c, works)
                 offers.append((position, index, c))
                 position += 1
     offers.sort(key=lambda o: (o[0], o[1]))
@@ -325,15 +348,15 @@ def merge_round(
     once: list[tuple[int, int, RetrievalCandidate]] = []
     again: list[tuple[int, int, RetrievalCandidate]] = []
     for offer in offers:
-        (again if _identities(offer[2]) & seen else once).append(offer)
-        seen |= _identities(offer[2])
+        (again if _names(offer[2], works) & seen else once).append(offer)
+        seen |= _names(offer[2], works)
     offers = once + again
     wanted = offers[:max_new]
     before = _count(first)
     arriving: dict[UnitKey, set[str]] = {}
     for _, _, c in wanted:
         assert c.mcu_id is not None
-        arriving.setdefault((c.mcu_id, c.evidence_family), set()).update(_identities(c))
+        arriving.setdefault((c.mcu_id, c.evidence_family), set()).update(_names(c, works))
 
     all_arriving = {name for found in arriving.values() for name in found}
 
@@ -342,15 +365,15 @@ def merge_round(
     keys = {(c.mcu_id, c.evidence_family) for b in first for c in b.candidates}
     ranked = {key: _fuse(first, (key[0], key[1]))[0] for key in keys if key[0] is not None}
     with_text = {
-        key: [row for row in rows if any(_identities(c) & texted for c in row.discoveries)]
+        key: [row for row in rows if any(_names(c, before_round) & texted for c in row.discoveries)]
         for key, rows in ranked.items()
     }
     for key in sorted(ranked, key=lambda k: (str(k[0]), k[1].value)):
         best = with_text[key][:PROTECTED_PER_UNIT]
         floor = best[-1].rrf_score if best else 0.0
         for place, row in enumerate(ranked[key]):
-            has_text = any(_identities(c) & texted for c in row.discoveries)
-            names = frozenset(n for c in row.discoveries for n in _identities(c))
+            has_text = any(_names(c, before_round) & texted for c in row.discoveries)
+            names = frozenset(n for c in row.discoveries for n in _names(c, works))
             if has_text and (row.rrf_score >= floor or any(len(units_of[n]) > 1 for n in names)):
                 continue
             hashes = frozenset(canonical_hash(c.model_dump(mode="json")) for c in _own(first, row))
@@ -530,13 +553,14 @@ class FollowUpLoop:
         self, first: ResearchResult, targets: Sequence[_Target]
     ) -> tuple[dict[str, tuple[str, ...]], dict[str, tuple[str, str]]]:
         """Per target its best results' ids, and each id's title and abstract."""
+        works = _works(first.batches)
         ids: dict[str, str] = {}
         # A copy found for another target may hold the text (as Phase 5 joins them).
         texts: dict[str, tuple[str, str]] = {}
         for batch in first.batches:
             for c in batch.candidates:
                 if (found := _abstract(c)) is not None:
-                    for work in _identities(c):
+                    for work in _names(c, works):
                         texts.setdefault(work, (c.source.title or "", found))
         documents: dict[str, tuple[str, str]] = {}
         ranked: dict[str, list[FusedCandidate]] = {}
@@ -552,8 +576,8 @@ class FollowUpLoop:
             for row in rows:
                 title, abstract = _document_text(row.discoveries)
                 if not abstract:
-                    works = sorted({w for c in row.discoveries for w in _identities(c)})
-                    title, abstract = next((texts[w] for w in works if w in texts), ("", ""))
+                    names = sorted({w for c in row.discoveries for w in _names(c, works)})
+                    title, abstract = next((texts[w] for w in names if w in texts), ("", ""))
                 if not abstract:
                     continue
                 name = ids.setdefault(row.candidate_key, f"R{len(ids) + 1}")
@@ -649,8 +673,7 @@ class FollowUpLoop:
                     drop(row.target_id, feature, "UNKNOWN_FEATURE")
             terms: list[FieldTerm] = []
             for term in row.field_terms:
-                text = " ".join(documents.get(term.result_id, ("", "")))
-                if term.term.strip() and _norm(term.term) in _norm(text):
+                if any(_has_term(term.term, text) for text in documents.get(term.result_id, ())):
                     terms.append(term)
                 else:
                     drop(row.target_id, term.term, "TERM_NOT_IN_RESULT")
@@ -786,6 +809,12 @@ class _Progress:
         self.requests = 0
         self.returned = 0
         self.elapsed = 0.0
+
+
+def _has_term(term: str, text: str) -> bool:
+    """Whether the term stands in the text as whole words, letter case aside."""
+    wanted = _norm(term)
+    return bool(wanted) and bool(re.search(rf"(?<!\w){re.escape(wanted)}(?!\w)", _norm(text)))
 
 
 def _norm(text: str) -> str:

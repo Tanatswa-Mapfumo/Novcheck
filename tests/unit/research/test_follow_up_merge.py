@@ -7,7 +7,12 @@ import pytest
 
 from novelty_harness.domain.enums import EvidenceFamily, TraceStatus
 from novelty_harness.ports.models import ProviderCallMetadata, SourceRef
-from novelty_harness.research.follow_up import MAX_NEW_DOCUMENTS, PROTECTED_PER_UNIT, merge_round
+from novelty_harness.research.follow_up import (
+    MAX_NEW_DOCUMENTS,
+    PROTECTED_PER_UNIT,
+    _has_term,
+    merge_round,
+)
 from novelty_harness.research.retrieval.models import (
     RetrievalBatch,
     RetrievalCandidate,
@@ -95,6 +100,21 @@ def test_when_every_slot_holds_text_the_worst_placed_beyond_the_third_give_way()
     second = [batch("openalex", "mcu_a", "qry_2", [21, 22])]
     merged, _ = merge_round(first, second, capacity=6)
     assert held(merged, "mcu_a") == {1, 2, 3, 4, 21, 22}
+
+
+@pytest.mark.parametrize(
+    ("term", "text", "found"),
+    [
+        ("Thermal  relay", "A thermal relay, tested", True),
+        ("relay", "relays only", False),
+        ("cat", "a catalyst", False),
+        ("bi-metal", "the bi-metal strip", True),
+        ("(NTC)", "a sensor (NTC) here", True),
+        (" ", "any", False),
+    ],
+)
+def test_a_field_term_is_whole_words(term, text, found) -> None:
+    assert _has_term(term, text) is found
 
 
 def test_with_only_protected_documents_nothing_changes() -> None:
