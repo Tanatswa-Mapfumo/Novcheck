@@ -606,7 +606,7 @@ compatibility_decisions:
     user_approval: NONE (needs the owner card before any selection or merge)
     paid_calls: NONE
   ADR-133:
-    status: PROPOSED
+    status: WITHDRAWN (29 Dec 2026, four cloud review rounds NOT CONFORMING; shape tests cannot tell steps from components; never merge; replaced by the ranking cap)
     artifact: docs/architecture/decisions/ADR-133-core-targets-sequence-fold.md
     branch: claude/v11-core-targets (on claude/v11-pair-guard 18b2f382)
     scope: 'opt-in verdict rule core-targets-v1: a reading combination made only of steps (one home, unnamed by links, quotes inside, not a part of the other reading) folds into the reading single device combination; steps become elements with features carried; report lists each element and the depth each kind of part received; run 18 13 -> 7 upper bound (gold 6), runs 11-17 unchanged; no ranking for graded depth yet; unset byte-identical'
