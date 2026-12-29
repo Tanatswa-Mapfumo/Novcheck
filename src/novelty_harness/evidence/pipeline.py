@@ -72,6 +72,7 @@ from novelty_harness.ports.content import ContentResolver
 from novelty_harness.research.adaptive.pipeline import ResearchResult
 from novelty_harness.research.expansion.chronology import capture_chronology
 from novelty_harness.research.retrieval.models import RetrievalCandidate
+from novelty_harness.research.source_guard import latest_publication_day
 from novelty_harness.runtime.artifacts.writer import RunArtifactWriter
 from novelty_harness.runtime.tracing.models import TraceEvent
 from novelty_harness.runtime.tracing.sinks import TraceSink
@@ -343,20 +344,40 @@ def _merge_source_group(
     return merged, tuple(dict.fromkeys(conflicts)), tuple(dict.fromkeys(unresolved))
 
 
-def _dates_disagree(copies: Sequence[RetrievalCandidate], as_of: date) -> bool:
-    """Whether the joined copies' public dates lie on both sides of ``as_of``.
+def _public_period(copy: RetrievalCandidate) -> tuple[date, date] | None:
+    """The first and last day a copy's public date can mean.
 
-    A copy's date is the one the chronology check would read from it: the first of its
-    disclosure fields, in that check's own order.
+    The date is the one the chronology check would read: the first of its disclosure
+    fields, in that check's own order. A Crossref copy with no full date has a month or a
+    year, kept at the precision the provider gave.
     """
-    dates: list[date] = []
-    for candidate in copies:
-        chronology = capture_chronology(candidate)
-        known = (getattr(chronology, field, None) for field in PUBLIC_DISCLOSURE_FIELDS)
-        day = next((value for value in known if isinstance(value, date)), None)
-        if day is not None:
-            dates.append(day.date() if isinstance(day, datetime) else day)
-    return bool(dates) and min(dates) <= as_of < max(dates)
+    chronology = capture_chronology(copy)
+    known = (getattr(chronology, field, None) for field in PUBLIC_DISCLOSURE_FIELDS)
+    day = next((value for value in known if isinstance(value, date)), None)
+    if day is not None:
+        day = day.date() if isinstance(day, datetime) else day
+        return day, day
+    given = copy.raw_metadata.get("date_parts")
+    last = latest_publication_day({"date_parts": given})
+    if last is None or not isinstance(given, dict):
+        return None
+    starts: list[date] = []
+    for name in ("published", "published-online", "published-print", "issued"):
+        entry = given.get(name)
+        listed = entry.get("date-parts") if isinstance(entry, dict) else None
+        for parts in listed if isinstance(listed, list) else ():
+            numbers = [n for n in parts if isinstance(n, int)] if isinstance(parts, list) else []
+            try:
+                starts.append(date(*(*numbers, 1, 1)[:3]))
+            except (ValueError, OverflowError, TypeError):
+                continue
+    return min((*starts, last)), last
+
+
+def _dates_disagree(copies: Sequence[RetrievalCandidate], as_of: date) -> bool:
+    """Whether one joined copy is surely public by ``as_of`` and another surely only later."""
+    periods = [period for c in copies if (period := _public_period(c)) is not None]
+    return any(end <= as_of for _, end in periods) and any(start > as_of for start, _ in periods)
 
 
 def _withhold_dates(
