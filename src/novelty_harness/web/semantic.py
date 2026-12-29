@@ -392,6 +392,9 @@ def _native_detail(
     return ""
 
 
+_UNREADABLE_RETRY_TASKS = frozenset({"decompose_a", "decompose_b"})  # ADR-139
+
+
 class _Capture:
     def __init__(self, provider: LLMProvider) -> None:
         self.provider = provider
@@ -399,9 +402,16 @@ class _Capture:
         # ADR-139: pass the provider's kept unreadable answers on (opt-in only, so
         # without the rule no kept answer is read and nothing changes).
         self.forward_unreadable = False
+        self.task: str | None = None  # the step of the call last sent (Mac review m1)
 
     def unreadable_answer(self, request_hash: str) -> UnreadableAnswer | None:
-        if not self.forward_unreadable or not isinstance(self.provider, UnreadableAnswerSource):
+        # Mac review m1: only the two decomposition steps' kept answers are passed on;
+        # every other step's stays with the provider, unread, exactly as without the rule.
+        if (
+            not self.forward_unreadable
+            or self.task not in _UNREADABLE_RETRY_TASKS
+            or not isinstance(self.provider, UnreadableAnswerSource)
+        ):
             return None
         return self.provider.unreadable_answer(request_hash)
 
@@ -418,6 +428,7 @@ class _Capture:
         config: LLMCallConfig,
     ) -> StructuredResult:
         self.result = None
+        self.task = task
         result = await self.provider.generate_structured(
             task=task, schema=schema, context=context, config=config
         )
