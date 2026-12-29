@@ -429,7 +429,7 @@ def test_m4_a_sub_parts_stated_fields_links_and_questions_stay():
     folded, _ = fold(model)
     filt = next(c for c in folded.candidates if c.mcu.mcu_id == "mcu_filter")
     ids = {f.feature_id for f in filt.mcu.features}
-    assert "sub:mcu_carbon:mechanism" in ids
+    assert "sub:mcu_carbon:field:mechanism" in ids
     assert [(r.subject, r.object) for r in filt.mcu.relationships] == [
         ("sub:mcu_carbon:f_layer", "sub:mcu_carbon:f_shell")
     ]
@@ -454,3 +454,109 @@ def test_m1_one_top_level_part_keeps_its_steps_as_behaviours():
     validate_typed(model, text)
     folded, _ = fold(model)
     assert "Step 1: the pump draws water from the tank." in folded.candidates[0].source_support
+
+
+# Review round 2 (cloud, NOT CONFORMING): each finding's case.
+
+
+def _snapshot(data):
+    from novelty_harness.mcu.part_scope import answer_snapshot, combination_snapshot
+
+    flat = plain(typed(data))
+    return answer_snapshot(flat, idea()), combination_snapshot(flat, idea())
+
+
+def _faults(earlier, later):
+    from novelty_harness.mcu.part_scope import retention_faults
+    from novelty_harness.mcu.typed_decomposition import moved_to_operation, retention_view
+
+    flags, combos = _snapshot(earlier)
+    model = typed(later)
+    return retention_faults(moved_to_operation(flags, model), retention_view(model), combos)
+
+
+def test_r2_mat1_a_component_sent_to_the_operation_list_is_still_lost():
+    later = answer()
+    later["candidates"] = [c for c in later["candidates"] if c["mcu"]["mcu_id"] != "mcu_valve"]
+    whole = later["combinations"][0]
+    whole["combination"]["member_ids"].remove("mcu_valve")
+    whole["operation"] += [
+        {"quote": "A valve opens when the tank is full.", "involves": ["mcu_pump"]},
+        {"quote": "The valve never opens while the pump runs.", "involves": ["mcu_pump"]},
+    ]
+    validate_typed(typed(later), TEXT)
+    assert _faults(answer(), later)  # not excused: never worded as a step
+
+
+def test_r2_mat1_a_moved_step_must_keep_its_features_in_the_sentence():
+    earlier = answer()
+    earlier["candidates"].append(
+        part(
+            "mcu_draw",
+            "Draw",
+            ["Step 1: the pump draws water from the tank."],
+            kind="METHOD_STEP",
+            features=(("f_x", "suction hose"),),
+        )
+    )
+    earlier["combinations"][0]["combination"]["member_ids"].append("mcu_draw")
+    earlier["combinations"][0]["operation"] = []
+    assert _faults(earlier, answer())  # "suction hose" is in no sentence it moved to
+    earlier["candidates"][-1]["mcu"]["features"] = [{"feature_id": "f_x", "concept": "draws water"}]
+    assert _faults(earlier, answer()) == ()
+
+
+def test_r2_mat2_one_top_level_part_holds_its_moved_step_as_a_behaviour():
+    text = "A pump moves water. Step 1: the pump draws water from the tank."
+    step = "Step 1: the pump draws water from the tank."
+    earlier = answer(
+        candidates=[
+            part("mcu_pump", "Pump", ["A pump moves water."], features=(("f_pump", "pump"),)),
+            part("mcu_draw", "Draw", [step], kind="METHOD_STEP"),
+        ],
+        combinations=[
+            combo("comb_whole", ["mcu_pump", "mcu_draw"], ["A pump moves water."], whole=True)
+        ],
+    )
+    later = answer(
+        candidates=[
+            part(
+                "mcu_pump",
+                "Pump",
+                ["A pump moves water."],
+                features=(("f_pump", "pump"),),
+                behaviours=(step,),
+            )
+        ],
+        combinations=[],
+    )
+    validate_typed(typed(later), text)
+    from novelty_harness.mcu.part_scope import answer_snapshot, retention_faults
+    from novelty_harness.mcu.typed_decomposition import moved_to_operation, retention_view
+
+    cir = idea(text)
+    flags = answer_snapshot(plain(typed(earlier)), cir)
+    model = typed(later)
+    assert retention_faults(moved_to_operation(flags, model), retention_view(model)) == ()
+
+
+def test_r2_mat3_a_member_made_a_sub_part_still_states_the_earlier_combination():
+    earlier = answer()
+    later = answer()
+    later["candidates"][3]["parent_id"] = "mcu_pump"  # the valve becomes a sub-part
+    later["combinations"][0]["combination"]["member_ids"].remove("mcu_valve")
+    validate_typed(typed(later), TEXT)
+    assert _faults(earlier, later) == ()
+
+
+def test_r2_minor1_a_sub_part_feature_named_like_a_field_folds():
+    data = answer()
+    data["candidates"][2]["mcu"]["features"].append(
+        {"feature_id": "mechanism", "concept": "coconut shell"}
+    )
+    model = typed(data)
+    validate_typed(model, TEXT)
+    folded, _ = fold(model)
+    filt = next(c for c in folded.candidates if c.mcu.mcu_id == "mcu_filter")
+    ids = [f.feature_id for f in filt.mcu.features]
+    assert "sub:mcu_carbon:mechanism" in ids and "sub:mcu_carbon:field:mechanism" in ids

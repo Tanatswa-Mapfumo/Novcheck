@@ -93,6 +93,7 @@ from novelty_harness.mcu.typed_decomposition import (
     idea_kind_note,
     moved_to_operation,
     plain,
+    retention_view,
     validate_typed,
 )
 from novelty_harness.ports.llm import LLMProvider
@@ -990,6 +991,9 @@ class AlphaSemanticRunner(SemanticRunner):
                 )
                 if scoped_run and isinstance(result, _DECOMPOSITION_MODELS):
                     flat = plain(result) if isinstance(result, TypedDecomposition) else result
+                    held_by = (  # ADR-140, review round 2 MAT-3
+                        retention_view(result) if isinstance(result, TypedDecomposition) else flat
+                    )
                     if flagged:
                         held = (  # ADR-140, review round 1 M3
                             list(moved_to_operation(flagged, result))
@@ -997,7 +1001,7 @@ class AlphaSemanticRunner(SemanticRunner):
                             else flagged
                         )
                         try:
-                            validate_retention(held, flat, flagged_combinations)
+                            validate_retention(held, held_by, flagged_combinations)
                         except ValueError as error:
                             raise _ScopeRejection(str(error)) from error
                     self._record_part_scope(spec.task_name, scope_outcomes(flagged, flat))
@@ -1047,17 +1051,14 @@ class AlphaSemanticRunner(SemanticRunner):
                         text = canonical_json(self.capture.result.data)
                         named = _as_decomposition(self.capture.result.data, spec.prompt_version)
                         if str(error) == RETENTION_MESSAGE:
-                            kept = flagged
+                            kept, view = flagged, named
                             if spec.prompt_version in {TYPED_A_VERSION, TYPED_B_VERSION}:
-                                kept = list(  # review round 1 M3
-                                    moved_to_operation(
-                                        flagged,
-                                        TypedDecomposition.model_validate_json(
-                                            canonical_json(self.capture.result.data), strict=True
-                                        ),
-                                    )
+                                typed_answer = TypedDecomposition.model_validate_json(
+                                    canonical_json(self.capture.result.data), strict=True
                                 )
-                            faults = retention_faults(kept, named, flagged_combinations)
+                                kept = list(moved_to_operation(flagged, typed_answer))
+                                view = retention_view(typed_answer)  # rounds 1 and 2
+                            faults = retention_faults(kept, view, flagged_combinations)
                             scope_detail = describe_faults(faults, DECOMPOSITION_RULE, limit=None)
                             # Show the earlier answers those positions refer to.
                             used = sorted({f.answer for f in flagged})
