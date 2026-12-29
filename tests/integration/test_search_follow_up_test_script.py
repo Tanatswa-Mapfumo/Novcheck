@@ -208,6 +208,12 @@ def test_from_labels_to_marks(base, capsys) -> None:
     assert kinds.count("added") == kinds.count("again") > 0
     assert "w8004" not in (base / "test/key/2-D04.json").read_text()  # excluded, so no control
 
+    sheets = [
+        {source for _, source in json.loads(p.read_text())["documents"].values()} - gold
+        for p in (base / "test/key").glob("2-*.json")
+        for gold in [{"w8001", "w8002", "w8003"}]
+    ]
+    assert not sheets[0] & sheets[1] | sheets[1] & sheets[2] | sheets[0] & sheets[2]
     out = script.score(arguments(base, "score"))
     assert out["readings_count"] and out["controls"] == {"gold": 6, "unrelated": 9}
     assert out["parts_newly_covered_and_lost"] == [3, 0]
@@ -295,12 +301,28 @@ def test_a_first_round_with_a_failed_request_is_not_used(base) -> None:
     asyncio.run(script.first_round(args, "D04", openalex()))
 
 
+def test_a_round_that_uses_up_its_requests_is_a_clean_round(base) -> None:
+    labels = json.loads((base / "labels.json").read_text())
+    part = labels["ideas"]["D04"]["parts"][0]
+    labels["ideas"]["D04"]["parts"] = [part | {"name": f"Zebra latch {n}"} for n in range(7)]
+    (base / "labels.json").write_text(json.dumps(labels))
+    serial = itertools.count(1)
+    one_each = httpx.MockTransport(
+        lambda _: httpx.Response(
+            200, json={"meta": {"count": 1}, "results": [work(next(serial), "a relay")]}
+        )
+    )
+    out = asyncio.run(script.first_round(arguments(base, "first"), "D04", one_each))
+    assert out["requests"] == 24 and out["queries"] == 28
+
+
 def test_a_work_added_for_a_second_part_counts_as_added(base) -> None:
     asyncio.run(first(base))
     pay(base, [])
     path = base / "test/paid/D04/record.json"
     record = json.loads(path.read_text())
-    known = json.loads((base / "test/key/1-D04.json").read_text())["documents"]["d01"][1]
+    works = [script.documents(script.result_of(base / "test", s, "D04")) for s in ("first", "paid")]
+    known = min(set(works[0]) & set(works[1]))
     record["added_sources"].append(known.upper())  # new to one part, known for another
     path.write_text(json.dumps(record))
     second(base, by_text)

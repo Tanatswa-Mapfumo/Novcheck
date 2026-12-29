@@ -5,7 +5,8 @@ It prints idea ids, counts and yes or no. It never prints a statement, a title, 
 or the key. Everything it writes goes into ``--dir``, which must lie inside
 ``.novelty-harness`` (never committed).
 
-    first      free: the first round per idea (OpenAlex only), and the first reading sheet
+    first      free: the first round per idea (OpenAlex only), and the first reading sheet;
+               the queries sent stand in first/<idea>/plan.json. Try one idea first.
     status     which ideas the first reading leaves open, and which spare idea to run next
     record     the approval record for the paid step, not approved, to fill in after the card
     paid       PAID: one model call per idea (one re-ask at most) and up to 16 free searches
@@ -196,9 +197,9 @@ def queries(name: str, statement: str) -> tuple[str, ...]:
         stated[:8],
         stated[-8:],
         [*named, *(w for w in others if w in longest)],
-        others,
         [*named, *others[:2]],
         [*named, *others[-2:]],
+        others,
     )
     found = tuple(dict.fromkeys(" ".join(r) for r in rows if r))[:QUERIES_PER_PART]
     if len(found) < QUERIES_PER_PART:
@@ -331,7 +332,8 @@ async def _first_round(args: argparse.Namespace, idea: str, transport: Transport
             result = await execute
         except Exception as error:  # noqa: BLE001 - named without its text
             raise _NotClean(type(error).__name__) from None
-    failed = sum(e.failure_code is not None for e in result.request_events)
+    # A query left unsent at the request limit is part of the round, not a failure.
+    failed = sum(e.failure_code not in {None, "BUDGET_STOPPED"} for e in result.request_events)
     works = documents(result)
     if failed or not works:
         raise _NotClean(f"{failed} failed requests, {len(works)} works kept")
@@ -448,7 +450,12 @@ def inputs_digest(folder: Path, gold: Path, ideas: Sequence[str]) -> str:
     for idea in (*IDEAS, *SPARES):
         marks = folder / "reading-1" / f"{idea}.marks.json"
         if marks.exists():
-            digest.update(f"\n{idea}/marks\n".encode() + marks.read_bytes())
+            for path in (
+                marks,
+                folder / "key" / f"1-{idea}.json",
+                folder / "first" / idea / "parts.json",
+            ):
+                digest.update(f"\n{idea}/{path.name}\n".encode() + path.read_bytes())
     for idea in ideas:
         for name in ("mcus.json", "plan.json", "result.json"):
             digest.update(f"\n{idea}/{name}\n".encode())
@@ -616,8 +623,8 @@ def paid(
             ends_at=started + timedelta(seconds=args.deadline_seconds),
             **({"clock": lambda: now} if now else {}),
         )
-        store(args.dir / "paid" / "approved.json", {"packet_digest": digest, "ideas": ideas})
         key = (read_key or probe._read_key)(args.config)  # only after every gate passed
+        store(args.dir / "paid" / "approved.json", {"packet_digest": digest, "ideas": ideas})
         stop: str | None = None
         try:
             asyncio.run(
@@ -696,7 +703,13 @@ def second_sheet(
     first, after = (documents(result_of(folder, s, idea)) for s in ("first", "paid"))
     pick = secrets.SystemRandom()
     added = added_by_round(folder, idea)
-    earlier = sorted(set(first) - set(added))
+    # Nothing stands in two ideas' sheets: that would point out the unrelated controls.
+    elsewhere = {
+        source
+        for path in (folder / "key").glob("2-*.json")
+        for _, source in load(path)["documents"].values()
+    }
+    earlier = sorted(set(first) - set(added) - elsewhere)
     again = pick.sample(earlier, min(len(added), len(earlier)))
     rows = [("added", n, after[n]) for n in added] + [("again", n, first[n]) for n in again]
     used = {*added, *again}
@@ -728,7 +741,7 @@ def second_sheet(
     strangers = {
         n: t
         for n, t in documents(result_of(folder, "first", other)).items()
-        if t[1] and n not in first and n not in after and n not in own_gold
+        if t[1] and n not in first and n not in after and n not in own_gold | elsewhere
     }
     if len(strangers) < UNRELATED_CONTROLS:
         raise Refused(f"{idea}: too few documents of {other} for the controls")
