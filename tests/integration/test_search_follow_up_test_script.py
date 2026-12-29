@@ -106,7 +106,14 @@ def base(tmp_path, monkeypatch) -> Path:
     )
     for i in ideas:
         (gold / f"exclude-{i}.txt").write_text(f"# none\n{sources[i][3]}\n")
-    (root / "jobs").mkdir()
+    # The kit's own places, with one earlier call in the ledger.
+    kit = root.parent
+    (kit / "alpha-evidence").mkdir()
+    earlier = kit / "alpha-private/data/jobs/job-1"
+    earlier.mkdir(parents=True)
+    (earlier / "model-attempts.jsonl").write_text("{}\n")
+    (earlier.parent / "execution.lock").touch(mode=0o600)
+    (kit / "alpha-private/alpha.env").touch(mode=0o600)
     return root
 
 
@@ -117,7 +124,6 @@ def arguments(base: Path, step: str, *more: str):
             step,
             *("--dir", str(base / "test"), "--gold", str(base / "gold")),
             *("--labels", str(base / "labels.json"), "--labels-sha256", digest),
-            *("--jobs-dir", str(base / "jobs"), "--evidence-root", str(base / "evidence")),
             *("--probe-permission", "loop-test-1", *more),
         ]
     )
@@ -195,7 +201,7 @@ def test_from_labels_to_marks(base, capsys) -> None:
     assert '"D04"' in capsys.readouterr().out
     calls: list[dict[str, object]] = []
     summary = pay(base, calls)
-    assert summary["stop"] is None and len(calls) == 3 == summary["ledger_calls_after"]
+    assert summary["stop"] is None and len(calls) == 3 == summary["ledger_calls_after"] - 1
     assert summary["spend"]["measured_cost"] < 0.04
 
     second(base, by_text)
@@ -217,14 +223,16 @@ def test_from_labels_to_marks(base, capsys) -> None:
     assert not sheets[0] & sheets[1] | sheets[1] & sheets[2] | sheets[0] & sheets[2]
     # What was sent holds the idea's words: it stays in the test's own folder.
     assert len(list((base / "test/paid/sent").iterdir())) == 3
-    assert not any("relay" in p.read_text() for p in (base / "evidence").rglob("*.json"))
+    assert not any(
+        "relay" in p.read_text() for p in (base.parent / "alpha-evidence").rglob("*.json")
+    )
     out = script.score(arguments(base, "score"))
     assert out["readings_count"] and out["controls"] == {"gold": 6, "unrelated": 9}
     assert out["parts_newly_covered_and_lost"] == [3, 0]
     assert out["passes"], out
     printed = json.dumps([summary, out]) + capsys.readouterr().out
     assert not any(word in printed.casefold() for word in (*SECRET_WORDS, KEY))
-    everything = "".join(p.read_text() for p in base.rglob("*") if p.is_file())
+    everything = "".join(p.read_text() for p in base.parent.rglob("*") if p.is_file())
     assert KEY not in everything
     with pytest.raises(script.Refused):  # one use
         pay(base, calls)
@@ -258,6 +266,51 @@ def test_the_paid_step_refuses_any_other_record(base, changes) -> None:
     with pytest.raises(script.Refused):
         pay(base, calls, record=approve(base, **changes))
     assert not calls and not (base / "test/paid").exists()
+
+
+@pytest.mark.parametrize(
+    ("option", "place", "text"),
+    [
+        ("--jobs-dir", "other/data/jobs", "must be"),
+        ("--evidence-root", "alpha-evidence/2026", "must be"),
+        ("--config", "alpha.env", "must be"),
+        ("all", "empty/.novelty-harness", "no earlier call"),
+        ("all", "missing/.novelty-harness", "no such folder"),
+        ("all", "keyless/.novelty-harness", "missing"),
+    ],
+)
+def test_a_wrong_folder_is_refused_before_the_permission_is_used(base, option, place, text) -> None:
+    asyncio.run(first(base))
+    record = approve(base)
+    home = base.parent / place
+    more = (option, str(home))
+    if option == "all":
+        jobs, evidence, config = (
+            home / p
+            for p in ("alpha-private/data/jobs", "alpha-evidence", "alpha-private/alpha.env")
+        )
+        if "missing" not in place:
+            jobs.mkdir(parents=True)
+            evidence.mkdir()
+        if "empty" in place:
+            config.touch(mode=0o600)
+        more = ("--jobs-dir", str(jobs), "--evidence-root", str(evidence), "--config", str(config))
+    with pytest.raises(script.Refused, match=text):
+        script.approval_template(arguments(base, "record", *more))
+    before = sorted(base.parent.rglob("*"))
+    paid = arguments(
+        base, "paid", "--i-approve-paid-probe", "--approval-record", str(record), *more
+    )
+    calls: list[dict[str, object]] = []
+    with pytest.raises(script.Refused, match=text):
+        script.paid(
+            paid,
+            model_transport=model(calls),
+            search_transport=openalex(),
+            read_key=lambda _: KEY,
+            now=NOW,
+        )
+    assert not calls and sorted(base.parent.rglob("*")) == before  # nothing used or made
 
 
 def test_a_covered_idea_is_replaced_and_too_few_stop_the_test(base) -> None:

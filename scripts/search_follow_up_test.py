@@ -470,8 +470,39 @@ def inputs_digest(folder: Path, gold: Path, ideas: Sequence[str]) -> str:
     return digest.hexdigest()
 
 
+def real_places(args: argparse.Namespace) -> int:
+    """The calls already in the ledger, once the three paths are seen to be the kit's own.
+
+    An empty or new folder would otherwise pass as a ledger of zero calls with a free lock,
+    and a wrong key file would be noticed only after the permission was used."""
+    jobs, evidence, config = (
+        Path(os.path.abspath(p)) for p in (args.jobs_dir, args.evidence_root, args.config)
+    )
+    home = config.parent.parent
+    if (home.name, config, jobs, evidence) != (
+        ".novelty-harness",
+        home / "alpha-private" / "alpha.env",
+        home / "alpha-private" / "data" / "jobs",
+        home / "alpha-evidence",
+    ):
+        raise Refused(
+            "--config, --jobs-dir and --evidence-root must be alpha-private/alpha.env, "
+            "alpha-private/data/jobs and alpha-evidence of one .novelty-harness folder"
+        )
+    for name, folder in (("--jobs-dir", jobs), ("--evidence-root", evidence)):
+        if not folder.is_dir():
+            raise Refused(f"{name}: no such folder")
+    key_file = live_smoke.config_presence(config)
+    if not key_file.ok:
+        raise Refused(f"--config: {key_file.detail}")
+    calls, _ = live_smoke.ledger_total(jobs)
+    if not calls or not (jobs / "execution.lock").is_file():
+        raise Refused("--jobs-dir holds no earlier call or no execution lock: not the ledger")
+    return calls
+
+
 def approval_template(args: argparse.Namespace) -> dict[str, Any]:
-    prior, _ = live_smoke.ledger_total(args.jobs_dir)
+    prior = real_places(args)
     ideas = ready(args.dir)
     gold = {i: set(gold_of(args.gold, i)[1]) for i in ideas}
     for idea in ideas:  # found before the paid step, not after it
@@ -589,6 +620,7 @@ def paid(
     each call counted before it is sent, and a stop before a call that could pass the cap."""
     if not args.i_approve_paid_probe:
         raise Refused("the paid step needs --i-approve-paid-probe")
+    real_places(args)
     ideas = ready(args.dir)
     if (args.dir / "paid").exists():
         raise Refused("the paid step has already run in this folder")
