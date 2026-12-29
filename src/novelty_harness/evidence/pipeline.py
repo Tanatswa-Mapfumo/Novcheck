@@ -67,8 +67,10 @@ from novelty_harness.evidence.quality.models import (
     EvidenceQualityAssessment,
     SourceRelevanceAssessment,
 )
+from novelty_harness.evidence.verification.gates import PUBLIC_DISCLOSURE_FIELDS
 from novelty_harness.ports.content import ContentResolver
 from novelty_harness.research.adaptive.pipeline import ResearchResult
+from novelty_harness.research.expansion.chronology import capture_chronology
 from novelty_harness.research.retrieval.models import RetrievalCandidate
 from novelty_harness.runtime.artifacts.writer import RunArtifactWriter
 from novelty_harness.runtime.tracing.models import TraceEvent
@@ -341,6 +343,37 @@ def _merge_source_group(
     return merged, tuple(dict.fromkeys(conflicts)), tuple(dict.fromkeys(unresolved))
 
 
+def _dates_disagree(copies: Sequence[RetrievalCandidate], as_of: date) -> bool:
+    """Whether the joined copies' public dates lie on both sides of ``as_of``.
+
+    A copy's date is the one the chronology check would read from it: the first of its
+    disclosure fields, in that check's own order.
+    """
+    dates: list[date] = []
+    for candidate in copies:
+        chronology = capture_chronology(candidate)
+        known = (getattr(chronology, field, None) for field in PUBLIC_DISCLOSURE_FIELDS)
+        day = next((value for value in known if isinstance(value, date)), None)
+        if day is not None:
+            dates.append(day.date() if isinstance(day, datetime) else day)
+    return bool(dates) and min(dates) <= as_of < max(dates)
+
+
+def _withhold_dates(
+    source: SourceRecord, versions: Sequence[SourceVersionRecord]
+) -> tuple[SourceRecord, tuple[SourceVersionRecord, ...]]:
+    """ADR-154: without a public date the chronology check answers UNCERTAIN."""
+    dates = source.dates.model_copy(update=dict.fromkeys(PUBLIC_DISCLOSURE_FIELDS))
+    note = (
+        "Joined copies give public dates on both sides of the assessment date; "
+        "the date is withheld and chronology is uncertain"
+    )
+    return (
+        source.model_copy(update={"dates": dates, "limitations": (*source.limitations, note)}),
+        tuple(v.model_copy(update={"published_date": None}) for v in versions),
+    )
+
+
 def _link_versions(
     versions: Sequence[SourceVersionRecord], *, source_id: SourceId
 ) -> tuple[SourceVersionRecord, ...]:
@@ -447,6 +480,7 @@ async def run_evidence_normalization(
     graph_ref: str,
     clock: Callable[[], datetime] = utc_now,
     copy_with_text: bool = False,
+    as_of: date | None = None,
 ) -> EvidenceNormalizationResult:
     """Run the Phase 5 pipeline end-to-end and persist the evidence graph."""
 
@@ -528,6 +562,12 @@ async def run_evidence_normalization(
             [version for _, _, _, version in members if version is not None],
             source_id=merged.source_id,
         )
+        if (
+            copy_with_text
+            and as_of is not None
+            and _dates_disagree([c for i in member_indices for c in clusters[i].discoveries], as_of)
+        ):
+            merged, linked_versions = _withhold_dates(merged, linked_versions)
         versions.extend(linked_versions)
         best_resolved: ResolvedContent | None = max(
             (resolved for _, _, resolved, _ in members if resolved is not None),

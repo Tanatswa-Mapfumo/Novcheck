@@ -100,3 +100,39 @@ async def test_no_compared_work_is_ever_set_aside(tmp_path, block) -> None:
         }
         for unit in units:
             assert before[unit] <= left[unit], (seed, unit, counts["set_aside_sources"])
+
+
+def without_doi(found, *, url: str | None = None, paper: dict | None = None):
+    """The same batch as a provider that gives no DOI would send it."""
+    rows = tuple(
+        c.model_copy(
+            update={
+                "source": c.source.model_copy(update={"canonical_url": url}),
+                "raw_metadata": {k: v for k, v in c.raw_metadata.items() if k != "doi"}
+                | (paper or {}),
+            }
+        )
+        for c in found.candidates
+    )
+    return found.model_copy(update={"candidates": rows})
+
+
+@pytest.mark.parametrize("joined_by", ["address", "bibliography"])
+async def test_text_that_arrives_by_a_join_without_a_doi_counts(tmp_path, joined_by) -> None:
+    # Part A holds the text only through a copy with no DOI; part B holds the bare record.
+    paper = {"authors": ["A. Author"], "publication_date": "2020-01-01"}
+    bare = batch("crossref", A, "qry_1", [-1])
+    if joined_by == "address":
+        text = without_doi(batch("openalex", A, "qry_2", [1]), url="https://doi.org/10.5555/x1")
+    else:
+        text = without_doi(batch("openalex", A, "qry_2", [1]), paper=paper)
+        row = bare.candidates[0]
+        row = row.model_copy(update={"raw_metadata": row.raw_metadata | paper})
+        bare = bare.model_copy(update={"candidates": (row,)})
+    # Record 9 has no text anywhere, but is placed above record 1 in part B.
+    first = [bare, text, batch("crossref", B, "qry_3", [-9, -1])]
+    before = await compared(tmp_path / "before", first, [A, B])
+    assert before == {A: {1}, B: {1}}
+    merged, counts = merge_round(first, [batch("openalex", A, "qry_f", [21])], capacity=4)
+    assert counts["set_aside_sources"] == ("10.5555/x9",)
+    assert (await compared(tmp_path / "after", merged, [A, B]))[B] == {1}

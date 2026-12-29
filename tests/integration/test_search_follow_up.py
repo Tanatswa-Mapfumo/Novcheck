@@ -27,7 +27,6 @@ from novelty_harness.research.follow_up import (
     SEARCH_SECONDS,
     FollowUpAnswer,
     FollowUpLoop,
-    follow_up_limits,
 )
 from novelty_harness.runtime.artifacts.writer import RunArtifactWriter
 from novelty_harness.runtime.budgets.controller import BudgetController
@@ -204,6 +203,23 @@ def ids(result) -> set[str]:
     return {c.source.provider_source_id for b in result.batches for c in b.candidates}
 
 
+def room(result, phase4) -> dict[str, object]:
+    """What a Phase 7 research request could still use (elapsed time apart)."""
+    limits = phase4.budget_limits if phase4 else LIMITS
+    left = {
+        name: getattr(limits, "max_" + name) - getattr(result.budget_usage, name)
+        for name in ("provider_calls", "retrieved_documents", "full_text_fetches")
+    }
+    return left | {"stops": BudgetController().check(result.budget_usage, limits)}
+
+
+async def test_a_round_that_asks_nothing_leaves_the_sealed_limits_alone(tmp_path):
+    before, _, _, _ = await today(tmp_path)
+    after, _, record, phase4 = await execute(tmp_path / "on", Script(two_each), spare=0)
+    assert record["status"] == "SKIPPED"
+    assert phase4.budget_limits == LIMITS and room(after, phase4) == room(before, None)
+
+
 async def today(tmp_path):
     return await execute(tmp_path / "off", None)
 
@@ -236,10 +252,9 @@ async def test_new_documents_replace_only_what_phase6_would_not_compare(tmp_path
     # Usage counts everything sent and returned, within the sealed limits.
     assert after.budget_usage.provider_calls == len(requests)
     assert after.budget_usage.retrieved_documents == count(before) + 6 * PAGE_SIZE
-    # Only the always-zero full-text limit is reached, as in every live run today.
-    decision = BudgetController().check(after.budget_usage, phase4.budget_limits)
-    assert decision.exhausted_dimensions == ("full_text_fetches",)
-    assert phase4.budget_limits == follow_up_limits(LIMITS, 16)
+    # The sealed limits rise by what was used, so a Phase 7 request has the first round's room.
+    assert room(after, phase4) == room(before, None)
+    assert phase4.budget_limits.max_provider_calls == LIMITS.max_provider_calls + 6
     assert len(after.request_events) == len(requests)
     assert "not seen by the search-plan critic" in after.limitations[-1]
     # Coverage still speaks of the reviewed plan alone.
