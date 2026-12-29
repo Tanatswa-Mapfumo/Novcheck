@@ -44,3 +44,31 @@ def test_it_asks_for_ten_different_dois_and_prints_only_counts() -> None:
         "not_held": 7,
         "failed": 1,
     }
+
+
+def test_it_counts_the_shapes_of_the_abstracts_and_not_their_words() -> None:
+    words = "the relay opens a gate when the heat is high"
+    bodies = {
+        "a": {"abstract": f"<jats:p>{words} 10<jats:sup>3</jats:sup></jats:p>"},
+        "b": {"abstract": f"<p>{words} <jats:tex-math>x</jats:tex-math></p>"},
+        "c": {"abstract": "<p><mml:math><mml:mi>x</mml:mi></mml:math></p>"},
+        "d": {},
+    }
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        body = bodies.get(request.url.path.rsplit("/", 1)[-1])
+        return (
+            httpx.Response(200, json={"message": body}) if body is not None else httpx.Response(500)
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        counts = script.abstracts([f"10.5555/{n}" for n in "abcde"], client, pause=0)
+    assert counts == {
+        "asked": 5,
+        "with_abstract": 3,
+        "kept_as_text": 2,
+        "latex_only_formula": 1,
+        "mathml": 1,
+        "sup": 1,
+        "failed": 1,
+    }
