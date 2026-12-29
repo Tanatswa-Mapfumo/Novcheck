@@ -10,7 +10,7 @@ from novelty_harness.mcu.typed_decomposition import TYPED_A_VERSION, TypedDecomp
 from novelty_harness.ports.models import ContextBlock
 from novelty_harness.runtime.semantic.structured import SemanticTaskSpec
 from novelty_harness.web.semantic import AlphaSemanticRunner
-from tests.unit.mcu.test_typed_decomposition import answer, idea, part, with_draw
+from tests.unit.mcu.test_typed_decomposition import BASE, answer, idea, part, with_draw
 from tests.unit.web.test_semantic_recovery import SequentialProvider
 
 
@@ -87,14 +87,9 @@ async def test_the_decomposer_asks_v5_and_returns_the_folded_reading(tmp_path):
     folded = await reading.decompose_result(idea())
     assert isinstance(folded, MCUDecomposition) and len(provider.requests) == 1
     assert "prompt_version: decomposition-a-v5" in trusted(provider.requests[0])
-    assert [c.mcu.mcu_id for c in folded.candidates] == [
-        "mcu_pump",
-        "mcu_filter",
-        "mcu_valve",
-        "mcu_rinse",
-    ]
+    assert [c.mcu.mcu_id for c in folded.candidates] == BASE
     assert all(c.mcu.provenance.component == "decompose_a" for c in folded.candidates)
-    assert reading.typed_answer is not None and len(reading.typed_rows) == 6
+    assert reading.typed_answer is not None and len(reading.typed_rows) == 10
 
 
 @pytest.mark.asyncio
