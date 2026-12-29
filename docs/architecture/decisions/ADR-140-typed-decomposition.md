@@ -64,6 +64,8 @@ Recorded in part-scope-v1.json under `typed_decompositions` (per reading: rule, 
 
 - Option A review round 1 (cloud): NOT CONFORMING, two material. MAT-1 with one top-level part and a whole-idea combination, the attached step and the operation sentences were lost (the combination collapsed into the part): they now go to that part and the record names it. MAT-2 a component or function given a parent below the limit stopped being a target: sub-parts are now raised while room remains under 8. Minors stated: an absorbed or merged combination keeps its quotes but not its own label; the re-ask detail is chosen by the answer's own prompt_version, so a v4 run whose answer wrongly claims v5 gets no position detail (the fixed note still holds).
 
+- Option A review round 2 (cloud): NOT CONFORMING, one material, a regression of round 1's MAT-2 fix: with one answered part, its sub-parts and no whole-idea combination, raising a sub-part left two targets and no whole-idea combination, and a step tied to the sub-part landed on a component. Fixed: no sub-part is raised when the answer has no whole-idea combination (the one part holds the whole idea). Minor m1 fixed (a step's record names the combination that stands after a merge); m2 stated (the record's sub_parts count includes raised ones; promoted_sub_parts tells them apart).
+
 ## Tests
 
-tests/unit/mcu/test_typed_decomposition.py (35), tests/unit/web/test_typed_decomposition_runner.py (12).
+tests/unit/mcu/test_typed_decomposition.py (37), tests/unit/web/test_typed_decomposition_runner.py (12).
