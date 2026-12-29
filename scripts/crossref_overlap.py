@@ -1,8 +1,9 @@
-"""ADR-155: how many Crossref works that OpenAlex did not return in a run does it hold?
+"""ADR-155 and ADR-156: how many Crossref works that OpenAlex did not return in a run does
+it hold, and what do their Crossref abstracts look like?
 
 Zero model calls, no key, no idea text. It reads the saved first round of a run, takes the
 first ten different DOIs that came from Crossref and from no OpenAlex answer, and asks
-OpenAlex for each. It prints counts only. Run it on the Mac (the cloud cannot reach the
+OpenAlex and then Crossref for each (two free requests a work). It prints counts only. Run it on the Mac (the cloud cannot reach the
 host):
 
     .venv/bin/python scripts/crossref_overlap.py <run>/phase4/retrieval_batches.jsonl
@@ -11,6 +12,7 @@ host):
 from __future__ import annotations
 
 import json
+import re
 import sys
 import time
 from collections.abc import Iterable
@@ -19,6 +21,8 @@ from typing import Any
 from urllib.parse import quote
 
 import httpx
+
+from novelty_harness.providers.crossref_abstract import abstract_text
 
 LOOKUPS = 10
 PAUSE_SECONDS = 1.0
@@ -59,15 +63,39 @@ def overlap(dois: list[str], client: httpx.Client, pause: float = PAUSE_SECONDS)
     return counts
 
 
+def abstracts(
+    dois: list[str], client: httpx.Client, pause: float = PAUSE_SECONDS
+) -> dict[str, int]:
+    names = ("asked", "with_abstract", "kept_as_text", "latex_only_formula", "mathml", "sup")
+    counts = dict.fromkeys((*names, "failed"), 0)
+    for doi in dois:
+        counts["asked"] += 1
+        try:
+            response = client.get("https://api.crossref.org/works/" + quote(doi, safe="/"))
+            response.raise_for_status()
+            markup = response.json()["message"].get("abstract")
+            if isinstance(markup, str):
+                counts["with_abstract"] += 1
+                counts["kept_as_text"] += abstract_text(markup) is not None
+                mathml = re.search(r"<(?:\w+:)?math\b", markup) is not None
+                counts["latex_only_formula"] += "tex-math" in markup and not mathml
+                counts["mathml"] += mathml
+                counts["sup"] += re.search(r"<(?:\w+:)?sup\b", markup) is not None
+        except (httpx.HTTPError, ValueError, KeyError, AttributeError):
+            counts["failed"] += 1
+        time.sleep(pause)
+    return counts
+
+
 def main(argv: list[str]) -> int:
     if len(argv) != 1:
         print(__doc__)
         return 2
     dois = crossref_dois(Path(argv[0]).read_text(encoding="utf-8").splitlines())
     with httpx.Client(timeout=30, follow_redirects=True) as client:
-        counts = overlap(dois, client)
+        counts = {"openalex": overlap(dois, client), "crossref": abstracts(dois, client)}
     print(json.dumps(counts))
-    return 0 if counts["asked"] and not counts["failed"] else 1
+    return 0 if dois and not any(c["failed"] for c in counts.values()) else 1
 
 
 if __name__ == "__main__":

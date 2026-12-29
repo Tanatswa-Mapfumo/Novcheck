@@ -1,17 +1,15 @@
 """ADR-156 (Proposed): a Crossref record keeps its abstract, as plain text. Offline."""
 
 import json
+import time
 from datetime import date
 from pathlib import Path
 
 import httpx
 import pytest
 
-from novelty_harness.providers.crossref_pagination import (
-    ABSTRACT_PROJECTION,
-    CrossrefRetrievalProvider,
-    abstract_text,
-)
+from novelty_harness.providers.crossref_abstract import ABSTRACT_PROJECTION, abstract_text
+from novelty_harness.providers.crossref_pagination import CrossrefRetrievalProvider
 from novelty_harness.providers.http import HTTPRuntime
 from novelty_harness.research.models import SearchIntent
 from novelty_harness.research.retrieval.executor import strategy_for
@@ -19,6 +17,34 @@ from tests.unit.providers.test_openalex import no_sleep
 from tests.unit.research.test_search_planning import plan_data
 
 WORDS = "the relay opens a gate when the heat is high"
+
+TEX = r"<jats:tex-math>$\frac{x}{2}$</jats:tex-math>"
+MATH = "<mml:math><mml:mfrac>\n <mml:mi>x</mml:mi>\n <mml:mn>2</mml:mn>\n</mml:mfrac></mml:math>"
+
+
+def formula(inside: str) -> str:
+    return f"<p>{WORDS} <jats:inline-formula>{inside}</jats:inline-formula> now</p>"
+
+
+@pytest.mark.parametrize(
+    "piece",
+    [
+        "<p>",
+        "<title>   ",
+        "<tex-math>",
+        "<!--",
+        "<a b='",
+        "<",
+        "<mfrac>",
+        "</p>",
+        "<sup>1",
+        "&lt;p",
+    ],
+)
+def test_a_hostile_abstract_takes_no_time(piece) -> None:
+    started = time.monotonic()
+    abstract_text(piece * 100_000 + "-->")
+    assert time.monotonic() - started < 2
 
 
 @pytest.mark.parametrize(
@@ -35,7 +61,43 @@ WORDS = "the relay opens a gate when the heat is high"
         (f"{WORDS} if a&lt;b and c&gt;d", f"{WORDS} if a<b and c>d"),
         (f"&lt;p&gt;{WORDS} CO&lt;sub&gt;2&lt;/sub&gt;&lt;/p&gt;", f"{WORDS} CO2"),
         (f'<jats:p>{WORDS} <jats:xref ref-type="bibr">1</jats:xref></jats:p>', f"{WORDS} 1"),
-        (f"<jats:p>{WORDS} <jats:tex-math>$x_1$</jats:tex-math></jats:p>", WORDS),
+        (f"<jats:p>{WORDS} <jats:tex-math>$x_1$</jats:tex-math></jats:p>", f"{WORDS} x_1"),
+        (formula("<jats:alternatives>" + TEX + MATH + "</jats:alternatives>"), f"{WORDS} x/2 now"),
+        (formula(TEX + MATH), f"{WORDS} x/2 now"),
+        (formula(TEX), f"{WORDS} \\frac{{x}}{{2}} now"),
+        (
+            formula("<tex-math>\\usepackage{a}\\begin{document}$$k$$\\end{document}</tex-math>"),
+            f"{WORDS} k now",
+        ),
+        (formula(MATH.replace("<mml:mi>x</mml:mi>", "<mml:mn>1</mml:mn>")), f"{WORDS} 1/2 now"),
+        (
+            formula(
+                "<mml:math><mml:msup><mml:mn>10</mml:mn>\n<mml:mrow><mml:mo>-</mml:mo>"
+                "<mml:mn>3</mml:mn></mml:mrow></mml:msup></mml:math>"
+            ),
+            f"{WORDS} 10^-3 now",
+        ),
+        (
+            formula(
+                "<math><msup><mrow><mi>a</mi><mo>+</mo><mi>b</mi></mrow><mn>2</mn></msup></math>"
+            ),
+            f"{WORDS} (a+b)^2 now",
+        ),
+        (f"<p>10<sup>-3</sup> and 2<jats:sup>10</jats:sup> {WORDS}</p>", f"10^-3 and 2^10 {WORDS}"),
+        (f"<p>Na<sup>+</sup> on the 5<sup>th</sup> day {WORDS}</p>", f"Na+ on the 5th day {WORDS}"),
+        (f"<P>{WORDS} <Span class='x'>micro</Span>meter</P>", f"{WORDS} micrometer"),
+        (f"<p>{WORDS} <styled-content style='a'>p</styled-content>H</p>", f"{WORDS} pH"),
+        (f"<p><b>Methods</b>We say {WORDS}</p>", f"Methods We say {WORDS}"),
+        (f"{WORDS} when x <b and c> d", f"{WORDS} when x <b and c> d"),
+        (f"<p>{WORDS}<!-- <p>hidden</p> --> on\x07ly\ud800</p>", f"{WORDS} on ly"),
+        (f"<p><![CDATA[{WORDS}]]></p>", WORDS),
+        (f"<p>{WORDS} <i>open", f"{WORDS} open"),
+        (f"{WORDS} <Tag> &lt;p&gt;end&lt;/p&gt; &lt;name&gt;", f"{WORDS} end <name>"),
+        (
+            "<p>本文提出一种用于温室的湿度传感器控制方法。</p>",
+            "本文提出一种用于温室的湿度传感器控制方法。",
+        ),
+        ("<p>摘要暂无</p>", None),
         ("<jats:p>Abstract not available.</jats:p>", None),
         ("", None),
         (None, None),
