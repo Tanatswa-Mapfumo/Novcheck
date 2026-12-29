@@ -1,4 +1,6 @@
 import asyncio
+import base64
+import binascii
 import math
 import sys
 from collections.abc import Awaitable, Callable, Mapping
@@ -148,6 +150,17 @@ def classify(response: httpx.Response, provider: str) -> Failure | None:
     return Failure.BAD_REQUEST
 
 
+def _basic_secrets(encoded: str) -> set[str]:
+    """The encoded pair and each half of it, so none can reach a trace or a record."""
+    secrets = {encoded}
+    try:
+        pair = base64.b64decode(encoded, validate=True).decode()
+    except (binascii.Error, UnicodeDecodeError):
+        return secrets
+    cuts = [i for i, mark in enumerate(pair) if mark == ":"]  # a key may hold a colon
+    return secrets | {half for i in cuts for half in (pair[:i], pair[i + 1 :]) if half}
+
+
 class HTTPRuntime:
     def __init__(
         self,
@@ -165,6 +178,13 @@ class HTTPRuntime:
         self._lock = asyncio.Lock()
         self.request_guards: dict[str, Callable[[], None]] = {}
         self.time_limits: dict[str, Callable[[], float | None]] = {}
+        # ADR-151: a provider listed here refuses, instead of waiting longer than this.
+        self.longest_waits: dict[str, float] = {}
+
+    def hold(self, provider: str, seconds: float) -> None:
+        """ADR-151: no request to this provider for so many seconds from now."""
+        until = self.clock().timestamp() + seconds
+        self._next_request[provider] = max(self._next_request.get(provider, 0), until)
 
     @property
     def attempts(self) -> tuple[HTTPAttempt, ...]:
@@ -194,13 +214,18 @@ class HTTPRuntime:
         params: Mapping[str, str | int | float | bool] | None = None,
         headers: Mapping[str, str] | None = None,
         min_interval: float = 0,
+        form: Mapping[str, str] | None = None,
     ) -> HTTPResult:
+        """``form`` (ADR-151) is sent as a form body. Only its field names enter the request
+        hash. Without it the request and its hash are what they always were."""
         params, headers = dict(params or {}), dict(headers or {})
         for k, v in {**params, **headers}.items():
             if k.casefold() in SENSITIVE:
                 self._secrets.add(str(v))
                 if str(v).startswith("Bearer "):
                     self._secrets.add(str(v)[7:])
+                if str(v).startswith("Basic "):
+                    self._secrets.update(_basic_secrets(str(v)[6:]))
         parts = urlsplit(endpoint)
         if parts.query or parts.username or parts.password or parts.fragment:
             raise provider_error(
@@ -210,19 +235,29 @@ class HTTPRuntime:
                 query_id,
             )
         safe_endpoint = urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
-        request_hash = canonical_hash(
-            {
-                "method": method,
-                "endpoint": safe_endpoint,
-                "params": self.redact(dict(params)),
-                "query_id": query_id,
-            }
-        )
+        hashed: dict[str, JsonValue] = {
+            "method": method,
+            "endpoint": safe_endpoint,
+            "params": self.redact(dict(params)),
+            "query_id": query_id,
+        }
+        if form is not None:
+            hashed["form_fields"] = list[JsonValue](sorted(form))
+            self._secrets.update(v for k, v in form.items() if v and k.casefold() in SENSITIVE)
+        request_hash = canonical_hash(hashed)
         started = self.clock()
         attempts: list[HTTPAttempt] = []
         async with self._lock:
             for number in range(1, self.policy.max_attempts + 1):
                 pace = max(0, self._next_request.get(provider, 0) - self.clock().timestamp())
+                longest = self.longest_waits.get(provider)
+                if longest is not None and pace > longest:
+                    raise provider_error(
+                        provider,
+                        Failure.RATE_LIMITED,
+                        "Provider asks for a longer pause than this run will wait",
+                        query_id,
+                    )
                 deadline = self.time_limits.get(provider)
                 remaining = deadline() if deadline else None
                 if remaining is not None and remaining <= 0:
@@ -250,6 +285,7 @@ class HTTPRuntime:
                             if remaining is not None
                             else self.policy.timeout_seconds,
                             follow_redirects=False,
+                            data=form,
                         )
                     failure = classify(response, provider)
                 except TimeoutError:
