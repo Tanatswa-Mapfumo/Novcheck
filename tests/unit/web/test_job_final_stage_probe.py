@@ -16,6 +16,7 @@ import pytest
 from scripts import final_stage_probe as probe
 from scripts import job_final_stage_probe as job_probe
 from scripts import live_smoke
+from scripts.live_smoke import MODEL
 from tests.unit.web.test_final_stage_probe import FAKE_KEY, PRIOR_JOB_CALLS, _record
 
 FIXTURE = probe.DEFAULT_STATE
@@ -43,6 +44,8 @@ def _job(root: Path) -> Path:
         raw = STATE.v4_answer(task)
         rows.append({"task": task, "result": {"data": json.loads(raw), "raw_text": raw}})
     (job / "model-results.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    # ADR-136: a real job's end-of-run observations name the model that answered.
+    (job / "model-observations.jsonl").write_text(json.dumps({"actual_model": MODEL}) + "\n")
     return job
 
 
