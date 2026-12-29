@@ -264,6 +264,7 @@ def overrides(
     model: str = MODEL,
     source_guard: str | None = None,
     excluded_sources: tuple[str, ...] = (),
+    search_follow_up_requests: int | None = None,
     copy_with_text: bool = False,
 ) -> dict[str, str]:
     validate_run_bounds(cap, deadline)
@@ -339,6 +340,14 @@ def overrides(
         values["NOVCHECK_ALPHA_EXCLUDED_SOURCES"] = ",".join(excluded_sources)
     if copy_with_text:  # ADR-154; absent by default
         values["NOVCHECK_ALPHA_COPY_WITH_TEXT"] = "true"
+    if search_follow_up_requests is not None:  # ADR-150; absent by default
+        if type(search_follow_up_requests) is not int or not 1 <= search_follow_up_requests <= 16:
+            raise ValueError("follow-up search requests must be within 1..16")
+        if max_targets is None or stop_after_decomposition:
+            raise ValueError("a follow-up search needs the finish check and a full run")
+        if not copy_with_text:
+            raise ValueError("a follow-up search needs copy-with-text (ADR-154)")
+        values["NOVCHECK_ALPHA_SEARCH_FOLLOW_UP_REQUESTS"] = str(search_follow_up_requests)
     return values
 
 
@@ -447,6 +456,7 @@ def validate_approval(
     model: str = MODEL,
     source_guard: str | None = None,
     excluded_sources: tuple[str, ...] = (),
+    search_follow_up_requests: int | None = None,
     copy_with_text: bool = False,
 ) -> list[str]:
     """Return every mismatch between the owner approval record and this run."""
@@ -557,6 +567,15 @@ def validate_approval(
     if record.get("copy_with_text", False) is not copy_with_text:
         problems.append(
             f"copy_with_text: expected {copy_with_text!r}, found {record.get('copy_with_text')!r}"
+        )
+    # ADR-150: the follow-up round's own search requests are named exactly, or not at all.
+    found_follow_up = record.get("search_follow_up_requests")
+    if found_follow_up != search_follow_up_requests or type(found_follow_up) is not type(
+        search_follow_up_requests
+    ):
+        problems.append(
+            f"search_follow_up_requests: expected {search_follow_up_requests!r}, "
+            f"found {found_follow_up!r}"
         )
     found_rules = record.get("verdict_rules", [])
     if found_rules != sorted(set(verdict_rules)):
@@ -935,6 +954,11 @@ def preflight(
             model=getattr(args, "model", MODEL),
             source_guard=getattr(args, "source_guard", None),
             excluded_sources=getattr(args, "excluded_source_ids", ()),
+            search_follow_up_requests=getattr(args, "search_follow_up_requests", None)
+            if max_targets is not None
+            and not args.stop_after_decomposition
+            and getattr(args, "copy_with_text", False)
+            else None,
             copy_with_text=getattr(args, "copy_with_text", False),
         ).items()
     }
@@ -1093,6 +1117,7 @@ def preflight(
                 model=getattr(args, "model", MODEL),
                 source_guard=getattr(args, "source_guard", None),
                 excluded_sources=getattr(args, "excluded_source_ids", ()),
+                search_follow_up_requests=getattr(args, "search_follow_up_requests", None),
                 copy_with_text=getattr(args, "copy_with_text", False),
             )
             consumed = consumed_approvals(args.evidence_root)
@@ -1210,8 +1235,9 @@ def summarize_job(job: Path) -> dict[str, Any]:
         for key in ("search_max_documents", "search_page_floor"):  # ADR-068
             if key in recorded:
                 summary[key] = recorded[key]
-        if "copy_with_text" in recorded:  # ADR-154
-            summary["copy_with_text"] = recorded["copy_with_text"]
+        for key in ("copy_with_text", "search_follow_up_requests"):  # ADR-154, ADR-150
+            if key in recorded:
+                summary[key] = recorded[key]
         if "search_review_failure_permission" in recorded:
             summary["search_review_failure_permission"] = recorded[
                 "search_review_failure_permission"
@@ -1330,6 +1356,7 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
         model=getattr(args, "model", MODEL),
         source_guard=getattr(args, "source_guard", None),
         excluded_sources=getattr(args, "excluded_source_ids", ()),
+        search_follow_up_requests=getattr(args, "search_follow_up_requests", None),
         copy_with_text=getattr(args, "copy_with_text", False),
     )
     write_smoke_overlay(args.config, derived, values)
@@ -1365,6 +1392,8 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
     }
     if settings.copy_with_text:  # ADR-154; absent by default
         effective["copy_with_text"] = True
+    if settings.search_follow_up_requests is not None:  # ADR-150; absent by default
+        effective["search_follow_up_requests"] = settings.search_follow_up_requests
     if settings.verdict_rule_names:  # ADR-125 onward; absent by default
         effective["verdict_rules"] = list(settings.verdict_rule_names)
     print("effective settings: " + json.dumps(effective))
@@ -1399,6 +1428,7 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
         or settings.source_guard != (getattr(args, "source_guard", None) or "off")
         or settings.excluded_sources != ",".join(getattr(args, "excluded_source_ids", ()))
         or settings.copy_with_text is not getattr(args, "copy_with_text", False)
+        or settings.search_follow_up_requests != getattr(args, "search_follow_up_requests", None)
         or settings.disagreement_scope
         != getattr(args, "disagreement_scope", DEFAULT_DISAGREEMENT_SCOPE)
         or settings.verdict_rule_names
@@ -1530,6 +1560,9 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     # ADR-154 (Proposed): take a work's text from the copy that has an abstract; the
     # record must say copy_with_text.
     parser.add_argument("--copy-with-text", action="store_true")
+    # ADR-150 (Proposed): one follow-up search round with this many search requests of its
+    # own (1..16), beside the 24 of the first round; the record must name the same number.
+    parser.add_argument("--search-follow-up-requests", type=int, default=None)
     parser.add_argument("--native-guard-dir", type=Path)
     # The owner-approved overall ledger ceiling; the approval record must name it.
     parser.add_argument("--overall-cap", type=int, default=OVERALL_CALL_CAP)
@@ -1678,9 +1711,25 @@ def resolve_source_guard(args: argparse.Namespace) -> str | None:
     return None
 
 
+def resolve_search_follow_up(args: argparse.Namespace) -> str | None:
+    """ADR-150: refuse a bad number, or a probe, before any other work."""
+    requests = getattr(args, "search_follow_up_requests", None)
+    if requests is None:
+        return None
+    if not 1 <= requests <= 16:
+        return "--search-follow-up-requests must be within 1..16"
+    if args.max_targets is None or args.stop_after_decomposition:
+        return "--search-follow-up-requests needs the finish check and a full run"
+    if not getattr(args, "copy_with_text", False):
+        return "--search-follow-up-requests needs --copy-with-text"
+    return None
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse(argv)
-    model_refusal = resolve_model_prices(args) or resolve_source_guard(args)
+    model_refusal = (
+        resolve_model_prices(args) or resolve_source_guard(args) or resolve_search_follow_up(args)
+    )
     if model_refusal is not None:
         print("REFUSED: " + model_refusal)
         return 2
