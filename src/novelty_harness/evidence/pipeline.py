@@ -67,9 +67,12 @@ from novelty_harness.evidence.quality.models import (
     EvidenceQualityAssessment,
     SourceRelevanceAssessment,
 )
+from novelty_harness.evidence.verification.gates import PUBLIC_DISCLOSURE_FIELDS
 from novelty_harness.ports.content import ContentResolver
 from novelty_harness.research.adaptive.pipeline import ResearchResult
+from novelty_harness.research.expansion.chronology import capture_chronology
 from novelty_harness.research.retrieval.models import RetrievalCandidate
+from novelty_harness.research.source_guard import latest_publication_day
 from novelty_harness.runtime.artifacts.writer import RunArtifactWriter
 from novelty_harness.runtime.tracing.models import TraceEvent
 from novelty_harness.runtime.tracing.sinks import TraceSink
@@ -341,6 +344,57 @@ def _merge_source_group(
     return merged, tuple(dict.fromkeys(conflicts)), tuple(dict.fromkeys(unresolved))
 
 
+def _public_period(copy: RetrievalCandidate) -> tuple[date, date] | None:
+    """The first and last day a copy's public date can mean.
+
+    The date is the one the chronology check would read: the first of its disclosure
+    fields, in that check's own order. A Crossref copy with no full date has a month or a
+    year, kept at the precision the provider gave.
+    """
+    chronology = capture_chronology(copy)
+    known = (getattr(chronology, field, None) for field in PUBLIC_DISCLOSURE_FIELDS)
+    day = next((value for value in known if isinstance(value, date)), None)
+    if day is not None:
+        day = day.date() if isinstance(day, datetime) else day
+        return day, day
+    given = copy.raw_metadata.get("date_parts")
+    last = latest_publication_day({"date_parts": given})
+    if last is None or not isinstance(given, dict):
+        return None
+    starts: list[date] = []
+    for name in ("published", "published-online", "published-print", "issued"):
+        entry = given.get(name)
+        listed = entry.get("date-parts") if isinstance(entry, dict) else None
+        for parts in listed if isinstance(listed, list) else ():
+            numbers = [n for n in parts if isinstance(n, int)] if isinstance(parts, list) else []
+            try:
+                starts.append(date(*(*numbers, 1, 1)[:3]))
+            except (ValueError, OverflowError, TypeError):
+                continue
+    return min((*starts, last)), last
+
+
+def _dates_disagree(copies: Sequence[RetrievalCandidate], as_of: date) -> bool:
+    """Whether one joined copy is surely public by ``as_of`` and another surely only later."""
+    periods = [period for c in copies if (period := _public_period(c)) is not None]
+    return any(end <= as_of for _, end in periods) and any(start > as_of for start, _ in periods)
+
+
+def _withhold_dates(
+    source: SourceRecord, versions: Sequence[SourceVersionRecord]
+) -> tuple[SourceRecord, tuple[SourceVersionRecord, ...]]:
+    """ADR-154: without a public date the chronology check answers UNCERTAIN."""
+    dates = source.dates.model_copy(update=dict.fromkeys(PUBLIC_DISCLOSURE_FIELDS))
+    note = (
+        "Joined copies give public dates on both sides of the assessment date; "
+        "the date is withheld and chronology is uncertain"
+    )
+    return (
+        source.model_copy(update={"dates": dates, "limitations": (*source.limitations, note)}),
+        tuple(v.model_copy(update={"published_date": None}) for v in versions),
+    )
+
+
 def _link_versions(
     versions: Sequence[SourceVersionRecord], *, source_id: SourceId
 ) -> tuple[SourceVersionRecord, ...]:
@@ -447,6 +501,7 @@ async def run_evidence_normalization(
     graph_ref: str,
     clock: Callable[[], datetime] = utc_now,
     copy_with_text: bool = False,
+    as_of: date | None = None,
 ) -> EvidenceNormalizationResult:
     """Run the Phase 5 pipeline end-to-end and persist the evidence graph."""
 
@@ -528,6 +583,12 @@ async def run_evidence_normalization(
             [version for _, _, _, version in members if version is not None],
             source_id=merged.source_id,
         )
+        if (
+            copy_with_text
+            and as_of is not None
+            and _dates_disagree([c for i in member_indices for c in clusters[i].discoveries], as_of)
+        ):
+            merged, linked_versions = _withhold_dates(merged, linked_versions)
         versions.extend(linked_versions)
         best_resolved: ResolvedContent | None = max(
             (resolved for _, _, resolved, _ in members if resolved is not None),
