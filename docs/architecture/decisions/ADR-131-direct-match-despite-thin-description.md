@@ -56,6 +56,8 @@ Minor findings left, stated here:
 - The policy trusts that only Gate D under the rule writes the thin mark; it re-checks the framing test and the features but not the rule name, since a frozen re-adjudication passes its scope beside the packet.
 - The framing test reads whole sentences only, so a reworded constraint passes it (on frozen run 15 the reconciled indoor part does; its role's input need still holds it).
 
+The Mac's independent review (29 Dec) found ADR-131 conforming with one minor: the policy never saw a role's or judge's request, so the A7 refusal rested on Gate D alone (a request naming only the sufficiency field leaves Gate A's missing fields unchanged, and Gate D is evaluated without the requests where facts are gathered). Fixed as defence in depth: the policy now refuses the thin mark whenever Gate A carries `role_or_judge_input_clarification_required`, whatever Gate D was shown, with a test.
+
 ## Risks
 
 - **It raises the rate of "already exists" verdicts.** The yardstick must measure wrong "already exists" (the review's third condition). The owner has set no acceptable rate yet.

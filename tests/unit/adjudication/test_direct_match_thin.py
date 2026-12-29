@@ -112,6 +112,33 @@ def test_a_role_request_for_input_still_blocks(thin) -> None:
     assert verdict == VerdictState.UNASSESSABLE
 
 
+def test_the_policy_refuses_it_beside_an_open_request_whatever_gate_d_saw(thin) -> None:
+    """The Mac's review: a role need naming only the sufficiency field leaves Gate A's
+    missing fields unchanged, and Gate D may be evaluated without the needs; the policy
+    still gives no verdict while the request is open."""
+    scope = _scope(thin, RULES)
+    need = _role_need(thin, CONTROL).model_copy(
+        update={"missing_input_fields": ("phase2_sufficiency",)}
+    )
+    gate_a, _ = evaluate_gate_a_with_needs(thin, CONTROL, (need,), disagreement_scope=scope)
+    assert gate_a.missing_fields == ("phase2_sufficiency",)
+    assert "role_or_judge_input_clarification_required" in gate_a.limiting_factors
+    gate_d = evaluate_gate_d(thin, CONTROL, None, None, disagreement_scope=scope)
+    assert DIRECT_MATCH_THIN_LIMIT in gate_d.limiting_factors  # shown no needs
+    robustness, domain = _qualifications(thin, CONTROL)
+    finding = VerdictPermissionPolicy().evaluate(
+        packet=thin,
+        gate_a=gate_a,
+        gate_b=evaluate_gate_b(thin, CONTROL),
+        gate_c=evaluate_gate_c(thin, CONTROL, None),
+        gate_d=gate_d,
+        stability=JudgeStability.STABLE,
+        robustness=robustness,
+        domain=domain,
+    )
+    assert finding.verdict == VerdictState.UNASSESSABLE
+
+
 def test_another_missing_field_still_blocks(thin) -> None:
     gate_a, _, gate_d, verdict = _run(thin, STATUS, _scope(thin, RULES))
     assert gate_a.missing_fields != ("phase2_sufficiency",)
