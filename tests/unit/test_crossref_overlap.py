@@ -14,7 +14,12 @@ def test_it_asks_for_ten_different_dois_and_prints_only_counts() -> None:
 
     dois = script.crossref_dois(
         [
-            batch("openalex", "W1"),
+            json.dumps(
+                {
+                    "provider_name": "openalex",
+                    "candidates": [{"raw_metadata": {"doi": "https://doi.org/10.5555/X1"}}],
+                }
+            ),
             "",
             batch("crossref", "10.5555/A", "10.5555/a"),
             batch("crossref", *(f"10.5555/x{n}" for n in range(20))),
@@ -24,7 +29,7 @@ def test_it_asks_for_ten_different_dois_and_prints_only_counts() -> None:
     answers = {
         "a": httpx.Response(200, json={"abstract_inverted_index": {"x": [0]}}),
         "x0": httpx.Response(200, json={"abstract_inverted_index": None}),
-        "x1": httpx.Response(500),
+        "x2": httpx.Response(500),
     }
 
     def respond(request: httpx.Request) -> httpx.Response:

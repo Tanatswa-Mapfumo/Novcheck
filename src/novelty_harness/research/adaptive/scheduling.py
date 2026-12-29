@@ -141,9 +141,8 @@ def fair_page_size(
     return min(remaining_documents, max(floor, remaining_documents // remaining_actions))
 
 
-# ADR-155: after so many first-source queries without any result, a branch's first query
-# also goes to the next source at once, while requests are left.
-EMPTY_ANSWERS_BEFORE_NEXT_SOURCE: Final = 2
+# ADR-155: after so many failed first-source queries in a row the other sources go first.
+FAILURES_BEFORE_SOURCES_SWAP: Final = 2
 
 
 def split_first_source(
@@ -161,9 +160,9 @@ def split_first_source(
     return first, [a for a in actions if a not in first]
 
 
-def first_source_limitation(first_source: str) -> str:
+def first_source_limitation(first_source: str, not_sent: int) -> str:
     return (
-        f"First-source rule: initial queries went to {first_source}; other sources of the same "
-        "family were asked only for a target and family without any result, so coverage of them "
-        "is partial"
+        f"First-source rule: initial queries went to {first_source} first; other sources of the "
+        "same family were asked only for a target without any result, or when it failed; "
+        f"{not_sent} planned queries were not sent to them"
     )
