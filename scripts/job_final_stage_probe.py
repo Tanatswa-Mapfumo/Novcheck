@@ -144,6 +144,9 @@ class JobState:
             )
         if len(contexts) != 1:
             raise JobRefused("job graph must hold exactly one root Phase 7 context")
+        other_model = live_smoke.other_model_refusal(job)  # ADR-136
+        if other_model is not None:
+            raise JobRefused(other_model)
         ((context_id, assessment_id),) = contexts
         answers = _first_answers(job / "model-results.jsonl")
         if set(answers) != set(TASKS):
