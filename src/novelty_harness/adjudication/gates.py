@@ -16,6 +16,7 @@ from novelty_harness.adjudication.disagreement_scope import (
     COMBINATION_EXISTENCE_ONLY_LIMIT,
     COMBINATION_STATED_LIMIT,
     COMBINATION_STATEMENT,
+    CUT_OPEN_PAIR_LIMIT,
     DIRECT_MATCH_THIN,
     DIRECT_MATCH_THIN_LIMIT,
     EXISTENCE_ONLY_LIMIT,
@@ -289,6 +290,14 @@ def _evaluate_gate_a_json(
         limits.append(G1_LIMIT)
     if stated_limit:
         limits.append(STATED_UNKNOWN_LIMIT)
+    if (
+        scope is not None
+        and isinstance(graph, MCUGraph)
+        and {profile.target_id, *profile.combination_members} & set(scope.cut_open_parts)
+    ):
+        # ADR-134 step 2: an open pair the ranking cap cut withholds every new verdict
+        # on the core part it leaves, and on each combination holding that part.
+        limits.append(CUT_OPEN_PAIR_LIMIT)
     # ADR-071: a part whose kind the input leaves open limits only the
     # targets that name it. A limit and an open question, never a missing field, so
     # the run is not paused, nothing is asked, and no research is added.

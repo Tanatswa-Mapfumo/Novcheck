@@ -34,6 +34,7 @@ from pydantic import (
     SerializerFunctionWrapHandler,
     field_validator,
     model_serializer,
+    model_validator,
 )
 
 from novelty_harness.domain.base import ContractModel
@@ -41,6 +42,7 @@ from novelty_harness.domain.idea import CanonicalIdeaRepresentation
 from novelty_harness.domain.mcu import MCUCombination, MCUGraph
 from novelty_harness.mcu.alignment import LINK_DIFFERENCE_PREFIX
 from novelty_harness.mcu.overrides import MCUVersion
+from novelty_harness.mcu.ranked_core import RankedCut
 from novelty_harness.mcu.reconciliation import (
     COMBINATION_DISAGREEMENT,
     ReconciliationResult,
@@ -163,6 +165,9 @@ VerdictRule = Literal[
     "typed-parts-v1",
 ]
 STATED_UNKNOWN_LIMIT = "stated_unknown_new_verdict_withheld"
+# ADR-134 step 2: an open pair the ranking cap cut (a core part against an element)
+# withholds every new verdict on that core part, as a stated unknown does.
+CUT_OPEN_PAIR_LIMIT = "cut_open_pair_new_verdict_withheld"
 EXISTENCE_ONLY_LIMIT = "mechanism_unstated_existence_only"
 # ADR-129: a combination with no agreed link and no sentence relating its members.
 COMBINATION_EXISTENCE_ONLY_LIMIT = "combination_links_unstated_existence_only"
@@ -324,6 +329,9 @@ class DisagreementScope(ContractModel):
     graph_digest: str
     items: tuple[ScopedDisagreement, ...]
     rules: tuple[VerdictRule, ...] = ()
+    # ADR-134 step 2 (ranked-core-v1 only): the graph parts a cut open pair reaches,
+    # sorted. Left out when empty, so every other scope serializes as before.
+    cut_open_parts: tuple[str, ...] = ()
 
     @field_validator("rules")
     @classmethod
@@ -342,6 +350,15 @@ class DisagreementScope(ContractModel):
             raise ValueError("settled-partner-separate-v1 needs call-confirmed-v2")
         return value
 
+    @model_validator(mode="after")
+    def _cut_parts_need_rule(self) -> "DisagreementScope":
+        if self.cut_open_parts and (
+            RANKED_CORE not in self.rules
+            or list(self.cut_open_parts) != sorted(set(self.cut_open_parts))
+        ):
+            raise ValueError("cut open parts need ranked-core-v1 and are named once, sorted")
+        return self
+
     @model_serializer(mode="wrap")
     def _omit_no_rules(
         self, handler: SerializerFunctionWrapHandler, info: SerializationInfo
@@ -349,6 +366,8 @@ class DisagreementScope(ContractModel):
         data = handler(self)
         if not self.rules:
             data.pop("rules", None)  # ADR-125: unchanged bytes without a research rule
+        if not self.cut_open_parts:
+            data.pop("cut_open_parts", None)  # ADR-134 step 2: only when a pair was cut
         return data
 
     def reaching(
@@ -390,6 +409,8 @@ def check_scope_binding(
     ):
         raise ValueError("Disagreement scope gives ids to an item whose reach takes none")
     parts = {m.mcu_id for m in graph.mcus}
+    if not set(scope.cut_open_parts) <= parts:
+        raise ValueError("Disagreement scope names cut parts the graph does not have")
     if any(
         item.reach == "PARTS" and (not item.part_ids or not set(item.part_ids) <= parts)
         for item in scope.items
@@ -457,6 +478,7 @@ def derive_disagreement_scope(
     construction: ReconciliationConstructionV1 | None = None,
     review: StructuralReviewV2 | None = None,
     rules: tuple[str, ...] = (),
+    cut: RankedCut | None = None,
 ) -> DisagreementScope:
     """Trace every unresolved item of ``graph`` to its source in ``reconciliation``.
 
@@ -465,7 +487,12 @@ def derive_disagreement_scope(
     question be traced to its part; without them, or unbound, it blocks every target.
     ADR-126 (``general-note-new-only-v1``): a note that would reach every target
     reaches the parts it overlaps instead, or none (a general note); either way it
-    withholds every new verdict on every target."""
+    withholds every new verdict on every target.
+    ADR-134 step 2 (``ranked-core-v1``, which needs ``cut``): each open pair the cap
+    cut reaches the graph parts its core part was resolved to; a core part that cannot
+    be traced reaches every part, so nothing is freed by a lost trace."""
+    if (RANKED_CORE in rules) != (cut is not None):
+        raise ValueError("ranked-core-v1 needs the run's cut record, and only it takes one")
     if canonical_hash(reconciliation) != version.source_reconciliation_hash:
         raise ValueError("reconciliation is not the MCU version's source")
     if version.mcus != graph.mcus or version.combinations != graph.combinations:
@@ -556,12 +583,17 @@ def derive_disagreement_scope(
                 note=note,
             )
         )
+    cut_parts: set[str] = set()
+    for open_pair in cut.open_pairs if cut is not None else ():
+        ids = resolved.get((open_pair.strategy, open_pair.mcu_id))
+        cut_parts.update(ids if ids and set(ids) <= outputs else outputs)
     return DisagreementScope.model_validate(
         {
             "global_mode": global_mode,
             "graph_digest": canonical_hash(graph),
             "items": tuple(items),
             "rules": tuple(sorted(set(rules))),
+            "cut_open_parts": tuple(sorted(cut_parts)),
         }
     )
 

@@ -159,6 +159,12 @@ LIMITATION_WORDS: dict[str, str] = {
         "Your idea says something about this part is unknown, so it could not be called "
         "new; it could still be found to exist already."
     ),
+    # ADR-134 step 2 (selected runs only).
+    "cut_open_pair_new_verdict_withheld": (
+        "The two readings of your idea left open how this part, or a part of this "
+        "combination, relates to a part beyond the maximum of targets, so it could not be "
+        "called new; it could still be found to exist already."
+    ),
     # ADR-125 (research Rule 7, selected runs only).
     "mechanism_unstated_existence_only": (
         "The description does not say how this part works, so it could only be found "
@@ -793,11 +799,17 @@ def _ranked_lines(notice: BackgroundNotice | None) -> list[str]:
         for core, relation in cut:
             core_reading, _, core_id = core.partition(":")
             if relation in ("UNRESOLVED", "DISTINCT"):
+                question = (
+                    "left open whether it is"
+                    if relation == "UNRESOLVED"
+                    else "disagreed on whether it differs from"
+                )
                 open_lines.append(
                     f"- Reading {core_reading}'s core part {_text(core_id)}: the two readings "
-                    f"left open whether it is reading {reading}'s {_text(item)} "
-                    f"({_text(label)}), which is beyond the cut; that open question was "
-                    "set aside by the cap."
+                    f"{question} reading {reading}'s {_text(item)} "
+                    f"({_text(label)}), which is beyond the cut; that open question "
+                    "keeps the core part from being called new (every part, if the core "
+                    "part could not be traced to the final parts)."
                 )
             else:
                 open_lines.append(
@@ -829,7 +841,8 @@ def _ranked_lines(notice: BackgroundNotice | None) -> list[str]:
         lines += [
             "",
             "Pairs between a core part and a part beyond the cut (the cap did not settle "
-            "them; an open question here was not used to limit the core part's verdict):",
+            "them; an open question here keeps the core part, and any combination holding "
+            "it, from being called new, though it could still be found to exist already):",
             "",
             *open_lines,
         ]

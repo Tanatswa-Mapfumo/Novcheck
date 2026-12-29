@@ -10,6 +10,7 @@ from novelty_harness.adjudication.batch_frozen import (
 )
 from novelty_harness.adjudication.context import Phase7InputManifest
 from novelty_harness.adjudication.disagreement_scope import (
+    RANKED_CORE,
     DisagreementScope,
     derive_disagreement_scope,
 )
@@ -81,6 +82,7 @@ from novelty_harness.evidence.graph.assessment_view import Phase6AssessmentView
 from novelty_harness.evidence.graph.sqlalchemy_repository import SqlAlchemyEvidenceGraphRepository
 from novelty_harness.evidence.phase6_pipeline import Phase6EvidenceResult
 from novelty_harness.mcu.overrides import MCUVersion
+from novelty_harness.mcu.ranked_core import RANKED_CUT_RECORD, RankedCut
 from novelty_harness.mcu.reconciliation import ReconciliationResult
 from novelty_harness.mcu.reference_critic import StructuralReviewV2
 from novelty_harness.mcu.reference_models import ReconciliationConstructionV1
@@ -130,6 +132,7 @@ def _live_disagreement_scope(
         raise ValueError("scoped disagreement rule needs this run's reconciliation and version")
     construction = artifacts.get("mcu_reconciliation_construction_v1.json")
     review = artifacts.get("mcu_structural_review_v2.json")
+    cut = artifacts.get(RANKED_CUT_RECORD)  # ADR-134 step 2; refused below if missing
     # ADR-124: the run's own construction and review let a candidate's question be
     # traced to its part; anything else leaves it blocking every target.
     return derive_disagreement_scope(
@@ -143,6 +146,7 @@ def _live_disagreement_scope(
         else None,
         review=review if isinstance(review, StructuralReviewV2) else None,
         rules=rules,  # ADR-125 onward: the record's research verdict rules
+        cut=cut if isinstance(cut, RankedCut) and RANKED_CORE in rules else None,
     )
 
 

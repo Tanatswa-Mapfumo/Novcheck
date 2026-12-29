@@ -207,6 +207,19 @@ def test_the_pipeline_needs_the_structural_scope_and_the_record() -> None:
         )
 
 
+def test_the_live_scope_refuses_the_rule_without_the_cut_record() -> None:
+    import pytest
+
+    from novelty_harness.adjudication.disagreement_scope import RANKED_CORE
+    from novelty_harness.application.vertical_slice import _live_disagreement_scope
+    from tests.unit.adjudication.test_disagreement_scope import _reconciled
+
+    graph, idea, reconciliation, version, _ = _reconciled()
+    artifacts = {"mcu_reconciliation.json": reconciliation, "mcu_version.json": version}
+    with pytest.raises(ValueError, match="cut record"):
+        _live_disagreement_scope(idea, graph, artifacts, (RANKED_CORE,))  # type: ignore[arg-type]
+
+
 def test_the_rule_is_a_known_verdict_rule_name() -> None:
     from novelty_harness.adjudication.disagreement_scope import RANKED_CORE, VERDICT_RULES
 
@@ -277,7 +290,7 @@ def test_an_open_pair_never_moves_a_part_and_a_cut_one_is_reported() -> None:
         )
     )
     assert "Reading A's core part mcu\\_valve: the two readings left open whether it is " in text
-    assert "that open question was set aside by the cap." in text
+    assert "that open question keeps the core part from being called new" in text
     left, right, rows = apply_ranked_core(a, b, opened, 2)
     assert {r.item_id for r in rows} == {"mcu_gauge", "mcu_lid"}
 

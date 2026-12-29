@@ -43,6 +43,9 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
 
+from pydantic import ConfigDict
+
+from novelty_harness.domain.base import ContractModel
 from novelty_harness.domain.mcu import MCUFeature
 from novelty_harness.mcu.alignment import (
     CONFIRMED_NOTE,
@@ -357,6 +360,48 @@ def apply_ranked_core(
         )
     rows.sort(key=lambda e: e.rank)
     return result["A"], result["B"], tuple(rows)
+
+
+RANKED_CUT_RECORD = "mcu_ranked_cut.json"
+
+
+class CutOpenPair(ContractModel):
+    """Step 2: an open pair (UNRESOLVED or DISTINCT) between a core part and an element.
+    The core part is named by its reading's strategy and its id in that reading."""
+
+    model_config = ConfigDict(frozen=True)
+    strategy: Literal["INDEPENDENCE_FOCUSED", "RELATIONSHIP_FOCUSED"]
+    mcu_id: str
+    element_id: str
+    relation: Literal["UNRESOLVED", "DISTINCT"]
+
+
+class RankedCut(ContractModel):
+    """Step 2: every open pair the cap cut, written whenever the rule is on (empty when
+    nothing was cut), so the disagreement scope can withhold "new" on each core part."""
+
+    model_config = ConfigDict(frozen=True)
+    rule: Literal["ranked-core-v1"] = "ranked-core-v1"
+    open_pairs: tuple[CutOpenPair, ...] = ()
+
+
+def ranked_cut(
+    rows: Sequence[RankedElement], left: MCUDecomposition, right: MCUDecomposition
+) -> RankedCut:
+    strategies = {"A": left.strategy, "B": right.strategy}
+    found: set[tuple[str, str, str, str]] = set()
+    for row in rows:
+        for core, relation in row.cut_pairs:
+            if relation not in UNSETTLED:
+                continue
+            reading, _, mid = core.partition(":")
+            found.add((strategies[reading], mid, row.item_id, relation))
+    return RankedCut(
+        open_pairs=tuple(
+            CutOpenPair.model_validate({"strategy": s, "mcu_id": m, "element_id": e, "relation": r})
+            for s, m, e, r in sorted(found)
+        )
+    )
 
 
 def ranked_records(rows: Sequence[RankedElement]) -> list[dict[str, object]]:

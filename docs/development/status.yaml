@@ -609,7 +609,7 @@ compatibility_decisions:
     status: PROPOSED
     artifact: docs/architecture/decisions/ADR-134-ranked-core-targets.md
     branch: claude/v11-rank-cap (on claude/v11-pair-guard 18b2f382)
-    scope: 'opt-in verdict rule ranked-core-v1: when the upper bound of targets passes max_targets, at most that many stay core in a fixed order (combinations; settled pairs not step-like; unpaired combination members not step-like; step-like parts; the rest); every other part is an element with features carried onto the combination that held it, recorded under ranked_elements and listed in the reader report; the alignment call is not asked again; runs 16 to 18 and run 18 variants keep every gold part core; unset byte-identical'
+    scope: 'opt-in verdict rule ranked-core-v1: when the upper bound of targets passes max_targets, at most that many stay core in a fixed order (combinations; settled pairs not step-like; unpaired combination members not step-like; step-like parts; the rest); every other part is an element with features carried onto the combination that held it, recorded under ranked_elements and listed in the reader report; the alignment call is not asked again; step 2: an open pair cut by the cap withholds every new verdict on its core part and combinations holding it (cut record mcu_ranked_cut.json, scope cut_open_parts, limit cut_open_pair_new_verdict_withheld); runs 16 to 18 and run 18 variants keep every gold part core; unset byte-identical'
     user_approval: NONE (owner accepted graded depth in the research review, C21; this build needs reviews and an owner card before any merge or use)
     paid_calls: NONE
   ADR-132:

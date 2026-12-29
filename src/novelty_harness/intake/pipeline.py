@@ -27,7 +27,12 @@ from novelty_harness.mcu.decomposition import (
 )
 from novelty_harness.mcu.models import MCUDecomposition
 from novelty_harness.mcu.overrides import MCUVersion, create_mcu_version
-from novelty_harness.mcu.ranked_core import apply_ranked_core, restrict_alignment
+from novelty_harness.mcu.ranked_core import (
+    RANKED_CUT_RECORD,
+    apply_ranked_core,
+    ranked_cut,
+    restrict_alignment,
+)
 from novelty_harness.mcu.reconciliation import ReconciliationResult, reconcile_decompositions
 from novelty_harness.mcu.reference_critic import reconcile_reference_decompositions
 from novelty_harness.mcu.reference_models import ReconciliationConstructionV1
@@ -279,6 +284,9 @@ class UnderstandingComponents:
             if ranked:  # the call is not asked again; pairs between core parts stay
                 aligned = restrict_alignment(aligned, left, right)
             self.on_ranked_elements([row.record() for row in ranked])
+            # Step 2: the cut open pairs go to the disagreement scope, which withholds
+            # "new" on each core part they leave (written even when nothing was cut).
+            self._pending.append((RANKED_CUT_RECORD, ranked_cut(ranked, left, right)))
         self._pending.append(("mcu_alignment.json", aligned))
         if self.reconciliation_profile == "mcu-reference-plan-v1":
 
