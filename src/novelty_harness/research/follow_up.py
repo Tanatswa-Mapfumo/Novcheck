@@ -583,7 +583,7 @@ class FollowUpLoop:
                 name = ids.setdefault(row.candidate_key, f"R{len(ids) + 1}")
                 if name in picked:  # the same work, found for two members
                     continue
-                documents[name] = (title, abstract[:ABSTRACT_CHARS])
+                documents[name] = (title, _shown(abstract))
                 picked.append(name)
                 if len(picked) == RESULTS_PER_TARGET:
                     break
@@ -809,6 +809,13 @@ class _Progress:
         self.requests = 0
         self.returned = 0
         self.elapsed = 0.0
+
+
+def _shown(abstract: str) -> str:
+    """The abstract's opening, ended at a word so that no part of one reads as a term."""
+    if len(abstract) <= ABSTRACT_CHARS:
+        return abstract
+    return abstract[: ABSTRACT_CHARS + 1].rpartition(" ")[0] or abstract[:ABSTRACT_CHARS]
 
 
 def _has_term(term: str, text: str) -> bool:
