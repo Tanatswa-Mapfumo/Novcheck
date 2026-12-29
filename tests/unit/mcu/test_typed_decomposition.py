@@ -367,12 +367,9 @@ def test_the_limit_of_8_has_sub_parts_as_its_way_out_and_attached_steps_do_not_c
     assert ids(folded) == BASE and sum(1 for r in rows if r.depth == 2) == 2
 
 
-def test_mat2_below_the_limit_a_sub_part_stays_a_target():
-    """Option A review MAT-2: parent_id is the way out of the limit only. Below 8 the
-    first answered sub-parts stay top-level parts (in answer order), so a function or
-    component given a parent is still judged on its own; the rest stay sub-parts."""
+def _with_subs(drops: tuple[str, ...]) -> dict[str, Any]:
     data = answer()
-    for drop in ("mcu_lid", "mcu_meter"):
+    for drop in drops:
         data["candidates"] = [c for c in data["candidates"] if c["mcu"]["mcu_id"] != drop]
         data["combinations"][0]["combination"]["member_ids"].remove(drop)
     data["candidates"] += [
@@ -392,24 +389,57 @@ def test_mat2_below_the_limit_a_sub_part_stays_a_target():
             features=(("f_cap", "lid"),),
         ),
     ]
+    return data
+
+
+def test_the_lift_8_or_fewer_parts_in_total_are_all_top_level():
+    """The build thread's lift: with 8 parts or fewer in total every parent_id is lifted
+    (all or nothing), each lifted part joins the whole-idea combination, recorded."""
+    data = _with_subs(("mcu_lid", "mcu_meter", "mcu_tank", "mcu_hose"))
     model = typed(data)
-    validate_typed(model, TEXT)  # 6 top-level as answered, three sub-parts
+    validate_typed(model, TEXT)  # 4 top-level as answered, 3 sub-parts: 7 in total
     folded, rows, _ = fold_with_notes(model)
-    # Room for two: carbon and sense are raised in answer order; cap stays a sub-part.
     assert ids(folded) == [
         "mcu_pump",
         "mcu_filter",
         "mcu_carbon",
         "mcu_valve",
         "mcu_rinse",
-        "mcu_tank",
-        "mcu_hose",
         "mcu_sense",
+        "mcu_cap",
     ]
     (whole,) = folded.combinations
-    assert {"mcu_carbon", "mcu_sense"} <= set(whole.combination.member_ids)
-    assert {r.item_id: (r.depth, r.parent) for r in rows}["mcu_cap"] == (2, "mcu_pump")
-    assert typed_record(model, rows)["promoted_sub_parts"] == ["mcu_carbon", "mcu_sense"]
+    assert {"mcu_carbon", "mcu_sense", "mcu_cap"} <= set(whole.combination.member_ids)
+    assert all(r.depth == 1 for r in rows if r.item_id.startswith("mcu_"))
+    assert typed_record(model, rows)["lifted_sub_parts"] == ["mcu_carbon", "mcu_sense", "mcu_cap"]
+
+
+def test_the_lift_more_than_8_in_total_honours_the_hierarchy_whatever_the_room():
+    data = _with_subs(("mcu_lid", "mcu_meter"))
+    model = typed(data)
+    validate_typed(model, TEXT)  # 6 top-level, 3 sub-parts: 9 in total
+    folded, rows, _ = fold_with_notes(model)
+    assert ids(folded) == [
+        "mcu_pump",
+        "mcu_filter",
+        "mcu_valve",
+        "mcu_rinse",
+        "mcu_tank",
+        "mcu_hose",
+    ]
+    depth = {r.item_id: (r.depth, r.parent) for r in rows}
+    assert depth["mcu_sense"] == (2, "mcu_valve") and depth["mcu_cap"] == (2, "mcu_pump")
+    assert typed_record(model, rows)["lifted_sub_parts"] == []
+
+
+def test_the_lift_attached_steps_are_not_counted_and_follow_a_lifted_carrier():
+    data = _with_subs(("mcu_lid", "mcu_meter", "mcu_tank", "mcu_hose"))
+    data = with_draw(data, carried_by=("mcu_cap",))  # 7 parts plus one attached step
+    model = typed(data)
+    validate_typed(model, TEXT)
+    folded, _, notes = fold_with_notes(model)
+    assert "mcu_cap" in ids(folded) and "mcu_draw" not in ids(folded)
+    assert notes[0].went_to == "comb_whole"
 
 
 def test_mat1_with_one_part_the_whole_ideas_step_and_operation_stay_on_it():
