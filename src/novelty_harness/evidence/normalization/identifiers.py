@@ -31,7 +31,11 @@ _SEMANTIC_SCHOLAR = re.compile(r"^[0-9a-f]{40}$")
 _ARXIV_NEW = re.compile(r"^(\d{4}\.\d{4,5})(?:v(\d+))?$")
 _ARXIV_OLD = re.compile(r"^([A-Za-z][A-Za-z0-9-]*(?:\.[A-Za-z]{2})?/\d{7})(?:v(\d+))?$")
 _REPOSITORY = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}$")
-_PATENT = re.compile(r"^[A-Z]{2}\d{5,}(?:[A-Z]\d?)?$")
+# ADR-151: office, optional series letters (JPH09..., USRE..., TWM...), digits, an optional
+# office and year (IN123DE2010A), and the kind. Fewer than five digits need the kind.
+_PATENT = re.compile(
+    r"^[A-Z]{2}[A-Z]{0,2}(?:\d{5,}(?:[A-Z]{2}\d{4})?(?:[A-Z]\d?)?|\d+(?:[A-Z]{2}\d{4})?[A-Z]\d?)$"
+)
 _TRACKING_PARAMETERS = frozenset(
     {"fbclid", "gclid", "igshid", "mc_cid", "mc_eid", "ref", "ref_src", "source"}
 )
