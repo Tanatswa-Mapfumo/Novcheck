@@ -137,6 +137,7 @@ DISAGREEMENT_SCOPE_KEY = "NOVCHECK_ALPHA_DISAGREEMENT_SCOPE"
 VERDICT_RULES = (
     "call-confirmed-v2",
     "combination-statement-v1",
+    "core-targets-v1",
     "direct-match-thin-description-v1",
     "existence-only-mechanism-v1",
     "general-note-new-only-v1",

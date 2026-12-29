@@ -765,6 +765,45 @@ def _typed_lines(notice: BackgroundNotice | None) -> list[str]:
     return lines
 
 
+def _element_lines(notice: BackgroundNotice | None) -> list[str]:
+    """ADR-133 (research rule core-targets-v1 only): steps of an operating sequence kept
+    as elements of the device, and the depth each kind of part received."""
+    if notice is None or notice.elements is None:
+        return []
+    lines = [
+        "",
+        "## Steps kept as elements of the device",
+        "",
+        "Each line is a step of how your device works that one reading listed as a part. "
+        "It was not judged on its own: its features were checked as features of the "
+        "device combination named on its line, so a source had to show them too.",
+        "",
+    ]
+    if notice.elements_unreadable:
+        return [*lines, "- The record of these steps could not be read."]
+    if not notice.elements:
+        return [*lines, "- none"]
+    for reading, item, label, _sequence, device, features in notice.elements:
+        lines.append(
+            f"- Reading {reading}'s {_text(item)} ({_text(label)}): an element of "
+            f"{_text(device)}; {features} feature(s) checked there."
+        )
+    lines += ["", "Depth each kind of part received:", ""]
+    lines.append(
+        "- Parts and combinations listed as findings above: judged as findings, under the "
+        "rules named in this report."
+    )
+    lines.append(f"- Steps kept as elements: {len(notice.elements)}, checked as device features.")
+    if notice.typed is not None and not notice.typed_unreadable:
+        lines.append(
+            f"- Constraints, benefits and context: {len(notice.typed)}, kept with the parts."
+        )
+    if notice.structural is not None:
+        set_aside = [row for row in notice.structural if row[2] == "candidate"]
+        lines.append(f"- Parts set aside as steps or the whole configuration: {len(set_aside)}.")
+    return lines
+
+
 def _structural_lines(notice: BackgroundNotice | None) -> list[str]:
     """ADR-119 (part-scope-v3 only): steps and whole-configuration items set aside."""
     if notice is None or notice.structural is None:
@@ -851,6 +890,12 @@ _VERDICT_RULE_WORDS = {
         "Research rule settled-partner-separate-v1 (ADR-132): where a part of one reading "
         "already had its own match in the other, it was never also counted as contained "
         "in a different part that shares some of its text; the two were shown as separate."
+    ),
+    "core-targets-v1": (
+        "Research rule core-targets-v1 (ADR-133): where one reading listed the steps of "
+        "how your device works as parts of their own, they were kept as elements of the "
+        "device and their features were checked there, so the same idea gives the same "
+        "number of findings from run to run."
     ),
     "typed-parts-v1": (
         "Research rule typed-parts-v1 (ADR-130): something listed as a part that only "
@@ -1064,6 +1109,7 @@ def _summary(
     lines += _structural_lines(background)
     lines += _carried_lines(background)
     lines += _typed_lines(background)
+    lines += _element_lines(background)
     lines += _wording_lines(background)
     lines += _disagreement_lines(background)
     lines += ["", *_questions(view, sources_per_unit)]

@@ -1,0 +1,87 @@
+# ADR-133: An operating sequence is an element of the device, not a set of targets (core targets, first step)
+
+- Status: **Proposed**. Built at 0 paid calls on the build thread's request after run 18 (29 Dec 2026). Tanatswa accepted the hierarchy in the research review (C21) and chose graded depth, provided every part is listed with the depth it received. NOT approved for use or merge: it changes what is judged, so it needs the cloud's adversarial review, the Mac's review and the owner's card.
+- Branch: `claude/v11-core-targets`, on `claude/v11-pair-guard` (18b2f382), on `claude/v11-typed-parts`, on main e49170a.
+- Uses ADR-125's `verdict_rules`; rule name `core-targets-v1`.
+- Date: 29 December 2026.
+
+## Context
+
+The same idea split into 24, 15 and 13 targets on runs 16, 17 and 18. The components were the same 5 every time. On runs 17 and 18 the count moved by 5 to 6 because one reading listed the idea's operating sequence as step parts and the other did not.
+
+- On run 17 the steps had no features, and ADR-119's S1 set them aside.
+- On run 18 they had features (3 to 11 each) and formed a combination of their own. S1 cannot set aside a combination left with fewer than 2 members unless another combination holds its text, so all 5 stayed and the run stopped at the finish check (13 targets against 8).
+
+Both labellers' gold for run 18 is 6 targets: the 5 components plus one combination, the device, whose statement is the operating sequence.
+
+## Decision
+
+Rule `core-targets-v1`, named in `verdict_rules`. It is applied to each reading after the structural scope and typed parts, and before alignment.
+
+1. A combination is a **sequence** when all of these hold:
+   - every member is a step: a member of this combination only, with at least one feature to carry and no open questions, named by no link of the combination, and every quote of it lies inside the combination's quotes. A step with no features stays a part: folded, it would be checked nowhere. A part's own links name features, never parts, so only combination links can name a step;
+   - no candidate of the other reading quotes a step's sentence, unless that candidate is itself a step of a sequence that FOLDS there. The folds of the two readings are settled together: begin with every sequence that could fold, and drop any that does not, until nothing changes. So one reading never folds steps that the other keeps as parts, and true pairs still meet.
+2. A sequence folds into the **device** when its reading has exactly one other combination, which keeps at least two members.
+   - The steps leave the parts and the sequence leaves the combinations.
+   - Every feature of every step is carried onto the device, as ADR-128 carries features (feature id `seq:{reading}:{step}:{feature}`). Any feature already carried onto the sequence (ADR-128, ADR-130) moves with it. So a source must show them all before the device is found to exist. This is only stricter for the device.
+3. Nothing is dropped.
+   - Each step is recorded in `part-scope-v1.json` under `core_elements`, with its reading, id, label, sequence, device and the number of features carried.
+   - The reader report lists each one under "Steps kept as elements of the device", followed by the depth each kind of part received: findings judged in full, steps checked as device features, constraints, benefits and context kept with the parts, and items set aside.
+   - The rule is named in the report.
+4. Otherwise everything stays as it was.
+
+Without the rule every byte is unchanged.
+
+**Why 6 and not 7.** The sequence is how the device works: its statement, not a contribution beside it. Keeping it as a target of its own would judge the same steps twice: once as the sequence, and again through the device's own statement.
+
+**Not in this step: a ranking for graded depth.** Run 16 stays at 28 parts. Its extra parts state mechanisms, so no structural fold reaches them. Choosing which parts get full depth when there are more than 8 is left to the owner; an options note is written separately. A quote-containment fold (a part whose quotes lie inside one other part's) was tried and dropped: it folded the true switch into the timer on runs 17 and 18.
+
+## Effect on saved runs (0 calls; saved alignment call; ids and counts only)
+
+The count is the upper bound before reconciliation: settled pairs, plus unpaired parts, plus each reading's combinations.
+
+| Run | Before | After | Gold pairs settled |
+|---|---|---|---|
+| 11, 13, 15, 16, 17 | unchanged | unchanged | unchanged |
+| 18 | 10 parts, 3 combinations (13) | 5 parts, 2 combinations (7) | 5 of 5 both |
+
+On run 18, B's 5 steps become elements of B's device combination, with 7, 7, 6, 3 and 11 features carried. The reconciliation plan then merges the two readings' device combinations, giving gold's 6.
+
+## Review
+
+One adversarial round (cloud, 29 Dec) found three ways a step could be lost or a true pair broken, all fixed before the first commit, each with a test:
+
+- one reading could fold while the other kept the same steps;
+- a step with no features was folded with nothing carried;
+- features already carried onto the sequence were dropped.
+
+Minors fixed:
+
+- a dead check on parts' own links was removed;
+- the depth summary no longer claims "judged in full";
+- the set-aside count now counts parts only.
+
+## Risks
+
+- **A step's own links leave with it.** The device keeps its own links, and the step's features stay checked on the device.
+- **A real component written as a step of the sequence is folded.** The cross-reading test keeps it when the other reading lists that sentence as a part. If both readings write it only as a step that folds, it is checked only through its features on the device.
+- **A typed constraint's record can name the sequence as where it was carried.** After the fold, those features are on the device. The record is not rewritten.
+- **A reading with two device-like combinations folds nothing.** This is the safe side; the count stays as today.
+
+## Tests
+
+`tests/unit/mcu/test_core_targets.py`:
+
+- A sequence folds into the device and nothing is dropped.
+- When nothing folds, the same objects come back.
+- With no single device, the sequence is kept.
+- A combination link naming a step keeps the sequence.
+- A sequence folds only when the other reading folds its own (or has no such steps).
+- Steps with no features stay parts.
+- Features already on the sequence go to the device.
+- A step quoting outside the sequence keeps it.
+- An open question keeps it.
+- A sentence the other reading makes a part keeps it.
+- Both readings fold their own sequences.
+- The report lists each element and refuses a malformed row.
+- The pipeline refuses the rule without the structural scope.

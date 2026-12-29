@@ -123,10 +123,15 @@ DIRECT_MATCH_THIN = "direct-match-thin-description-v1"
 #   partner, is two separate parts sharing text: shown, never merged or counted. Needs
 #   call-confirmed-v2. Applied at alignment.
 SETTLED_SEPARATE = "settled-partner-separate-v1"
+# - core-targets-v1 (ADR-133): a reading's combination made only of steps (its
+#   operating sequence) folds into its one device combination; the steps become
+#   elements whose features are carried onto the device. Applied before alignment.
+CORE_TARGETS = "core-targets-v1"
 DIRECT_MATCH_THIN_LIMIT = "phase2_insufficient_direct_match_only"
 VERDICT_RULES = (
     CALL_CONFIRMED_V2,
     COMBINATION_STATEMENT,
+    CORE_TARGETS,
     DIRECT_MATCH_THIN,
     EXISTENCE_ONLY_MECHANISM,
     GENERAL_NOTE_NEW_ONLY,
@@ -142,6 +147,7 @@ VERDICT_RULES = (
 VerdictRule = Literal[
     "call-confirmed-v2",
     "combination-statement-v1",
+    "core-targets-v1",
     "direct-match-thin-description-v1",
     "existence-only-mechanism-v1",
     "general-note-new-only-v1",

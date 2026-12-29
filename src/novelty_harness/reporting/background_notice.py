@@ -35,6 +35,8 @@ SET_ASIDE_FEATURES = "set-aside-features-v1"  # ADR-128; the same name as the sc
 TYPED_PARTS = "typed-parts-v1"  # ADR-130; the same name as the scope's
 TYPED_KEY = "typed_attributes"
 TYPED_KINDS = ("constraint", "benefit", "context")
+CORE_TARGETS = "core-targets-v1"  # ADR-133; the same name as the scope's
+CORE_KEY = "core_elements"
 STRUCTURAL_RULES = frozenset({"step", "whole-configuration"})
 STRUCTURAL_KINDS = frozenset({"candidate", "combination"})
 ALIGNMENT_RECORD = "mcu_alignment.json"
@@ -118,6 +120,11 @@ class BackgroundNotice:
         None
     )
     typed_unreadable: bool = False
+    # ADR-133 (research rule core-targets-v1 only): each step folded into the device as
+    # an element: (reading, id, label, sequence, device, features carried). None for
+    # every other run.
+    elements: tuple[tuple[str, str, str, str, str, int], ...] | None = None
+    elements_unreadable: bool = False
 
 
 class _Unreadable(ValueError):
@@ -311,6 +318,11 @@ def _load(job_dir: Path, asm_dir: Path) -> BackgroundNotice | None:
             notice = replace(notice, typed=_typed(_read(record_path)))
         except Exception:
             notice = replace(notice, typed=(), typed_unreadable=True)
+    if CORE_TARGETS in notice.verdict_rules:
+        try:  # ADR-133: its own list
+            notice = replace(notice, elements=_elements(_read(record_path)))
+        except Exception:
+            notice = replace(notice, elements=(), elements_unreadable=True)
     try:  # ADR-121: its own list; the rule is named even when the list is unreadable
         return replace(notice, disagreements=_disagreements(asm_dir))
     except Exception:
@@ -327,8 +339,8 @@ def _carried(asm_dir: Path) -> tuple[tuple[str, str, tuple[tuple[str, str], ...]
             continue
         features: list[tuple[str, str]] = []
         for feature in combination.features:
-            if feature.feature_id.startswith("typed:"):
-                continue  # ADR-130: listed with the typed attributes
+            if feature.feature_id.startswith(("typed:", "seq:")):
+                continue  # ADR-130 and ADR-133: listed in their own sections
             parts = feature.feature_id.split(":")
             if len(parts) < 4 or parts[0] != "carried":
                 raise _Unreadable("a combination feature that was not carried")
@@ -460,6 +472,32 @@ def _typed(
                 tuple(cast(list[str], carried)),
             )
         )
+    return tuple(found)
+
+
+def _elements(record: object) -> tuple[tuple[str, str, str, str, str, int], ...]:
+    """ADR-133: every step folded into the device as an element, as recorded."""
+    root = _object(record)
+    rows = _list(root.get(CORE_KEY)) if root is not None else None
+    if rows is None:
+        raise _Unreadable("no core element list")
+    found: list[tuple[str, str, str, str, str, int]] = []
+    for value in rows:
+        row = _object(value)
+        if row is None:
+            raise _Unreadable("core element row malformed")
+        keys = ("reading", "item_id", "label", "sequence_id", "device_id")
+        texts = [row.get(k) for k in keys]
+        count = row.get("features")
+        if (
+            not all(isinstance(t, str) and t for t in texts)
+            or row.get("reading") not in ("A", "B")
+            or not isinstance(count, int)
+            or isinstance(count, bool)
+            or count < 0
+        ):
+            raise _Unreadable("core element row malformed")
+        found.append((*cast(tuple[str, str, str, str, str], tuple(texts)), count))
     return tuple(found)
 
 

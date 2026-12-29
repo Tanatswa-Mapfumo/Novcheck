@@ -25,6 +25,7 @@ from novelty_harness.adjudication.compact_display import (
 from novelty_harness.adjudication.disagreement_scope import (
     CALL_CONFIRMED_V2,
     COMBINATION_STATEMENT,
+    CORE_TARGETS,
     LINKS_TO_COMBINATION,
     SET_ASIDE_FEATURES,
     SETTLED_SEPARATE,
@@ -1113,6 +1114,12 @@ async def _run_with_clients(
                 if reference_profile
                 and settings.decomposition_scope == "part-scope-v3"
                 and TYPED_PARTS in settings.verdict_rule_names
+                else None,
+                # ADR-133 (research rule core-targets-v1 only).
+                on_core_elements=understanding_runner.record_core_elements
+                if reference_profile
+                and settings.decomposition_scope == "part-scope-v3"
+                and CORE_TARGETS in settings.verdict_rule_names
                 else None,
             ),
             failure_dir=data_dir / "preparation",

@@ -19,6 +19,7 @@ from novelty_harness.intake.prompts import INTAKE_PROMPTS, IntakePrompts
 from novelty_harness.intake.sufficiency import StructuralSufficiencyAnalyzer, lower_resolution
 from novelty_harness.mcu.alignment import ALIGNMENT_RULES, AlignmentRule, align_decompositions
 from novelty_harness.mcu.context_retention import validate_context_retention
+from novelty_harness.mcu.core_targets import apply_core_targets
 from novelty_harness.mcu.decomposition import (
     IndependenceFocusedDecomposer,
     ReferenceIndependenceFocusedDecomposer,
@@ -90,6 +91,7 @@ class UnderstandingComponents:
         links_to_combination: bool = False,
         separate_settled: bool = False,
         on_typed_attributes: Callable[[list[dict[str, object]]], None] | None = None,
+        on_core_elements: Callable[[list[dict[str, object]]], None] | None = None,
     ) -> None:
         if reconciliation_profile not in {"legacy-v1", "mcu-reference-plan-v1"}:
             raise ValueError("unsupported reconciliation profile")
@@ -149,6 +151,11 @@ class UnderstandingComponents:
         if on_typed_attributes is not None and not structural_scope:
             raise ValueError("typed parts need the structural scope")
         self.on_typed_attributes = on_typed_attributes
+        # ADR-133 (research rule core-targets-v1): an operating sequence folds into the
+        # device after typed parts, each step written down as an element.
+        if on_core_elements is not None and not structural_scope:
+            raise ValueError("core targets need the structural scope")
+        self.on_core_elements = on_core_elements
         if intake_prompts not in INTAKE_PROMPTS:
             raise ValueError("unsupported intake prompts")
         # ADR-071: web/assessment.py selects intake-v2 on the reference profile only.
@@ -255,6 +262,9 @@ class UnderstandingComponents:
             if self.on_typed_attributes is not None:
                 left, right, typed = apply_typed_parts(left, right, idea)
                 self.on_typed_attributes([row.record() for row in typed])
+            if self.on_core_elements is not None:
+                left, right, folded = apply_core_targets(left, right)
+                self.on_core_elements([row.record() for row in folded])
         aligned = await align_decompositions(
             left,
             right,
