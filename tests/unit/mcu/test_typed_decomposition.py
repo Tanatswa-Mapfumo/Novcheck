@@ -638,3 +638,53 @@ def test_the_record_holds_ids_and_counts_only_and_the_idea_kind_note_counts_disa
         "idea_kind_differs": True,
     }
     assert not idea_kind_note({"decompose_a": record, "decompose_b": record})["idea_kind_differs"]
+
+
+def test_r2_one_part_with_sub_parts_and_no_whole_idea_is_not_split_up():
+    """Option A review round 2 NEW-MAT-1: with no whole-idea combination the one part
+    keeps its sub-parts, and a step tied to a sub-part lands on that one part."""
+    text = (
+        "A pump moves water through a filter. The filter holds a carbon layer. "
+        "Step 1: the pump draws water from the tank."
+    )
+    data = answer(
+        candidates=[
+            part(
+                "mcu_pump",
+                "Pump",
+                ["A pump moves water through a filter."],
+                features=(("f_pump", "pump"),),
+            ),
+            part(
+                "mcu_filter",
+                "Filter",
+                ["The filter holds a carbon layer."],
+                parent="mcu_pump",
+                features=(("f_filter", "filter"),),
+            ),
+            part("mcu_draw", "Draw", [DRAW], kind="METHOD_STEP", carried_by=("mcu_filter",)),
+        ],
+        combinations=[],
+    )
+    model = typed(data)
+    validate_typed(model, text)
+    folded, _, notes = fold_with_notes(model)
+    assert ids(folded) == ["mcu_pump"] and not folded.combinations
+    assert notes[0].went_to == "mcu_pump"
+
+
+def test_r2_a_step_note_names_the_combination_that_stands():
+    data = answer()
+    data["combinations"].insert(
+        0, combo("comb_first", list(BASE), ["The filter holds a carbon layer."])
+    )
+    data = with_draw(data, carried_by=("mcu_pump",))
+    data["combinations"][0]["combination"]["member_ids"].remove("mcu_draw")
+    data["combinations"][1]["combination"]["member_ids"].append("mcu_draw")
+    data["combinations"][1]["operation"] = []
+    model = typed(data)
+    folded, rows, notes = fold_with_notes(model)
+    (kept,) = folded.combinations
+    assert kept.combination.combination_id == "comb_first"
+    assert notes[0].went_to == "comb_first"
+    assert "step:A:mcu_draw" in {f.feature_id for f in kept.combination.features}

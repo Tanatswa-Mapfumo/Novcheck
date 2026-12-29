@@ -11,7 +11,7 @@ the existing MCUDecomposition contract, so every later step reads what it reads 
 Without the rule nothing here runs (decomposition-a/b-v4 stay byte-identical).
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Literal
 
 from pydantic import ConfigDict, Field
@@ -195,6 +195,11 @@ def promoted_sub_parts(answer: TypedDecomposition) -> tuple[str, ...]:
     fewer than 8 parts stand at the top level, the application keeps the first answered
     sub-parts (in answer order) as top-level parts, so no component or function stops
     being a target below the limit; only the parts beyond 8 stay sub-parts."""
+    if not any(k.whole_idea for k in answer.combinations):
+        # Review round 2 NEW-MAT-1: with no whole-idea combination (one part as
+        # answered) the part holds its sub-parts as the whole idea; raising one would
+        # leave two targets with no whole-idea combination.
+        return ()
     attached = {c.mcu.mcu_id for c in attached_steps(answer)}
     top = [c for c in answer.candidates if c.parent_id is None and c.mcu.mcu_id not in attached]
     room = max(0, TOP_LEVEL_LIMIT - len(top))
@@ -549,6 +554,14 @@ def fold_with_notes(
                     len(features) if cid == fid else 0,
                 )
             )
+    # Review round 2 m1: a note or row naming a combination merged into another names
+    # the one that stands in the folded reading.
+    survivor = {cid: g.first.combination.combination_id for g in groups.values() for cid in g.ids}
+    notes = [replace(n, went_to=survivor.get(n.went_to, n.went_to)) for n in notes]
+    rows = [
+        replace(r, parent=survivor.get(r.parent, r.parent)) if r.kind == "ATTACHED_STEP" else r
+        for r in rows
+    ]
     candidates = tuple(
         MCUCandidate(
             mcu=part.candidate.mcu.model_copy(
