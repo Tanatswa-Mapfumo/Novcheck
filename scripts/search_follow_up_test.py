@@ -12,10 +12,13 @@ or the key. Everything it writes goes into ``--dir``, which must lie inside
     second     free: the second reading sheet, the added documents mixed with controls
     score      the six marks
 
-The blind reader opens only ``reading/``. For every sheet ``reading/<n>-<idea>.json`` it
-writes ``reading/<n>-<idea>.marks.json``: {"d01": ["P1"], "d02": [], ...}, naming for each
-document the parts its title or abstract shows. ``key/`` says which document is which; the
-reader must not open it.
+The blind reader gets one folder, ``reading-1/`` or ``reading-2/``. For every sheet
+``<idea>.json`` in it the reader writes ``<idea>.marks.json``: {"d01": ["P1"], "d02": [], ...},
+naming for each document the parts its title or abstract shows. The second reading needs a
+FRESH reader (a new session that has not seen ``reading-1/``), or the documents read
+before and the controls can be told apart. No reader opens ``key/``, which says which
+document is which. The first reading is fixed by the approval record: a later change to it
+is refused.
 """
 
 from __future__ import annotations
@@ -28,6 +31,7 @@ import json
 import os
 import random
 import re
+import secrets
 import sys
 from collections.abc import Callable, Sequence
 from datetime import UTC, date, datetime, timedelta
@@ -101,10 +105,12 @@ LIMITS = BudgetLimits(
     max_elapsed_seconds=1800,
 )
 PAGE_FLOOR = 3
+QUERIES_PER_PART = 4
 GOLD_CONTROLS, UNRELATED_CONTROLS = 2, 3
 # Per number of ideas: gold controls that must show a part, unrelated ones that must not.
 CONTROLS_NEEDED = {3: (5, 8), 2: (3, 5)}
 OPENALEX = "https://api.openalex.org/works/"
+WORK_ID = re.compile(r"w\d+")  # kept documents are known by this id
 _COMMON = frozenset(
     "a an and are as at be been being but by can could do does each for from has have if in "
     "into is it its may more most no not of on one only or other over same so some such than "
@@ -116,6 +122,10 @@ _COMMON = frozenset(
 
 class Refused(RuntimeError):
     """Something is missing or not as frozen; nothing was sent."""
+
+
+class _NotClean(RuntimeError):
+    """The first round cannot be used."""
 
 
 Transport = httpx.AsyncBaseTransport | None
@@ -161,6 +171,8 @@ def gold_of(gold: Path, idea: str) -> tuple[date, tuple[str, ...], frozenset[str
         raise Refused(f"no gold row for {idea}")
     excluded = parse_exclusions((gold / f"exclude-{idea}.txt").read_text())
     sources = tuple(s for r in row["sources"] if (s := normalize_source_id(r)) not in excluded)
+    if any(WORK_ID.fullmatch(s) is None for s in sources):
+        raise Refused(f"{idea}: a gold source is not an OpenAlex work id")
     return date.fromisoformat(row["cutoff"]), sources, excluded
 
 
@@ -169,7 +181,8 @@ def gold_of(gold: Path, idea: str) -> tuple[date, tuple[str, ...], frozenset[str
 
 def queries(name: str, statement: str) -> tuple[str, ...]:
     """Four plain queries from a part's own words: its name, the statement's first and last
-    eight words that carry meaning, and the name with the statement's four longest others."""
+    eight words that carry meaning, and the name with the statement's four longest others.
+    Where two are equal (a short statement), the next of three spare ones takes the place."""
 
     def words(text: str) -> list[str]:
         found = re.findall(r"[^\W_]+(?:-[^\W_]+)*", text.casefold())
@@ -183,8 +196,14 @@ def queries(name: str, statement: str) -> tuple[str, ...]:
         stated[:8],
         stated[-8:],
         [*named, *(w for w in others if w in longest)],
+        others,
+        [*named, *others[:2]],
+        [*named, *others[-2:]],
     )
-    return tuple(dict.fromkeys(" ".join(r) for r in rows if r))
+    found = tuple(dict.fromkeys(" ".join(r) for r in rows if r))[:QUERIES_PER_PART]
+    if len(found) < QUERIES_PER_PART:
+        raise Refused("a part has too few words for four different queries")
+    return found
 
 
 def plan_of(
@@ -261,6 +280,19 @@ def _search_client(transport: Transport) -> httpx.AsyncClient:
 
 
 async def first_round(args: argparse.Namespace, idea: str, transport: Transport) -> dict[str, int]:
+    """One clean first round, or none: a failed request or an empty result would make the
+    second round look better than it is. A failed try is set aside and can be run again."""
+    folder = args.dir / "first" / idea
+    try:
+        return await _first_round(args, idea, transport)
+    except _NotClean as error:
+        failed = args.dir / "failed-first"
+        failed.mkdir(parents=True, mode=0o700, exist_ok=True)
+        folder.rename(failed / f"{idea}-{len(list(failed.iterdir())) + 1}")
+        raise Refused(f"{idea}: {error}; run it again") from None
+
+
+async def _first_round(args: argparse.Namespace, idea: str, transport: Transport) -> dict[str, int]:
     folder = args.dir / "first" / idea
     if folder.exists():
         raise Refused(f"{idea}: the first round has already run")
@@ -281,7 +313,7 @@ async def first_round(args: argparse.Namespace, idea: str, transport: Transport)
             initial_scheduling=UNIT_ROUND_ROBIN_V2,
             initial_page_floor=PAGE_FLOOR,
         )
-        result = await phase4.execute(
+        execute = phase4.execute(
             assessment=AssessmentRecord(
                 assessment_id=plan.assessment_id,
                 request=AssessmentRequest(
@@ -295,16 +327,24 @@ async def first_round(args: argparse.Namespace, idea: str, transport: Transport)
             trace_sink=InMemoryTraceSink(),
             writer=RunArtifactWriter(folder / "artifacts"),
         )
+        try:
+            result = await execute
+        except Exception as error:  # noqa: BLE001 - named without its text
+            raise _NotClean(type(error).__name__) from None
+    failed = sum(e.failure_code is not None for e in result.request_events)
+    works = documents(result)
+    if failed or not works:
+        raise _NotClean(f"{failed} failed requests, {len(works)} works kept")
     store(folder / "parts.json", [list(p) for p in parts])
     store(folder / "mcus.json", [m.model_dump(mode="json") for m in mcus])
     store(folder / "plan.json", plan.model_dump(mode="json"))
     store(folder / "result.json", result.model_dump(mode="json"))
-    works = documents(result)
     write_sheet(args.dir, 1, idea, parts, [("first", *row) for row in works.items()])
     return {
         "parts": len(parts),
         "requests": result.budget_usage.provider_calls,
-        "failed_requests": sum(e.failure_code is not None for e in result.request_events),
+        "queries": len(plan.intents),
+        "excluded_sources": len(excluded),
         "document_slots": sum(len(b.candidates) for b in result.batches),
         "works": len(works),
         "dropped_by_the_guard": len(guard.dropped),
@@ -335,10 +375,11 @@ def write_sheet(
     rows: list[tuple[str, str, tuple[str, str]]],
 ) -> None:
     """``rows``: why the document is there, its id, and its title and abstract."""
-    random.Random(f"{KIND}:{number}:{idea}").shuffle(rows)
+    seed = secrets.token_hex(16)
+    random.Random(seed).shuffle(rows)
     names = [f"d{n:02d}" for n in range(1, len(rows) + 1)]
     store(
-        folder / "reading" / f"{number}-{idea}.json",
+        folder / f"reading-{number}" / f"{idea}.json",
         {
             "parts": [{"part": p, "name": n, "statement": s} for p, n, s in parts],
             "documents": [
@@ -349,14 +390,17 @@ def write_sheet(
     )
     store(
         folder / "key" / f"{number}-{idea}.json",
-        {name: [why, source] for name, (why, source, _) in zip(names, rows, strict=True)},
+        {
+            "seed": seed,
+            "documents": {n: [why, i] for n, (why, i, _) in zip(names, rows, strict=True)},
+        },
     )
 
 
 def read_marks(folder: Path, number: int, idea: str) -> dict[str, tuple[str, frozenset[str]]]:
     """Per source id why it was in the sheet, and the parts the reader marked."""
-    key = load(folder / "key" / f"{number}-{idea}.json")
-    marks = load(folder / "reading" / f"{number}-{idea}.marks.json")
+    key = load(folder / "key" / f"{number}-{idea}.json")["documents"]
+    marks = load(folder / f"reading-{number}" / f"{idea}.marks.json")
     parts = {row[0] for row in load(folder / "first" / idea / "parts.json")}
     if not isinstance(marks, dict) or set(marks) != set(key):
         raise Refused(f"{number}-{idea}: every document needs exactly one entry")
@@ -397,13 +441,20 @@ def ready(folder: Path) -> list[str]:
 # --- the paid step ---------------------------------------------------------------------
 
 
-def inputs_digest(folder: Path, ideas: Sequence[str]) -> str:
-    """What the approval is for: the instruction and the exact first rounds."""
+def inputs_digest(folder: Path, gold: Path, ideas: Sequence[str]) -> str:
+    """What the approval is for: the instruction, the exact first rounds with every first
+    reading, the cut-offs, the gold sources and the exclusions."""
     digest = hashlib.sha256(INSTRUCTION.encode())
+    for idea in (*IDEAS, *SPARES):
+        marks = folder / "reading-1" / f"{idea}.marks.json"
+        if marks.exists():
+            digest.update(f"\n{idea}/marks\n".encode() + marks.read_bytes())
     for idea in ideas:
         for name in ("mcus.json", "plan.json", "result.json"):
             digest.update(f"\n{idea}/{name}\n".encode())
             digest.update((folder / "first" / idea / name).read_bytes())
+        as_of, sources, excluded = gold_of(gold, idea)
+        digest.update(json.dumps([str(as_of), sources, sorted(excluded)]).encode())
     return digest.hexdigest()
 
 
@@ -415,7 +466,7 @@ def approval_template(args: argparse.Namespace) -> dict[str, Any]:
         "kind": KIND,
         "probe_permission": args.probe_permission,
         "ideas": ready(args.dir),
-        "packet_digest": inputs_digest(args.dir, ready(args.dir)),
+        "packet_digest": inputs_digest(args.dir, args.gold, ready(args.dir)),
         "probe_call_cap": MAX_CALLS,
         "probe_max_spend_usd": MAX_SPEND_USD,
         "price_input_per_mtok": PRICE_IN,
@@ -476,7 +527,7 @@ async def _follow_up(
             first = ResearchResult.model_validate(load(folder / "result.json"))
             as_of, _, excluded = gold_of(args.gold, idea)
             out = args.dir / "paid" / idea
-            out.mkdir(parents=True, mode=0o700)
+            out.mkdir(mode=0o700)
             before, sent = rows("model-usage-live.jsonl"), rows("model-attempts.jsonl")
             loop = FollowUpLoop(
                 SemanticRunner(
@@ -524,7 +575,7 @@ def paid(
     ideas = ready(args.dir)
     if (args.dir / "paid").exists():
         raise Refused("the paid step has already run in this folder")
-    digest = inputs_digest(args.dir, ideas)
+    digest = inputs_digest(args.dir, args.gold, ideas)
     limits = probe.ApprovalLimits(KIND, MAX_CALLS, MAX_SPEND_USD)
 
     def check(locked: bool) -> probe.Approved:
@@ -565,6 +616,7 @@ def paid(
             ends_at=started + timedelta(seconds=args.deadline_seconds),
             **({"clock": lambda: now} if now else {}),
         )
+        store(args.dir / "paid" / "approved.json", {"packet_digest": digest, "ideas": ideas})
         key = (read_key or probe._read_key)(args.config)  # only after every gate passed
         stop: str | None = None
         try:
@@ -581,6 +633,11 @@ def paid(
         summary = {
             "ideas": ideas,
             "stop": stop,
+            "rounds": {
+                i: [r["status"], r["reason"], len(r["provider_failures"])]
+                for i in ideas
+                if (path := args.dir / "paid" / i / "record.json").exists() and (r := load(path))
+            },
             "spend": live_smoke.running_spend(
                 ledger_dir, price_in=PRICE_IN, price_out=PRICE_OUT, worst_call=ledger.worst_call
             ),
@@ -597,12 +654,27 @@ def paid(
 # --- the second reading and the marks ---------------------------------------------------
 
 
+def tested(args: argparse.Namespace) -> list[str]:
+    """The ideas of the paid step, if everything it was approved for still stands."""
+    approved = load(args.dir / "paid" / "approved.json")
+    ideas: list[str] = approved["ideas"]
+    if inputs_digest(args.dir, args.gold, ideas) != approved["packet_digest"]:
+        raise Refused("a first round, first reading or gold file changed after the approval")
+    return ideas
+
+
+def added_by_round(folder: Path, idea: str) -> list[str]:
+    """The distinct works the round gave a slot, also when another part had them already."""
+    rows = load(folder / "paid" / idea / "record.json")["added_sources"]
+    return list(dict.fromkeys(normalize_source_id(r) for r in rows))
+
+
 def result_of(folder: Path, step: str, idea: str) -> ResearchResult:
     return ResearchResult.model_validate(load(folder / step / idea / "result.json"))
 
 
 def _gold_text(client: httpx.Client, source: str) -> tuple[str, str] | None:
-    response = client.get(OPENALEX + (source if re.fullmatch(r"w\d+", source) else "doi:" + source))
+    response = client.get(OPENALEX + source.upper())
     if response.status_code == 404:
         return None
     response.raise_for_status()
@@ -621,18 +693,17 @@ def second_sheet(
     client: httpx.Client,
 ) -> dict[str, int]:
     folder: Path = args.dir
-    if (folder / "reading" / f"2-{idea}.json").exists():
-        raise Refused(f"{idea}: the second sheet exists already")
     first, after = (documents(result_of(folder, s, idea)) for s in ("first", "paid"))
-    pick = random.Random(f"{KIND}:pick:{idea}")
-    added = [n for n in after if n not in first]
-    again = pick.sample(sorted(first), min(len(added), len(first)))
+    pick = secrets.SystemRandom()
+    added = added_by_round(folder, idea)
+    earlier = sorted(set(first) - set(added))
+    again = pick.sample(earlier, min(len(added), len(earlier)))
     rows = [("added", n, after[n]) for n in added] + [("again", n, first[n]) for n in again]
     used = {*added, *again}
 
     gold = list(gold_of(args.gold, idea)[1])
     pick.shuffle(gold)
-    gold.sort(key=lambda s: s in after)  # those the search did not keep come first
+    gold.sort(key=lambda s: s in after or s in first)  # those never kept come first
     found = 0
     for source in gold:
         if found == GOLD_CONTROLS:
@@ -669,7 +740,7 @@ def second_sheet(
 
 def score(args: argparse.Namespace) -> dict[str, Any]:
     folder: Path = args.dir
-    ideas = ready(folder)
+    ideas = tested(args)
     usable = nothing_lost = cheap = True
     held = returned = newly = lost = added_total = added_on_topic = 0
     gold_right = strangers_right = 0
@@ -693,7 +764,7 @@ def score(args: argparse.Namespace) -> dict[str, Any]:
         covered = {p for n in first for p in marks[n]}
         covered_after = {p for n in after for p in marks[n]}
         newly, lost = newly + len(covered_after - covered), lost + len(covered - covered_after)
-        added = [n for n in after if n not in first]
+        added = added_by_round(folder, idea)
         added_total += len(added)
         added_on_topic += sum(bool(marks[n]) for n in added)
         gold_right += sum(w.startswith("gold") and bool(m) for w, m in two.values())
@@ -767,7 +838,7 @@ def parse(argv: Sequence[str] | None) -> argparse.Namespace:
     args.assumed_input_tokens_per_call = probe.DEFAULT_ASSUMED_INPUT_TOKENS  # the gate's floor
     if ".novelty-harness" not in args.dir.resolve().parts:
         parser.error("--dir must lie inside .novelty-harness")
-    if args.step in {"first", "paid", "second", "score"} and args.gold is None:
+    if args.step != "status" and args.gold is None:
         parser.error("--gold is required")
     if args.step == "first" and args.labels_sha256 is None:
         parser.error("--labels-sha256 is required")
@@ -787,18 +858,22 @@ def run(args: argparse.Namespace) -> Any:
     if args.step == "paid":
         return paid(args)
     if args.step == "second":
-        ideas = ready(args.dir)
-        with httpx.Client(timeout=30) as client:
-            return {i: second_sheet(args, i, ideas, client) for i in ideas}
+        ideas = tested(args)
+        todo = [i for i in ideas if not (args.dir / "key" / f"2-{i}.json").exists()]
+        with httpx.Client(timeout=30, follow_redirects=True) as client:
+            return {i: second_sheet(args, i, ideas, client) for i in todo}
     return score(args)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     try:
         outcome = run(parse(argv))
-    except Refused as error:
+    except (Refused, probe.ProbeRefused) as error:
         print(f"REFUSED: {error}")
         return 2
+    except Exception as error:  # noqa: BLE001 - its text could quote an idea or a source
+        print(f"STOPPED: {type(error).__name__}")
+        return 1
     print(json.dumps(outcome, indent=1))
     return 0
 

@@ -122,9 +122,9 @@ def arguments(base: Path, step: str, *more: str):
 
 
 def read(base: Path, number: int, idea: str, shows) -> None:
-    sheet = json.loads((base / f"test/reading/{number}-{idea}.json").read_text())
+    sheet = json.loads((base / f"test/reading-{number}/{idea}.json").read_text())
     marks = {d["document"]: shows(d) for d in sheet["documents"]}
-    (base / f"test/reading/{number}-{idea}.marks.json").write_text(json.dumps(marks))
+    (base / f"test/reading-{number}/{idea}.marks.json").write_text(json.dumps(marks))
 
 
 async def first(base: Path, *, shows=lambda d: ["P1"] if "relay" in d["abstract"] else []) -> None:
@@ -183,7 +183,7 @@ def test_the_queries_use_only_the_parts_own_words() -> None:
     rows = script.queries("Pulse grip", "A handle with two electrodes that reads the pulse")
     assert rows[0] == "pulse grip"
     assert rows[1] == "handle two electrodes reads pulse"
-    assert len(rows) == len(set(rows)) == 3
+    assert len(rows) == len(set(rows)) == 4  # a short statement: a spare query fills up
     assert not {"a", "with", "that", "the"} & set(" ".join(rows).split())
 
 
@@ -197,10 +197,13 @@ def test_from_labels_to_marks(base, capsys) -> None:
     assert summary["spend"]["measured_cost"] < 0.04
 
     second(base, by_text)
-    sheet = (base / "test/reading/2-D04.json").read_text()
+    sheet = (base / "test/reading-2/D04.json").read_text()
     # The reader sees neither why a document is there nor its id.
     assert not any(word in sheet for word in ("added", "again", "unrelated", "W900", "gold+"))
-    kinds = [why for why, _ in json.loads((base / "test/key/2-D04.json").read_text()).values()]
+    kinds = [
+        why
+        for why, _ in json.loads((base / "test/key/2-D04.json").read_text())["documents"].values()
+    ]
     assert kinds.count("gold") == 2 and kinds.count("unrelated") == 3
     assert kinds.count("added") == kinds.count("again") > 0
     assert "w8004" not in (base / "test/key/2-D04.json").read_text()  # excluded, so no control
@@ -270,6 +273,77 @@ def test_wrong_inputs_are_refused(base) -> None:
     with pytest.raises(script.Refused):
         asyncio.run(script.first_round(args, "D04", openalex()))
     asyncio.run(first(base))
-    (base / "test/reading/1-D04.marks.json").write_text('{"d01": ["P1"]}')
+    (base / "test/reading-1/D04.marks.json").write_text('{"d01": ["P1"]}')
     with pytest.raises(script.Refused, match="exactly one entry"):
         script.ready(base / "test")
+
+
+def test_a_first_round_with_a_failed_request_is_not_used(base) -> None:
+    good, count = openalex(), itertools.count(1)
+
+    def flaky(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(400) if next(count) == 3 else good.handler(request)
+
+    args = arguments(base, "first")
+    for transport in (
+        httpx.MockTransport(flaky),
+        httpx.MockTransport(lambda _: httpx.Response(200, json={"meta": {}, "results": []})),
+    ):
+        with pytest.raises(script.Refused, match="run it again"):
+            asyncio.run(script.first_round(args, "D04", transport))
+        assert not (base / "test/first/D04").exists()
+    asyncio.run(script.first_round(args, "D04", openalex()))
+
+
+def test_a_work_added_for_a_second_part_counts_as_added(base) -> None:
+    asyncio.run(first(base))
+    pay(base, [])
+    path = base / "test/paid/D04/record.json"
+    record = json.loads(path.read_text())
+    known = json.loads((base / "test/key/1-D04.json").read_text())["documents"]["d01"][1]
+    record["added_sources"].append(known.upper())  # new to one part, known for another
+    path.write_text(json.dumps(record))
+    second(base, by_text)
+    kinds = json.loads((base / "test/key/2-D04.json").read_text())["documents"].values()
+    assert ["added", known] in kinds
+    out = script.score(arguments(base, "score"))
+    on_topic, total = out["added_on_topic_of_added"]
+    assert total == on_topic + 1
+
+
+def test_a_first_reading_changed_after_the_approval_is_refused(base) -> None:
+    asyncio.run(first(base))
+    pay(base, [])
+    read(base, 1, "D04", lambda d: [])
+    with pytest.raises(script.Refused, match="changed after"):
+        script.score(arguments(base, "score"))
+
+
+def test_a_gold_doi_is_refused_and_an_error_does_not_quote_its_text(base, capsys) -> None:
+    path = base / "gold/GOLD.json"
+    path.write_text(path.read_text().replace("W8001", "10.5555/zebra"))
+    with pytest.raises(script.Refused, match="not an OpenAlex"):
+        script.gold_of(base / "gold", "D04")
+    path.write_text('{"ideas": [{"idea": "D04", "cutoff": "zebra", "sources": []}]}')
+    digest = hashlib.sha256((base / "labels.json").read_bytes()).hexdigest()
+    paths = ("--dir", str(base / "t"), "--gold", str(base / "gold"))
+    labels = ("--labels", str(base / "labels.json"), "--labels-sha256", digest)
+    assert script.main(["first", *paths, *labels]) == 1
+    assert capsys.readouterr().out == "STOPPED: ValueError\n"
+
+
+def test_two_ideas_run_through_to_the_score(base) -> None:
+    asyncio.run(first(base))
+    read(base, 1, "D07", lambda d: ["P1", "P2"])
+    serial = openalex()
+    for spare in script.SPARES:
+        asyncio.run(script.first_round(arguments(base, "first"), spare, serial))
+        read(base, 1, spare, lambda d: ["P1", "P2"])
+    assert pay(base, [])["ideas"] == ["D04", "D06"]
+    args = arguments(base, "second")
+    with gold_client() as client:
+        for idea in ("D04", "D06"):
+            script.second_sheet(args, idea, ("D04", "D06"), client)
+            read(base, 2, idea, by_text)
+    out = script.score(arguments(base, "score"))
+    assert out["controls"] == {"gold": 4, "unrelated": 6} and out["passes"]
