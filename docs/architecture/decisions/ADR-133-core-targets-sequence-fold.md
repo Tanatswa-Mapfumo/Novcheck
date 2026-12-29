@@ -24,7 +24,11 @@ Rule `core-targets-v1`, named in `verdict_rules`. It is applied to each reading 
 2. A sequence folds into the **device** when its reading has exactly one other combination, and that combination:
    - keeps at least two members that are not steps;
    - has a link of its own between two of its members;
-   - has every member sharing text with a part of the other reading that is not a step there.
+   - has every member matched by a DIFFERENT part of the other reading that is not a step there (review round 3). Two parts match when their labels share a plain word (as the ADR-120 amendment takes words: as written, with generic nouns and function words dropped) or one quote holds the other. A partial run of words is not enough here: "the pump opens the valve" and "the pump opens the tank" share one, and name different parts.
+
+   Two more checks that the members really are steps (review round 3):
+   - every part of the other reading that is not a step there matches a part this reading keeps (a device member or a part outside the combinations). A component the other reading lists, which this reading has only among the would-be steps, means they are not steps.
+   - at least half of the steps name a device member in their labels. Steps tell what the device does.
 
    Shape alone cannot tell steps from components. The device is the combination with structure whose members both readings list as parts.
 
@@ -64,6 +68,8 @@ One adversarial round (cloud, 29 Dec) found three ways a step could be lost or a
 
 A second round confirmed those fixes and found that shape alone could pick the device itself as the "sequence". With no link in the device and a link between the steps, components would have folded into the steps. It also found that a partial quote overlap slipped past the cross-reading test. Both are fixed with tests: the device needs a member link and members the other reading lists as parts, and partial overlaps count. A four-words-in-a-row overlap was tried first and dropped, because on run 18 a shared component name in one step's quote blocked the fold.
 
+A third round (NOT CONFORMING) found that a combination of real components with no link, beside a linked device, could pass as a sequence when the other reading paraphrased those components (a battery and a solar panel; a power supply among three steps). It also found two minors on the device check: a quote differing only in a component name passed the partial-overlap test, and one whole-device part of the other reading could stand for every member. All are fixed with tests: the device members need distinct matches by label word or containment; every part of the other reading must match a part this reading keeps; and half the steps must name a device member. Run 18 still folds (4 of its 5 steps name a device member) and runs 11 to 17 are unchanged.
+
 Minors fixed:
 
 - a dead check on parts' own links was removed;
@@ -77,6 +83,8 @@ Minors fixed:
 - **A typed constraint's record can name the sequence as where it was carried.** After the fold, those features are on the device. The record is not rewritten.
 - **When the other reading lists the step-like members as its parts and the device's members too,** the steps are quoted elsewhere and nothing folds (safe side). When neither reading's structure shows which combination is the device, nothing folds.
 - **The rule named without part-scope-v3 and the reference profile does nothing,** and the report then says the record could not be read. This is the same pattern as the sibling rules.
+- **A component combination that only one reading lists, whose labels name a device member** (say "battery charges the pump"), can still pass as a sequence. Its features stay checked on the device. This was not closed: a positive sign of a step that the model does not write is not available without a schema change.
+- **The checks are conservative.** A component that one reading lists and the other leaves out blocks the fold (run 18 with a supply part added to A only folds nothing); so do steps in both readings when one reading's device has no member link. Those cases keep today's count.
 - **A reading with two device-like combinations folds nothing.** This is the safe side; the count stays as today.
 
 ## Tests
@@ -93,6 +101,10 @@ Minors fixed:
 - Components never fold into a linked step combination.
 - A device without a member link folds nothing.
 - A partial overlap with a part of the other reading keeps the steps.
+- A component combination the other reading paraphrases is kept, and so are steps that name no device member.
+- A paraphrased supply among the steps keeps the sequence.
+- A quote differing only in a name does not stand for a device member.
+- One whole-device part cannot stand for every member.
 - A step quoting outside the sequence keeps it.
 - An open question keeps it.
 - A sentence the other reading makes a part keeps it.

@@ -16,14 +16,26 @@ S2 = "Then the valve opens for one minute."
 SEQ = f"{S1} {S2}"
 
 
-def _step(mcu_id, text, concepts):
+def _step(mcu_id, text, concepts, label=None):
     c = part(mcu_id, [text], concepts)
-    c["mcu"]["label"] = mcu_id.removeprefix("mcu_")
+    c["mcu"]["label"] = label or mcu_id.removeprefix("mcu_")
     return c
 
 
-PARTS = [part("mcu_pump", [PUMP], ["pump"]), part("mcu_valve", [VALVE], ["valve"])]
-STEPS = [_step("mcu_s1", S1, ["run until float"]), _step("mcu_s2", S2, ["open one minute"])]
+def _named(c, label):
+    c["mcu"]["label"] = label
+    return c
+
+
+PARTS = [
+    _named(part("mcu_pump", [PUMP], ["pump"]), "Pump"),
+    _named(part("mcu_valve", [VALVE], ["valve"]), "Valve"),
+]
+# Steps tell what the device does, so they name its members (review round 3).
+STEPS = [
+    _step("mcu_s1", S1, ["run until float"], "Step 1 pump runs"),
+    _step("mcu_s2", S2, ["open one minute"], "Step 2 valve opens"),
+]
 DEVICE = combo(
     "comb_device", ["mcu_pump", "mcu_valve"], [f"{PUMP} {VALVE}"], [("mcu_pump", "mcu_valve")]
 )
@@ -109,7 +121,7 @@ def test_both_readings_fold_their_own_sequences() -> None:
 def test_the_report_lists_each_element_and_refuses_a_malformed_row() -> None:
     _, _, rows = apply_core_targets(_a(), _b())
     parsed = _elements({"core_elements": [r.record() for r in rows]})
-    assert parsed[0] == ("B", "mcu_s1", "s1", "comb_steps", "comb_device", 1)
+    assert parsed[0] == ("B", "mcu_s1", "Step 1 pump runs", "comb_steps", "comb_device", 1)
     lines = _element_lines(BackgroundNotice(items=(), elements=parsed))
     assert any(r"mcu\_s1" in line and r"comb\_device" in line for line in lines)
     assert any("Steps kept as elements: 2" in line for line in lines)
@@ -190,3 +202,60 @@ def test_a_partial_overlap_with_a_part_of_the_other_reading_keeps_the_steps() ->
     )
     _, b, rows = apply_core_targets(a, _b())
     assert "mcu_s1" in ids(b)[0] and rows == ()
+
+
+# Review round 3: shape alone cannot tell steps from components.
+BAT = "A battery is charged by the solar panel."
+PANEL = "The panel sits on the lid."
+
+
+def test_a_component_combination_the_other_reading_paraphrases_is_kept() -> None:
+    power = [
+        _step("mcu_bat", BAT, ["charged by panel"], "Battery"),
+        _step("mcu_pan", PANEL, ["on lid"], "Solar panel"),
+    ]
+    b = _b(
+        parts=[*PARTS, *power],
+        combos=[DEVICE, combo("comb_power", ["mcu_bat", "mcu_pan"], [f"{BAT} {PANEL}"])],
+    )
+    a_bat = _named(part("mcu_a_bat", ["The battery powers the pump at night."], ["b"]), "Battery")
+    a = reading("INDEPENDENCE_FOCUSED", [*PARTS, a_bat], [DEVICE])
+    _, right, rows = apply_core_targets(a, b)
+    assert "mcu_bat" in ids(right)[0] and rows == ()
+    # Even when the other reading leaves the power parts out, steps that never name a
+    # device member are not taken for steps.
+    _, right, rows = apply_core_targets(_a(), b)
+    assert "mcu_bat" in ids(right)[0] and rows == ()
+
+
+def test_a_paraphrased_supply_among_the_steps_keeps_the_sequence() -> None:
+    supply = _step("mcu_sup", "A power supply feeds the pump.", ["feeds"], "Power supply")
+    text = f"{SEQ} A power supply feeds the pump."
+    seq = combo("comb_steps", ["mcu_s1", "mcu_s2", "mcu_sup"], [text])
+    b = _b(parts=[*PARTS, *STEPS, supply], combos=[DEVICE, seq])
+    a_sup = _named(part("mcu_a_sup", ["The pump is fed from a 24 V supply."], ["v"]), "Supply")
+    _, right, rows = apply_core_targets(
+        reading("INDEPENDENCE_FOCUSED", [*PARTS, a_sup], [DEVICE]), b
+    )
+    assert "mcu_sup" in ids(right)[0] and rows == ()
+
+
+def test_a_quote_differing_only_in_a_name_does_not_stand_for_a_device_member() -> None:
+    a = reading(
+        "INDEPENDENCE_FOCUSED",
+        [
+            _named(part("mcu_t", ["The pump opens the tank."], ["t"]), "Tank"),
+            _named(part("mcu_p", [PUMP], ["p"]), "Pump"),
+        ],
+        [],
+    )
+    valve = _named(part("mcu_valve", ["The pump opens the valve."], ["valve"]), "Valve")
+    _, right, rows = apply_core_targets(a, _b(parts=[PARTS[0], valve, *STEPS]))
+    assert "mcu_s1" in ids(right)[0] and rows == ()
+
+
+def test_one_whole_device_part_cannot_stand_for_every_member() -> None:
+    whole = _named(part("mcu_sys", [f"{PUMP} {VALVE}"], ["s"]), "Tank system")
+    a = reading("INDEPENDENCE_FOCUSED", [whole], [])
+    _, right, rows = apply_core_targets(a, _b())
+    assert "mcu_s1" in ids(right)[0] and rows == ()

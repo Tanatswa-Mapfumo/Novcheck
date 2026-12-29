@@ -37,6 +37,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from novelty_harness.domain.mcu import MCUFeature
+from novelty_harness.mcu.alignment import _plain_words  # pyright: ignore[reportPrivateUsage]
 from novelty_harness.mcu.models import CombinationCandidate, MCUDecomposition
 
 Reading = Literal["A", "B"]
@@ -92,6 +93,42 @@ def _shares_text(left: str, right: str) -> bool:
     a, b = _WORD.findall(left.casefold()), _WORD.findall(right.casefold())
     shorter = min(len(a), len(b))
     return shorter > 0 and _longest_run(a, b) * 2 >= shorter
+
+
+def _names(c: object) -> set[str]:
+    # Plain label words (ADR-120 amendment: as written, generic nouns and function words
+    # dropped), so a looser match never comes from a word that names no particular part.
+    return _plain_words(c.mcu.label)  # type: ignore[attr-defined]
+
+
+def _same_part(left: object, right: object) -> bool:
+    """Review round 3: the two parts name one thing. Their labels share a plain word,
+    or one quote holds the other (never a partial run, which a differing name passes)."""
+    if _names(left) & _names(right):
+        return True
+    return any(
+        q in e or e in q
+        for q in left.source_support  # type: ignore[attr-defined]
+        for e in right.source_support  # type: ignore[attr-defined]
+    )
+
+
+def _distinct_partners(members: list[object], others: list[object]) -> bool:
+    """Every member matches a different part of the other reading (review round 3, m4:
+    one whole-device part must not stand in for every member)."""
+    taken: dict[int, int] = {}
+
+    def place(i: int, seen: set[int]) -> bool:
+        for j, other in enumerate(others):
+            if j in seen or not _same_part(members[i], other):
+                continue
+            seen.add(j)
+            if j not in taken or place(taken[j], seen):
+                taken[j] = i
+                return True
+        return False
+
+    return all(place(i, set()) for i in range(len(members)))
 
 
 def _has_member_link(k: CombinationCandidate) -> bool:
@@ -165,14 +202,25 @@ def _fold(
         # device must be the one with structure: a link of its own between members.
         if not _has_member_link(device):
             continue
-        # ...and the other reading must list every device member as a part of its own
-        # (it shares text with a part there that is not a step), so the components are
-        # what both readings agree on (review round 2, H1).
-        if not all(
-            any(_shares_text(q, e) for q in by_id[m].source_support for e in elsewhere)
-            for m in device.combination.member_ids
-            if m in by_id
-        ):
+        # ...and the other reading must list every device member as a part of its own,
+        # each a different part that is not a step there, so the components are what
+        # both readings agree on (review round 2, H1; round 3, m3 and m4).
+        other_parts = [c for c in other.candidates if c.mcu.mcu_id not in other_steps]
+        mine = [c for c in d.candidates if c.mcu.mcu_id not in steps_of]
+        device_members = [by_id[m] for m in device.combination.member_ids if m in by_id]
+        if not _distinct_partners(list(device_members), list(other_parts)):
+            continue
+        # Review round 3 (M1): every part of the other reading must name something this
+        # reading keeps as a part. A component the other reading lists that is here only
+        # in the would-be steps (say a paraphrased battery) means they are not steps.
+        if not all(any(_same_part(o, c) for c in mine) for o in other_parts):
+            continue
+        # ...and most steps must name a device member: steps tell what the device does.
+        device_words: set[str] = set()
+        for c in device_members:
+            device_words |= _names(c)
+        naming = sum(1 for m in members if _names(by_id[m]) & device_words)
+        if naming * 2 < len(members):
             continue
         if any(
             _shares_text(q, e) for m in members for q in by_id[m].source_support for e in elsewhere
