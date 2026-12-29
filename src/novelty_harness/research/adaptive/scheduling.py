@@ -143,6 +143,19 @@ def fair_page_size(
 
 # ADR-155: after so many failed first-source queries in a row the other sources go first.
 FAILURES_BEFORE_SOURCES_SWAP: Final = 2
+# Failure categories that speak of the source and not of one query.
+SOURCE_IS_DOWN: Final = frozenset(
+    {
+        "AUTHENTICATION_FAILURE",
+        "AUTHORIZATION_FAILURE",
+        "RATE_LIMITED",
+        "QUOTA_EXHAUSTED",
+        "TIMEOUT",
+        "TRANSPORT_FAILURE",
+        "SERVER_FAILURE",
+        "PROVIDER_UNAVAILABLE",
+    }
+)
 
 
 def split_first_source(
