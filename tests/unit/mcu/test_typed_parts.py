@@ -224,8 +224,12 @@ def test_the_reader_lists_each_attribute_and_names_the_rule() -> None:
     )
     lines = _typed_lines(BackgroundNotice(items=(), typed=rows))
     text = "\n".join(lines)
-    assert "a constraint of your idea as a whole; checked with combinations comb\\_tank" in text
-    assert "a claimed benefit of parts mcu\\_pump." in text
+    assert (
+        "a constraint of your idea as a whole; checked as a condition of the device with "
+        "combinations comb\\_tank (a component named only here was not judged as a part "
+        "of its own)." in text
+    )
+    assert "a claimed benefit of parts mcu\\_pump; not checked against sources." in text
     unreadable = _typed_lines(BackgroundNotice(items=(), typed=(), typed_unreadable=True))
     assert unreadable[-1] == "- The record of these items could not be read."
 
