@@ -96,6 +96,7 @@ from novelty_harness.mcu.typed_decomposition import (
     HeldAnswer,
     TypedDecomposition,
     idea_kind_note,
+    parent_findings,
     plain,
     retention_view,
     typed_kept_faults,
@@ -744,23 +745,25 @@ class AlphaSemanticRunner(SemanticRunner):
         """ADR-140: a rejected v5 answer as held for the next one; None if unreadable."""
         try:
             answer = TypedDecomposition.model_validate_json(canonical_json(data), strict=True)
-            idea = _context_idea(context)
-            # A candidate a part-scope refusal named (framing or summary) may go, as
-            # ADR-114 lets it; so may one a grounding refusal names by its own statement
-            # or quotes (an invented part). Only in its own baseline (typed_kept_faults).
-            named = (
-                frozenset(f.mcu_id for f in scope_flags(plain(answer), idea))
-                if isinstance(error, _ScopeRejection)
-                else frozenset[str]()
-            )
-            ungrounded = (
-                ungrounded_ids(answer, idea.original_input)
-                if isinstance(error, GroundingError)
-                else frozenset[str]()
-            )
         except ValueError:
             return None  # unreadable: nothing of it can be held
-        return HeldAnswer(answer, str(error), named, ungrounded)
+        # Every check's findings on it, whatever refused it first (build thread ruling of
+        # 30 Dec): a candidate's permissions come from its own baseline only
+        # (typed_kept_faults). A finding that cannot be computed grants nothing.
+        idea = _context_idea(context)
+        try:
+            named = frozenset(f.mcu_id for f in scope_flags(plain(answer), idea))
+        except ValueError:
+            named = frozenset[str]()
+        nesting, bad_parent = parent_findings(answer)
+        return HeldAnswer(
+            answer,
+            str(error),
+            named,
+            ungrounded_ids(answer, idea.original_input),
+            nesting,
+            bad_parent,
+        )
 
     def _check_typed_kept(
         self,
@@ -1174,14 +1177,13 @@ class AlphaSemanticRunner(SemanticRunner):
                                     if f.rule != "unnamed" and (f.rule, f.statement) not in known
                                 )
                             else:
+                                # ADR-140 (liveness, 30 Dec): a combination is held as
+                                # answered (as v4 holds it) and checked on the view that
+                                # reads a named parent with its sub-parts, so nesting a
+                                # member is no loss and lifting a sub-part out of a named
+                                # parent (ONE_PARENT_TOO_MANY) is no dead end.
                                 flagged_combinations.extend(
-                                    combination_snapshot(
-                                        _for_retention(
-                                            self.capture.result.data, spec.prompt_version
-                                        ),
-                                        idea,
-                                        answer=number,
-                                    )
+                                    combination_snapshot(named, idea, answer=number)
                                 )
                             if snapshot:
                                 named_proposals.append(text)

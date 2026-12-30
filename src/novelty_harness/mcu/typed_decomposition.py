@@ -885,28 +885,33 @@ def idea_kind_note(records: dict[str, dict[str, object]]) -> dict[str, object]:
     return {"idea_kinds": kinds, "idea_kind_differs": len(set(kinds.values())) > 1}
 
 
-NESTING_REFUSALS = (TOO_MANY_TOP_LEVEL, ONE_PARENT_TOO_MANY)  # the two that ask for nesting
-
-
 @dataclass(frozen=True)
 class HeldAnswer:
-    """ADR-140: a rejected v5 answer as held for the answers after it: the message that
-    refused it, the candidates a part-scope refusal named (ADR-114 lets them go), and
-    the candidates that fail v4's own-candidate grounding or graph check (a grounding
-    refusal names them: an invented part may go)."""
+    """ADR-140: a rejected v5 answer as held for the answers after it, with EVERY check's
+    findings on it, whatever refused it first (build thread ruling of 30 Dec, taking
+    stock): a candidate's permissions come from the findings on its own baseline (the
+    first rejected answer holding its id) and from nothing later.
+
+    - scope_named: candidates part scope names (framing or summary): they may go.
+    - ungrounded: candidates whose own statement or quotes fail grounding: they may go.
+    - nesting: the answer has more than 8 top-level parts, or one top-level part
+      holding more than 8 in all: any of its candidates may gain or change a parent.
+    - bad_parent: candidates whose parent is not a top-level part: their parent may
+      change."""
 
     answer: TypedDecomposition
     message: str
     scope_named: frozenset[str] = frozenset()
     ungrounded: frozenset[str] = frozenset()
+    nesting: bool = False
+    bad_parent: frozenset[str] = frozenset()
 
 
 def ungrounded_ids(answer: TypedDecomposition, original: str) -> frozenset[str]:
     """The candidates a grounding refusal names by their own statement or quotes: a
     quote that is not an exact excerpt of the input, or a statement inside none of the
     candidate's quotes (v4's ``validate_candidate``, its first two tests). A feature,
-    relationship or graph fault names no candidate (the fix is to the feature), and
-    the set is empty for any answer v4's grounding accepted."""
+    relationship or graph fault names no candidate (the fix is to the feature)."""
     failing: set[str] = set()
     for c in answer.candidates:
         if any(q not in original for q in c.source_support) or not any(
@@ -914,6 +919,34 @@ def ungrounded_ids(answer: TypedDecomposition, original: str) -> frozenset[str]:
         ):
             failing.add(c.mcu.mcu_id)
     return frozenset(failing)
+
+
+def parent_findings(answer: TypedDecomposition) -> tuple[bool, frozenset[str]]:
+    """The nesting finding (TOO_MANY_TOP_LEVEL or ONE_PARENT_TOO_MANY would hold) and the
+    candidates BAD_PARENT would name, as ``validate_typed`` computes them, on any answer
+    that parses. Where the attached steps cannot be read, steps count as top-level
+    parts (never a smaller count than the answer shows)."""
+    by_id = {c.mcu.mcu_id: c for c in answer.candidates}
+    try:
+        attached = {c.mcu.mcu_id for c in attached_steps(answer)}
+    except (KeyError, ValueError):
+        attached = set[str]()
+    bad = frozenset(
+        c.mcu.mcu_id
+        for c in answer.candidates
+        if c.parent_id is not None
+        and (
+            c.parent_id not in by_id
+            or by_id[c.parent_id].parent_id is not None
+            or c.parent_id in attached
+        )
+    )
+    top_ids = {c.mcu.mcu_id for c in answer.candidates if c.parent_id is None} - attached
+    sub_ids = [c.mcu.mcu_id for c in answer.candidates if c.parent_id is not None]
+    nesting = len(top_ids) > TOP_LEVEL_LIMIT or (
+        len(top_ids) == 1 and bool(sub_ids) and 1 + len(sub_ids) > TOP_LEVEL_LIMIT
+    )
+    return nesting, bad
 
 
 def typed_kept_faults(
@@ -949,16 +982,15 @@ def typed_kept_faults(
     quotes = {q for c in answer.candidates for q in c.source_support}
     questions = {q for c in answer.candidates for q in c.unresolved_questions}
     questions |= set(answer.global_unknowns)
-    nesting = any(h.message in NESTING_REFUSALS for h in rejected)
     by_id = {c.mcu.mcu_id: c for c in answer.candidates}
     # The baseline of an id: the first rejected answer holding it, and how that answer's
     # refusal named it. A naming in a later answer excuses nothing the baseline held.
-    baseline: dict[str, tuple[TypedCandidate, bool, bool]] = {}
+    baseline: dict[str, tuple[TypedCandidate, HeldAnswer]] = {}
     for held in rejected:
         for c in held.answer.candidates:
             cid = c.mcu.mcu_id
             in_scope = cid in held.scope_named
-            baseline.setdefault(cid, (c, in_scope, cid in held.ungrounded))
+            baseline.setdefault(cid, (c, held))
             for b in c.behaviours:
                 if b not in original:
                     faults.append(("EXEMPT", cid))
@@ -982,18 +1014,23 @@ def typed_kept_faults(
         if any(q not in questions for q in held.answer.global_unknowns):
             faults.append(("QUESTION", "global_unknowns"))
     required = {c.mcu.mcu_id for c in rejected[0].answer.candidates} if rejected else set[str]()
-    for cid, (c, scope_named, ungrounded) in baseline.items():
-        if scope_named:
+    for cid, (c, held) in baseline.items():
+        if cid in held.scope_named:
             continue  # named in its own baseline by part scope: it may go or change
         now = by_id.get(cid)
         if now is None:
-            if cid in required and not ungrounded:
+            if cid in required and cid not in held.ungrounded:
                 faults.append(("ID", cid))
             continue
         if now.kind == "METHOD_STEP" and c.kind != "METHOD_STEP":
             faults.append(("KIND", cid))
         if now.carried_by and not c.carried_by:
             faults.append(("TIE", cid))
-        if now.parent_id is not None and c.parent_id is None and not nesting:
+        if (
+            now.parent_id is not None
+            and now.parent_id != c.parent_id
+            and not held.nesting
+            and cid not in held.bad_parent
+        ):
             faults.append(("PARENT", cid))
     return tuple(dict.fromkeys(faults))
