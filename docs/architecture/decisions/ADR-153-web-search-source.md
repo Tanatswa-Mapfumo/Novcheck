@@ -38,6 +38,8 @@ Nine fixed searches of general words, once, under 0.01 dollars. It prints counts
 
 Cloud review of the check (at 42344d2): NOT CONFORMING, two material findings, both fixed: a record with one changed byte could run again, and some answers said yes or no where nothing could be told. Four minors fixed.
 
+Mac review (at 42344d2): NOT CONFORMING, one material finding, the same one-use fault seen wider: a record saved again with other spacing, or used with another evidence folder, ran again. Now the record names its one kit folder by the hash of its place, both paths must belong to that folder, and the card's use is marked there by its id. The id is part of the record, so a mark by id also covers the record in any spacing. Five minors fixed: the ceiling is checked before each search; the key file's place and mode; private files; the cost given both ways, since billing for a search without a result is not known; a date on the limit itself counts as "cannot tell".
+
 ## Tests
 
 - `tests/unit/test_web_live_check.py`: the card and its single use, the kit's own folders, counts only, the spend file, the cases it cannot tell, a stop at a refused key, the ceiling.

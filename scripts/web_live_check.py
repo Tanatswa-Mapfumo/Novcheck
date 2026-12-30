@@ -1,19 +1,21 @@
 """ADR-153 (Proposed): nine or fewer PAID searches that check DeepSeek's web search before
 anything is built on it. Run it on the owner's machine only, after the owner's own card.
 
-    python scripts/web_live_check.py template
+    python scripts/web_live_check.py template --evidence-root KIT/alpha-evidence
     python scripts/web_live_check.py run --approval-record RECORD.json --i-approve-paid-check
 
 Price on 29 December 2026: 0.75 dollars per 1,000 successful searches, so nine cost less
 than 0.007 dollars. The searches are fixed general words, never an idea. It prints counts,
 dates and yes, no or "cannot tell" (null): no page text, no address, no key.
 
-A card is used once: its use is written, and every search is counted, before anything is
-sent. There are no retries. The kit's ledger counts model calls only, so these searches do
-not appear in it. Their record is the folder alpha-evidence/web-live-check-v1-<card>/:
-``attempts.jsonl`` has a line before each search and one after it, and ``spend.json`` holds
-the searches sent, those with results and the cost at the listed price. It is written again
-after every search, so it stands even if the run is cut off.
+A card is used once, in the one .novelty-harness folder that its record names (by the hash
+of its place): its use is written, and every search is counted, before anything is sent. No
+search is sent that could pass the ceiling. There are no retries. The kit's ledger counts
+model calls only, so these searches do not appear in it. Their record is the folder
+alpha-evidence/web-live-check-v1-<card>/: ``attempts.jsonl`` has a line before each search
+and one after it, and ``spend.json`` holds the searches sent, those with results, and the
+cost at the listed price both ways: if every search sent is charged, and if only those with
+results are. It is written again after every search, so it stands even if the run is cut off.
 """
 
 from __future__ import annotations
@@ -62,7 +64,12 @@ def digest() -> str:
     return hashlib.sha256(json.dumps([URL, COUNT, SEARCHES]).encode()).hexdigest()
 
 
-def template() -> dict[str, Any]:
+def kit_of(evidence_root: Path) -> str:
+    """The place the card is for. Another folder, or a copy of this one, is another place."""
+    return hashlib.sha256(os.path.realpath(evidence_root).encode()).hexdigest()
+
+
+def template(evidence_root: Path) -> dict[str, Any]:
     return {
         "status": "NOT_APPROVED",  # EXPLICITLY_APPROVED only after the owner's card
         "owner_card_id": None,
@@ -70,18 +77,19 @@ def template() -> dict[str, Any]:
         "searches": len(SEARCHES),
         "max_spend_usd": MAX_USD,
         "searches_sha256": digest(),
+        "kit_sha256": kit_of(evidence_root),
     }
 
 
-def approved(path: Path) -> tuple[bytes, str]:
+def approved(path: Path, evidence_root: Path) -> tuple[bytes, str]:
     data = path.read_bytes()
     record = json.loads(data)
     card = record.get("owner_card_id") if isinstance(record, dict) else None
-    wanted = template() | {"status": "EXPLICITLY_APPROVED", "owner_card_id": card}
+    wanted = template(evidence_root) | {"status": "EXPLICITLY_APPROVED", "owner_card_id": card}
     if (
         record != wanted
         or not isinstance(card, str)
-        or re.fullmatch(r"cmsg_\w{4,100}", card) is None
+        or re.fullmatch(r"cmsg_[A-Za-z0-9_]{4,100}", card) is None
     ):
         raise Refused("the record is not this check's own, approved with the owner's card")
     return data, card
@@ -110,6 +118,13 @@ def real_places(config: Path, evidence_root: Path) -> None:
         raise Refused("--config: no such file") from None
     if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077:
         raise Refused("--config: not a private (0600) regular file")
+
+
+def keep(path: Path, text: str, *, add: bool = False) -> None:
+    """Write a file that only the owner can read."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | (os.O_APPEND if add else os.O_TRUNC)
+    with os.fdopen(os.open(path, flags, 0o600), "w", encoding="utf-8") as file:
+        file.write(text)
 
 
 def host_of(row: dict[str, Any]) -> str | None:
@@ -166,7 +181,8 @@ def answers(found: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
     """Per question true, false, or null for "cannot tell", and the counts it rests on.
 
     A filter is only said to hold if the same words without it gave a page it had to keep
-    out. One page that slipped through is enough to say it does not hold."""
+    out. One page that slipped through is enough to say it does not hold. A page dated on the
+    limit itself is on neither side, so the answer is null if one came and none slipped."""
 
     def rows(kind: str) -> list[dict[str, Any]]:
         return [found[k] for n in range(1, len(WORDS) + 1) if (k := f"{n} {kind}") in found]
@@ -175,15 +191,20 @@ def answers(found: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
         return sum(r[field] for r in rows(kind))
 
     def dated(kind: str, *, early: bool) -> int:
-        return sum((day < LIMIT) is early for r in rows(kind) for day in r["dates"])
+        days = [day for r in rows(kind) for day in r["dates"]]
+        return sum(day < LIMIT if early else day > LIMIT for day in days)
 
-    def holds(slipped: int, passed: int, to_keep_out: int) -> dict[str, Any]:
-        value = False if slipped else True if passed and to_keep_out else None
+    def equal(kind: str) -> int:
+        return sum(day == LIMIT for r in rows(kind) for day in r["dates"])
+
+    def holds(slipped: int, passed: int, to_keep_out: int, on_limit: int = 0) -> dict[str, Any]:
+        value = False if slipped else True if passed and to_keep_out and not on_limit else None
         return {
             "answer": value,
             "slipped_through": slipped,
             "passed": passed,
             "to_keep_out": to_keep_out,
+            "on_the_limit": on_limit,
         }
 
     def half(field: str) -> dict[str, Any]:
@@ -201,7 +222,10 @@ def answers(found: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
     )
     return {
         "before: keeps later dates out": holds(
-            dated("before", early=False), dated("before", early=True), dated("plain", early=False)
+            dated("before", early=False),
+            dated("before", early=True),
+            dated("plain", early=False),
+            equal("before"),
         ),
         "before: keeps undated pages out": holds(
             total("before", "without_a_date"),
@@ -209,7 +233,7 @@ def answers(found: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
             total("plain", "without_a_date"),
         ),
         "after: keeps earlier dates out": holds(
-            dated("after", early=True), dated("after", early=False), first_early
+            dated("after", early=True), dated("after", early=False), first_early, equal("after")
         ),
         "site: keeps other sites out": holds(other, site["on_wikipedia"] if site else 0, elsewhere),
         "half of the plain results have a date": half("with_date"),
@@ -235,7 +259,7 @@ def run(
     if not args.i_approve_paid_check:
         raise Refused("the check is paid: it needs --i-approve-paid-check")
     real_places(args.config, args.evidence_root)
-    data, card = approved(args.approval_record)
+    data, card = approved(args.approval_record, args.evidence_root)
     folder = args.evidence_root / f"{KIND}-{card}"
     if folder.exists():
         raise Refused("this card has been used")
@@ -244,52 +268,60 @@ def run(
         folder.mkdir(mode=0o700)  # uses the card
     except FileExistsError:
         raise Refused("this card has been used") from None
-    (folder / "approval.json").write_bytes(data)
+    keep(folder / "approval.json", data.decode())
     found: dict[str, dict[str, Any]] = {}
     sent = paid = unknown = 0
 
     def note(**row: Any) -> None:
-        with (folder / "attempts.jsonl").open("a", encoding="utf-8") as journal:
-            journal.write(json.dumps(row | {"at": datetime.now(UTC).isoformat()}) + "\n")
+        line = json.dumps(row | {"at": datetime.now(UTC).isoformat()}) + "\n"
+        keep(folder / "attempts.jsonl", line, add=True)
         spend = {
             "searches_sent": sent,
             "with_results": paid,
             "outcome_unknown": unknown,
-            # A search whose answer never came may have been charged: it is counted here.
-            "cost_usd_at_list_price": round((paid + unknown) * PRICE_USD, 5),
+            # The price list says "successful searches". Whether that covers one without a
+            # result is not known, so both figures stand. The ceiling uses the higher.
+            "cost_usd_if_every_search_is_charged": round(sent * PRICE_USD, 5),
+            "cost_usd_if_only_those_with_results_are": round(paid * PRICE_USD, 5),
         }
-        (folder / "spend.json").write_text(json.dumps(spend))
+        keep(folder / "spend.json", json.dumps(spend))
 
     headers = {"Authorization": f"Bearer {key}"}
-    with httpx.Client(transport=transport, timeout=60, follow_redirects=False) as client:
-        for label, query, content in SEARCHES:
-            sent, unknown = sent + 1, unknown + 1
-            note(search=label, state="sending")
-            body = {"query": query, "count": COUNT, "need_content": content}
-            try:
-                response = client.post(URL, json=body, headers=headers)
-                if response.status_code != 200:
-                    unknown -= 1  # a failed search is not charged
-                    note(search=label, state="refused", status=response.status_code)
-                    say(label, {"status": response.status_code})
-                    if response.status_code in {401, 402}:  # the next ones would fail too
-                        break
+    try:
+        with httpx.Client(transport=transport, timeout=60, follow_redirects=False) as client:
+            for label, query, content in SEARCHES:
+                if (sent + 1) * PRICE_USD > MAX_USD:  # the record's own ceiling
+                    say(label, {"not_sent": "the ceiling"})
+                    break
+                sent, unknown = sent + 1, unknown + 1
+                note(search=label, state="sending")
+                body = {"query": query, "count": COUNT, "need_content": content}
+                try:
+                    response = client.post(URL, json=body, headers=headers)
+                    if response.status_code != 200:
+                        unknown -= 1
+                        note(search=label, state="refused", status=response.status_code)
+                        say(label, {"status": response.status_code})
+                        if response.status_code in {401, 402}:  # the next ones would fail too
+                            break
+                        continue
+                    results = response.json()["results"]
+                    if not isinstance(results, list):
+                        raise ValueError("results")
+                    paid, unknown = paid + bool(results), unknown - 1
+                    found[label] = describe(results)
+                except (httpx.HTTPError, ValueError, KeyError, TypeError) as error:
+                    note(search=label, state="unreadable", error=type(error).__name__)
+                    say(label, {"error": type(error).__name__})
                     continue
-                results = response.json()["results"]
-                if not isinstance(results, list):
-                    raise ValueError("results")
-                paid, unknown = paid + bool(results), unknown - 1
-                found[label] = describe(results)
-            except (httpx.HTTPError, ValueError, KeyError, TypeError) as error:
-                note(search=label, state="unreadable", error=type(error).__name__)
-                say(label, {"error": type(error).__name__})
-                continue
-            note(search=label, state="answered", counts=found[label])
-            say(label, found[label])
+                note(search=label, state="answered", counts=found[label])
+                say(label, found[label])
+    finally:  # also when the run is cut off
+        if sent:
+            say("spend", json.loads((folder / "spend.json").read_text()))
     said = answers(found)
     say("answers", said)
-    say("spend", json.loads((folder / "spend.json").read_text()))
-    (folder / "summary.json").write_text(json.dumps({"searches": found, "answers": said}, indent=1))
+    keep(folder / "summary.json", json.dumps({"searches": found, "answers": said}, indent=1))
     return len(found) == len(SEARCHES)
 
 
@@ -311,7 +343,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--i-approve-paid-check", action="store_true")
     args = parser.parse_args(argv)
     if args.step == "template":
-        print(json.dumps(template(), indent=1))
+        print(json.dumps(template(args.evidence_root), indent=1))
         return 0
     if args.approval_record is None:
         parser.error("--approval-record is required")

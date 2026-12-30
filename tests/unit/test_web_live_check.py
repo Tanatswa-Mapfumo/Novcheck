@@ -1,5 +1,6 @@
 """ADR-153: the paid check of the web search. Offline, made-up answers."""
 
+import hashlib
 import json
 
 import httpx
@@ -60,12 +61,12 @@ def go(tmp_path):
     config.parent.mkdir()
     config.touch(mode=0o600)
 
-    def run(transport, said, *, approve=True, extra="", places=None, **changes):
-        filled = script.template() | {
+    def run(transport, said, *, approve=True, indent=None, places=None, **changes):
+        filled = script.template(kit / "alpha-evidence") | {
             "status": "EXPLICITLY_APPROVED",
             "owner_card_id": "cmsg_madeup",
         }
-        record.write_text(json.dumps(filled | changes) + extra)
+        record.write_text(json.dumps(filled | changes, indent=indent))
         args = type("Args", (), {})()
         args.i_approve_paid_check, args.approval_record = approve, record
         args.config, args.evidence_root = places or (config, evidence)
@@ -88,7 +89,8 @@ def test_it_answers_with_counts_only_and_uses_the_record_once(go, tmp_path) -> N
         "searches_sent": 9,
         "with_results": 8,
         "outcome_unknown": 0,
-        "cost_usd_at_list_price": 0.006,
+        "cost_usd_if_every_search_is_charged": 0.00675,
+        "cost_usd_if_only_those_with_results_are": 0.006,
     }
     assert {q: a["answer"] for q, a in said["answers"].items()} == {
         "before: keeps later dates out": True,
@@ -108,15 +110,36 @@ def test_it_answers_with_counts_only_and_uses_the_record_once(go, tmp_path) -> N
         if p.is_file()
     )
     assert "zebra" not in everything and KEY not in everything and "a.example" not in everything
-    for again in ({}, {"extra": "\n"}):  # the card is what is used up, not the file
+    files = [p for p in (tmp_path / ".novelty-harness/alpha-evidence").rglob("*") if p.is_file()]
+    assert len(files) == 4 and all(p.stat().st_mode & 0o777 == 0o600 for p in files)
+    for indent in (None, 1):  # the card is what is used up, not the file's bytes
         with pytest.raises(script.Refused, match="used"):
-            go(service(calls), {}, **again)
+            go(service(calls), {}, indent=indent)
+    # Another complete kit, here with its own key file, is another place: not this card's.
+    other = tmp_path / "copy/.novelty-harness"
+    (other / "alpha-evidence").mkdir(parents=True)
+    (other / "alpha-private").mkdir()
+    (other / "alpha-private/alpha.env").touch(mode=0o600)
+    with pytest.raises(script.Refused, match="own"):
+        go(service(calls), {}, places=(other / "alpha-private/alpha.env", other / "alpha-evidence"))
     assert len(calls) == 9
+
+
+def test_the_ceiling_stops_the_next_search(go, monkeypatch) -> None:
+    monkeypatch.setattr(script, "PRICE_USD", 0.004)
+    calls, said = [], {}
+    assert go(service(calls), said) is False
+    assert len(calls) == 2 and said["spend"]["searches_sent"] == 2
+    assert said["3 plain"] == {"not_sent": "the ceiling"}
 
 
 def ask(go, **pages):
     said: dict[str, dict] = {}
-    go(service([], **pages), said, owner_card_id=f"cmsg_{len(json.dumps(pages))}case")
+    go(
+        service([], **pages),
+        said,
+        owner_card_id=f"cmsg_{hashlib.md5(json.dumps(pages).encode()).hexdigest()}",
+    )
     return {q: a["answer"] for q, a in said["answers"].items()}
 
 
@@ -139,6 +162,11 @@ def test_what_it_cannot_tell_is_null(go) -> None:
     assert calm["site: keeps other sites out"] is None
     late = ask(go, plain=[page("2020-01-01T00:00:00+08:00")])
     assert late["after: keeps earlier dates out"] is None
+    # A page dated on the limit itself is on neither side.
+    on = page(f"{script.LIMIT}T00:00:00+08:00")
+    assert ask(go, before=[page(), on])["before: keeps later dates out"] is None
+    slipped = ask(go, before=[page("2016-01-02T00:00:00+08:00"), on])
+    assert slipped["before: keeps later dates out"] is False
     # A date in another form is no date that can be compared.
     odd = ask(go, before=[page("1577836800")])
     assert odd["before: keeps later dates out"] is None
@@ -158,7 +186,7 @@ def test_one_odd_result_costs_only_itself(go) -> None:
 
 
 def test_the_spend_is_written_even_if_the_run_is_cut_off(go, tmp_path) -> None:
-    good, count = service([]), iter(range(9))
+    good, count, said = service([]), iter(range(9)), {}
 
     def cut(request: httpx.Request) -> httpx.Response:
         turn = next(count)
@@ -169,15 +197,17 @@ def test_the_spend_is_written_even_if_the_run_is_cut_off(go, tmp_path) -> None:
         return good.handler(request)
 
     with pytest.raises(KeyboardInterrupt):
-        go(httpx.MockTransport(cut), {})
+        go(httpx.MockTransport(cut), said)
     (spend,) = (tmp_path / ".novelty-harness").rglob("spend.json")
-    # Answered: 1 and 3. Unknown, so counted as charged: the late one and the cut-off one.
+    # Answered: 1 and 3. Unknown: the late one and the cut-off one.
     assert json.loads(spend.read_text()) == {
         "searches_sent": 4,
         "with_results": 2,
         "outcome_unknown": 2,
-        "cost_usd_at_list_price": 0.003,
+        "cost_usd_if_every_search_is_charged": 0.003,
+        "cost_usd_if_only_those_with_results_are": 0.0015,
     }
+    assert said["spend"] == json.loads(spend.read_text())
 
 
 @pytest.mark.parametrize("wrong", ["other", "split", "missing", "loose", "link", "inner link"])
@@ -225,6 +255,7 @@ def test_a_refused_key_stops_after_one_request(go) -> None:
         {"max_spend_usd": 1},
         {"searches_sha256": "0"},
         {"kind": "other"},
+        {"kit_sha256": "0"},
     ],
 )
 def test_any_other_record_sends_nothing(go, tmp_path, changes) -> None:
