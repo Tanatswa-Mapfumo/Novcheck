@@ -12,7 +12,7 @@ from tests.integration.test_patent_step import EMPTY, Office, page, patent
 WORK = {
     "id": "D1",
     "title": "A bimetal latch for thermal relays",
-    "authors": ["Ann Oldname", "Newname, Bo"],
+    "authors": ["Oldname, Ann", "Newname, Bo"],
 }
 
 
@@ -89,43 +89,84 @@ def test_a_bad_works_file_is_refused_without_quoting_it(
 
 
 @pytest.mark.parametrize(
-    ("author", "name"),
+    ("author", "names"),
     [
-        ("Li, Wei", "li"),
-        ("Wei Li", "li"),
-        ("M\u00fcller, J.", "muller"),
-        ("Jo van der Berg", "berg"),
-        ("O'Neil, A", "oneil"),
-        ("Smith-Jones, B", "smith-jones"),
-        ("\u674e\u4f1f", ""),
-        ("", ""),
+        ("Li, Wei", ("li",)),
+        ("E, Weinan", ("e",)),
+        ("M\u00fcller, J.", ("muller", "mueller")),
+        ("Mu\u0308ller, J.", ("muller", "mueller")),
+        ("Wa\u0142\u0119sa, \u0141.", ("walesa",)),
+        ("\u00d8ster, B", ("oster", "oester")),
+        ("van der Berg, Jo", ("berg",)),
+        ("O'Neil, A", ("oneil",)),
+        ("Smith Jr., John", ("smith",)),
+        ("Smith-Jones, B", ("smith-jones",)),
+        ("Wei Li", ()),
+        ("Smith J", ()),
+        ("Li W.", ()),
+        ("John Smith, Jr.", ()),
+        ("Smith,", ()),
+        ("\u674e, \u4f1f", ()),
+        ("", ()),
     ],
 )
-def test_the_family_name_is_kept_however_short(author, name) -> None:
-    assert lookup.family_name(author) == name
+def test_only_a_sure_family_name_is_used_however_short(author, names) -> None:
+    assert lookup.family_names(author) == names
 
 
-@pytest.mark.parametrize("authors", [[], ["\u674e\u4f1f"]])
-def test_a_work_without_a_searchable_author_is_not_searched(tmp_path, monkeypatch, authors) -> None:
+@pytest.mark.parametrize(
+    "authors", [[], ["\u674e\u4f1f"], ["\u674e\u4f1f", "Smith, A"], ["Smith, A", "Smith J"]]
+)
+def test_an_author_who_cannot_be_searched_is_named(tmp_path, monkeypatch, authors) -> None:
     code, found, _ = go(tmp_path, monkeypatch, Office({}), [WORK | {"authors": authors}])
-    assert code == 1 and found["complete"] is False
-    assert found["works"][0]["problems"] == ["authors: cannot be searched"]
+    (row,) = found["works"]
+    assert code == 1 and found["complete"] is False and row["searched"] is False
+    assert [p for p in row["problems"] if p.startswith("authors:")] == row["problems"] != []
 
 
-@pytest.mark.parametrize(("left", "searched"), [(100, True), (101, False)])
+def test_every_author_is_searched(tmp_path, monkeypatch) -> None:
+    names = ["ash", "birch", "cedar", "dogwood", "elm", "fir", "gum", "hazel", "ivy", "yew"]
+    office = Office({})
+    code, found, _ = go(
+        tmp_path, monkeypatch, office, [WORK | {"authors": [f"{n}, A" for n in names]}]
+    )
+    assert code == 0 and len(office.queries) == 3
+    assert office.queries[1].startswith('in any "ash birch cedar dogwood elm fir gum hazel" ')
+    assert office.queries[2].startswith('in any "ivy yew" ')
+
+
+def counted(total, received):
+    records = (patent(f"EP9{n:06}A1", n + 1) for n in range(received))
+    return page(f'<biblio-search total-result-count="{total}"/>', *records)
+
+
+@pytest.mark.parametrize(
+    ("total", "received", "searched"),
+    [(100, 100, True), (101, 100, False), (80, 25, False), (3, 3, True), ("", 100, False)],
+)
 def test_too_many_matches_are_narrowed_and_a_cut_is_named(
-    tmp_path, monkeypatch, left, searched
+    tmp_path, monkeypatch, total, received, searched
 ) -> None:
-    def many(total):
-        body = f'<biblio-search total-result-count="{total}"/>' + patent("EP9000002A1", 7)
-        return page(body)
-
-    office = Office({"in any": lambda: many(5000 if "ta any" in office.queries[-1] else left)})
+    office = Office(
+        {"ta any": lambda: counted(5000, 100), "in any": lambda: counted(total, received)}
+    )
     _, found, _ = go(tmp_path, monkeypatch, office)
     assert office.queries[1:] == [
         'in any "oldname newname" and ta any "bimetal thermal relays"',
         'in any "oldname newname" and ta all "bimetal thermal"',
     ]
     (row,) = found["works"]
-    assert row["searched"] is searched and row["matches"]["authors"] == left
-    assert row["problems"] == ([] if searched else ["authors: more matches than can be read"])
+    assert row["searched"] is searched
+    assert row["problems"] == ([] if searched else ["authors: not read to the end"])
+    assert [(a["matches"], a["received"]) for a in row["answers"][1:]] == [
+        (5000, 100),
+        (total or None, received),
+    ]
+
+
+def test_a_match_without_title_or_text_is_still_listed(tmp_path, monkeypatch) -> None:
+    office = Office({"in any": page(patent("EP9000002A1", 7, title="", text=""))})
+    code, found, _ = go(tmp_path, monkeypatch, office)
+    (row,) = found["works"]
+    assert code == 0 and row["families"][0]["family"] == "7"
+    assert row["families"][0]["patents"][0]["number"] == "EP9000002A1"

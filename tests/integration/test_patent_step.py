@@ -4,6 +4,7 @@ adapter. Offline: made-up patents, hand-made answers in the service's described 
 import json
 from collections.abc import Callable
 from datetime import date
+from xml.etree import ElementTree
 from xml.sax.saxutils import escape
 
 import httpx
@@ -11,7 +12,7 @@ import pytest
 
 from novelty_harness.application.research_phase4 import Phase4ResearchComponents
 from novelty_harness.domain.enums import EvidenceFamily
-from novelty_harness.providers.epo_ops import EpoOpsProvider
+from novelty_harness.providers.epo_ops import EpoOpsProvider, family_numbers
 from novelty_harness.providers.http import HTTPRuntime, RetryPolicy
 from novelty_harness.providers.openalex_semantic import OpenAlexRetrievalProvider
 from novelty_harness.providers.registry import ProviderRegistry
@@ -364,3 +365,10 @@ async def test_a_phase_7_research_request_sends_no_patent_search(tmp_path) -> No
         provider = EpoOpsProvider(runtime, key=Value("k-made-up"), secret=Value("s-made-up"))
         result, _ = await papers(tmp_path, PatentStep(provider, max_requests=16), allowance=LIMITS)
     assert not office.queries and not office.tokens and not handed(result)
+
+
+def test_a_number_listed_twice_on_a_page_keeps_its_family() -> None:
+    twice = patent("EP9000001A1", 7) + patent("EP9000001A1", "")
+    for documents in (twice, patent("EP9000001A1", "") + patent("EP9000001A1", 7)):
+        root = ElementTree.fromstring(f"<world>{documents}</world>")
+        assert family_numbers(root) == {"EP9000001A1": "7"}

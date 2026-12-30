@@ -227,12 +227,11 @@ def read_documents(
 
 def family_numbers(root: ElementTree.Element) -> dict[str, str | None]:
     """ADR-152: every patent number on the page and its family, whatever else is missing."""
-    return {
-        f"{e.get('country', '')}{e.get('doc-number', '')}{e.get('kind', '')}": e.get("family-id")
-        or None
-        for e in root.iter()
-        if _name(e) == "exchange-document"
-    }
+    found: dict[str, str | None] = {}
+    for e in (e for e in root.iter() if _name(e) == "exchange-document"):
+        number = f"{e.get('country', '')}{e.get('doc-number', '')}{e.get('kind', '')}"
+        found[number] = e.get("family-id") or found.get(number)
+    return found
 
 
 def _fullness(row: dict[str, JsonValue]) -> tuple[bool, bool, bool]:
