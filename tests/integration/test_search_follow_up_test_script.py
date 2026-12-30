@@ -417,6 +417,53 @@ def test_an_unrelated_control_is_never_gold_of_any_test_idea(base) -> None:
     assert {n for why, n in rows if why == "unrelated"} == set(kept[:3])
 
 
+def test_an_ideas_own_source_is_never_its_unrelated_control(base) -> None:
+    asyncio.run(first(base))
+    pay(base, [])
+    kept = sorted(script.documents(script.result_of(base / "test", "first", "D06")))
+    path = base / "gold/exclude-D04.txt"
+    path.write_text("\n".join([path.read_text(), *kept[3:]]))
+    with gold_client() as client:
+        script.second_sheet(arguments(base, "second"), "D04", script.IDEAS, client)
+    rows = json.loads((base / "test/key/2-D04.json").read_text())["documents"].values()
+    assert {n for why, n in rows if why == "unrelated"} == set(kept[:3])
+
+
+def test_a_work_added_for_two_ideas_counts_once_and_by_its_better_reading(base) -> None:
+    asyncio.run(first(base))
+    pay(base, [])
+    # The first work the round added for D04 was also added for D06.
+    record, result = (
+        json.loads((base / f"test/paid/D04/{n}.json").read_text()) for n in ("record", "result")
+    )
+    shared = record["added_sources"][0]
+    row = next(
+        c
+        for b in result["batches"]
+        for c in b["candidates"]
+        if c["source"]["provider_source_id"] == shared
+    )
+    paths = [base / f"test/paid/D06/{n}.json" for n in ("record", "result")]
+    record, result = (json.loads(p.read_text()) for p in paths)
+    record["added_sources"].append(shared)
+    batch = next(b for b in result["batches"] if b["candidates"])
+    batch["candidates"].append(row | {k: batch["candidates"][0][k] for k in ("mcu_id", "query_id")})
+    for path, value in zip(paths, (record, result), strict=True):
+        path.write_text(json.dumps(value))
+    second(base, by_text)
+    each = [len(script.added_by_round(base / "test", i)) for i in script.IDEAS]
+    name = script.normalize_source_id(shared)
+    for better in (True, False):  # nothing in D06; then nothing in D04 either
+        for idea in ("D06",) if better else ("D06", "D04"):
+            key = json.loads((base / f"test/key/2-{idea}.json").read_text())["documents"]
+            path = base / f"test/reading-2/{idea}.marks.json"
+            marks = json.loads(path.read_text())
+            path.write_text(json.dumps(marks | {d: {} for d, (_, n) in key.items() if n == name}))
+        out = script.score(arguments(base, "score"))
+        total = sum(each) - 1
+        assert out["added_on_topic_of_added"] == [total if better else total - 1, total]
+
+
 def test_gold_without_an_abstract_is_refused_before_the_paid_step(base) -> None:
     asyncio.run(first(base))
 

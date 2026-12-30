@@ -815,11 +815,14 @@ def second_sheet(
         raise Refused(f"{idea}: fewer than {GOLD_CONTROLS} gold sources with an abstract")
 
     other = ideas[(list(ideas).index(idea) + 1) % len(ideas)]
-    any_gold = {source for i in ideas for source in gold_of(args.gold, i)[1]}
+    # Nothing that belongs to a test idea: its gold, or its own source, which is excluded.
+    listed = {i["idea"]: i["sources"] for i in load(args.gold / "GOLD.json")["ideas"]}
+    theirs = {normalize_source_id(s) for i in ideas for s in listed[i]}
+    theirs |= {source for i in ideas for source in gold_of(args.gold, i)[2]}
     strangers = {
         n: t
         for n, t in documents(result_of(folder, "first", other)).items()
-        if t[1] and n not in first and n not in after and n not in any_gold
+        if t[1] and n not in first and n not in after and n not in theirs
     }
     if len(strangers) < UNRELATED_CONTROLS:
         raise Refused(f"{idea}: too few documents of {other} for the controls")
@@ -833,7 +836,8 @@ def score(args: argparse.Namespace) -> dict[str, Any]:
     folder: Path = args.dir
     ideas = tested(args)
     usable = nothing_lost = cheap = True
-    held = returned = newly = lost = rose = fell = added_total = added_on_topic = 0
+    held = returned = newly = lost = rose = fell = 0
+    on_topic: dict[str, bool] = {}  # each distinct added work once, over the ideas
     gold_right = strangers_right = 0
     per_idea: dict[str, Any] = {}
     for idea in ideas:
@@ -858,8 +862,8 @@ def score(args: argparse.Namespace) -> dict[str, Any]:
         fell += sum(RANK[now.get(p)] < RANK[before.get(p)] for p in parts)
         newly, lost = newly + len(covered_after - covered), lost + len(covered - covered_after)
         added = added_by_round(folder, idea)
-        added_total += len(added)
-        added_on_topic += sum(bool(two[n][1]) for n in added)
+        for n in added:
+            on_topic[n] = on_topic.get(n, False) or bool(two[n][1])
         gold_right += sum(w.startswith("gold") and bool(m) for w, m in two.values())
         strangers_right += sum(w == "unrelated" and not m for w, m in two.values())
         # A call without a usage row has an unknown price, and so does not pass.
@@ -888,6 +892,7 @@ def score(args: argparse.Namespace) -> dict[str, Any]:
     need_gold, need_strangers = CONTROLS_NEEDED[len(ideas)]
     valid = gold_right >= need_gold and strangers_right >= need_strangers
     covers = {"a new full matches": newly >= NEW_FULL, "b best levels rose": rose >= RISES}
+    added_total, added_on_topic = len(on_topic), sum(on_topic.values())
     results = {
         "1 the answer is usable": usable,
         "2 the items hold": returned > 0 and held >= 0.8 * returned,
