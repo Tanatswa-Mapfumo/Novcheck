@@ -19,7 +19,12 @@ from typing import Final, Literal
 from pydantic import ConfigDict, JsonValue, model_validator
 
 from novelty_harness.domain.base import ContractModel, utc_now
-from novelty_harness.domain.enums import AssessmentStage, PrecedentState, TraceStatus
+from novelty_harness.domain.enums import (
+    AssessmentStage,
+    EvidenceFamily,
+    PrecedentState,
+    TraceStatus,
+)
 from novelty_harness.domain.idea import ArtifactProvenance
 from novelty_harness.domain.ids import (
     AssessmentId,
@@ -245,6 +250,7 @@ class CandidateSelection:
 
     selected: tuple[SourceRecord, ...]
     unassessed_sources: tuple[SourceId, ...]
+    patent: SourceRecord | None = None  # ADR-152: the one in the extra place, if any
 
 
 # Phase 6 source-selection rules. discovery-hash-v1 (the default, every record before
@@ -283,6 +289,11 @@ def target_rrf(source: SourceRecord, wanted: frozenset[str]) -> tuple[float, int
     return score, min(ranks.values(), default=_NO_RANK)
 
 
+def is_patent_only(source: SourceRecord) -> bool:
+    """A source only the patent search found (ADR-152)."""
+    return set(source.evidence_families) == {EvidenceFamily.PATENT}
+
+
 def select_candidate_sources(
     *,
     target_id: MCUId,
@@ -291,11 +302,17 @@ def select_candidate_sources(
     passages_by_source: Mapping[SourceId, tuple[PassageRecord, ...]],
     max_sources: int,
     rule: SourceSelectionRule = DISCOVERY_HASH_V1,
+    patent_place: bool = False,
 ) -> CandidateSelection:
     """Choose candidate sources under a named selection rule (see SourceSelectionRule).
 
     Sources beyond the bound are returned as explicitly unassessed so a local
     classification never implies exhaustive coverage (F04).
+
+    ``patent_place`` (ADR-152) gives the best patent found for this target one extra
+    place after the ``max_sources``. Patents then compete only among themselves, so the
+    other sources are chosen, and left out, exactly as in a run without any patent; a
+    patent found only for other targets is no candidate here, as it would not be there.
     """
 
     wanted = frozenset({target_id, *member_ids})
@@ -305,6 +322,30 @@ def select_candidate_sources(
         if source.access_state in {SourceAccessState.FULL_TEXT, SourceAccessState.ABSTRACT_ONLY}
         and passages_by_source.get(source.source_id)
     ]
+    if patent_place:
+        others = [source for source in eligible if not is_patent_only(source)]
+        found = [
+            source
+            for source in eligible
+            if is_patent_only(source)
+            and any(path.mcu_id in wanted for path in source.discovery_paths)
+        ]
+        chosen, best = (
+            select_candidate_sources(
+                target_id=target_id,
+                member_ids=member_ids,
+                sources=pool,
+                passages_by_source=passages_by_source,
+                max_sources=places,
+                rule=rule,
+            )
+            for pool, places in ((others, max_sources), (found, 1))
+        )
+        return CandidateSelection(
+            selected=(*chosen.selected, *best.selected),
+            unassessed_sources=(*chosen.unassessed_sources, *best.unassessed_sources),
+            patent=next(iter(best.selected), None),
+        )
     if rule == DISCOVERY_HASH_V1:
         ordered = sorted(
             eligible,
@@ -475,7 +516,13 @@ class EvidenceVerificationPipeline:
         verifier_prompt_version: str = VERIFIER_PROMPT_VERSION,
         mapper_prompt_version: str = MAPPER_PROMPT_VERSION,
         source_selection_rule: SourceSelectionRule = DISCOVERY_HASH_V1,
+        patent_places: int | None = None,
     ) -> None:
+        # ADR-152: how many targets may compare one patent beside their other sources.
+        # None (the default) treats patents like any source.
+        if patent_places is not None and patent_places < 1:
+            raise ValueError("Patent places must be positive")
+        self.patent_places = patent_places
         if source_selection_rule not in (DISCOVERY_HASH_V1, UNIT_RRF_V1):
             raise ValueError("Unknown Phase 6 source-selection rule")
         self.source_selection_rule: SourceSelectionRule = source_selection_rule
@@ -974,6 +1021,7 @@ class EvidenceVerificationPipeline:
         committed_receipts: list[Phase6CommitReceipt] = []
         receipt_by_edge: dict[str, Phase6CommitReceipt] = {}
 
+        patents_compared = 0
         for profile, proposition, member_ids in targets:
             profiles.append(profile)
             propositions.append(proposition)
@@ -984,7 +1032,19 @@ class EvidenceVerificationPipeline:
                 passages_by_source=passages_by_source,
                 max_sources=self.max_sources_per_mcu,
                 rule=self.source_selection_rule,
+                patent_place=self.patent_places is not None,
             )
+            if self.patent_places is not None and selection.patent is not None:
+                if patents_compared == self.patent_places:  # no place left: left out, listed
+                    selection = CandidateSelection(
+                        selected=selection.selected[:-1],
+                        unassessed_sources=(
+                            *selection.unassessed_sources,
+                            selection.patent.source_id,
+                        ),
+                    )
+                else:
+                    patents_compared += 1
             eligible_selection_count += len(selection.selected) + len(selection.unassessed_sources)
             unassessed_sources.extend(selection.unassessed_sources)
             selected_source_ids.extend(item.source_id for item in selection.selected)
@@ -1645,13 +1705,18 @@ class EvidenceVerificationPipeline:
             method_version="phase6-v1",
             # ADR-067: named only when not the default, so every earlier snapshot keeps
             # its v1 bytes and identity.
-            contract_kind="phase6-assessment-snapshot-v1"
+            contract_kind="phase6-assessment-snapshot-v3"
+            if patents_compared
+            else "phase6-assessment-snapshot-v1"
             if self.source_selection_rule == DISCOVERY_HASH_V1
             else "phase6-assessment-snapshot-v2",
             source_selection_rule=None
             if self.source_selection_rule == DISCOVERY_HASH_V1
             else self.source_selection_rule,
             max_sources_per_mcu=self.max_sources_per_mcu,
+            # ADR-152: named only when a patent took a place, so that a run that found none
+            # has the very record of a run without the patent search.
+            patents_compared=patents_compared or None,
             max_versions_per_source=self.max_versions_per_source,
             max_expansions=self.max_expansions,
             window_chars=self.window_chars,
@@ -1801,6 +1866,7 @@ async def verify_evidence_against_mcus(
     verifier_prompt_version: str = VERIFIER_PROMPT_VERSION,
     mapper_prompt_version: str = MAPPER_PROMPT_VERSION,
     source_selection_rule: SourceSelectionRule = DISCOVERY_HASH_V1,
+    patent_places: int | None = None,
 ) -> Phase6EvidenceResult:
     """Run the complete Phase 6 pipeline and persist its graph fragment."""
 
@@ -1814,6 +1880,7 @@ async def verify_evidence_against_mcus(
         verifier_prompt_version=verifier_prompt_version,
         mapper_prompt_version=mapper_prompt_version,
         source_selection_rule=source_selection_rule,
+        patent_places=patent_places,
     )
     return await pipeline.run(
         assessment_id=assessment_id,

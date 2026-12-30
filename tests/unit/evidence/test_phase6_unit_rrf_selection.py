@@ -299,3 +299,63 @@ async def test_component_passes_the_rule_to_the_pipeline(tmp_path, monkeypatch):
         trace_sink=None,  # type: ignore[arg-type]
     )
     assert seen["source_selection_rule"] == UNIT_RRF_V1
+
+
+# ADR-152: one extra place for a target's best patent.
+
+
+def _patent(name, *paths):
+    return make_source(name, discovery_paths=paths, evidence_families=(EvidenceFamily.PATENT,))
+
+
+def _with_place(sources, *, target="mcu_A", members=("mcu_A",), limit=1):
+    return select_candidate_sources(
+        target_id=target,
+        member_ids=members,
+        sources=sources,
+        passages_by_source={s.source_id: (make_passage(s.source_id),) for s in sources},
+        max_sources=limit,
+        rule=UNIT_RRF_V1,
+        patent_place=True,
+    )
+
+
+@pytest.mark.parametrize("limit", [1, 2, 3])
+def test_a_patent_takes_no_papers_place(limit):
+    papers = tuple(make_source(f"src_{i}", discovery_paths=(_path(rank=i),)) for i in range(2, 7))
+    other = make_source("src_9", discovery_paths=(_path(mcu="mcu_B", rank=1),))
+    patents = (_patent("src_p1", _path(rank=1)), _patent("src_p2", _path(rank=2)))
+    without = _select((*papers, other), limit=limit)
+    both = _with_place((*patents, *papers, other), limit=limit)
+    assert both.selected == (*without.selected, patents[0])
+    assert both.unassessed_sources == (*without.unassessed_sources, "src_p2")
+    assert both.patent == patents[0]
+    assert _with_place((*papers, other), limit=limit) == without
+
+
+def test_a_patent_found_for_another_target_is_not_there_at_all():
+    paper = make_source("src_a", discovery_paths=(_path(rank=1),))
+    elsewhere = _patent("src_p", _path(mcu="mcu_B", rank=1))
+    assert _with_place((paper, elsewhere), limit=3) == _select((paper,), limit=3)
+
+
+def test_a_combination_compares_the_patent_most_of_its_members_found():
+    one = _patent("src_a", _path(mcu="mcu_A", rank=1))
+    both = _patent("src_z", _path(mcu="mcu_A", rank=2), _path(mcu="mcu_B", rank=2))
+    found = _with_place((one, both), target="cmb_AB", members=("mcu_A", "mcu_B"))
+    assert found.patent == both
+
+
+def test_a_v3_snapshot_names_its_patents_and_no_other_does():
+    kind = "phase6-assessment-snapshot-v3"
+    v3 = _snapshot(contract_kind=kind, source_selection_rule="unit-rrf-v1", patents_compared=2)
+    assert v3.model_dump(mode="json")["patents_compared"] == 2
+    assert "patents_compared" not in _snapshot().model_dump_json()
+    fewer = v3.model_copy(update={"patents_compared": 1})
+    ids = {
+        phase6_assessment_snapshot_id(s, targets=(), candidates=(), derived=()) for s in (v3, fewer)
+    }
+    assert len(ids) == 2
+    for wrong in ({"contract_kind": kind}, {"patents_compared": 2}):
+        with pytest.raises(ValidationError):
+            _snapshot(**wrong)

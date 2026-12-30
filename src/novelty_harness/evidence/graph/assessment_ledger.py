@@ -70,14 +70,18 @@ class Phase6AssessmentSnapshotRecord(ContractModel):
     """Frozen identity and referenced record set for one completed run."""
 
     model_config = ConfigDict(frozen=True)
-    contract_kind: Literal["phase6-assessment-snapshot-v1", "phase6-assessment-snapshot-v2"] = (
-        "phase6-assessment-snapshot-v1"
-    )
+    contract_kind: Literal[
+        "phase6-assessment-snapshot-v1",
+        "phase6-assessment-snapshot-v2",
+        "phase6-assessment-snapshot-v3",
+    ] = "phase6-assessment-snapshot-v1"
     # ADR-067: v2 names a non-default source-selection rule; v1 (no field) means the
     # legacy discovery-hash-v1 order, so every earlier snapshot keeps its bytes.
     source_selection_rule: Literal["unit-rrf-v1"] | None = Field(
         default=None, exclude_if=lambda v: v is None
     )
+    # ADR-152: v3 names how many targets compared one patent beside max_sources_per_mcu.
+    patents_compared: int | None = Field(default=None, ge=1, exclude_if=lambda v: v is None)
 
     snapshot_id: str
     assessment_id: AssessmentId
@@ -108,9 +112,13 @@ class Phase6AssessmentSnapshotRecord(ContractModel):
         )
         if any(len(set(values)) != len(values) for values in groups):
             raise ValueError("Snapshot reference IDs must be unique within each collection")
-        if (self.contract_kind == "phase6-assessment-snapshot-v2") != (
-            self.source_selection_rule is not None
+        if (self.contract_kind == "phase6-assessment-snapshot-v3") != (
+            self.patents_compared is not None
         ):
+            raise ValueError("A v3 Phase 6 snapshot, and no other, names its patents compared")
+        if self.patents_compared is None and (
+            self.contract_kind == "phase6-assessment-snapshot-v2"
+        ) != (self.source_selection_rule is not None):
             raise ValueError(
                 "A v2 Phase 6 snapshot names its source-selection rule and a v1 snapshot does not"
             )
@@ -342,6 +350,12 @@ def phase6_assessment_snapshot_id(
                     {}
                     if snapshot.source_selection_rule is None
                     else {"source_selection_rule": snapshot.source_selection_rule}
+                ),
+                # ADR-152: likewise
+                **(
+                    {}
+                    if snapshot.patents_compared is None
+                    else {"patents_compared": snapshot.patents_compared}
                 ),
                 "limits": {
                     "max_sources_per_mcu": snapshot.max_sources_per_mcu,
