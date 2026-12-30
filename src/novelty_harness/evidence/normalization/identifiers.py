@@ -31,11 +31,18 @@ _SEMANTIC_SCHOLAR = re.compile(r"^[0-9a-f]{40}$")
 _ARXIV_NEW = re.compile(r"^(\d{4}\.\d{4,5})(?:v(\d+))?$")
 _ARXIV_OLD = re.compile(r"^([A-Za-z][A-Za-z0-9-]*(?:\.[A-Za-z]{2})?/\d{7})(?:v(\d+))?$")
 _REPOSITORY = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}$")
-# ADR-151: office, optional series letters (JPH09..., USRE..., TWM...), digits, an optional
-# office and year (IN123DE2010A), and the kind. Fewer than five digits need the kind.
-_PATENT = re.compile(
-    r"^[A-Z]{2}[A-Z]{0,2}(?:\d{5,}(?:[A-Z]{2}\d{4})?(?:[A-Z]\d?)?|\d+(?:[A-Z]{2}\d{4})?[A-Z]\d?)$"
+_PATENT = re.compile(r"^([A-Z]{2})(\d{5,})([A-Z]\d?)?$")
+# ADR-151: forms with more letters (JPH09..., USRE..., IN123DE2010A) or fewer digits. Only
+# those of known offices, since PMC1234567 and ISBN12345 have the same shape.
+_PATENT_SERIES = re.compile(
+    r"^(JP(?=H|S|WO)|US(?=RE|PP|D|H|T)|TW(?=I|M|D)|BR(?=PI|MU)|MX(?=PA|NL)|HU(?=P|T|U|D|E)"
+    r"|IT(?=[A-Z]{2}(?:19|20)\d{2}))([A-Z]{1,2}\d{4,})([A-Z]\d?)?$"
 )
+_PATENT_SHORT = re.compile(
+    r"^(AT|AU|BE|CA|CH|CN|DE|DK|EP|ES|FI|FR|GB|IT|JP|KR|NL|NO|RU|SE|US|WO)(\d{1,4})([A-Z]\d?)$"
+)
+_PATENT_INDIAN = re.compile(r"^(IN)(\d+[A-Z]{2}\d{4})([A-Z]\d?)?$")
+_PATENT_FORMS = (_PATENT, _PATENT_SERIES, _PATENT_SHORT, _PATENT_INDIAN)
 _TRACKING_PARAMETERS = frozenset(
     {"fbclid", "gclid", "igshid", "mc_cid", "mc_eid", "ref", "ref_src", "source"}
 )
@@ -279,7 +286,39 @@ def normalize_patent_number(value: str) -> str | None:
     """Conservatively compact patent publication/application identifiers."""
 
     compact = re.sub(r"[^A-Z0-9]", "", _strip(value).upper())
-    return compact if _PATENT.fullmatch(compact) else None
+    return compact if any(form.fullmatch(compact) for form in _PATENT_FORMS) else None
+
+
+def _patent_parts(number: str) -> tuple[str, str, str] | None:
+    """Office, number in one spelling, and the kind's letter ("" when not given)."""
+    match = next((m for form in _PATENT_FORMS if (m := form.fullmatch(number))), None)
+    if match is None:
+        return None
+    office, digits, kind = match[1], match[2], match[3] or ""
+    if office == "JP" and (era := re.fullmatch(r"([HS]|(?=\d{8}$))(\d{2})(\d{3,6})", digits)):
+        # The era letter is often left out before eight digits. (Seven digits without it are
+        # a granted patent's number.) Below 46 an S year could also be an H year.
+        letter = "S" if era[1] == "S" and int(era[2]) < 46 else ""
+        digits = f"{letter}{era[2]}-{int(era[3])}"
+    elif office == "US" and re.fullmatch(r"(?:19|20)\d{8}", digits):
+        digits = digits[:4] + "0" + digits[4:]  # the EPO leaves out one zero
+    return office, digits, kind[:1]
+
+
+def same_patent(left: str, right: str) -> bool:
+    """Whether two normalized numbers name one patent, whatever stage each one names.
+
+    The kind is not compared (A1 and B1 are one patent's application and grant), except
+    where an office counts anew: a utility model (U, Y) is never the patent of the same
+    number, and in Japan every kind letter has its own count."""
+    if left == right:
+        return True
+    a, b = _patent_parts(left), _patent_parts(right)
+    if a is None or b is None or a[:2] != b[:2]:
+        return False
+    if not a[2] or not b[2] or a[2] == b[2]:
+        return True
+    return a[0] != "JP" and (a[2] in "UY") == (b[2] in "UY")
 
 
 def normalize_url(value: str) -> str | None:

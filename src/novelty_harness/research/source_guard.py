@@ -25,6 +25,10 @@ from datetime import date
 from pathlib import Path
 from urllib.parse import unquote
 
+from novelty_harness.evidence.normalization.identifiers import (
+    normalize_patent_number,
+    same_patent,
+)
 from novelty_harness.ports.models import SearchPage, SearchResult
 
 RULE = "source-guard-v1"
@@ -141,12 +145,22 @@ class SourceGuard:
             names.add(doi)
         if {normalize_source_id(n) for n in names if n} & self.excluded:
             return "EXCLUDED"
+        if self._excludes_patent(result.metadata.get("patent_number")):
+            return "EXCLUDED"
         published = _latest_publication(result)
         if published is None:
             return "UNDATED"
         if published > self.cutoff:
             return "AFTER_CUTOFF"
         return None
+
+    def _excludes_patent(self, number: object) -> bool:
+        """ADR-151: an excluded patent is excluded in every form of its number."""
+        found = normalize_patent_number(number) if isinstance(number, str) else None
+        if found is None:
+            return False
+        listed = (normalize_patent_number(name) for name in self.excluded)
+        return any(same_patent(found, other) for other in listed if other is not None)
 
     def apply(self, page: SearchPage) -> SearchPage:
         kept: list[SearchResult] = []
