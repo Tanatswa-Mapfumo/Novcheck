@@ -29,6 +29,7 @@ from novelty_harness.evidence.graph.retrieval_mapping import (
 from novelty_harness.evidence.normalization.identifiers import (
     canonical_source_identity,
     merge_identifiers,
+    same_patent,
 )
 from novelty_harness.evidence.normalization.models import (
     CanonicalIdentifiers,
@@ -197,11 +198,10 @@ def _identifier_overlap(left: CanonicalIdentifiers, right: CanonicalIdentifiers)
         left_value, right_value = getattr(left, field), getattr(right, field)
         if left_value is not None and right_value is not None and left_value != right_value:
             return False
-    if (
-        left.patent_numbers
-        and right.patent_numbers
-        and not set(left.patent_numbers) & set(right.patent_numbers)
-    ):
+    shared_patent = any(
+        same_patent(one, two) for one in left.patent_numbers for two in right.patent_numbers
+    )
+    if left.patent_numbers and right.patent_numbers and not shared_patent:
         return False
     shared_other = set(left.other.items()) & set(right.other.items())
     if any(
@@ -217,7 +217,7 @@ def _identifier_overlap(left: CanonicalIdentifiers, right: CanonicalIdentifiers)
             left.openalex_id is not None and left.openalex_id == right.openalex_id,
             left.semantic_scholar_id is not None
             and left.semantic_scholar_id == right.semantic_scholar_id,
-            bool(set(left.patent_numbers) & set(right.patent_numbers)),
+            shared_patent,
             bool(shared_other),
         )
     )
