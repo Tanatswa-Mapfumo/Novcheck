@@ -13,17 +13,18 @@ a new record. None of it comes from an idea, a test idea or a run. At the price 
 
 THE COUNTING RULE. A name counts as found when it stands in the title or the page text of at
 least one result of its own search. Its letters must be the same and in the same order, and it
-must not be part of a longer word. Upper case, accents and trade marks make no difference, nor
-does what stands between the parts of a name: "Magna-Tiles", "MagnaTiles" and "Magna Tiles" are
-one. Two names have a second spelling in the list. The service's snippet and summary do not
-count, because they may not be the page's own words; what they alone would add is shown.
+must not be part of a longer word. Upper case, accents and trade marks make no difference, nor do
+up to three signs between the parts of a name: "Magna-Tiles", "MagnaTiles" and "Magna Tiles" are
+one. So a name can also match across the end of a sentence, which is rare. Two names have a
+second spelling in the list. The service's snippet and summary do not count, because they may not
+be the page's own words; what they alone would add is shown.
 
 THE LINE. The service finds products well enough only if BOTH hold: at least 24 of the 40
 names are found, and at least 8 of the 10 kinds have 2 or more of their 4. Below either, the
 web step does not count products with this service. The answer is "cannot tell" (null), with
 the reason, when a search went unanswered and could still change it, when results came but none
 had page text, or when the line is met but more than 4 names turned up in searches for other
-kinds, because the rule may then be too loose.
+kinds, because the rule may then be too loose. Those names are shown.
 
 What a yes does NOT show: that small, new or unnamed products are found. Most of the names are
 brands, one page can name several, and famous ones are the easy case.
@@ -125,10 +126,11 @@ def approved(path: Path, evidence_root: Path) -> tuple[bytes, str]:
 
 
 def plain(text: object) -> str:
-    """Without accents, trade marks and the codes a web page writes for a sign."""
+    """Without accents, trade marks, invisible or bold marks, codes for signs, wide gaps."""
     decoded = html.unescape(html.unescape(str(text or "")))
-    folded = unicodedata.normalize("NFKD", re.sub("[\u2122\u00ae\u00a9]", " ", decoded))
-    return "".join(c for c in folded if not unicodedata.combining(c))
+    folded = unicodedata.normalize("NFKD", re.sub("[\u2122\u00ae\u00a9*\\\\]", "", decoded))
+    kept = (c for c in folded if not unicodedata.combining(c) and unicodedata.category(c) != "Cf")
+    return re.sub(r"\s+", " ", "".join(kept))
 
 
 def pattern(name: str) -> re.Pattern[str]:
@@ -136,7 +138,8 @@ def pattern(name: str) -> re.Pattern[str]:
     spellings = [name, *([SECOND_SPELLING[name]] if name in SECOND_SPELLING else [])]
     parts = [re.findall(r"[A-Z][a-z]+|[A-Z]+|[a-z]+", plain(s)) for s in spellings]
     either = "|".join("[^a-z0-9]{0,3}".join(p).casefold() for p in parts)
-    return re.compile(f"(?<![a-z0-9])(?:{either})(?![a-z0-9])")
+    letter = "[a-z0-9\u00df-\u024f]"  # Latin ones only: Chinese text may touch a name
+    return re.compile(f"(?<!{letter})(?:{either})(?!{letter})")
 
 
 def names_in(
@@ -160,7 +163,7 @@ def describe(kind: str, results: list[Any]) -> dict[str, Any]:
         "only_in_snippet_or_summary": sorted(
             names_in(results, ("snippet", "summary"), names) - found
         ),
-        "names_of_other_kinds": len(names_in(results, own, others)),
+        "names_of_other_kinds": sorted(names_in(results, own, others)),
     }
 
 
@@ -170,7 +173,7 @@ def verdict(found: dict[str, dict[str, Any]]) -> dict[str, Any]:
     got = [len(row["found"]) for row in found.values()]
     unanswered = len(PRODUCTS) - len(found)
     total, kinds = sum(got), sum(n >= LEAST_IN_A_KIND for n in got)
-    stray = sum(row["names_of_other_kinds"] for row in found.values())
+    stray = sum(len(row["names_of_other_kinds"]) for row in found.values())
     no_text = any(row["results"] for row in found.values()) and not any(
         row["with_page_text"] for row in found.values()
     )

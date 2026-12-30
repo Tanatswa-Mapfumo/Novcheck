@@ -117,6 +117,9 @@ def test_the_list_is_ten_kinds_of_four_products() -> None:
         ("by D Addario", "D'Addario"),
         ("Winsor &amp; Newton", "Winsor & Newton"),
         ("winsor and newton", "Winsor & Newton"),
+        ("Winsor\u00ae  &  Newton\u2122", "Winsor & Newton"),
+        ("**Winsor** &\n    **Newton**", "Winsor & Newton"),
+        ("Cele\u00adstron", "Celestron"),
         ("Celestron\u2122 and more", "Celestron"),
         ("Celestron's best", "Celestron"),
         ("Fluval\u8fc7\u6ee4\u5668", "Fluval"),
@@ -134,7 +137,15 @@ def test_a_name_is_found_however_it_is_written(text, name) -> None:
 
 @pytest.mark.parametrize(
     "text",
-    ["", "the marklinette", "skywatchers", "regain", "Winsor, a small town; Newton", "sogar"],
+    [
+        "",
+        "the marklinette",
+        "skywatchers",
+        "regain",
+        "rega\u0142",
+        "Winsor, a small town; Newton",
+        "sogar",
+    ],
 )
 def test_a_part_of_a_word_or_a_broken_name_is_not_found(text) -> None:
     names = tuple(n for four in script.PRODUCTS.values() for n in four)
@@ -155,7 +166,7 @@ def rows(*counts, stray=0, text=1):
     return {
         kind: {
             "found": ["x"] * n,
-            "names_of_other_kinds": stray if i == 0 else 0,
+            "names_of_other_kinds": ["y"] * (stray if i == 0 else 0),
             "results": 1,
             "with_page_text": text,
         }
@@ -256,4 +267,4 @@ def test_a_change_in_either_file_needs_a_new_record(monkeypatch, tmp_path, which
 
 def test_the_frozen_list_and_rule_are_the_ones_committed() -> None:
     """A change here is a new check: it needs a new commit with a reason, before any search."""
-    assert script.digest() == "8ac6806605bb8226b883cf0f3182b92449bca900c2a668a8014f4e226ad44de2"
+    assert script.digest() == "ca9ba1281ed6e571b6594d8c16e00d5ec701857c084e50c87f38c09c999d7376"
