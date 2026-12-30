@@ -6,10 +6,11 @@ from pathlib import Path
 
 import pytest
 
-from novelty_harness.reporting import reader
+from novelty_harness.reporting import patent_notice, reader
 from novelty_harness.reporting.patent_notice import RULE, PatentNotice, load_patent_notice
 from novelty_harness.research import patent_step
 from novelty_harness.research.patent_step import PatentPart, PatentQuery, PatentRecord
+from novelty_harness.web import patents
 from tests.unit.reporting.test_ir import build_ir, compiled_shape
 from tests.unit.reporting.test_ir import ir_case as _ir_case
 from tests.unit.reporting.test_ir import report_case as _report_case
@@ -68,13 +69,13 @@ def test_the_record_is_read_as_the_step_writes_it(tmp_path) -> None:
     assert patent_step.RULE == RULE and patent_step.RECORD_PATH == "phase4/patents.json"
     assert saved(tmp_path, record()) == PatentNotice(
         status="RAN",
-        sent=4,
+        tried=4,
         answered=2,
-        parts=4,
+        parts=("a", "b", "c", "d"),
         failed=("b",),
-        not_asked=("c", "d"),
+        unfinished=("c", "d"),
         with_patent=1,
-        stopped_early=True,
+        ended="EARLY",
     )
 
 
@@ -113,13 +114,14 @@ def section(report, **options):
 
 def test_the_exact_sentences_of_a_step_that_ran(report_shape) -> None:
     parts = [f.target_id for f in report_shape.ir.target_findings]
-    notice = PatentNotice(status="RAN", sent=9, answered=8, parts=6, with_patent=2)
+    six = (parts * 6)[:6]
+    notice = PatentNotice(status="RAN", tried=9, answered=8, parts=tuple(six), with_patent=2)
     lines, found = section(report_shape, patents=notice, sources_per_unit=1)
     assert lines[:3] == [
         "- At most 1 paper and at most one patent per unit were compared (a per-run limit on "
         "papers; the default is 3). [U]",
         "- Patents were searched in a separate, small step at the European Patent Office: 9 "
-        "searches sent, 8 answered, for 6 of 6 parts. Titles and English abstracts only, no "
+        "searches tried, 8 answered, for 6 of 6 parts. Titles and English abstracts only, no "
         "claims and no full text. [C]",
         "- A patent search here is never complete. A patent to compare was found for 2 of 6 "
         "parts; others may exist. [C]",
@@ -130,12 +132,12 @@ def test_the_exact_sentences_of_a_step_that_ran(report_shape) -> None:
         report_shape,
         patents=PatentNotice(
             status="RAN",
-            sent=2,
+            tried=2,
             answered=1,
-            parts=3,
+            parts=(parts[0], parts[0], parts[-1]),
             failed=(parts[0],),
-            not_asked=(parts[-1],),
-            stopped_early=True,
+            unfinished=(parts[-1],),
+            ended="EARLY",
         ),
     )
     assert lines[0] == "- At most 3 papers and at most one patent per unit were compared. [U]"
@@ -145,9 +147,33 @@ def test_the_exact_sentences_of_a_step_that_ran(report_shape) -> None:
         "not mean that none exists. [C]"
     )
     assert lines[3].startswith("- The patent provider failed for: ")
-    assert lines[4].startswith("- No patent search was made for: ")
+    assert lines[4].startswith("- No patent search was finished for: ")
     assert parts[0] not in lines[3] and parts[-1] not in lines[4]  # named in words
-    assert lines[5] == "- The patent step stopped early; some of its searches were not made. [C]"
+    assert lines[5] == "- The patent step was cut short; planned searches may be missing. [C]"
+
+
+def test_the_request_limit_and_the_eight_places_are_told(report_shape, monkeypatch) -> None:
+    assert patent_notice.MAX_PATENT_PLACES == patents.MAX_PLACES
+    part = report_shape.ir.target_findings[0].target_id
+    notice = PatentNotice(
+        status="RAN", tried=1, answered=1, parts=(part,), with_patent=1, ended="REQUEST_LIMIT"
+    )
+    lines, _ = section(report_shape, patents=notice)
+    assert lines[3] == (
+        "- The patent step used all its allowed requests; planned searches may be missing. [C]"
+    )
+    monkeypatch.setattr(reader, "MAX_PATENT_PLACES", 0)
+    lines, _ = section(report_shape, patents=notice)
+    assert lines[3] == "- At most 0 units were compared with a patent. [U]"
+
+
+@pytest.mark.parametrize("name", ["mcu_of_another_run", "\ud800"])
+def test_a_record_of_other_parts_is_not_believed(report_shape, name) -> None:
+    notice = PatentNotice(status="RAN", tried=1, answered=1, parts=(name,), with_patent=1)
+    lines, found = section(report_shape, patents=notice, sources_per_unit=1)
+    assert "Treat patents as not searched." in lines[0]
+    assert lines[1].startswith("- One source per unit was compared")
+    assert name not in found.summary and name not in found.evidence
 
 
 @pytest.mark.parametrize(

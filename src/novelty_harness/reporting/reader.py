@@ -31,7 +31,7 @@ from novelty_harness.reporting.citations import ReportCitation
 from novelty_harness.reporting.direct_match_notice import DirectMatchNotice
 from novelty_harness.reporting.ir import CompiledAssessmentReport
 from novelty_harness.reporting.models import ReportProposalError
-from novelty_harness.reporting.patent_notice import DEFAULT_PAPERS, PatentNotice
+from novelty_harness.reporting.patent_notice import DEFAULT_PAPERS, MAX_PATENT_PLACES, PatentNotice
 from novelty_harness.reporting.reused_first_pass_notice import (
     ReusedFirstPassNotice,
 )
@@ -1219,13 +1219,18 @@ def _questions(
 _SOURCE_COUNT_WORDS = {1: ("One source", "was"), 2: ("Two sources", "were")}
 
 
+def _patents_told(view: _View, notice: PatentNotice) -> bool:
+    """Whether the step ran and its record is about this report's own parts."""
+    return notice.status == "RAN" and set(notice.parts) <= set(view.part_by_id)
+
+
 def _patent_lines(view: _View, papers: int | None, notice: PatentNotice) -> list[str]:
     """ADR-152: what the separate patent step did, and that it is never complete."""
     if notice.status == "SKIPPED":
         return ["- Patents were not searched: too little of the run's time was left. [C]"]
     if notice.status == "FAILED":
         return ["- The patent search broke off with an error, and nothing from it was used. [C]"]
-    if notice.status == "UNREADABLE":
+    if not _patents_told(view, notice):
         return [
             "- The record of this run's patent search cannot be read. Treat patents as not "
             "searched. [C]"
@@ -1235,26 +1240,32 @@ def _patent_lines(view: _View, papers: int | None, notice: PatentNotice) -> list
     lines = [
         f"- At most {count} and at most one patent per unit were compared{limit}. [U]",
         "- Patents were searched in a separate, small step at the European Patent Office: "
-        f"{_count(notice.sent, 'search', 'searches')} sent, {notice.answered} answered, for "
-        f"{notice.searched} of {_count(notice.parts, 'part', 'parts')}. Titles and English "
+        f"{_count(notice.tried, 'search', 'searches')} tried, {notice.answered} answered, for "
+        f"{notice.searched} of {_count(len(notice.parts), 'part', 'parts')}. Titles and English "
         "abstracts only, no claims and no full text. [C]",
         "- A patent search here is never complete. "
         + (
             f"A patent to compare was found for {notice.with_patent} of "
-            f"{_count(notice.parts, 'part', 'parts')}; others may exist. [C]"
+            f"{_count(len(notice.parts), 'part', 'parts')}; others may exist. [C]"
             if notice.with_patent
             else "No patent to compare was found, which does not mean that none exists. [C]"
         ),
     ]
     for parts, words in (
         (notice.failed, "The patent provider failed for"),
-        (notice.not_asked, "No patent search was made for"),
+        (notice.unfinished, "No patent search was finished for"),
     ):
         if parts:
             names = ", ".join(_quote(view.scope_label(part)) for part in parts)
             lines.append(f"- {words}: {names}. [C]")
-    if notice.stopped_early:
-        lines.append("- The patent step stopped early; some of its searches were not made. [C]")
+    if len(view.parts) > MAX_PATENT_PLACES:
+        lines.append(f"- At most {MAX_PATENT_PLACES} units were compared with a patent. [U]")
+    if notice.ended == "REQUEST_LIMIT":
+        lines.append(
+            "- The patent step used all its allowed requests; planned searches may be missing. [C]"
+        )
+    elif notice.ended:
+        lines.append("- The patent step was cut short; planned searches may be missing. [C]")
     return lines
 
 
@@ -1262,7 +1273,7 @@ def _not_checked(
     view: _View, sources_per_unit: int | None = None, patents: PatentNotice | None = None
 ) -> list[str]:
     lines = [] if patents is None else _patent_lines(view, sources_per_unit, patents)
-    if sources_per_unit is not None and (patents is None or patents.status != "RAN"):
+    if sources_per_unit is not None and not (patents and _patents_told(view, patents)):
         # ADR-059: stated only when a per-run limit below the default was applied.
         words, verb = _SOURCE_COUNT_WORDS.get(
             sources_per_unit, (f"{sources_per_unit} sources", "were")

@@ -17,6 +17,7 @@ RUN_SETTINGS_RECORD = "run-settings.json"
 PATENT_RECORD = "phase4/patents.json"
 RULE = "patent-step-v1"
 DEFAULT_PAPERS = 3  # Phase 6's own limit when a run sets none
+MAX_PATENT_PLACES = 8  # parts and combinations that can compare a patent
 
 Status = Literal["RAN", "SKIPPED", "FAILED", "UNREADABLE"]
 
@@ -24,18 +25,18 @@ Status = Literal["RAN", "SKIPPED", "FAILED", "UNREADABLE"]
 @dataclass(frozen=True)
 class PatentNotice:
     status: Status
-    sent: int = 0
+    tried: int = 0  # a search whose access token was refused was tried, not sent
     answered: int = 0
-    parts: int = 0
-    # Parts without an answered search, by target id: the provider failed, or none was sent.
+    parts: tuple[str, ...] = ()
+    # Parts without an answered search, by target id: the provider failed, or none was finished.
     failed: tuple[str, ...] = ()
-    not_asked: tuple[str, ...] = ()
+    unfinished: tuple[str, ...] = ()
     with_patent: int = 0
-    stopped_early: bool = False
+    ended: Literal["", "REQUEST_LIMIT", "EARLY"] = ""
 
     @property
     def searched(self) -> int:
-        return self.parts - len(self.failed) - len(self.not_asked)
+        return len(self.parts) - len(self.failed) - len(self.unfinished)
 
 
 def load_patent_notice(job_dir: Path, asm_dir: Path) -> PatentNotice | None:
@@ -81,16 +82,18 @@ def _notice(record: dict[str, object]) -> PatentNotice:
         or open_parts != [n for n, p in zip(names, parts, strict=True) if p["searched"] is not True]
     ):
         raise ValueError("the parts and the queries do not agree")
+    reason = record["reason"]
+    ended = "" if reason is None else "REQUEST_LIMIT" if reason == "REQUEST_LIMIT" else "EARLY"
     failed = tuple(n for n in open_parts if (n, "FAILED") in asked)
     return PatentNotice(
         status="RAN",
-        sent=len(queries),
+        tried=len(queries),
         answered=outcomes["ANSWERED"],
-        parts=len(names),
+        parts=tuple(names),
         failed=failed,
-        not_asked=tuple(n for n in open_parts if n not in failed),
+        unfinished=tuple(n for n in open_parts if n not in failed),
         with_patent=sum(p["compared_patent"] is not None for p in parts),
-        stopped_early=record["reason"] not in (None, "REQUEST_LIMIT"),
+        ended=ended,
     )
 
 
