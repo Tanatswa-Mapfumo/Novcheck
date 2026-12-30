@@ -1,0 +1,39 @@
+# ADR-153: A web search source
+
+- Status: **Proposed**. Only the live check is built (`scripts/web_live_check.py`). No adapter, no wiring: no run can search the web. NOT approved.
+- Branch: `claude/v12-search-web`, on `claude/v11-source-guard` (ADR-136 and ADR-137).
+- Date: 30 December 2026.
+
+## Context
+
+The harness finds papers, and with ADR-151 patents. Many products exist only as web pages. A web page is weaker evidence than either: its date can be the last edit, and its text can change.
+
+## Which provider to check first
+
+DeepSeek's own search. It needs no new account or key, no new party sees the query words, and at 0.75 dollars per 1,000 successful searches it is the cheapest of the four compared (Exa 7, Tavily 8, Brave 5). How well it finds products is not known. Exa is the second choice if it misses known ones.
+
+From its documentation (read 29 December 2026): `POST https://api.deepseek.com/v1/tools/search`; up to 50 results; the page text only on request; a date that may be null; `before:`, `after:` and `site:` in the query. Its guide lists `before:` and `after:`, its reference does not. Neither says what happens to pages without a date. It states no terms on storing results.
+
+## What the live check settles
+
+Nine fixed searches of general words, once, under 0.01 dollars. It prints counts and dates only.
+
+| Question | Why it matters |
+|---|---|
+| Does `before:` keep later pages out, and undated ones? | If not, the cut-off rests on our own date guard alone, and slots are lost to pages it drops. |
+| How many results have a date, and page text? | An undated page cannot be used on a yardstick run. A page without text cannot be compared. |
+| Do the snippet and the summary stand in the page text? | Only the page's own words may be quoted. |
+| Does the text of an "old" page name later years? | Then a page date is no proof that the text is that old. |
+
+## Conditions for building it
+
+1. The live check has run and its answers are recorded here.
+2. The rule for what a web page alone may settle is selected. The wiring refuses to run without it. That rule belongs to the verdict side and is not written here.
+3. Every web result carries the kind of its date (published, modified or none), its site, and whether the page text was fetched. DeepSeek calls its date the "publication time"; the check cannot prove that, so its kind stays "published, as stated by the provider".
+4. The date guard (ADR-137) applies unchanged. Undated pages are dropped on yardstick runs.
+5. Only fetched page text can become a passage, never a snippet or a summary. That needs a new kind of passage, so two reviews.
+6. Each paid search is journaled before it is sent, with its own limit. The model-call ledger does not count searches.
+
+## Tests
+
+- `tests/unit/test_web_live_check.py`: the record and its single use, counts only, the cases it cannot tell, a stop at a refused key, the ceiling.
