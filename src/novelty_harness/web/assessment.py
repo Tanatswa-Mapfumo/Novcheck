@@ -1313,6 +1313,7 @@ async def _run_with_clients(
                 # ADR-068: v2's page floor, only with per-run search documents.
                 initial_page_floor=search_page_floor,
                 first_source=openalex.name if openalex_first else None,  # ADR-155
+                first_source_needs_text=openalex_first and crossref_abstracts,
             ),
             evidence=Phase5EvidenceComponents(copy_with_text=copy_with_text),
             phase6=Phase6EvidenceComponents(

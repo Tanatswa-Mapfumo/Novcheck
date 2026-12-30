@@ -19,7 +19,7 @@ With `openalex_first`:
 4. After the OpenAlex queries, a part and source family that still has no result at all gets its remaining queries sent to Crossref, as far as the limits allow.
 5. A source family OpenAlex does not serve is searched as before.
 6. The result says so in its limitations, with the number of planned queries not sent to the other sources (which ones: the plan's queries without a request event that holds an attempt). The rule never makes coverage look fuller: "screened" still needs every query answered by every source, so it stays possible only for a part where every query did go to both.
-7. "No result" means no document kept. With the dated-source guard on, a part whose OpenAlex documents were all dropped counts as having none.
+7. "No result" means no document kept. With the dated-source guard on, a part whose OpenAlex documents were all dropped counts as having none. **Together with ADR-156** (`crossref_abstracts`), "no result" means no document with an abstract: Crossref can then bring the only text for a part of which OpenAlex holds titles alone. Without ADR-156 it brings no text, so a title from OpenAlex is enough to leave it out. No setting of its own: both flags on select it.
 8. It also holds for a research request Phase 7 makes. Such a request runs the same plan again, so it asks OpenAlex again and does not fill the gap at Crossref.
 
 It needs the round-robin schedule of the reference profile and is refused without it.
@@ -30,7 +30,7 @@ In the test with 3 parts, 12 queries and 36 slots, both ways send 12 requests. W
 
 ## Risks
 
-- **A work only Crossref lists is missed** when OpenAlex returned something for that part. In the saved runs no such work was ever compared, so nothing measured is lost, but it would also no longer be named as found. `scripts/crossref_overlap.py` measures on a saved run how many of its Crossref works OpenAlex holds.
+- **A work only Crossref lists is missed** when OpenAlex returned something for that part (with ADR-156: something with an abstract). In the saved runs no such work was ever compared, so nothing measured is lost, but it would also no longer be named as found. `scripts/crossref_overlap.py` measures on a saved run how many of its Crossref works OpenAlex holds.
 - **"Something" is not "something good".** One poor result keeps a part with OpenAlex. The follow-up round (ADR-150) is the answer to poor results.
 - **One source.** An error in OpenAlex's index now reaches the whole first round. The follow-up round asks only OpenAlex too, so it cannot repair that.
 - **A short outage can cost a whole run its abstracts.** After two failed queries (six tries) Crossref can fill the document slots before OpenAlex is tried again. No part loses coverage by it.
@@ -41,8 +41,10 @@ In the test with 3 parts, 12 queries and 36 slots, both ways send 12 requests. W
 
 Cloud review, round 1 (at e6b29b3): NOT CONFORMING. In a real outage a run with five or more parts got less than today, because failed queries are tried three times. Corrected by points 2 and 3, with the case as a test. Nine minors, corrected or stated above. Round 2: CONFORMING WITH FINDINGS, four minors (the count of unsent queries, a refused query taken for an outage, needless queries after a late outage), corrected.
 
+Asked by the lead thread before the Mac's review: a part for which OpenAlex has titles only. The rule for both flags together was added for it (point 7).
+
 ## Tests
 
-- `tests/integration/test_openalex_first.py`: every request goes to OpenAlex; a part without a result is asked at Crossref at once; an outage with 3, 5 and 8 parts against today; one failure; limits and determinism; refused without the round-robin.
+- `tests/integration/test_openalex_first.py`: every request goes to OpenAlex; a part without a result is asked at Crossref at once; an outage with 3, 5 and 8 parts against today; one failure; titles only, with and without ADR-156; limits and determinism; refused without the round-robin.
 - `tests/unit/web/test_kit_openalex_first.py`: flag, record, bounds.
 - `tests/unit/test_crossref_overlap.py`: the lookup counts and prints no title.

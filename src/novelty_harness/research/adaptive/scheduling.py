@@ -173,9 +173,10 @@ def split_first_source(
     return first, [a for a in actions if a not in first]
 
 
-def first_source_limitation(first_source: str, not_sent: int) -> str:
+def first_source_limitation(first_source: str, not_sent: int, needs_text: bool = False) -> str:
+    result = "result with an abstract" if needs_text else "result"
     return (
         f"First-source rule: initial queries went to {first_source} first; other sources of the "
-        "same family were asked only for a target without any result, or when it failed; "
+        f"same family were asked only for a target without any {result}, or when it failed; "
         f"{not_sent} planned queries were not sent to them"
     )

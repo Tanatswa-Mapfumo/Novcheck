@@ -41,6 +41,8 @@ async def search(
     documents=36,
     units=UNITS,
     attempts=1,
+    titles_only=(),
+    needs_text=False,
 ):
     """The first round; OpenAlex has nothing for the units named in ``empty``."""
     sent: list[tuple[str, str, int]] = []
@@ -60,6 +62,7 @@ async def search(
                     "published": {"date-parts": [[2020, 1, 2]]},
                     "URL": "https://doi.org/10.5555/x",
                     "score": 5.0,
+                    "abstract": "<jats:p>A relay opens when it is hot.</jats:p>",
                 }
                 for _ in range(size)
             ]
@@ -82,6 +85,7 @@ async def search(
                 "relevance_score": 10.0,
                 "authorships": [],
             }
+            | ({} if unit in titles_only else {"abstract_inverted_index": {"Relay": [0]}})
             for _ in range(0 if unit in empty else size)
         ]
         return httpx.Response(
@@ -100,7 +104,11 @@ async def search(
         for cls in (OpenAlexRetrievalProvider, CrossrefRetrievalProvider):
             p = cls(runtime)
             registry.register(p, p.descriptor, compiler=p.compiler)
+            if cls is CrossrefRetrievalProvider:
+                p.carry_abstracts = needs_text
         options = {} if first is None else {"first_source": first}
+        if needs_text:
+            options["first_source_needs_text"] = True
         result = await Phase4ResearchComponents(
             registry,
             CoveragePolicy.standard(),
@@ -151,6 +159,21 @@ async def test_a_part_without_a_result_is_asked_elsewhere_at_once(tmp_path) -> N
     found = {c.mcu_id for b in result.batches for c in b.candidates}
     assert found == set(UNITS)
     assert any("11 planned queries were not sent" in line for line in result.limitations)
+
+
+async def test_titles_alone_count_as_nothing_once_crossref_can_bring_text(tmp_path) -> None:
+    """ADR-155 with ADR-156. Alone, the rule leaves such a part with its titles."""
+    only = {"titles_only": ("mcu_unit2",), "documents": 200}
+    _, alone = await search(tmp_path / "a", **only)
+    assert {name for name, _ in sources(alone)} == {"openalex"}
+    result, both = await search(tmp_path / "b", needs_text=True, **only)
+    asked = [name for name, unit in sources(both) if unit == "mcu_unit2"][:5]
+    assert asked == ["openalex", "crossref", "openalex", "openalex", "openalex"]
+    assert {unit for name, unit in sources(both) if name == "crossref"} == {"mcu_unit2"}
+    assert any("without any result with an abstract" in line for line in result.limitations)
+    # Where every part has text, the two behave the same.
+    plain, texts = await search(tmp_path / "c"), await search(tmp_path / "d", needs_text=True)
+    assert plain[1] == texts[1]
 
 
 @pytest.mark.parametrize("parts", [3, 5, 8])
