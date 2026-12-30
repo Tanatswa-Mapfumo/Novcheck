@@ -33,47 +33,52 @@ RUN = {
 }
 
 
+def respond(recording: ReferenceHTTPRecording, request: httpx.Request) -> httpx.Response:
+    """The recorded services, and an answer to the follow-up question."""
+    if request.url.host == "api.openalex.org" and "zebra" in str(request.url.params):
+        response = recording(request)
+        data = json.loads(response.content)
+        data["results"][0] |= {"id": "https://openalex.org/W777", "doi": None}
+        return httpx.Response(200, json=data)
+    if request.url.host == "api.deepseek.com":
+        payload = json.loads(request.content)
+        if "Task: search_follow_up\n" in payload["messages"][0]["content"]:
+            recording.tasks.append("search_follow_up")
+            blocks = {
+                b["label"]: json.loads(b["text"])
+                for b in json.loads(payload["messages"][1]["content"])
+            }
+            answer = {
+                "prompt_version": "search-follow-up-v1",
+                "targets": [
+                    {
+                        "target_id": t["target_id"],
+                        "uncovered_feature_ids": [],
+                        "field_terms": [],
+                        "queries": [f"zebra control number {i}"],
+                    }
+                    for i, t in enumerate(blocks["targets"])
+                ],
+            }
+            return httpx.Response(
+                200,
+                json={
+                    "id": "follow-up",
+                    "model": "deepseek-v4-pro",
+                    "choices": [
+                        {"finish_reason": "stop", "message": {"content": json.dumps(answer)}}
+                    ],
+                },
+            )
+    return recording(request)
+
+
 def execute(directory: Path, **extra):
     recording = ReferenceHTTPRecording()
     original = httpx.AsyncClient
 
     def transport(request: httpx.Request) -> httpx.Response:
-        if request.url.host == "api.openalex.org" and "zebra" in str(request.url.params):
-            response = recording(request)
-            data = json.loads(response.content)
-            data["results"][0] |= {"id": "https://openalex.org/W777", "doi": None}
-            return httpx.Response(200, json=data)
-        if request.url.host == "api.deepseek.com":
-            payload = json.loads(request.content)
-            if "Task: search_follow_up\n" in payload["messages"][0]["content"]:
-                recording.tasks.append("search_follow_up")
-                blocks = {
-                    b["label"]: json.loads(b["text"])
-                    for b in json.loads(payload["messages"][1]["content"])
-                }
-                answer = {
-                    "prompt_version": "search-follow-up-v1",
-                    "targets": [
-                        {
-                            "target_id": t["target_id"],
-                            "uncovered_feature_ids": [],
-                            "field_terms": [],
-                            "queries": [f"zebra control number {i}"],
-                        }
-                        for i, t in enumerate(blocks["targets"])
-                    ],
-                }
-                return httpx.Response(
-                    200,
-                    json={
-                        "id": "follow-up",
-                        "model": "deepseek-v4-pro",
-                        "choices": [
-                            {"finish_reason": "stop", "message": {"content": json.dumps(answer)}}
-                        ],
-                    },
-                )
-        return recording(request)
+        return respond(recording, request)
 
     directory.mkdir(parents=True)
     with pytest.MonkeyPatch.context() as patch:

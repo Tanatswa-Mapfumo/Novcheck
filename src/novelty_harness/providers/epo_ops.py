@@ -225,6 +225,16 @@ def read_documents(
     return rows
 
 
+def family_numbers(root: ElementTree.Element) -> dict[str, str | None]:
+    """ADR-152: every patent number on the page and its family, whatever else is missing."""
+    return {
+        f"{e.get('country', '')}{e.get('doc-number', '')}{e.get('kind', '')}": e.get("family-id")
+        or None
+        for e in root.iter()
+        if _name(e) == "exchange-document"
+    }
+
+
 def _fullness(row: dict[str, JsonValue]) -> tuple[bool, bool, bool]:
     return bool(row["abstract"]), bool(row["published"]), bool(row["title"])
 
@@ -486,9 +496,10 @@ class EpoOpsProvider(NativeRequests):
         root = self.runtime.parse_xml(result, provider=self.name, query_id=query.query_id)
         notes: list[str] = []
         rows: list[dict[str, JsonValue]] = []
+        for number, family in family_numbers(root).items():
+            # A later sighting without a family does not undo an earlier one with it.
+            self.families_seen[number] = family or self.families_seen.get(number)
         for row in read_documents(root, notes):
-            family = row["family_id"]
-            self.families_seen[str(row["number"])] = str(family) if family else None
             if row["published"] is None:
                 notes.append("Publication date unavailable; chronology unresolved")
             elif date.fromisoformat(str(row["published"])) > cutoff:

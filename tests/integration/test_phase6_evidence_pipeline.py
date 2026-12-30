@@ -7,6 +7,7 @@ import pytest
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
+from novelty_harness.domain.enums import EvidenceFamily
 from novelty_harness.evidence.graph.models import GraphNodeKind
 from novelty_harness.evidence.graph.sqlalchemy_models import (
     Phase6AssessmentCandidateRow,
@@ -64,7 +65,13 @@ async def run_phase5(writer, client, database, *, observation_clock=None):
 
 
 async def run_phase6_for_ledger(
-    tmp_path, *, max_sources=3, evidence_update=None, runner=None, observation_clock=None
+    tmp_path,
+    *,
+    max_sources=3,
+    evidence_update=None,
+    runner=None,
+    observation_clock=None,
+    patent_places=None,
 ):
     writer = RunArtifactWriter(tmp_path)
     database = graph_database(tmp_path)
@@ -86,6 +93,7 @@ async def run_phase6_for_ledger(
         graph_ref="phase5/evidence_graph.sqlite3",
         max_sources_per_mcu=max_sources,
         clock=lambda: NOW,
+        patent_places=patent_places,
     )
     assert result.snapshot_id
     with Session(repository._engine) as session:
@@ -542,6 +550,34 @@ async def test_ledger_keeps_fourth_source_and_mixed_unversioned_passages(tmp_pat
         for item in records_for_source
     )
     assert result.snapshot_id
+
+
+async def test_no_more_targets_than_places_compare_a_patent(tmp_path) -> None:
+    """ADR-152: the rest list theirs as not compared."""
+
+    def one_patent(evidence):
+        routed = [p.mcu_id for s in evidence.sources for p in s.discovery_paths]
+        first = evidence.sources[0]
+        paths = tuple(
+            first.discovery_paths[0].model_copy(update={"mcu_id": m}) for m in dict.fromkeys(routed)
+        )
+        patent = first.model_copy(
+            update={"evidence_families": (EvidenceFamily.PATENT,), "discovery_paths": paths}
+        )
+        return replace(evidence, sources=(patent, *evidence.sources[1:]))
+
+    for places in (1, 2):
+        result, evidence, row, targets, candidates = await run_phase6_for_ledger(
+            tmp_path / str(places), max_sources=1, evidence_update=one_patent, patent_places=places
+        )
+        patent = evidence.sources[0].source_id
+        docs = [json.loads(c.document_json) for c in candidates]
+        decisions = [d["decision"] for d in docs if d["source_id"] == patent]
+        assert len(targets) > 2 and len(decisions) == len(targets)
+        assert sum(not d.startswith("EXCLUDED") for d in decisions) == places
+        snapshot = json.loads(row.document_json)
+        assert snapshot["contract_kind"] == "phase6-assessment-snapshot-v3"
+        assert snapshot["patents_compared"] == places
 
 
 async def test_ledger_records_no_selected_source_as_bounded_local_coverage(tmp_path) -> None:

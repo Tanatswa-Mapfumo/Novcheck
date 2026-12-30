@@ -24,7 +24,7 @@ from novelty_harness.web.config import AlphaSettings
 from novelty_harness.web.patents import BadFile, patent_check, read_credentials
 from tests.fixtures.reference_alpha_transport import ReferenceHTTPRecording
 from tests.integration.test_patent_step import Office, page, patent
-from tests.integration.test_search_follow_up_live_smoke import AS_OF, BASE, RUN
+from tests.integration.test_search_follow_up_live_smoke import AS_OF, BASE, RUN, respond
 
 KEY = "made-up-epo-key-01"
 SECRET = "made-up-epo-secret-02"
@@ -46,7 +46,7 @@ def execute(root: Path, office: Office | None, *, write_file=True, **extra):
             return office(request)
         if request.url.host == "api.deepseek.com":
             seen.append(json.loads(request.content)["messages"])
-        return recording(request)
+        return respond(recording, request)
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(
@@ -86,14 +86,26 @@ ON = {"patent_search_requests": 16}
 
 
 def _office(kind: str) -> Office | None:
-    if kind == "off":
+    if kind in ("off", "round"):
         return None
     found = page(patent("EP9000001A1", 1, title="Relay controller", text="A relay controller."))
     return Office({"ta all": found} if kind == "some" else {})
 
 
+# The follow-up round with the smallest cap that is accepted, 47. The round still runs then,
+# but would not if the calls for patents were set aside first.
+ROUND = {
+    "search_follow_up_requests": 16,
+    "copy_with_text": True,
+    "search_max_documents": 36,
+    "search_page_floor": 3,
+    "max_model_calls": 47,
+}
+SETTINGS = {"off": {}, "none": ON, "some": ON, "round": ROUND, "round and none": ROUND | ON}
+
+
 def _one(root: Path, kind: str):
-    job, seen, error = execute(root / kind, _office(kind), **({} if kind == "off" else ON))
+    job, seen, error = execute(root / kind, _office(kind), **SETTINGS[kind])
     assert error is None
     return job, seen
 
@@ -107,12 +119,13 @@ def monkeypatch_module():
 @pytest.fixture(scope="module")
 def runs(tmp_path_factory, monkeypatch_module):
     """The same recorded run without the patent search, with one that finds nothing, and
-    with one that finds a patent; each in a process of its own, side by side."""
+    with one that finds a patent; and without and with nothing found after a follow-up
+    round. Each in a process of its own, three side by side."""
     root = tmp_path_factory.mktemp("patents")
     monkeypatch_module.setenv("PYTHONHASHSEED", "1")
-    kinds = ("off", "none", "some")
+    kinds = tuple(SETTINGS)
     with ProcessPoolExecutor(3, mp_context=get_context("spawn")) as pool:
-        return dict(zip(kinds, pool.map(_one, [root] * 3, kinds), strict=True))
+        return dict(zip(kinds, pool.map(_one, [root] * len(kinds), kinds), strict=True))
 
 
 def same_names(text: str) -> str:
@@ -131,8 +144,12 @@ def saved(job: Path, name: str) -> str:
     return next(job.rglob(name)).read_text()
 
 
-def test_finding_no_patent_changes_no_question_and_no_decision(runs) -> None:
-    (off, asked_off), (none, asked_none) = runs["off"], runs["none"]
+@pytest.mark.parametrize(("without", "with_none"), [("off", "none"), ("round", "round and none")])
+def test_finding_no_patent_changes_no_question_and_no_decision(runs, without, with_none) -> None:
+    (off, asked_off), (none, asked_none) = runs[without], runs[with_none]
+    if without == "round":
+        one, two = (json.loads(saved(j, "follow_up.json")) for j in (off, none))
+        assert one == two and one["status"] == "RAN" and one["added_sources"]
     record = json.loads(saved(none, "patents.json"))
     assert record["status"] == "RAN" and record["complete"] is True
     assert record["requests"] >= 3 and not any(p["families_found"] for p in record["parts"])
@@ -184,7 +201,13 @@ def test_a_patent_found_is_compared_beside_the_papers(runs) -> None:
     assert settings["patent_search_requests"] == 16
     check = json.loads(saved(some, "finish-check-v1.json"))
     assert check["patents"]["extra_calls"] == 2 * check["targets"]
-    assert check["patents"]["finish_floor"] == check["finish_floor"] + 2 * check["targets"]
+    combinations = 2 * 3 * (check["targets"] - check["parts"])  # three papers each here
+    assert check["patents"]["combination_calls"] == combinations
+    assert check["patents"]["follow_up_calls"] == 0
+    assert (
+        check["patents"]["finish_floor"]
+        == check["finish_floor"] + 2 * check["targets"] + combinations
+    )
     journal = [json.loads(r) for r in saved(some, "patent-attempts.jsonl").splitlines()]
     assert len(journal) == record["requests"] <= 16
     assert {row["host"] for row in journal} == {"ops.epo.org"}
@@ -209,34 +232,38 @@ def test_without_the_key_file_nothing_is_sent(tmp_path) -> None:
 
 
 def test_a_cap_that_cannot_cover_the_comparisons_stops_the_run_before_any_search(tmp_path) -> None:
-    # 26 calls suffice without patents (the finish floor), not with three more comparisons.
-    floor = finish_floor(tmp_path / "plain")
-    job, _, error = execute(tmp_path / "with", None, max_model_calls=floor + 5, **ON)
+    # Enough for the finish check itself, and one call too few with the patents.
+    least = calls_needed(tmp_path / "plain")
+    job, _, error = execute(tmp_path / "with", None, max_model_calls=least - 1, **ON)
     assert error is not None
     assert error.check.refusals == ("PATENT_COMPARISONS_ABOVE_CALLS_LEFT",)
     assert not list(job.rglob("research-attempts.jsonl"))
     assert not list(job.rglob("patent-attempts.jsonl"))
 
 
-def finish_floor(root: Path) -> int:
+def calls_needed(root: Path) -> int:
     """The calls spent before the check, and those it then needs."""
     job, _, error = execute(root, None, max_model_calls=75, patent_search_requests=2)
     assert error is not None  # two requests cannot search two parts
     assert error.check.refusals == ("PATENT_REQUESTS_BELOW_ONE_A_PART",)
-    check = json.loads(saved(job, "finish-check-v1.json"))
+    check = json.loads(saved(job, "finish-check-v1.json"))["patents"]
     return 75 - check["remaining_calls"] + check["finish_floor"]
 
 
 def test_the_check_counts_places_calls_and_packet_size() -> None:
     check = FinishCheck(
         parts=9, targets=10, max_targets=12, known_calls=20, planning_revisions=1,
-        phase6_calls=18, rebuttal_calls=2, judge_calls=8, finish_floor=49, remaining_calls=65,
+        phase6_calls=18, rebuttal_calls=2, judge_calls=8, finish_floor=49, remaining_calls=71,
         expected_phase7_input_tokens=1, assumed_input_tokens_per_call=None, refusals=(),
     )  # fmt: skip
     found = patent_check(check, requests=10, sources_per_part=1, documents=12)
-    assert (found.places, found.extra_calls, found.finish_floor) == (8, 16, 65)
+    # 49, eight comparisons with a patent, and the combination's own with one paper.
+    assert (found.places, found.extra_calls, found.finish_floor) == (8, 16, 67)
     assert found.refusals == ()
-    fewer = replace(check, remaining_calls=64, assumed_input_tokens_per_call=1000)
+    # The follow-up round's call and re-ask, each with room for a resend, are counted too.
+    both = patent_check(check, requests=10, sources_per_part=1, documents=12, follow_up=True)
+    assert (both.follow_up_calls, both.finish_floor, both.refusals) == (4, 71, ())
+    fewer = replace(check, remaining_calls=66, assumed_input_tokens_per_call=1000)
     assert patent_check(fewer, requests=9, sources_per_part=1, documents=12).refusals == (
         "PATENT_COMPARISONS_ABOVE_CALLS_LEFT",
         "PHASE7_REQUEST_WITH_PATENTS_ABOVE_ASSUMED_INPUT",

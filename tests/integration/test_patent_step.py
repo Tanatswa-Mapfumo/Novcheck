@@ -122,7 +122,7 @@ def units():
     return [base.model_copy(update={"mcu_id": u}) for u in (A, B)]
 
 
-async def papers(tmp_path, patents=None, limits=LIMITS):
+async def papers(tmp_path, patents=None, allowance=None):
     respond = live_index()
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
         clock = Clock()
@@ -132,7 +132,7 @@ async def papers(tmp_path, patents=None, limits=LIMITS):
         phase4 = Phase4ResearchComponents(
             registry,
             CoveragePolicy.standard(),
-            limits,
+            LIMITS,
             stop_policy(),
             initial_scheduling=UNIT_ROUND_ROBIN_V2,
             initial_page_floor=3,
@@ -145,6 +145,7 @@ async def papers(tmp_path, patents=None, limits=LIMITS):
             trace_sink=InMemoryTraceSink(),
             writer=RunArtifactWriter(tmp_path),
             clock=lambda: FIXED,
+            budget_allowance=allowance,
         )
     return result if patents is None else (result, phase4)
 
@@ -333,3 +334,33 @@ async def test_only_the_patent_is_added_and_the_room_left_stays(tmp_path) -> Non
     assert before.exhausted_dimensions == after.exhausted_dimensions
     saved = next((tmp_path / "some").rglob("research_result.json")).read_text()
     assert "EP9000001A1" in saved
+
+
+async def test_a_query_that_cannot_be_searched_uses_up_no_turn(tmp_path) -> None:
+    office = Office({"second": page(patent("EP9000001A1", 1))})
+    odd = ask(A, "\u71b1 \u7e7c\u96fb\u5668", 1)
+    plan = plan_of(odd, ask(A, "second", 2), ask(B, "beta gear lever cam"))
+    _, found, record = await step(tmp_path, office, plan, requests=3)
+    assert handed(found) == {A: "EP9000001A1"}
+    assert record["complete"] is True
+    assert record["queries_not_searchable"] == [odd.query_id]
+
+
+@pytest.mark.parametrize("order", [("alpha", "beta"), ("beta", "alpha")])
+async def test_a_page_without_the_family_number_does_not_undo_the_exclusion(
+    tmp_path, order
+) -> None:
+    bare = page(patent("EP9000002A1", ""))
+    office = Office({order[0]: page(patent("EP9000002A1", 7)), order[1]: bare})
+    plan = plan_of(ask(A, "alpha"), ask(B, "beta"))
+    first, found, _ = await step(tmp_path, office, plan, excluded="family:7")
+    assert found is first
+
+
+async def test_a_phase_7_research_request_sends_no_patent_search(tmp_path) -> None:
+    office, clock = Office({"ta all": page(patent("EP9000001A1", 1))}), Clock()
+    async with httpx.AsyncClient(transport=httpx.MockTransport(office)) as client:
+        runtime = HTTPRuntime(client, sleeper=clock.sleep, clock=clock)
+        provider = EpoOpsProvider(runtime, key=Value("k-made-up"), secret=Value("s-made-up"))
+        result, _ = await papers(tmp_path, PatentStep(provider, max_requests=16), allowance=LIMITS)
+    assert not office.queries and not office.tokens and not handed(result)

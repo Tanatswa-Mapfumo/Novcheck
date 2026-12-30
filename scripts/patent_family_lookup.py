@@ -4,13 +4,17 @@ Run it on the owner's machine only, never in the cloud and never in a test.
     uv run python scripts/patent_family_lookup.py --credentials /path/to/epo-ops.env \\
         --works /private/works.json --out /private/families.json
 
-``works.json`` is a private list of {"id", "title", "authors"}. For each work it sends two
-searches: the title's words, and the authors' family names with any of the title's three
-longest words. ``families.json`` lists the families found, for a person to check: a family
-is a suggestion, not a match. Nothing from either file is printed: only counts.
+``works.json`` is a private list of {"id", "title", "authors"}, an author as "Family, Given"
+or "Given Family". For each work it sends two searches: the title's words, and the authors'
+family names with any of the title's three longest words. When the second finds more than
+can be read, it is asked again with two of those words required. ``families.json`` lists
+the families found, for a person to check: a family is a suggestion, not a match. Nothing
+from either file is printed: only counts.
 
-After the check, the work's exclusion list gets one line ``family:<number>`` for each family
-that is the same work, and the line ``patent-lookup:done``, also when there is none.
+A work is "searched" only when both searches were sent, answered and read to the end.
+"problems" says what was missing, such as a name in another script; a person then looks by
+hand. After the check, the work's exclusion list gets one line ``family:<number>`` for each
+family that is the same work, and the line ``patent-lookup:done``, also when there is none.
 """
 
 from __future__ import annotations
@@ -19,10 +23,13 @@ import argparse
 import asyncio
 import json
 import os
+import re
 import sys
+import unicodedata
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from xml.etree import ElementTree
 
 import httpx
 
@@ -30,10 +37,10 @@ from novelty_harness.ports.retrieval_audit import BudgetExhausted
 from novelty_harness.providers.epo_ops import (
     FEWER_WORDS,
     MAX_WORDS,
-    PAGE,
     SEARCH_URL,
     EpoOpsProvider,
     content_words,
+    family_numbers,
     read_documents,
 )
 from novelty_harness.providers.errors import FailureCategory, ProviderError
@@ -42,6 +49,8 @@ from novelty_harness.web.patents import BadFile, read_credentials
 
 QUERY_ID = "qry_family_lookup"
 MAX_NAMES = 3
+KINDS = ("title", "authors")
+READ = 100  # the most the service returns in one answer
 FINAL = {
     FailureCategory.RATE_LIMITED,
     FailureCategory.AUTHENTICATION_FAILURE,
@@ -49,30 +58,40 @@ FINAL = {
 }
 
 
-def queries(title: str, authors: list[str]) -> list[tuple[str, str]]:
-    """(kind, query). The first and last authors come first: they are the likeliest
-    inventors."""
+def queries(title: str, authors: list[str]) -> dict[str, list[str]]:
+    """Per kind of search the query, and a narrower one to use if it finds too much. The
+    first and last authors come first: they are the likeliest inventors."""
     words = content_words(title)
-    found: list[tuple[str, str]] = []
+    found: dict[str, list[str]] = {}
     if words:
-        found.append(("title", f'ta all "{" ".join(words[:MAX_WORDS])}"'))
-    ordered = [*authors[:1], *authors[-1:], *authors[1:-1]]
-    names = [n[-1] for a in dict.fromkeys(ordered) if (n := content_words(family_name(a)))]
+        found["title"] = [f'ta all "{" ".join(words[:MAX_WORDS])}"']
+    ordered = dict.fromkeys([*authors[:1], *authors[-1:], *authors[1:-1]])
+    names = list(dict.fromkeys(n for a in ordered if (n := family_name(a))))[:MAX_NAMES]
     if words and names:
-        longest = sorted(words, key=lambda w: -len(w))[:FEWER_WORDS]
-        found.append(
-            (
-                "authors",
-                f'in any "{" ".join(dict.fromkeys(names[:MAX_NAMES]))}" '
-                f'and ta any "{" ".join(longest)}"',
-            )
-        )
+        longest = sorted(words, key=lambda w: -len(w))
+        who = f'in any "{" ".join(names)}"'
+        found["authors"] = [
+            f'{who} and ta any "{" ".join(longest[:FEWER_WORDS])}"',
+            f'{who} and ta all "{" ".join(longest[:2])}"',
+        ]
     return found
 
 
 def family_name(author: str) -> str:
-    """ "Family, Given" or "Given Family"."""
-    return author.split(",")[0] if "," in author else author
+    """The last word of the family name, accents folded, however short; "" when it is not
+    in Latin letters."""
+    folded = unicodedata.normalize("NFKD", author.split(",")[0]).casefold()
+    plain = "".join(c for c in folded if not unicodedata.combining(c))
+    last = re.sub(r"['\u2019]", "", plain).split()[-1:]
+    return last[0] if last and re.fullmatch(r"[a-z]+(?:-[a-z]+)*", last[0]) else ""
+
+
+def total_matches(root: ElementTree.Element, read: int) -> int | None:
+    """How many patents matched, or None when there may be more than were read."""
+    told = [t for e in root.iter() if (t := e.get("total-result-count"))]
+    if told and told[0].isdecimal():
+        return int(told[0])
+    return read if read < READ else None
 
 
 async def look_up(
@@ -87,11 +106,15 @@ async def look_up(
     stopped = False
     for number, work in enumerate(works, 1):
         families: dict[str, dict[str, Any]] = {}
-        failed = 0
+        matches: dict[str, int | None] = {}
         asked = queries(work["title"], work["authors"])
-        for kind, q in asked:
+        problems = [f"{kind}: cannot be searched" for kind in KINDS if kind not in asked]
+        for kind, q in ((kind, q) for kind, tries in asked.items() for q in tries):
+            known = matches.get(kind, READ + 1)
+            if known is not None and known <= READ:  # read to the end already
+                continue
             if stopped:
-                failed += 1
+                problems.append(f"{kind}: not sent")
                 continue
             start = len(runtime.attempts)
             try:
@@ -101,26 +124,28 @@ async def look_up(
                     query_id=QUERY_ID,
                     method="GET",
                     endpoint=SEARCH_URL,
-                    params={"q": q, "Range": f"1-{PAGE}"},
+                    params={"q": q, "Range": f"1-{READ}"},
                     headers=provider.headers(),
                     min_interval=provider.min_interval(),
                 )
-                found = read_documents(
-                    runtime.parse_xml(result, provider=provider.name, query_id=QUERY_ID)
-                )
+                root = runtime.parse_xml(result, provider=provider.name, query_id=QUERY_ID)
             except BudgetExhausted:
-                stopped, failed = True, failed + 1
+                stopped = True
+                problems.append(f"{kind}: request limit reached")
                 continue
             except ProviderError as error:
                 last = runtime.attempts[start:]
                 if last and last[-1].status_code == 404:  # no patent matches: an answer
+                    matches[kind] = 0
                     continue
-                failed += 1
                 stopped = error.failure.category in FINAL
+                problems.append(f"{kind}: {error.failure.category.value}")
                 continue
-            for d in found:
+            matches[kind] = total_matches(root, len(family_numbers(root)))
+            for d in read_documents(root):
                 family = str(d["family_id"] or "")
                 if not family:
+                    problems.append(f"{kind}: a patent without a family number")
                     continue
                 entry = families.setdefault(
                     family, {"family": family, "found_by": [], "patents": []}
@@ -130,6 +155,11 @@ async def look_up(
                 shown = {k: d[k] for k in ("number", "title", "applicants", "published")}
                 if shown not in entry["patents"]:
                     entry["patents"].append(shown)
+        problems += [
+            f"{kind}: more matches than can be read"
+            for kind, total in matches.items()
+            if total is None or total > READ
+        ]
         words = set(content_words(work["title"]))
 
         def shared(entry: dict[str, Any], words: set[str] = words) -> int:
@@ -139,9 +169,17 @@ async def look_up(
 
         # Closest titles first, only so that a person reads the likely ones first.
         ordered = sorted(families.values(), key=lambda e: (-shared(e), e["family"]))
-        done = bool(asked) and failed == 0
+        done = not problems
         whole = whole and done
-        rows.append({"id": work["id"], "searched": done, "families": ordered})
+        rows.append(
+            {
+                "id": work["id"],
+                "searched": done,
+                "problems": list(dict.fromkeys(problems)),
+                "matches": matches,
+                "families": ordered,
+            }
+        )
         say(f"work {number} of {len(works)}: {len(ordered)} families, searched: {done}")
     return rows, whole
 
@@ -187,7 +225,9 @@ async def run(args: argparse.Namespace) -> int:
         json.dump({"complete": whole, "works": rows}, stream, ensure_ascii=False, indent=1)
         stream.write("\n")
     print(f"requests sent: {sent}")
-    print("COMPLETE" if whole else "NOT COMPLETE: works with searched false must be asked again")
+    print(
+        "COMPLETE" if whole else "NOT COMPLETE: see the problems of the works with searched false"
+    )
     return 0 if whole else 1
 
 

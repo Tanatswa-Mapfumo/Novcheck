@@ -109,11 +109,6 @@ class PatentRecord(ContractModel):
     )
 
 
-def _family(candidate: RetrievalCandidate) -> str:
-    known = candidate.raw_metadata.get("family_id")
-    return known if isinstance(known, str) and known else candidate.source.provider_source_id
-
-
 def _published(candidate: RetrievalCandidate) -> date | None:
     value = candidate.raw_metadata.get("patent_publication_date")
     return date.fromisoformat(value) if isinstance(value, str) else None
@@ -165,7 +160,8 @@ class PatentStep:
             record = PatentRecord(status="SKIPPED", reason="TIME_NEEDED_TO_FINISH")
         else:
             try:
-                await self._search(state, self._queries(parts, plan, more_queries), plan.as_of)
+                queries = self._queries(state, parts, plan, more_queries)
+                await self._search(state, queries, plan.as_of)
                 result, record = self._hand_on(state, first, parts, plan.as_of)
             except Exception as error:  # noqa: BLE001 - the step must never stop the run
                 result = first
@@ -197,20 +193,30 @@ class PatentStep:
         writer.write_json(assessment_id, RECORD_PATH, record)
         return result
 
-    @staticmethod
     def _queries(
-        parts: Sequence[str], plan: ResearchPlan, more: Sequence[SearchIntent]
+        self,
+        state: _State,
+        parts: Sequence[str],
+        plan: ResearchPlan,
+        more: Sequence[SearchIntent],
     ) -> dict[str, list[SearchIntent]]:
         """Each part's queries in the order they are sent: those written for patents, if
         any, then those for papers; a part's own before those for a combination; the
-        reviewed plan's before the follow-up round's."""
+        reviewed plan's before the follow-up round's. One the source cannot search is left
+        out here, so that it does not use up its part's turn."""
         wanted = (EvidenceFamily.PATENT, EvidenceFamily.SCHOLARLY)
         rows = [
             ((late, i.combination_id is not None, wanted.index(i.evidence_family)), i)
             for late, intents in enumerate((plan.intents, more))
             for i in intents
-            if i.evidence_family in wanted
+            if i.evidence_family in wanted and i.mcu_id in parts
         ]
+        for _, intent in rows:
+            try:
+                self.provider.compiler.compile(_for_patents(intent), as_of=plan.as_of)
+            except ProviderError:
+                state.unsearchable.append(intent.query_id)
+        rows = [row for row in rows if row[1].query_id not in state.unsearchable]
         rows.sort(key=lambda row: row[0])  # stable
         return {part: [i for _, i in rows if i.mcu_id == part] for part in parts}
 
@@ -261,19 +267,9 @@ class PatentStep:
         sent: set[tuple[str, str]],
     ) -> None:
         provider = self.provider
-        intent = source.model_copy(
-            update={
-                "query_id": "qry_patent_" + canonical_hash([source.query_id, part])[:20],
-                "evidence_family": EvidenceFamily.PATENT,
-                "filters": {},
-            }
-        )
+        intent = _for_patents(source)
         provider.words = words
-        try:
-            compiled = provider.compiler.compile(intent, as_of=as_of)
-        except ProviderError:
-            state.unsearchable.append(source.query_id)
-            return
+        compiled = provider.compiler.compile(intent, as_of=as_of)
         key = (part, f"{words}:{compiled.params['q']}")
         if key in sent:  # two of the part's queries with the same six words
             return
@@ -303,6 +299,11 @@ class PatentStep:
             outcome, failure = "FAILED", type(error).__name__
         state.queries.append(_row(part, intent, source, words, outcome, failure, found))
 
+    def _family(self, candidate: RetrievalCandidate) -> str:
+        """The family any page gave for this patent, or its own number."""
+        number = candidate.source.provider_source_id
+        return self.provider.families_seen.get(number) or number
+
     def _excluded(self, family: str) -> bool:
         if self.guard is None:
             return False
@@ -320,9 +321,9 @@ class PatentStep:
                 if day is None or day > as_of or not c.raw_metadata.get("abstract"):
                     continue
                 row = (day, c.source.provider_source_id, c)
-                known = best.get(_family(c))
+                known = best.get(self._family(c))
                 if known is None or row[:2] < known[:2]:
-                    best[_family(c)] = row
+                    best[self._family(c)] = row
         return {f: row[2] for f, row in best.items() if not self._excluded(f)}
 
     def _ranked(
@@ -335,7 +336,7 @@ class PatentStep:
                 continue
             once: set[str] = set()
             for c in sorted(batch.candidates, key=lambda c: c.local_rank):
-                family = _family(c)
+                family = self._family(c)
                 if family in usable and family not in once:
                     once.add(family)
                     places.setdefault(family, []).append((c.local_rank, batch, c))
@@ -356,7 +357,7 @@ class PatentStep:
         self, state: _State, first: ResearchResult, parts: Sequence[str], as_of: date
     ) -> tuple[ResearchResult, PatentRecord]:
         usable = self._members(state, as_of)
-        everything = {_family(c) for _, b in state.answers for c in b.candidates} | {
+        everything = {self._family(c) for _, b in state.answers for c in b.candidates} | {
             f or n for n, f in self.provider.families_seen.items()
         }
         excluded = {f for f in everything if self._excluded(f)}
@@ -404,13 +405,23 @@ class PatentStep:
             excluded_families=tuple(sorted(excluded)),
             families_without_usable_text=tuple(
                 sorted(
-                    {_family(c) for _, b in state.answers for c in b.candidates}
+                    {self._family(c) for _, b in state.answers for c in b.candidates}
                     - set(usable)
                     - excluded
                 )
             ),
         )
         return (_with(first, batches, as_of) if batches else first), record
+
+
+def _for_patents(source: SearchIntent) -> SearchIntent:
+    return source.model_copy(
+        update={
+            "query_id": "qry_patent_" + canonical_hash([source.query_id, source.mcu_id])[:20],
+            "evidence_family": EvidenceFamily.PATENT,
+            "filters": {},
+        }
+    )
 
 
 def _row(

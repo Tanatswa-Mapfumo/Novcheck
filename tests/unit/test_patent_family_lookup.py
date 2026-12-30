@@ -64,7 +64,9 @@ def test_both_searches_are_sent_and_the_families_listed(tmp_path, monkeypatch, c
 
 def test_nothing_found_is_a_complete_answer(tmp_path, monkeypatch) -> None:
     code, found, _ = go(tmp_path, monkeypatch, Office({}))
-    assert code == 0 and found["works"] == [{"id": "D1", "searched": True, "families": []}]
+    (row,) = found["works"]
+    assert code == 0 and row["searched"] is True
+    assert row["families"] == [] and row["problems"] == []
 
 
 @pytest.mark.parametrize("answer", [httpx.Response(500), httpx.Response(403), None])
@@ -84,3 +86,46 @@ def test_a_bad_works_file_is_refused_without_quoting_it(
     code, found, _ = go(tmp_path, monkeypatch, Office({}), works)
     assert code == 2 and found is None
     assert "REFUSED: the works file" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("author", "name"),
+    [
+        ("Li, Wei", "li"),
+        ("Wei Li", "li"),
+        ("M\u00fcller, J.", "muller"),
+        ("Jo van der Berg", "berg"),
+        ("O'Neil, A", "oneil"),
+        ("Smith-Jones, B", "smith-jones"),
+        ("\u674e\u4f1f", ""),
+        ("", ""),
+    ],
+)
+def test_the_family_name_is_kept_however_short(author, name) -> None:
+    assert lookup.family_name(author) == name
+
+
+@pytest.mark.parametrize("authors", [[], ["\u674e\u4f1f"]])
+def test_a_work_without_a_searchable_author_is_not_searched(tmp_path, monkeypatch, authors) -> None:
+    code, found, _ = go(tmp_path, monkeypatch, Office({}), [WORK | {"authors": authors}])
+    assert code == 1 and found["complete"] is False
+    assert found["works"][0]["problems"] == ["authors: cannot be searched"]
+
+
+@pytest.mark.parametrize(("left", "searched"), [(100, True), (101, False)])
+def test_too_many_matches_are_narrowed_and_a_cut_is_named(
+    tmp_path, monkeypatch, left, searched
+) -> None:
+    def many(total):
+        body = f'<biblio-search total-result-count="{total}"/>' + patent("EP9000002A1", 7)
+        return page(body)
+
+    office = Office({"in any": lambda: many(5000 if "ta any" in office.queries[-1] else left)})
+    _, found, _ = go(tmp_path, monkeypatch, office)
+    assert office.queries[1:] == [
+        'in any "oldname newname" and ta any "bimetal thermal relays"',
+        'in any "oldname newname" and ta all "bimetal thermal"',
+    ]
+    (row,) = found["works"]
+    assert row["searched"] is searched and row["matches"]["authors"] == left
+    assert row["problems"] == ([] if searched else ["authors: more matches than can be read"])

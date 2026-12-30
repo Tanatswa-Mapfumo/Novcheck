@@ -16,6 +16,7 @@ from novelty_harness.application.execution_budget import (
     FinishCheck,
     expected_phase7_input_tokens,
 )
+from novelty_harness.research.follow_up import CALL_MARGIN, MAX_MODEL_CALLS
 
 CREDENTIALS_FILE: Final = "epo-ops.env"  # beside the owner's protected file
 HOST: Final = "ops.epo.org"
@@ -88,6 +89,8 @@ class PatentCheck:
 
     places: int
     extra_calls: int
+    follow_up_calls: int
+    combination_calls: int
     finish_floor: int
     remaining_calls: int
     expected_phase7_input_tokens: int
@@ -97,6 +100,8 @@ class PatentCheck:
         return {
             "places": self.places,
             "extra_calls": self.extra_calls,
+            "follow_up_calls": self.follow_up_calls,
+            "combination_calls": self.combination_calls,
             "finish_floor": self.finish_floor,
             "remaining_calls": self.remaining_calls,
             "expected_phase7_input_tokens": self.expected_phase7_input_tokens,
@@ -105,15 +110,26 @@ class PatentCheck:
 
 
 def patent_check(
-    check: FinishCheck, *, requests: int, sources_per_part: int, documents: int
+    check: FinishCheck,
+    *,
+    requests: int,
+    sources_per_part: int,
+    documents: int,
+    follow_up: bool = False,
 ) -> PatentCheck:
+    """Beside the extra comparisons the floor counts what a run may also spend and the
+    finish check leaves out: the follow-up round's calls, since that round decides as if no
+    patent were searched for, and the combinations' comparisons with papers."""
     places = min(MAX_PLACES, check.targets)
     extra = CALLS_PER_PLACE * places
     tokens = expected_phase7_input_tokens(
         check.targets, sources_per_part + 1, documents + check.parts
     )
+    round_calls = CALL_MARGIN * MAX_MODEL_CALLS if follow_up else 0
+    combinations = CALLS_PER_PLACE * sources_per_part * (check.targets - check.parts)
+    floor = check.finish_floor + extra + round_calls + combinations
     refusals: list[str] = []
-    if check.finish_floor + extra > check.remaining_calls:
+    if floor > check.remaining_calls:
         refusals.append("PATENT_COMPARISONS_ABOVE_CALLS_LEFT")
     if (
         check.assumed_input_tokens_per_call is not None
@@ -125,7 +141,9 @@ def patent_check(
     return PatentCheck(
         places=places,
         extra_calls=extra,
-        finish_floor=check.finish_floor + extra,
+        follow_up_calls=round_calls,
+        combination_calls=combinations,
+        finish_floor=floor,
         remaining_calls=check.remaining_calls,
         expected_phase7_input_tokens=tokens,
         refusals=tuple(refusals),

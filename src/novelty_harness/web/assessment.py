@@ -1237,6 +1237,7 @@ async def _run_with_clients(
                     requests=patent_requests,
                     sources_per_part=per_run_sources or PHASE6_DEFAULT_MAX_SOURCES_PER_MCU,
                     documents=search_documents or settings.max_documents,
+                    follow_up=follow_up_requests is not None,
                 )
                 record["patents"] = patent.as_json()
             if reference_profile and settings.decomposition_scope in PART_SCOPES:
@@ -1291,8 +1292,6 @@ async def _run_with_clients(
                 and run_ends - asyncio.get_running_loop().time() >= settings.deadline_seconds / 2
             )
 
-        # ADR-152: the calls the extra comparisons need, and one in five for re-asks.
-        for_patents = 0 if patent is None else patent.extra_calls + -(-patent.extra_calls // 5)
         follow_up: FollowUpLoop | None = None
         if follow_up_requests is not None and finish is not None:  # ADR-150
             checked, groups = finish, len(partition.groups)
@@ -1300,14 +1299,11 @@ async def _run_with_clients(
                 runner(),
                 combinations=prepared.graph.combinations,
                 max_requests=follow_up_requests,
-                calls_to_spare=lambda: (
-                    calls_to_spare(
-                        checked,
-                        groups=groups,
-                        combinations=len(prepared.graph.combinations),
-                        snapshot=wire_budget.snapshot(),
-                    )
-                    - for_patents
+                calls_to_spare=lambda: calls_to_spare(
+                    checked,
+                    groups=groups,
+                    combinations=len(prepared.graph.combinations),
+                    snapshot=wire_budget.snapshot(),
                 ),
                 time_to_spare=time_to_spare,
             )
