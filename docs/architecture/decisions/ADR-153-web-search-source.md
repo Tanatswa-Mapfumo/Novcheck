@@ -1,6 +1,6 @@
 # ADR-153: A web search source
 
-- Status: **Proposed**. Only the live check is built (`scripts/web_live_check.py`). No adapter, no wiring: no run can search the web. NOT approved.
+- Status: **Proposed**. Only two live checks are built (`scripts/web_live_check.py`, `scripts/web_product_check.py`). No adapter, no wiring: no run can search the web. NOT approved.
 - Branch: `claude/v12-search-web`, on `claude/v11-source-guard` (ADR-136 and ADR-137).
 - Date: 30 December 2026.
 
@@ -25,6 +25,19 @@ Nine fixed searches of general words, once, under 0.01 dollars. It prints counts
 | Do the snippet and the summary stand in the page text? | Only the page's own words may be quoted. |
 | Does the text of a page dated before the limit name later years? | A hint, not proof, that its text is newer than its date: a later year can also be a forecast. |
 
+## The product check
+
+The nine searches show how the service works, not whether it finds products. `scripts/web_product_check.py` asks that: ten searches, once, 0.0075 dollars, ceiling 0.008. The same card may cover both checks, together under 0.02 dollars, each with its own record and folder.
+
+Frozen in the script before any search, and part of the record's hash: ten kinds of product, four well-known products expected for each, the counting rule and the line. The kinds were chosen by hand, away from every test idea's field and the owner's own ideas. The list of products is the builder's own knowledge, written down before any search.
+
+- **Rule:** a product is found when its name stands word for word in the title or page text of a result of its own search. Snippet and summary do not count.
+- **Line:** at least 24 of the 40 products, and at least 2 of 4 in at least 8 of the 10 kinds. Below either, the web step does not count products with this service.
+- **Why there:** a count told to a reader as "at least N" may miss some, but one that misses every second famous product would mislead.
+- **Cannot tell:** if an unanswered search could still change the answer, or if more than 2 names turn up in the results of another kind.
+
+A yes does not show that small or new products are found. Famous ones are the easy case, so a no is the stronger answer. If the service returns no page text, only titles count, and the answer will most likely be no; the names found in snippets alone are shown beside it.
+
 ## Conditions for building it
 
 1. The live check has run and its answers are recorded here.
@@ -42,4 +55,5 @@ Mac review (at 42344d2): NOT CONFORMING, one material finding, the same one-use 
 
 ## Tests
 
+- `tests/unit/test_web_product_check.py`: the counting rule, the line on both sides, the frozen list by its hash, the card, the ceiling, counts only.
 - `tests/unit/test_web_live_check.py`: the card and its single use, the kit's own folders, counts only, the spend file, the cases it cannot tell, a stop at a refused key, the ceiling.
