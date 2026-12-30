@@ -897,7 +897,13 @@ class HeldAnswer:
     - nesting: the answer has more than 8 top-level parts, or one top-level part
       holding more than 8 in all: any of its candidates may gain or change a parent.
     - bad_parent: candidates whose parent is not a top-level part: their parent may
-      change."""
+      change.
+    - top_count, detachable: the top-level count and the candidates whose honest repair
+      detaches them into it (a tied step whose carrier is not a listed COMPONENT, once
+      its tie is dropped; a candidate with a bad parent, once lifted). A detach that the
+      next answer actually makes, and that takes the count over 8, opens nesting as the
+      nesting finding does (build thread ruling of 30 Dec: a fix may reveal it); one
+      the next answer does not make opens nothing."""
 
     answer: TypedDecomposition
     message: str
@@ -905,6 +911,8 @@ class HeldAnswer:
     ungrounded: frozenset[str] = frozenset()
     nesting: bool = False
     bad_parent: frozenset[str] = frozenset()
+    top_count: int = 0
+    detachable: frozenset[str] = frozenset()
 
 
 def ungrounded_ids(answer: TypedDecomposition, original: str) -> frozenset[str]:
@@ -921,16 +929,22 @@ def ungrounded_ids(answer: TypedDecomposition, original: str) -> frozenset[str]:
     return frozenset(failing)
 
 
-def parent_findings(answer: TypedDecomposition) -> tuple[bool, frozenset[str]]:
-    """The nesting finding (TOO_MANY_TOP_LEVEL or ONE_PARENT_TOO_MANY would hold) and the
-    candidates BAD_PARENT would name, as ``validate_typed`` computes them, on any answer
-    that parses. Where the attached steps cannot be read, steps count as top-level
-    parts (never a smaller count than the answer shows)."""
+@dataclass(frozen=True)
+class ParentFindings:
+    nesting: bool
+    bad_parent: frozenset[str]
+    top_count: int
+    detachable: frozenset[str]
+
+
+def parent_findings(answer: TypedDecomposition) -> ParentFindings:
+    """The nesting finding (TOO_MANY_TOP_LEVEL or ONE_PARENT_TOO_MANY would hold), the
+    candidates BAD_PARENT would name, the top-level count, and the candidates whose
+    honest repair detaches them into that count (a tied step whose carrier is not a
+    listed COMPONENT; a candidate with a bad parent), as ``validate_typed`` computes
+    them, on any answer that parses."""
     by_id = {c.mcu.mcu_id: c for c in answer.candidates}
-    try:
-        attached = {c.mcu.mcu_id for c in attached_steps(answer)}
-    except (KeyError, ValueError):
-        attached = set[str]()
+    attached = {c.mcu.mcu_id for c in attached_steps(answer)}
     bad = frozenset(
         c.mcu.mcu_id
         for c in answer.candidates
@@ -941,12 +955,27 @@ def parent_findings(answer: TypedDecomposition) -> tuple[bool, frozenset[str]]:
             or c.parent_id in attached
         )
     )
+    loose_ties = frozenset(
+        cid
+        for cid in attached
+        if any(i not in by_id or by_id[i].kind not in CARRIERS for i in by_id[cid].carried_by)
+    )
     top_ids = {c.mcu.mcu_id for c in answer.candidates if c.parent_id is None} - attached
     sub_ids = [c.mcu.mcu_id for c in answer.candidates if c.parent_id is not None]
     nesting = len(top_ids) > TOP_LEVEL_LIMIT or (
         len(top_ids) == 1 and bool(sub_ids) and 1 + len(sub_ids) > TOP_LEVEL_LIMIT
     )
-    return nesting, bad
+    return ParentFindings(nesting, bad, len(top_ids), bad | loose_ties)
+
+
+def _detached_now(answer: TypedDecomposition, ids: frozenset[str]) -> int:
+    """How many of these candidates the answer has as counted top-level parts."""
+    attached = {c.mcu.mcu_id for c in attached_steps(answer)}
+    return sum(
+        1
+        for c in answer.candidates
+        if c.mcu.mcu_id in ids and c.parent_id is None and c.mcu.mcu_id not in attached
+    )
 
 
 def typed_kept_faults(
@@ -1014,6 +1043,14 @@ def typed_kept_faults(
         if any(q not in questions for q in held.answer.global_unknowns):
             faults.append(("QUESTION", "global_unknowns"))
     required = {c.mcu.mcu_id for c in rejected[0].answer.candidates} if rejected else set[str]()
+    opened = {
+        id(h): h.nesting
+        or (
+            bool(h.detachable)
+            and h.top_count + _detached_now(answer, h.detachable) > TOP_LEVEL_LIMIT
+        )
+        for h in rejected
+    }
     for cid, (c, held) in baseline.items():
         if cid in held.scope_named:
             continue  # named in its own baseline by part scope: it may go or change
@@ -1029,7 +1066,7 @@ def typed_kept_faults(
         if (
             now.parent_id is not None
             and now.parent_id != c.parent_id
-            and not held.nesting
+            and not opened[id(held)]
             and cid not in held.bad_parent
         ):
             faults.append(("PARENT", cid))

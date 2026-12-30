@@ -312,8 +312,9 @@ _TYPED_NOTES: dict[str, tuple[str, str]] = {
             "name: every candidate under its own mcu_id, every behaviour and operation "
             "sentence word for word (as a behaviour or an operation sentence), every "
             "candidate's quotes, every open question and global unknown; never make a "
-            "candidate a METHOD_STEP, give it carried_by, or give it a parent_id unless a "
-            "refusal asked for nesting.",
+            "candidate a METHOD_STEP or give it carried_by; give a parent_id or change one "
+            "only to meet the limit of 8 top-level parts, or to mend a parent that names no "
+            "top-level part.",
             ONE_PARENT_NO_WHOLE: "Keep every part, sub-part and sentence as they are; add "
             "the whole-idea combination (whole_idea true) holding every part.",
             ONE_PARENT_TOO_MANY: "Give up to 8 top-level parts and the whole-idea "
@@ -755,14 +756,16 @@ class AlphaSemanticRunner(SemanticRunner):
             named = frozenset(f.mcu_id for f in scope_flags(plain(answer), idea))
         except ValueError:
             named = frozenset[str]()
-        nesting, bad_parent = parent_findings(answer)
+        found = parent_findings(answer)
         return HeldAnswer(
             answer,
             str(error),
             named,
             ungrounded_ids(answer, idea.original_input),
-            nesting,
-            bad_parent,
+            found.nesting,
+            found.bad_parent,
+            found.top_count,
+            found.detachable,
         )
 
     def _check_typed_kept(
