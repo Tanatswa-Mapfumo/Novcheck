@@ -1269,13 +1269,16 @@ def summarize_job(job: Path) -> dict[str, Any]:
                     "parts",
                     "targets",
                     "finish_floor",
+                    "combination_phase6_calls",  # ADR-141
                     "remaining_calls",
                     "refusals",
                     "part_scope",  # ADR-114
                     "decomposition_disagreements",  # ADR-116
                 )
-                # ADR-114, ADR-116: only when recorded
-                if key not in ("part_scope", "decomposition_disagreements") or key in checked
+                # ADR-114, ADR-116, ADR-141: only when recorded
+                if key
+                not in ("combination_phase6_calls", "part_scope", "decomposition_disagreements")
+                or key in checked
             }
         else:
             summary["finish_check"] = "unreadable"
