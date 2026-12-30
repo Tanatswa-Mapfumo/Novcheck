@@ -69,6 +69,7 @@ from novelty_harness.evidence.quality.models import (
 )
 from novelty_harness.evidence.verification.gates import PUBLIC_DISCLOSURE_FIELDS
 from novelty_harness.ports.content import ContentResolver
+from novelty_harness.providers.crossref_abstract import ABSTRACT_PROJECTION
 from novelty_harness.research.adaptive.pipeline import ResearchResult
 from novelty_harness.research.expansion.chronology import capture_chronology
 from novelty_harness.research.retrieval.models import RetrievalCandidate
@@ -119,16 +120,24 @@ def _best_candidate(
     candidates: Sequence[RetrievalCandidate], *, copy_with_text: bool = False
 ) -> RetrievalCandidate:
     """``copy_with_text`` (ADR-154): a copy that carries an abstract goes before one that
-    does not, whatever its provider. Off, provider order alone decides."""
+    does not, whatever its provider. Off, provider order alone decides. ADR-156: a text
+    from Crossref (perhaps a publisher's notice) yields to any other provider's."""
+    texts = [c for c in candidates if _abstract_from_metadata(c) is not None]
+    other_text = any(not _crossref_text(c) for c in texts)
     return min(
         candidates,
         key=lambda candidate: (
             copy_with_text and _abstract_from_metadata(candidate) is None,
+            other_text and _crossref_text(candidate),
             *_provider_rank(candidate.provider_name),
             candidate.source.provider_source_id,
             candidate.strategy.value,
         ),
     )
+
+
+def _crossref_text(candidate: RetrievalCandidate) -> bool:
+    return candidate.raw_metadata.get("abstract_projection") == ABSTRACT_PROJECTION
 
 
 def _abstract_from_metadata(candidate: RetrievalCandidate) -> str | None:

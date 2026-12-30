@@ -7,6 +7,7 @@ from novelty_harness.ports.models import SearchPage, SearchQuery, SourceRef
 from novelty_harness.providers._base import WireModel, validate_wire
 from novelty_harness.providers._retrieval import NativeRequests
 from novelty_harness.providers.crossref import CrossrefProvider, CrossrefWork, DateParts
+from novelty_harness.providers.crossref_abstract import ABSTRACT_PROJECTION, abstract_text
 from novelty_harness.providers.errors import FailureCategory, provider_error
 from novelty_harness.providers.http import HTTPResult
 from novelty_harness.research.models import SearchIntent
@@ -16,6 +17,17 @@ from novelty_harness.research.retrieval.models import (
     RetrievalStrategy,
 )
 from novelty_harness.runtime.tracing.hashing import canonical_hash
+
+
+def _raw_abstracts(data: JsonValue) -> dict[str, JsonValue]:
+    """The abstract of each item by DOI, read beside the wire model so it stays unchanged."""
+    message = data.get("message") if isinstance(data, dict) else None
+    items = message.get("items") if isinstance(message, dict) else None
+    return {
+        str(item["DOI"]): item["abstract"]
+        for item in (items if isinstance(items, list) else ())
+        if isinstance(item, dict) and item.get("DOI") and "abstract" in item
+    }
 
 
 class RichWork(CrossrefWork):
@@ -36,6 +48,9 @@ class RichResponse(WireModel):
 
 
 class CrossrefRetrievalProvider(CrossrefProvider, NativeRequests):
+    # ADR-156 (Proposed): off keeps every record as it was, without its abstract.
+    carry_abstracts: bool = False
+
     def min_interval(self) -> float:
         return 1 / 3 if self.mailto and self.mailto.resolve() else 1
 
@@ -101,6 +116,13 @@ class CrossrefRetrievalProvider(CrossrefProvider, NativeRequests):
                         "indexed",
                     }
                 }
+        if self.carry_abstracts:
+            abstracts = _raw_abstracts(data)
+            for hit in page.results:
+                text = abstract_text(abstracts.get(hit.source.provider_source_id))
+                if text is not None:
+                    hit.metadata["abstract"] = text
+                    hit.metadata["abstract_projection"] = ABSTRACT_PROJECTION
         requested = result.response.request.url.params.get("rows", "25")
         if len(wire.message.items) < int(requested):
             page.next_cursor = None

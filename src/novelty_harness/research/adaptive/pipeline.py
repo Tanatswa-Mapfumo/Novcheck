@@ -21,12 +21,16 @@ from novelty_harness.research.adaptive.controller import AdaptiveController
 from novelty_harness.research.adaptive.escalation import multilingual_hook
 from novelty_harness.research.adaptive.models import BranchState, ResearchAction
 from novelty_harness.research.adaptive.scheduling import (
+    FAILURES_BEFORE_SOURCES_SWAP,
+    SOURCE_IS_DOWN,
     InitialScheduling,
     InitialScreeningSchedule,
     fair_page_size,
+    first_source_limitation,
     page_rule_text,
     round_robin_actions,
     schedule_limitation,
+    split_first_source,
     validate_page_floor,
 )
 from novelty_harness.research.adaptive.stopping import (
@@ -152,6 +156,8 @@ async def run_adaptive_research(
     initial_scheduling: InitialScheduling | None = None,
     initial_page_floor: int | None = None,
     review_failure: SearchPlanReviewFailure | None = None,
+    first_source: str | None = None,
+    first_source_needs_text: bool = False,
 ) -> ResearchResult:
     # ADR-068: a page floor only with unit-round-robin-v2, which requires one.
     if initial_scheduling is None:
@@ -159,6 +165,8 @@ async def run_adaptive_research(
             raise ValueError("A page floor needs a round-robin initial schedule")
     else:
         validate_page_floor(initial_scheduling, initial_page_floor)
+    if first_source is not None and initial_scheduling is None:
+        raise ValueError("A first source needs a round-robin initial schedule")  # ADR-155
     plan = ResearchPlan.model_validate(reviewed_plan.model_dump()).model_copy(deep=True)
     if review_failure is not None:
         review_failure = SearchPlanReviewFailure.model_validate(review_failure.model_dump())
@@ -185,6 +193,7 @@ async def run_adaptive_research(
     scheduled: set[str] = set()
     completed: set[str] = set()
     failed: set[str] = set()
+    failure_codes: dict[str, str] = {}
     top_history: dict[tuple[str, EvidenceFamily], list[tuple[str, ...]]] = {}
     citation_yield: dict[tuple[str, EvidenceFamily], list[int]] = {}
     successful: dict[tuple[str, EvidenceFamily], list[RetrievalBatch]] = {}
@@ -199,6 +208,9 @@ async def run_adaptive_research(
         f: tuple(p.descriptor.name for p in provider_registry.providers_for(f))
         for f in EvidenceFamily
     }
+    if first_source is not None and not any(first_source in n for n in names.values()):
+        raise ValueError("The first source is not registered")
+    not_sent = 0
     preflight = evaluate_coverage(plan, coverage_policy, names, review_failure=review_failure)
     providers: dict[str, NativeRetrievalProvider] = {}
     capabilities: dict[str, RetrievalCapabilities] = {}
@@ -284,6 +296,17 @@ async def run_adaptive_research(
         }
         clusters = cluster_candidates([c for rows in lists.values() for c in rows])
         return reciprocal_rank_fusion(rekey_lists(lists, clusters), k=rrf_k), clusters
+
+    def branch_of(action: ResearchAction) -> tuple[str, EvidenceFamily]:
+        return action.mcu_id, action.evidence_family
+
+    def found(key: tuple[str, EvidenceFamily]) -> bool:
+        return any(
+            (c.mcu_id, c.evidence_family) == key
+            and (not first_source_needs_text or str(c.raw_metadata.get("abstract") or "").strip())
+            for b in batches
+            for c in b.candidates
+        )
 
     def coverage() -> tuple[CoverageCell, ...]:
         return evaluate_coverage(
@@ -452,6 +475,7 @@ async def run_adaptive_research(
             )
             errors.append(action.provider_name + ":" + code)
             failed.add(action_key(action))
+            failure_codes[action_key(action)] = code
         finally:
             for event in auditor.retrieval_request_events()[request_start:] if auditor else ():
                 emit("RETRIEVAL_REQUEST", event, state, event.failure_code is not None)
@@ -586,6 +610,7 @@ async def run_adaptive_research(
                     update={"access_failures": (*gaps, "Material multilingual hook unavailable")}
                 )
         initial: list[ResearchAction] = []
+        held: list[ResearchAction] = []
         for intent in plan.intents:
             key = (intent.mcu_id, intent.evidence_family)
             for name in names[intent.evidence_family]:
@@ -626,6 +651,7 @@ async def run_adaptive_research(
                 await execute(action, screening=True)
         else:
             initial = list(round_robin_actions(plan, initial))
+            initial, held = split_first_source(initial, first_source)  # ADR-155
             emit(
                 "RESEARCH_SCHEDULING",
                 InitialScreeningSchedule(
@@ -639,9 +665,70 @@ async def run_adaptive_research(
                     initial_actions=len(initial),
                 ),
             )
-            for position, action in enumerate(initial):
-                pending_initial = len(initial) - position
+            asked: set[tuple[str, EvidenceFamily]] = set()
+            other_sources = {action_key(a) for a in held}
+            not_sent = len(held)
+            failures = 0  # of the first source, in a row
+            # Queries for other sources that wait until each branch had its first one.
+            waiting: list[ResearchAction] = []
+
+            def branch_to_come() -> bool:
+                return any(
+                    a.provider_name == first_source and branch_of(a) not in asked for a in initial
+                )
+
+            while initial or held or waiting:
+                if waiting and not branch_to_come():
+                    # Behind a query that replaces an empty or failed answer: that branch has
+                    # nothing at all, while a waiting one has titles.
+                    initial = [
+                        *(a for a in initial if a.provider_name != first_source),
+                        *(a for a in waiting if not found(branch_of(a))),
+                        *(a for a in initial if a.provider_name == first_source),
+                    ]
+                    waiting = []
+                    continue
+                if not initial:  # ADR-155: the rest goes only to branches still without a result
+                    initial = [a for a in held if not found(branch_of(a))]
+                    held.clear()
+                    continue
+                pending_initial = len(initial) + len(waiting)
+                action = initial.pop(0)
+                requests = usage.provider_calls
                 await execute(action, screening=True)
+                if action_key(action) in other_sources and usage.provider_calls > requests:
+                    not_sent -= 1
+                if action.provider_name != first_source:
+                    continue
+                key, code = branch_of(action), failure_codes.get(action_key(action))
+                first_time = key not in asked
+                asked.add(key)
+                if not held and not waiting:
+                    continue
+                failures = failures + 1 if code in SOURCE_IS_DOWN else 0
+                if (code is not None or first_time) and not found(key):
+                    same = [a for a in held if a.query_id == action.query_id]
+                    held = [a for a in held if a not in same]
+                    if code is None and any(
+                        (c.mcu_id, c.evidence_family) == key for b in batches for c in b.candidates
+                    ):  # titles only: they took document slots, so later branches go first
+                        waiting += same
+                    else:
+                        initial = same + initial
+                if failures == FAILURES_BEFORE_SOURCES_SWAP:
+                    # It is down: branches without a result go to the other sources now, and
+                    # its own queries are tried last. One query of each branch not asked yet
+                    # goes before those that wait, whose branches have titles.
+                    unasked = {branch_of(a): a for a in reversed(held) if branch_of(a) not in asked}
+                    ahead = [a for a in held if unasked.get(branch_of(a)) is a]
+                    initial = [
+                        *(a for a in initial if a.provider_name != first_source),
+                        *ahead,
+                        *(a for a in waiting if not found(branch_of(a))),
+                        *(a for a in held if a not in ahead and not found(branch_of(a))),
+                        *(a for a in initial if a.provider_name == first_source),
+                    ]
+                    held, waiting = [a for a in held if found(branch_of(a))], []
             pending_initial = None
         terminal: dict[tuple[str, EvidenceFamily], StopAssessment] = {}
         while True:
@@ -746,6 +833,11 @@ async def run_adaptive_research(
                     ()
                     if initial_scheduling is None
                     else (schedule_limitation(initial_scheduling, initial_page_floor),)
+                ),
+                *(
+                    ()
+                    if first_source is None
+                    else (first_source_limitation(first_source, not_sent, first_source_needs_text),)
                 ),
             ),
         )

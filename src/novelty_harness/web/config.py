@@ -122,6 +122,13 @@ class AlphaSettings(BaseSettings):
     search_follow_up_requests: int | None = Field(
         default=None, ge=1, le=LIVE_SMOKE_MAX_FOLLOW_UP_REQUESTS
     )
+    # ADR-155 (Proposed): the first round asks OpenAlex, and Crossref only for a part and
+    # family OpenAlex returned nothing for. Off (the default) asks both for every query.
+    # Marked reference-profile live smoke runs only.
+    openalex_first: bool = False
+    # ADR-156 (Proposed): a Crossref record keeps its abstract when it has one. Off (the
+    # default) drops it. Marked reference-profile live smoke runs only.
+    crossref_abstracts: bool = False
 
     @property
     def verdict_rule_names(self) -> tuple[str, ...]:
@@ -244,6 +251,24 @@ class AlphaSettings(BaseSettings):
         return self
 
     @model_validator(mode="after")
+    def bound_openalex_first(self) -> "AlphaSettings":
+        if self.openalex_first and not (
+            self.live_smoke_run and self.execution_profile == "private-alpha-reference-batch-v1"
+        ):
+            raise ValueError("openalex-first requires a marked reference-profile live smoke run")
+        return self
+
+    @model_validator(mode="after")
+    def bound_crossref_abstracts(self) -> "AlphaSettings":
+        if self.crossref_abstracts and not (
+            self.live_smoke_run and self.execution_profile == "private-alpha-reference-batch-v1"
+        ):
+            raise ValueError(
+                "crossref-abstracts requires a marked reference-profile live smoke run"
+            )
+        return self
+
+    @model_validator(mode="after")
     def bound_source_guard(self) -> "AlphaSettings":
         if self.excluded_sources.strip() and self.source_guard == "off":
             raise ValueError("excluded sources need source-guard-v1")
@@ -356,6 +381,8 @@ _OVERLAY_FIELDS = frozenset(
         "excluded_sources",
         "search_follow_up_requests",
         "copy_with_text",
+        "openalex_first",
+        "crossref_abstracts",
     }
 )
 

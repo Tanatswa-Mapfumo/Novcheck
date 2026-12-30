@@ -41,6 +41,8 @@ class Phase4ResearchComponents:
         initial_scheduling: InitialScheduling | None = None,
         initial_page_floor: int | None = None,
         follow_up: FollowUpLoop | None = None,
+        first_source: str | None = None,
+        first_source_needs_text: bool = False,
     ) -> None:
         self.registry, self.coverage_policy = registry, coverage_policy
         self.budget_limits, self.stopping_policy = budget_limits, stopping_policy
@@ -53,6 +55,10 @@ class Phase4ResearchComponents:
         self.initial_scheduling: InitialScheduling | None = initial_scheduling
         # ADR-068: set only with unit-round-robin-v2 (a marked reference live smoke run).
         self.initial_page_floor = initial_page_floor
+        # ADR-155: None (the default) asks every source of a family, as before.
+        self.first_source = first_source
+        # ADR-155 with ADR-156: a part has a result only once a document of it has an abstract.
+        self.first_source_needs_text = first_source_needs_text
 
     async def execute(
         self,
@@ -82,6 +88,8 @@ class Phase4ResearchComponents:
             clock=clock,
             initial_scheduling=self.initial_scheduling,
             initial_page_floor=self.initial_page_floor,
+            first_source=self.first_source,
+            first_source_needs_text=self.first_source_needs_text,
             review_failure=review_failure,
         )
         if looping is None:
