@@ -183,7 +183,17 @@ def test_early_ends_at_decomposition_are_counted_by_cause_per_reading(tmp_path: 
     marks = score.count_marks(samples, {"d10": "x"}, IDEAS, one)
     assert marks[score.MARKS[13]][0] and "typed refusal" in marks[score.MARKS[13]][1]
     by_retention = {"d10": got["retention"]}
-    assert not score.count_marks(samples, {"d10": "x"}, IDEAS, by_retention)[score.MARKS[13]][0]
+    m = score.MARKS[13]
+    assert not score.count_marks(samples, {"d10": "x"}, IDEAS, by_retention)[m][0]  # no label
+
+    def files(*said):
+        return [{"samples": {"d10": {"ends": {"A": x}}}} for x in said]
+
+    loss = files("LOSS: R2's quote dropped", "LOSS: a quote of R2")
+    got_loss = score.count_marks(samples, {"d10": "x"}, IDEAS, by_retention, loss)[m]
+    assert got_loss[0] and "retention losses (mark 6 only) ['d10:A" in got_loss[1]
+    for said in (("LOSS: x", "DEADEND"), ("DEADEND", "DEADEND"), ("LOSS: x", "")):
+        assert not score.count_marks(samples, {"d10": "x"}, IDEAS, by_retention, files(*said))[m][0]
     two = {"d10": got["typed"], "r0": got["used up"]}
     assert not score.count_marks(samples[1:], {"d10": "x", "r0": "y"}, IDEAS, two)[score.MARKS[13]][
         0

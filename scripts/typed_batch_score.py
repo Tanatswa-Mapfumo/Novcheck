@@ -23,7 +23,9 @@ difference behind them is the whole-idea combination's step or behaviour feature
 (FOLDONLY:DOUBLE when that difference is a word-for-word double of a sentence both
 readings gave, ADR-140's stated limit), else "". Labels
 file (one per labeller): ``{"samples": {"<sample>": {"idea": "relay"|"D02"|"D05"|"D07"|
-"D10", "items": {"A:<key>": "<label>"}, "blocks": {"<n>": "FOLDONLY"|"FOLDONLY:DOUBLE"|""}}}}``.
+"D10", "items": {"A:<key>": "<label>"}, "blocks": {"<n>": "FOLDONLY"|"FOLDONLY:DOUBLE"|""},
+"ends": {"A"|"B": "LOSS: <what was lost>"|"DEADEND"}}}}`` (``ends`` only for a reading
+whose decomposition ended on a retention refusal, mark 6b).
 A mark
 that needs labels passes only if it passes under BOTH files.
 
@@ -88,7 +90,7 @@ MARKS = (
     "10 idea kinds differ in at most 1 sample",
     "11 relay: no blocked component target",
     "12 no part restates the whole idea",
-    "6b early ends at decomposition: at most 1, none by retention",
+    "6b early ends at decomposition: at most 1, no retention dead end",
 )
 COUNT_MARKS = frozenset({MARKS[2], MARKS[5], MARKS[6], MARKS[10], MARKS[13]})
 # Early ends at decomposition, by cause (build thread, 30 Dec): the refusal that ended a
@@ -575,6 +577,7 @@ def count_marks(
     failed: dict[str, str],
     idea_of: dict[str, str],
     ends: dict[str, dict[str, str]] | None = None,
+    labels: list[dict[str, Any]] | None = None,
 ) -> dict[str, tuple[bool, str]]:
     marks: dict[str, tuple[bool, str]] = {}
     relay = [s for s in samples if idea_of.get(s.name) == RELAY]
@@ -606,20 +609,36 @@ def count_marks(
         total == 9 and len(failed) <= 1,
         f"{len(failed)} of {total} ended early {failed}" if failed else f"none of {total}",
     )
-    # 6b: early ends at decomposition, by cause per reading; at most 1 sample, none of
-    # them by a retention refusal (ADR-140's limits fail closed; this measures them).
+    # 6b (build thread, 30 Dec): at most 1 sample ends early at decomposition, and no
+    # reading's decomposition ends on a retention refusal that is a DEAD END. Each
+    # labeller marks such a reading LOSS:<what was lost> or DEADEND, blind; DEADEND in
+    # either file, or no label, fails (the strict side). LOSS counts under mark 6 only.
     at_decomposition = {n: e for n, e in (ends or {}).items() if e}
     retention = [
-        f"{n}:{r}"
+        (n, r)
         for n, e in at_decomposition.items()
         for r, why in e.items()
         if why.startswith("retention refusal")
     ]
+    dead: list[str] = []
+    loss: list[str] = []
+    for n, r in retention:
+        said = [
+            str((((f.get("samples") or {}).get(n) or {}).get("ends") or {}).get(r) or "")
+            for f in labels or [{}]
+        ]
+        if all(x.startswith("LOSS") for x in said):
+            loss.append(f"{n}:{r} {said}")
+        else:
+            dead.append(f"{n}:{r} {said}")
     by_cause = Counter(why for e in at_decomposition.values() for why in e.values())
     marks[MARKS[13]] = (
-        len(at_decomposition) <= 1 and not retention,
-        f"{len(at_decomposition)} of {total} samples, by reading {at_decomposition}, "
-        f"by cause {dict(by_cause)}"
+        len(at_decomposition) <= 1 and not dead,
+        (
+            f"{len(at_decomposition)} of {total} samples, by reading {at_decomposition}, "
+            f"by cause {dict(by_cause)}; retention dead ends {dead or 'none'}; "
+            f"retention losses (mark 6 only) {loss or 'none'}"
+        )
         if at_decomposition
         else f"none of {total}",
     )
@@ -742,7 +761,7 @@ def main(argv: list[str] | None = None) -> int:
     if Counter(idea_of.get(_name(j), "") for j in args.jobs) != Counter(BATCH):
         parser.error(f"the batch must be {dict(BATCH)} samples by idea")
     _report(samples, failed, idea_of)
-    marks = count_marks(samples, failed, idea_of, ends)
+    marks = count_marks(samples, failed, idea_of, ends, files)
     per_file = [label_marks(samples, failed, f) for f in files]
     for name in MARKS:
         if name in marks:
