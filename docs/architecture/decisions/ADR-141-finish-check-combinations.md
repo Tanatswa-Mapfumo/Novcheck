@@ -11,7 +11,7 @@ At 0 calls on saved runs: run 15 (5 parts, 1 combination, 1 source) made 12 Phas
 
 ## Decision
 
-- `FinishCheck` gains `combination_phase6_calls = 2 * max(0, targets - parts) * sources_per_part` (targets from the plan's partition, which holds every part and every combination), added to `finish_floor`. It is written to finish-check-v1.json as an added key; no existing key changes or changes meaning (`phase6_calls` stays the parts' count).
+- `FinishCheck` gains `combination_phase6_calls = 2 * max(0, targets - parts) * sources_per_part` (targets from the plan's partition, which holds every part and every combination), added to `finish_floor`. It is written to finish-check-v1.json as an added key. No existing key is removed or changes meaning (`phase6_calls` stays the parts' count); `finish_floor` and `refusals` change value as intended, since the floor now holds the combinations.
 - The refusal is unchanged: FINISH_FLOOR_ABOVE_CALLS_LEFT, at the same place (right after the split). The record holds the number (`finish_floor`, `combination_phase6_calls`), and the live-smoke job summary shows the added key when recorded. The worker's typed failure still carries the code only (it never carries numbers).
 - It applies to every run that reaches the finish check; there is no opt-in, since the looser count has no use. No verdict, gate, partition or report change.
 - It agrees with claude/v12-search-patents (d95d3e27), which estimates Phase 6 still to come as `phase6_calls * (parts + combinations) // parts` = `phase6_calls + combination_phase6_calls`.
@@ -22,7 +22,7 @@ What it changes for a run: a run that could not have been carried by its cap is 
 
 ## Review
 
-- Cloud review: (pending).
+- Cloud review (30 Dec, at 7ccd363f): CONFORMING WITH FINDINGS, no material. Premise confirmed (every combination is a Phase 6 target under the same source limit, two calls per selected source; `targets - parts` is exactly the combinations, since the partition must equal `graph_target_ids`); stricter only (3,000 random inputs: floor = old + a term never below 0). The count runs high or low only through what the parts' term already assumes (fewer eligible sources than the limit, a failed map, extra versions). Minors fixed: the wording on keys (finish_floor and refusals change value, no key changes meaning); the too-many-targets case is the build thread's (12 parts, no combinations), and the clamp below 0 is covered by the targets=3, parts=5 case.
 - The Mac's short read: owed (it changes when a run is refused).
 
 ## Tests
