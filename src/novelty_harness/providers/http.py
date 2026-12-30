@@ -180,6 +180,9 @@ class HTTPRuntime:
         self.time_limits: dict[str, Callable[[], float | None]] = {}
         # ADR-151: a provider listed here refuses, instead of waiting longer than this.
         self.longest_waits: dict[str, float] = {}
+        # ADR-151: set when one provider must have this runtime for itself, because its
+        # secrets and its pauses would otherwise reach the others.
+        self.reserved_for: str | None = None
 
     def hold(self, provider: str, seconds: float) -> None:
         """ADR-151: no request to this provider for so many seconds from now."""
@@ -218,6 +221,8 @@ class HTTPRuntime:
     ) -> HTTPResult:
         """``form`` (ADR-151) is sent as a form body. Only its field names enter the request
         hash. Without it the request and its hash are what they always were."""
+        if self.reserved_for not in (None, provider):
+            raise RuntimeError(f"This HTTP runtime is reserved for {self.reserved_for}")
         params, headers = dict(params or {}), dict(headers or {})
         for k, v in {**params, **headers}.items():
             if k.casefold() in SENSITIVE:
