@@ -24,7 +24,7 @@ def page(date="2014-05-01T00:00:00+08:00", *, url="https://a.example/x", content
     } | more
 
 
-def service(calls, *, before=None, status=200):
+def service(calls, *, before=None, plain=None, status=200):
     def respond(request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)
         calls.append((request, body))
@@ -40,7 +40,11 @@ def service(calls, *, before=None, status=200):
         elif "site:" in query:
             rows = [page(url="https://en.wikipedia.org/wiki/X")]
         else:
-            rows = [page("2020-01-01T00:00:00+08:00"), page(None, content="")]
+            rows = plain or [
+                page("2020-01-01T00:00:00+08:00"),
+                page("2012-01-01T00:00:00+08:00"),
+                page(None, content=""),
+            ]
         return httpx.Response(200, json={"type": "text", "results": rows})
 
     return httpx.MockTransport(respond)
@@ -49,18 +53,22 @@ def service(calls, *, before=None, status=200):
 @pytest.fixture
 def go(tmp_path):
     record = tmp_path / "record.json"
-    evidence = tmp_path / "evidence"
-    evidence.mkdir()
+    kit = tmp_path / ".novelty-harness"
+    evidence = kit / "alpha-evidence"
+    evidence.mkdir(parents=True)
+    config = kit / "alpha-private/alpha.env"
+    config.parent.mkdir()
+    config.touch(mode=0o600)
 
-    def run(transport, said, *, approve=True, **changes):
+    def run(transport, said, *, approve=True, extra="", places=None, **changes):
         filled = script.template() | {
             "status": "EXPLICITLY_APPROVED",
             "owner_card_id": "cmsg_madeup",
         }
-        record.write_text(json.dumps(filled | changes))
+        record.write_text(json.dumps(filled | changes) + extra)
         args = type("Args", (), {})()
         args.i_approve_paid_check, args.approval_record = approve, record
-        args.config, args.evidence_root = tmp_path / "none", evidence
+        args.config, args.evidence_root = places or (config, evidence)
         return script.run(
             args,
             transport=transport,
@@ -76,41 +84,130 @@ def test_it_answers_with_counts_only_and_uses_the_record_once(go, tmp_path) -> N
     assert go(service(calls), said) is True
     assert len(calls) == len(script.SEARCHES) == 9
     assert all(str(r.url) == script.URL for r, _ in calls)
-    assert said["summary"] == {
-        "searches_answered": 9,
-        "searches_with_results": 8,
-        "estimated_usd": 0.006,
+    assert said["spend"] == {
+        "searches_sent": 9,
+        "with_results": 8,
+        "outcome_unknown": 0,
+        "cost_usd_at_list_price": 0.006,
     }
-    assert said["answers"] == {
+    assert {q: a["answer"] for q, a in said["answers"].items()} == {
         "before: keeps later dates out": True,
         "before: keeps undated pages out": True,
         "after: keeps earlier dates out": True,
         "site: keeps other sites out": True,
         "half of the plain results have a date": True,
         "half of the plain results have page text": True,
-        "an old page can carry newer text": False,
+        "a page dated before the limit names a later year": False,
         "a search for nothing finds nothing": True,
     }
-    assert said["1 plain"]["snippet_is_page_text"] == 1
+    assert said["1 plain"]["snippet_is_page_text"] == 2
     assert said["1 plain"]["summary_is_page_text"] == 0
     everything = json.dumps(said) + "".join(
-        p.read_text() for p in (tmp_path / "evidence").rglob("*") if p.is_file()
+        p.read_text()
+        for p in (tmp_path / ".novelty-harness/alpha-evidence").rglob("*")
+        if p.is_file()
     )
     assert "zebra" not in everything and KEY not in everything and "a.example" not in everything
-    with pytest.raises(script.Refused, match="used"):
-        go(service(calls), {})
+    for again in ({}, {"extra": "\n"}):  # the card is what is used up, not the file
+        with pytest.raises(script.Refused, match="used"):
+            go(service(calls), {}, **again)
     assert len(calls) == 9
 
 
-def test_what_it_cannot_tell_is_null_and_a_leak_is_false(go) -> None:
-    said: dict[str, object] = {}
+def ask(go, **pages):
+    said: dict[str, dict] = {}
+    go(service([], **pages), said, owner_card_id=f"cmsg_{len(json.dumps(pages))}case")
+    return {q: a["answer"] for q, a in said["answers"].items()}
+
+
+def test_a_page_that_slips_through_is_a_no(go) -> None:
     leak = [page("2019-01-01T00:00:00+08:00", content="built in 2021"), page(None)]
-    go(service([], before=leak), said)
-    assert said["answers"]["before: keeps later dates out"] is False
-    assert said["answers"]["before: keeps undated pages out"] is False
-    assert said["answers"]["an old page can carry newer text"] is True
-    empty = script.answers({})
-    assert set(empty.values()) == {None}
+    found = ask(go, before=leak)
+    assert found["before: keeps later dates out"] is False
+    assert found["before: keeps undated pages out"] is False
+    # The page that names 2021 is not dated before the limit: it says nothing about old pages.
+    assert found["a page dated before the limit names a later year"] is None
+    old = ask(go, before=[page(content="built in 2021")])
+    assert old["a page dated before the limit names a later year"] is True
+
+
+def test_what_it_cannot_tell_is_null(go) -> None:
+    # Nothing in the plain results that a filter had to keep out.
+    calm = ask(go, plain=[page(url="https://en.wikipedia.org/wiki/Y")])
+    assert calm["before: keeps later dates out"] is None
+    assert calm["before: keeps undated pages out"] is None
+    assert calm["site: keeps other sites out"] is None
+    late = ask(go, plain=[page("2020-01-01T00:00:00+08:00")])
+    assert late["after: keeps earlier dates out"] is None
+    # A date in another form is no date that can be compared.
+    odd = ask(go, before=[page("1577836800")])
+    assert odd["before: keeps later dates out"] is None
+    assert {a["answer"] for a in script.answers({}).values()} == {None}
+
+
+def test_one_odd_result_costs_only_itself(go) -> None:
+    odd = [
+        page(url="http://a.b:x/"),
+        {k: v for k, v in page().items() if k != "url"},
+        page(authority=None, rerank_score=None, content=None),
+        "not a result",
+    ]
+    said: dict[str, dict] = {}
+    assert go(service([], plain=odd, before=odd), said) is True
+    assert said["1 plain"]["results"] == 3 and said["1 plain"]["with_address"] == 1
+
+
+def test_the_spend_is_written_even_if_the_run_is_cut_off(go, tmp_path) -> None:
+    good, count = service([]), iter(range(9))
+
+    def cut(request: httpx.Request) -> httpx.Response:
+        turn = next(count)
+        if turn == 1:
+            raise httpx.ReadTimeout("late")
+        if turn == 3:
+            raise KeyboardInterrupt
+        return good.handler(request)
+
+    with pytest.raises(KeyboardInterrupt):
+        go(httpx.MockTransport(cut), {})
+    (spend,) = (tmp_path / ".novelty-harness").rglob("spend.json")
+    # Answered: 1 and 3. Unknown, so counted as charged: the late one and the cut-off one.
+    assert json.loads(spend.read_text()) == {
+        "searches_sent": 4,
+        "with_results": 2,
+        "outcome_unknown": 2,
+        "cost_usd_at_list_price": 0.003,
+    }
+
+
+@pytest.mark.parametrize("wrong", ["other", "split", "missing", "loose", "link", "inner link"])
+def test_a_wrong_folder_sends_nothing(go, tmp_path, wrong) -> None:
+    kit = tmp_path / ".novelty-harness"
+    config, evidence = kit / "alpha-private/alpha.env", kit / "alpha-evidence"
+    if wrong == "other":
+        evidence = tmp_path
+    elif wrong == "split":
+        evidence = tmp_path / "x/.novelty-harness/alpha-evidence"
+        evidence.mkdir(parents=True)
+    elif wrong == "missing":
+        config.unlink()
+    elif wrong == "loose":
+        config.chmod(0o644)
+    elif wrong == "link":
+        (tmp_path / "y").mkdir()
+        link = tmp_path / "y/.novelty-harness"
+        link.symlink_to(kit)
+        config, evidence = link / "alpha-private/alpha.env", link / "alpha-evidence"
+    else:
+        (tmp_path / "public").mkdir()
+        evidence.rmdir()
+        evidence.symlink_to(tmp_path / "public")
+    before = sorted(tmp_path.rglob("*"))
+    calls = []
+    with pytest.raises(script.Refused):
+        go(service(calls), {}, places=(config, evidence))
+    assert not calls
+    assert [p for p in sorted(tmp_path.rglob("*")) if p.name != "record.json"] == before
 
 
 def test_a_refused_key_stops_after_one_request(go) -> None:
@@ -134,7 +231,7 @@ def test_any_other_record_sends_nothing(go, tmp_path, changes) -> None:
     calls = []
     with pytest.raises(script.Refused):
         go(service(calls), {}, **changes)
-    assert not calls and not list((tmp_path / "evidence").iterdir())
+    assert not calls and not list((tmp_path / ".novelty-harness/alpha-evidence").iterdir())
 
 
 def test_the_ceiling_covers_every_search() -> None:

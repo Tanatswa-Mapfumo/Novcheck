@@ -16,14 +16,14 @@ From its documentation (read 29 December 2026): `POST https://api.deepseek.com/v
 
 ## What the live check settles
 
-Nine fixed searches of general words, once, under 0.01 dollars. It prints counts and dates only.
+Nine fixed searches of general words, once, under 0.01 dollars. It prints counts and dates only. A filter counts as holding only if the same words without it brought a page it had to keep out; otherwise the answer is "cannot tell". The counts stand beside each answer, because the samples are small.
 
 | Question | Why it matters |
 |---|---|
 | Does `before:` keep later pages out, and undated ones? | If not, the cut-off rests on our own date guard alone, and slots are lost to pages it drops. |
 | How many results have a date, and page text? | An undated page cannot be used on a yardstick run. A page without text cannot be compared. |
 | Do the snippet and the summary stand in the page text? | Only the page's own words may be quoted. |
-| Does the text of an "old" page name later years? | Then a page date is no proof that the text is that old. |
+| Does the text of a page dated before the limit name later years? | A hint, not proof, that its text is newer than its date: a later year can also be a forecast. |
 
 ## Conditions for building it
 
@@ -34,6 +34,10 @@ Nine fixed searches of general words, once, under 0.01 dollars. It prints counts
 5. Only fetched page text can become a passage, never a snippet or a summary. That needs a new kind of passage, so two reviews.
 6. Each paid search is journaled before it is sent, with its own limit. The model-call ledger does not count searches.
 
+## Review
+
+Cloud review of the check (at 42344d2): NOT CONFORMING, two material findings, both fixed: a record with one changed byte could run again, and some answers said yes or no where nothing could be told. Four minors fixed.
+
 ## Tests
 
-- `tests/unit/test_web_live_check.py`: the record and its single use, counts only, the cases it cannot tell, a stop at a refused key, the ceiling.
+- `tests/unit/test_web_live_check.py`: the card and its single use, the kit's own folders, counts only, the spend file, the cases it cannot tell, a stop at a refused key, the ceiling.

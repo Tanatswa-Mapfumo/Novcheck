@@ -8,9 +8,12 @@ Price on 29 December 2026: 0.75 dollars per 1,000 successful searches, so nine c
 than 0.007 dollars. The searches are fixed general words, never an idea. It prints counts,
 dates and yes, no or "cannot tell" (null): no page text, no address, no key.
 
-A record is used once: its use is written, and every search is counted, before anything is
+A card is used once: its use is written, and every search is counted, before anything is
 sent. There are no retries. The kit's ledger counts model calls only, so these searches do
-not appear in it; ``attempts.jsonl`` in the evidence folder is their record.
+not appear in it. Their record is the folder alpha-evidence/web-live-check-v1-<card>/:
+``attempts.jsonl`` has a line before each search and one after it, and ``spend.json`` holds
+the searches sent, those with results and the cost at the listed price. It is written again
+after every search, so it stands even if the run is cut off.
 """
 
 from __future__ import annotations
@@ -18,7 +21,9 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
+import stat
 import sys
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -68,74 +73,155 @@ def template() -> dict[str, Any]:
     }
 
 
-def approved(path: Path) -> bytes:
+def approved(path: Path) -> tuple[bytes, str]:
     data = path.read_bytes()
     record = json.loads(data)
     card = record.get("owner_card_id") if isinstance(record, dict) else None
     wanted = template() | {"status": "EXPLICITLY_APPROVED", "owner_card_id": card}
-    if record != wanted or not isinstance(card, str) or not card.strip():
+    if (
+        record != wanted
+        or not isinstance(card, str)
+        or re.fullmatch(r"cmsg_\w{4,100}", card) is None
+    ):
         raise Refused("the record is not this check's own, approved with the owner's card")
-    return data
+    return data, card
 
 
-def describe(results: list[dict[str, Any]]) -> dict[str, Any]:
+def real_places(config: Path, evidence_root: Path) -> None:
+    """The two paths must be the kit's own, in one private folder that is no link."""
+    config, evidence = (Path(os.path.abspath(p)) for p in (config, evidence_root))
+    home = config.parent.parent
+    if (home.name, config, evidence) != (
+        ".novelty-harness",
+        home / "alpha-private" / "alpha.env",
+        home / "alpha-evidence",
+    ):
+        raise Refused(
+            "--config and --evidence-root must be alpha-private/alpha.env and alpha-evidence "
+            "of one .novelty-harness folder"
+        )
+    if any(p.is_symlink() for p in (home, config.parent, evidence)):
+        raise Refused("a private folder is a link")
+    if not evidence.is_dir():
+        raise Refused("--evidence-root: no such folder")
+    try:
+        info = config.lstat()
+    except OSError:
+        raise Refused("--config: no such file") from None
+    if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077:
+        raise Refused("--config: not a private (0600) regular file")
+
+
+def host_of(row: dict[str, Any]) -> str | None:
+    try:
+        return httpx.URL(str(row.get("url") or "")).host or None
+    except (httpx.InvalidURL, ValueError):
+        return None
+
+
+def number(value: object) -> float | None:
+    return float(value) if isinstance(value, int | float) else None
+
+
+def describe(results: list[Any]) -> dict[str, Any]:
     """Counts only. Dates are the provider's, which gives one kind: "publication time"."""
-    days = sorted(str(r["date"])[:10] for r in results if r.get("date"))
-    bodies = [str(r.get("content") or "") for r in results]
-    squeezed = [" ".join(b.split()) for b in bodies]
-    later = [any(int(y) > int(LIMIT[:4]) for y in re.findall(r"\b20[0-3]\d\b", b)) for b in bodies]
+    rows = [r for r in results if isinstance(r, dict)]
+    found = [re.match(r"\d{4}-\d{2}-\d{2}(?!\d)", str(r.get("date") or "")) for r in rows]
+    days = [m[0] if m else None for m in found]
+    bodies = [" ".join(str(r.get("content") or "").split()) for r in rows]
+    old = [b for d, b in zip(days, bodies, strict=True) if d is not None and d < LIMIT and b]
+    known = [day for day in days if day is not None]
+    hosts = [host for r in rows if (host := host_of(r)) is not None]
 
     def in_text(field: str) -> int:
         """In how many results the field's first 60 characters stand word for word."""
-        starts = [" ".join(str(r.get(field) or "").split())[:60] for r in results]
-        return sum(bool(s) and s in b for s, b in zip(starts, squeezed, strict=True))
+        starts = [" ".join(str(r.get(field) or "").split())[:60] for r in rows]
+        return sum(bool(s) and s in b for s, b in zip(starts, bodies, strict=True))
 
     return {
-        "results": len(results),
-        "sites": len({httpx.URL(str(r["url"])).host for r in results if r.get("url")}),
-        "with_date": len(days),
-        "dates": days,
-        "with_page_text": sum(bool(b.strip()) for b in bodies),
+        "results": len(rows),
+        "sites": len(set(hosts)),
+        "with_address": len(hosts),
+        "on_wikipedia": sum(h == "wikipedia.org" or h.endswith(".wikipedia.org") for h in hosts),
+        "without_a_date": sum(not r.get("date") for r in rows),
+        "date_in_another_form": sum(bool(r.get("date")) for r in rows) - len(known),
+        "dates": sorted(known),
+        "with_date": len(known),
+        "with_page_text": sum(bool(b) for b in bodies),
         "page_text_characters": sorted(len(b) for b in bodies),
         "snippet_is_page_text": in_text("snippet"),
         "summary_is_page_text": in_text("summary"),
-        "page_text_names_a_year_after_the_limit": sum(later),
-        "authority": sorted(int(r.get("authority", -1)) for r in results),
-        "score": sorted(round(float(r.get("rerank_score", 0)), 1) for r in results),
+        "old_pages_with_text": len(old),
+        "old_pages_naming_a_later_year": sum(
+            any(int(y) > int(LIMIT[:4]) for y in re.findall(r"\b20[0-3]\d\b", b)) for b in old
+        ),
+        "authority": sorted(n for r in rows if (n := number(r.get("authority"))) is not None),
+        "score": sorted(
+            round(n, 1) for r in rows if (n := number(r.get("rerank_score"))) is not None
+        ),
     }
 
 
-def answers(found: dict[str, dict[str, Any]]) -> dict[str, bool | None]:
-    """true, false, or null for "cannot tell from these answers"."""
-    plain = [found[f"{n} plain"] for n in range(1, len(WORDS) + 1) if f"{n} plain" in found]
-    before = [found[f"{n} before"] for n in range(1, len(WORDS) + 1) if f"{n} before" in found]
-    after, site = found.get("1 after"), found.get("1 one site")
-    early = [day for row in before for day in row["dates"]]
-    late = any(day >= LIMIT for row in plain for day in row["dates"])
-    listed = sum(row["results"] for row in before)
+def answers(found: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Per question true, false, or null for "cannot tell", and the counts it rests on.
+
+    A filter is only said to hold if the same words without it gave a page it had to keep
+    out. One page that slipped through is enough to say it does not hold."""
+
+    def rows(kind: str) -> list[dict[str, Any]]:
+        return [found[k] for n in range(1, len(WORDS) + 1) if (k := f"{n} {kind}") in found]
+
+    def total(kind: str, field: str) -> int:
+        return sum(r[field] for r in rows(kind))
+
+    def dated(kind: str, *, early: bool) -> int:
+        return sum((day < LIMIT) is early for r in rows(kind) for day in r["dates"])
+
+    def holds(slipped: int, passed: int, to_keep_out: int) -> dict[str, Any]:
+        value = False if slipped else True if passed and to_keep_out else None
+        return {
+            "answer": value,
+            "slipped_through": slipped,
+            "passed": passed,
+            "to_keep_out": to_keep_out,
+        }
+
+    def half(field: str) -> dict[str, Any]:
+        have, of = total("plain", field), total("plain", "results")
+        return {"answer": 2 * have >= of if of else None, "have": have, "of": of}
+
+    # Only the first words are searched with after: and site:, so only they are compared.
+    first = found.get("1 plain")
+    first_early = sum(day < LIMIT for day in first["dates"]) if first else 0
+    site = found.get("1 one site")
+    other = site["with_address"] - site["on_wikipedia"] if site else 0
+    elsewhere = first["with_address"] - first["on_wikipedia"] if first else 0
+    old, later = (
+        total("before", f) for f in ("old_pages_with_text", "old_pages_naming_a_later_year")
+    )
     return {
-        "before: keeps later dates out": None
-        if not early or not late
-        else all(day <= LIMIT for day in early),
-        "before: keeps undated pages out": None if not listed else len(early) == listed,
-        "after: keeps earlier dates out": None
-        if not after or not after["dates"]
-        else all(day >= LIMIT for day in after["dates"]),
-        "site: keeps other sites out": None
-        if not site or not site["results"]
-        else site["other_sites"] == 0,
-        "half of the plain results have a date": None
-        if not plain
-        else 2 * sum(r["with_date"] for r in plain) >= sum(r["results"] for r in plain) > 0,
-        "half of the plain results have page text": None
-        if not plain
-        else 2 * sum(r["with_page_text"] for r in plain) >= sum(r["results"] for r in plain) > 0,
-        "an old page can carry newer text": None
-        if not listed
-        else sum(r["page_text_names_a_year_after_the_limit"] for r in before) > 0,
-        "a search for nothing finds nothing": None
-        if "nothing" not in found
-        else found["nothing"]["results"] == 0,
+        "before: keeps later dates out": holds(
+            dated("before", early=False), dated("before", early=True), dated("plain", early=False)
+        ),
+        "before: keeps undated pages out": holds(
+            total("before", "without_a_date"),
+            dated("before", early=True),
+            total("plain", "without_a_date"),
+        ),
+        "after: keeps earlier dates out": holds(
+            dated("after", early=True), dated("after", early=False), first_early
+        ),
+        "site: keeps other sites out": holds(other, site["on_wikipedia"] if site else 0, elsewhere),
+        "half of the plain results have a date": half("with_date"),
+        "half of the plain results have page text": half("with_page_text"),
+        "a page dated before the limit names a later year": {
+            "answer": later > 0 if old else None,
+            "have": later,
+            "of": old,
+        },
+        "a search for nothing finds nothing": {
+            "answer": found["nothing"]["results"] == 0 if "nothing" in found else None
+        },
     }
 
 
@@ -148,55 +234,62 @@ def run(
 ) -> bool:
     if not args.i_approve_paid_check:
         raise Refused("the check is paid: it needs --i-approve-paid-check")
-    if not args.evidence_root.is_dir():
-        raise Refused("--evidence-root: no such folder")
-    data = approved(args.approval_record)
+    real_places(args.config, args.evidence_root)
+    data, card = approved(args.approval_record)
+    folder = args.evidence_root / f"{KIND}-{card}"
+    if folder.exists():
+        raise Refused("this card has been used")
     key = (read_key or _read_key)(args.config)
-    folder = args.evidence_root / f"{KIND}-{hashlib.sha256(data).hexdigest()[:16]}"
     try:
-        folder.mkdir(mode=0o700)
+        folder.mkdir(mode=0o700)  # uses the card
     except FileExistsError:
-        raise Refused("this record has been used") from None
+        raise Refused("this card has been used") from None
     (folder / "approval.json").write_bytes(data)
     found: dict[str, dict[str, Any]] = {}
-    paid = 0
+    sent = paid = unknown = 0
+
+    def note(**row: Any) -> None:
+        with (folder / "attempts.jsonl").open("a", encoding="utf-8") as journal:
+            journal.write(json.dumps(row | {"at": datetime.now(UTC).isoformat()}) + "\n")
+        spend = {
+            "searches_sent": sent,
+            "with_results": paid,
+            "outcome_unknown": unknown,
+            # A search whose answer never came may have been charged: it is counted here.
+            "cost_usd_at_list_price": round((paid + unknown) * PRICE_USD, 5),
+        }
+        (folder / "spend.json").write_text(json.dumps(spend))
+
     headers = {"Authorization": f"Bearer {key}"}
     with httpx.Client(transport=transport, timeout=60, follow_redirects=False) as client:
         for label, query, content in SEARCHES:
-            row = {"search": label, "at": datetime.now(UTC).isoformat()}
-            with (folder / "attempts.jsonl").open("a", encoding="utf-8") as journal:
-                journal.write(json.dumps(row) + "\n")
+            sent, unknown = sent + 1, unknown + 1
+            note(search=label, state="sending")
             body = {"query": query, "count": COUNT, "need_content": content}
             try:
                 response = client.post(URL, json=body, headers=headers)
                 if response.status_code != 200:
+                    unknown -= 1  # a failed search is not charged
+                    note(search=label, state="refused", status=response.status_code)
                     say(label, {"status": response.status_code})
                     if response.status_code in {401, 402}:  # the next ones would fail too
                         break
                     continue
                 results = response.json()["results"]
-                paid += bool(results)
+                if not isinstance(results, list):
+                    raise ValueError("results")
+                paid, unknown = paid + bool(results), unknown - 1
                 found[label] = describe(results)
-                if label == "1 one site":
-                    hosts = [httpx.URL(str(r["url"])).host for r in results]
-                    found[label]["other_sites"] = sum(
-                        h != "wikipedia.org" and not h.endswith(".wikipedia.org") for h in hosts
-                    )
-            except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as error:
+            except (httpx.HTTPError, ValueError, KeyError, TypeError) as error:
+                note(search=label, state="unreadable", error=type(error).__name__)
                 say(label, {"error": type(error).__name__})
                 continue
+            note(search=label, state="answered", counts=found[label])
             say(label, found[label])
     said = answers(found)
-    summary = {
-        "searches_answered": len(found),
-        "searches_with_results": paid,
-        "estimated_usd": round(paid * PRICE_USD, 5),
-    }
     say("answers", said)
-    say("summary", summary)
-    (folder / "summary.json").write_text(
-        json.dumps({"searches": found, "answers": said, "summary": summary}, indent=1)
-    )
+    say("spend", json.loads((folder / "spend.json").read_text()))
+    (folder / "summary.json").write_text(json.dumps({"searches": found, "answers": said}, indent=1))
     return len(found) == len(SEARCHES)
 
 
