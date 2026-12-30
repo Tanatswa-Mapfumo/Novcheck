@@ -134,6 +134,7 @@ from novelty_harness.reporting.background_notice import (
 )
 from novelty_harness.reporting.direct_match_notice import direct_match_notice
 from novelty_harness.reporting.models import ReportGenerationLimits, ReportOptions
+from novelty_harness.reporting.patent_notice import load_patent_notice
 from novelty_harness.reporting.prompts import RECOVERY_INSTRUCTION as REPORT_RECOVERY_INSTRUCTION
 from novelty_harness.reporting.reader import ReviewFailureIssue, ReviewFailureNotice
 from novelty_harness.research.adaptive.scheduling import UNIT_ROUND_ROBIN_V1, UNIT_ROUND_ROBIN_V2
@@ -1560,6 +1561,9 @@ async def _run_with_clients(
                         review_failure=notice,
                         direct_matches=direct_matches,
                         background=background,
+                        patents=load_patent_notice(  # ADR-152; None without the step
+                            data_dir, writer.assessment_dir(result.record.assessment_id)
+                        ),
                     )
                 except Exception as error:
                     if scoped:

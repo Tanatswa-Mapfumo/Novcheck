@@ -31,6 +31,7 @@ from novelty_harness.reporting.citations import ReportCitation
 from novelty_harness.reporting.direct_match_notice import DirectMatchNotice
 from novelty_harness.reporting.ir import CompiledAssessmentReport
 from novelty_harness.reporting.models import ReportProposalError
+from novelty_harness.reporting.patent_notice import DEFAULT_PAPERS, PatentNotice
 from novelty_harness.reporting.reused_first_pass_notice import (
     ReusedFirstPassNotice,
 )
@@ -943,6 +944,7 @@ def _summary(
     idea_text: str | None,
     sources_per_unit: int | None = None,
     background: BackgroundNotice | None = None,
+    patents: PatentNotice | None = None,
 ) -> str:
     ir = view.ir
     overall = ir.overall_finding.verdict
@@ -1011,7 +1013,7 @@ def _summary(
     lines += _carried_lines(background)
     lines += _wording_lines(background)
     lines += _disagreement_lines(background)
-    lines += ["", *_questions(view, sources_per_unit)]
+    lines += ["", *_questions(view, sources_per_unit, patents)]
     lines += [
         "",
         "---",
@@ -1052,7 +1054,9 @@ def _review_failure_appendix(notice: ReviewFailureNotice) -> list[str]:
     return out
 
 
-def _questions(view: _View, sources_per_unit: int | None = None) -> list[str]:
+def _questions(
+    view: _View, sources_per_unit: int | None = None, patents: PatentNotice | None = None
+) -> list[str]:
     ir = view.ir
     out: list[str] = []
 
@@ -1208,16 +1212,57 @@ def _questions(view: _View, sources_per_unit: int | None = None) -> list[str]:
         )
     section(8, "What you can say today", say)
 
-    section(9, "What was not checked", _not_checked(view, sources_per_unit))
+    section(9, "What was not checked", _not_checked(view, sources_per_unit, patents))
     return out
 
 
 _SOURCE_COUNT_WORDS = {1: ("One source", "was"), 2: ("Two sources", "were")}
 
 
-def _not_checked(view: _View, sources_per_unit: int | None = None) -> list[str]:
-    lines: list[str] = []
-    if sources_per_unit is not None:
+def _patent_lines(view: _View, papers: int | None, notice: PatentNotice) -> list[str]:
+    """ADR-152: what the separate patent step did, and that it is never complete."""
+    if notice.status == "SKIPPED":
+        return ["- Patents were not searched: too little of the run's time was left. [C]"]
+    if notice.status == "FAILED":
+        return ["- The patent search broke off with an error, and nothing from it was used. [C]"]
+    if notice.status == "UNREADABLE":
+        return [
+            "- The record of this run's patent search cannot be read. Treat patents as not "
+            "searched. [C]"
+        ]
+    limit = f" (a per-run limit on papers; the default is {DEFAULT_PAPERS})" if papers else ""
+    count = _count(papers or DEFAULT_PAPERS, "paper", "papers")
+    lines = [
+        f"- At most {count} and at most one patent per unit were compared{limit}. [U]",
+        "- Patents were searched in a separate, small step at the European Patent Office: "
+        f"{_count(notice.sent, 'search', 'searches')} sent, {notice.answered} answered, for "
+        f"{notice.searched} of {_count(notice.parts, 'part', 'parts')}. Titles and English "
+        "abstracts only, no claims and no full text. [C]",
+        "- A patent search here is never complete. "
+        + (
+            f"A patent to compare was found for {notice.with_patent} of "
+            f"{_count(notice.parts, 'part', 'parts')}; others may exist. [C]"
+            if notice.with_patent
+            else "No patent to compare was found, which does not mean that none exists. [C]"
+        ),
+    ]
+    for parts, words in (
+        (notice.failed, "The patent provider failed for"),
+        (notice.not_asked, "No patent search was made for"),
+    ):
+        if parts:
+            names = ", ".join(_quote(view.scope_label(part)) for part in parts)
+            lines.append(f"- {words}: {names}. [C]")
+    if notice.stopped_early:
+        lines.append("- The patent step stopped early; some of its searches were not made. [C]")
+    return lines
+
+
+def _not_checked(
+    view: _View, sources_per_unit: int | None = None, patents: PatentNotice | None = None
+) -> list[str]:
+    lines = [] if patents is None else _patent_lines(view, sources_per_unit, patents)
+    if sources_per_unit is not None and (patents is None or patents.status != "RAN"):
         # ADR-059: stated only when a per-run limit below the default was applied.
         words, verb = _SOURCE_COUNT_WORDS.get(
             sources_per_unit, (f"{sources_per_unit} sources", "were")
@@ -1229,6 +1274,7 @@ def _not_checked(view: _View, sources_per_unit: int | None = None) -> list[str]:
     cells = view.coverage_cells()
     blocked = sorted(
         {str(c.get("evidence_family")) for c in cells if c["_state"] == "BLOCKED_NO_PROVIDER"}
+        - (set() if patents is None else {EvidenceFamily.PATENT.value})  # said above
     )
     if blocked:
         names = ", ".join(_family(f) for f in blocked)
@@ -1286,7 +1332,7 @@ def _not_checked(view: _View, sources_per_unit: int | None = None) -> list[str]:
     return lines
 
 
-def _evidence(view: _View) -> str:
+def _evidence(view: _View, patents: PatentNotice | None = None) -> str:
     ir = view.ir
     report = view.report
     out: list[str] = [
@@ -1388,6 +1434,13 @@ def _evidence(view: _View) -> str:
             )
     else:
         out.append("No coverage cells recorded.")
+    if patents is not None:
+        out += [
+            "",
+            "The states above are those of the planned search. The separate patent step does "
+            "not change them, because a few searches are not coverage; the report says in "
+            "section 9 what it did.",
+        ]
     out += ["", "## V. Value", ""]
     for projection in ir.value_availability:
         label = projection.attributed_maturity_label
@@ -1461,17 +1514,19 @@ def render_reader_report(
     reused_first_passes: ReusedFirstPassNotice | None = None,
     direct_matches: DirectMatchNotice | None = None,
     background: BackgroundNotice | None = None,
+    patents: PatentNotice | None = None,
 ) -> ReaderRenditions:
     """Render the reader report and its evidence appendix from one accepted report.
 
     ``sources_per_unit`` (ADR-059) is set only for a run whose Phase 6 compared fewer
     sources per unit than the default; when absent the output bytes are unchanged.
     ``background`` (ADR-115) is set only for a run made with the part-scope check; when
-    absent the output bytes are unchanged.
+    absent the output bytes are unchanged. The same holds for ``patents`` (ADR-152), set
+    only for a run made with the separate patent step.
     """
     view = _View(report, review_failure, reused_first_passes, direct_matches)
-    summary = _summary(view, idea_text, sources_per_unit, background)
-    evidence = _evidence(view)
+    summary = _summary(view, idea_text, sources_per_unit, background, patents)
+    evidence = _evidence(view, patents)
     return ReaderRenditions(
         report_id=report.report_id,
         summary=summary,
@@ -1494,6 +1549,7 @@ def validate_reader_renditions(
     reused_first_passes: ReusedFirstPassNotice | None = None,
     direct_matches: DirectMatchNotice | None = None,
     background: BackgroundNotice | None = None,
+    patents: PatentNotice | None = None,
 ) -> None:
     """Re-render and require identical bytes, and that every summary reference resolves."""
     expected = render_reader_report(
@@ -1504,6 +1560,7 @@ def validate_reader_renditions(
         reused_first_passes=reused_first_passes,
         direct_matches=direct_matches,
         background=background,
+        patents=patents,
     )
     if expected != renditions:
         raise ReportProposalError("reader rendition differs from its deterministic re-render")

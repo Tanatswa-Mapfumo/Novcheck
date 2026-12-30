@@ -20,6 +20,7 @@ import pytest
 
 from novelty_harness.application.execution_budget import AssessmentCannotFinish, FinishCheck
 from novelty_harness.domain.assessment import AssessmentRequest
+from novelty_harness.reporting.patent_notice import load_patent_notice
 from novelty_harness.web.assessment import run_live_assessment
 from novelty_harness.web.config import AlphaSettings
 from novelty_harness.web.patents import BadFile, patent_check, read_credentials
@@ -168,6 +169,10 @@ def test_finding_no_patent_changes_no_question_and_no_decision(runs, without, wi
     record = json.loads(saved(none, "patents.json"))
     assert record["status"] == "RAN" and record["complete"] is True
     assert record["requests"] >= 3 and not any(p["families_found"] for p in record["parts"])
+    # What the reader is told is built from these very files.
+    assert load_patent_notice(off, next(off.rglob("phase4")).parent) is None
+    told = load_patent_notice(none, next(none.rglob("phase4")).parent)
+    assert told is not None and (told.status, told.with_patent) == ("RAN", 0)
     # Every gate, finding and forbidden or permitted claim; every question to the model; the
     # whole research result, so the coverage entries too; the whole evidence record.
     for name in ("phase7/frozen-export.json", "phase6/assessment_view.json"):
