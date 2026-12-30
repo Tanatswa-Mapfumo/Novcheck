@@ -26,10 +26,14 @@ A run compares papers only. For a device idea the closest earlier work is often 
 
 ## Tests
 
-- The recorded reference run three times: without the step, with it finding nothing, and with it finding a patent. Without and with nothing found, every question to the model, the evidence record, all gates and judge resolutions, the frozen export and the research result (its elapsed time apart) are the same.
+- The recorded reference run three times: without the step, with it finding nothing, and with it finding a patent. Without and with nothing found, every question to the model, the evidence record, all gates and judge resolutions, the frozen export and the research result are the same. What is left out of the comparison differs between any two runs: times, the ids made from them, and the order of lines inside a question.
 - With a patent found, every part and the combination compare it beside the paper they compared before; coverage, branches, stops and limitations are unchanged.
 - The same comparison with the follow-up round on, at a cap where an earlier version of this change skipped the round (found by the review).
 - Order, family join, exclusions by any member, dates, suspension, one failed search, request and time limits, an unexpected error.
+
+## Review
+
+An independent cloud review read it in three rounds. Round 1: not conforming. Setting the patent calls aside made the follow-up round skip itself, which could change gates although no patent was found; and the lookup script called works searched that it had not fully searched. Round 2: the run conforms, the script still had gaps. Round 3: conforming with four small findings, all in the script, fixed after it with tests. The Mac has not read it: that waits for ADR-151's live check.
 
 ## Limits
 
@@ -40,7 +44,6 @@ A run compares papers only. For a device idea the closest earlier work is often 
 - **The reader report is not changed.** It still says "No search provider for ... patents" and, for a run with one source a part, "One source per unit was compared", although a patent was compared beside it. Both err on the careful side, but are not exact. Better words belong to the report step.
 - Patents found but not compared do not weaken a gate. They are named in the record only.
 - A search for one part's words finds patents about that part. Whether one patent holds the whole idea is seen only for patents found this way.
-
 - A Phase 7 research request sends no patent search. It then rebuilds the evidence from its own search only, and stops when evidence compared before is missing from it, so it could not follow a run that compared a patent (nor, it seems, one whose follow-up round added a paper). No live run makes such requests today.
 - If a later source gave papers a patent number, a paper and a patent joined into one source would count as a paper and keep both rankings. Today only the EPO gives patent numbers.
 

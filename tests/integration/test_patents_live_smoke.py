@@ -9,6 +9,7 @@ import os
 import random
 import re
 import sqlite3
+from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import replace
 from multiprocessing import get_context
@@ -140,6 +141,20 @@ def same_names(text: str) -> str:
     )
 
 
+def questions(asked: list) -> list[Counter]:
+    """What each question holds, line by line. Two runs without patents differ too in the
+    time the search took and in the order of the lines, which follows ids that hold times."""
+    text = [re.sub(r'(elapsed_seconds\\*":)[0-9.]+', r"\1TIME", json.dumps(q)) for q in asked]
+    text = [re.sub(r"\d{4}-\d\d-\d\dT[0-9:.]+(?:Z|\+00:00)", "TIME", q) for q in text]
+    text = [re.sub(r"(?<![0-9a-f])[0-9a-f]{20,64}(?![0-9a-f])", "ID", q) for q in text]
+    return [Counter(re.split(r"\\+n", q)) for q in text]
+
+
+def differ(one: object, two: object) -> bool:
+    """For long texts: a failed == would spend minutes on showing the difference."""
+    return one != two
+
+
 def saved(job: Path, name: str) -> str:
     return next(job.rglob(name)).read_text()
 
@@ -156,13 +171,22 @@ def test_finding_no_patent_changes_no_question_and_no_decision(runs, without, wi
     # Every gate, finding and forbidden or permitted claim; every question to the model; the
     # whole research result, so the coverage entries too; the whole evidence record.
     for name in ("phase7/frozen-export.json", "phase6/assessment_view.json"):
-        assert same_names(saved(off, name)) == same_names(saved(none, name))
-    assert same_names(json.dumps(asked_off)) == same_names(json.dumps(asked_none))
-    before, after = (json.loads(saved(j, "research_result.json")) for j in (off, none))
-    for result in (before, after):
-        result["budget_usage"].pop("elapsed_seconds")
-    assert same_names(json.dumps(before)) == same_names(json.dumps(after))
-    assert gates(off) == gates(none) and len(gates(off)) >= 12
+        assert not differ(same_names(saved(off, name)), same_names(saved(none, name))), name
+    assert not differ(questions(asked_off), questions(asked_none))
+    assert not differ(result_of(off), result_of(none))
+    assert not differ(gates(off), gates(none)) and len(gates(off)) >= 12
+
+
+def result_of(job: Path) -> str:
+    """The research result, without the times it took and waited. The discoveries of one
+    paper stand in the order of ids made from times, so they are sorted by their queries."""
+    result = json.loads(saved(job, "research_result.json"))
+    result["budget_usage"].pop("elapsed_seconds")
+    for attempt in (a for event in result["request_events"] for a in event["attempts"]):
+        attempt.pop("pacing_delay_seconds")
+    for paper in (*result["fused_candidates"], *result["candidate_clusters"]):
+        paper["discoveries"].sort(key=lambda d: (d["query_id"], d["strategy"]))
+    return same_names(json.dumps(result))
 
 
 def gates(job: Path) -> list[str]:
