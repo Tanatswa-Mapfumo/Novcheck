@@ -302,7 +302,8 @@ _TYPED_NOTES: dict[str, tuple[str, str]] = {
             CARRIER_UNKNOWN: "List in carried_by only ids of COMPONENT candidates of this "
             "answer, or leave it empty for a step no listed component carries.",
             CARRIER_MISPLACED: "Give carried_by only on a top-level METHOD_STEP; leave it "
-            "empty everywhere else.",
+            "empty everywhere else: drop the tie and keep the candidate's kind (a part is "
+            "never made a step to keep a tie).",
             TOO_MANY_TOP_LEVEL: "Give the further parts a parent_id naming the top-level "
             "part they belong to; never merge or drop a part, and keep every combination.",
             WHOLE_IDEA_COUNT: "Keep every part, step and sentence as they are; give exactly "
@@ -771,13 +772,18 @@ class AlphaSemanticRunner(SemanticRunner):
             answer = TypedDecomposition.model_validate_json(canonical_json(data), strict=True)
             idea = _context_idea(context)
             # A candidate a part-scope refusal named (framing or summary) may go, as
-            # ADR-114 lets it; so may one failing its own grounding (an invented part).
+            # ADR-114 lets it; so may one a grounding refusal names by its own statement
+            # or quotes (an invented part). Only in its own baseline (typed_kept_faults).
             named = (
                 frozenset(f.mcu_id for f in scope_flags(plain(answer), idea))
                 if isinstance(error, _ScopeRejection)
                 else frozenset[str]()
             )
-            ungrounded = ungrounded_ids(answer, idea.original_input)
+            ungrounded = (
+                ungrounded_ids(answer, idea.original_input)
+                if isinstance(error, GroundingError)
+                else frozenset[str]()
+            )
         except ValueError:
             return None  # unreadable: nothing of it can be held
         return HeldAnswer(answer, str(error), named, ungrounded)
