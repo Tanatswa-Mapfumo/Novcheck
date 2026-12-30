@@ -35,6 +35,7 @@ async def search(
     fail=False,
     fail_once=False,
     fail_from=None,
+    fail_at=(),
     refuse_first=0,
     first="openalex",
     requests=24,
@@ -73,6 +74,8 @@ async def search(
         if asked <= refuse_first:
             return httpx.Response(400)
         if fail_from is not None and asked >= fail_from:
+            return httpx.Response(503)
+        if asked in fail_at:
             return httpx.Response(503)
         if fail or (fail_once and len(sent) == 1):
             return httpx.Response(503)
@@ -191,6 +194,24 @@ async def test_titles_alone_never_cost_a_later_part_its_first_documents(tmp_path
     kept = [c for b in result.batches for c in b.candidates]
     assert {c.mcu_id for c in kept} == set(ALL)
     assert {c.mcu_id for c in kept if c.raw_metadata.get("abstract")} == set(ALL) - {ALL[4]}
+
+
+@pytest.mark.parametrize(
+    ("parts", "trouble"),
+    [
+        (8, {"empty": ALL[7:]}),
+        (7, {"empty": ALL[6:7]}),
+        (8, {"fail_at": (8, 9, 10), "attempts": 3}),
+        (8, {"fail_from": 6}),
+    ],
+)
+async def test_a_part_with_nothing_goes_before_parts_with_titles(tmp_path, parts, trouble) -> None:
+    units, titles = ALL[:parts], ALL[: 6 if parts == 7 else 5]
+    result, _ = await search(tmp_path, needs_text=True, units=units, titles_only=titles, **trouble)
+    kept = [c for b in result.batches for c in b.candidates]
+    assert {c.mcu_id for c in kept} == set(units)
+    last = [c for c in kept if c.mcu_id == units[-1]]
+    assert any(c.raw_metadata.get("abstract") for c in last)
 
 
 @pytest.mark.parametrize("parts", [3, 5, 8])
