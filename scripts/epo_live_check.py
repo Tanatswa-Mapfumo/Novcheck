@@ -45,6 +45,10 @@ WORDS = "solar panel cleaning robot"
 CUT_OFF = date(2015, 6, 30)
 
 
+class BadFile(ValueError):
+    """Its text is one of the fixed ones below, so it can be printed."""
+
+
 class PrivateValue:
     def __init__(self, value: str) -> None:
         self._value = value
@@ -64,18 +68,22 @@ def read_credentials(path: Path) -> tuple[PrivateValue, PrivateValue]:
         or stat.S_IMODE(info.st_mode) & 0o077
         or info.st_uid != os.getuid()
     ):
-        raise ValueError("credentials file must be your own plain file, readable by you alone")
+        raise BadFile("credentials file must be your own plain file, readable by you alone")
     found: dict[str, str] = {}
-    for line in path.read_text(encoding="utf-8").splitlines():
+    try:
+        text = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:  # its message would quote a byte of the file
+        raise BadFile("credentials file must be plain UTF-8 text") from None
+    for line in text.splitlines():
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         name, _, value = line.partition("=")
         name, value = name.strip(), value.strip().strip("\"'")
         if name not in NAMES or name in found or not value:
-            raise ValueError(f"credentials file must hold exactly {' and '.join(NAMES)}")
+            raise BadFile(f"credentials file must hold exactly {' and '.join(NAMES)}")
         found[name] = value
     if set(found) != set(NAMES):
-        raise ValueError(f"credentials file must hold exactly {' and '.join(NAMES)}")
+        raise BadFile(f"credentials file must hold exactly {' and '.join(NAMES)}")
     return PrivateValue(found[NAMES[0]]), PrivateValue(found[NAMES[1]])
 
 
@@ -236,9 +244,11 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         return asyncio.run(run(args.credentials))
-    except (OSError, ValueError) as error:
-        print(f"REFUSED: {error if isinstance(error, ValueError) else type(error).__name__}")
-        return 2
+    except BadFile as error:
+        print(f"REFUSED: {error}")
+    except Exception as error:  # noqa: BLE001 - only its kind: its text could quote a value
+        print(f"STOPPED: {type(error).__name__}")
+    return 2
 
 
 if __name__ == "__main__":
