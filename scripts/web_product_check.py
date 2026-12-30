@@ -5,25 +5,28 @@ same card may cover it and ``web_live_check.py``, each with its own record.
     python scripts/web_product_check.py template --evidence-root KIT/alpha-evidence
     python scripts/web_product_check.py run --approval-record RECORD.json --i-approve-paid-check
 
-Everything that decides the answer stands in this file and is part of the record: the ten
-kinds of product, the four well-known products expected for each, the counting rule and the
-line. None of it comes from an idea, a test idea or a run. At the price of 29 December 2026
-(0.75 dollars per 1,000 searches) it costs 0.0075 dollars.
+Everything that decides the answer stands in this file: the ten kinds of product, the four
+well-known names expected for each, the counting rule and the line. The record holds the hash
+of this file and of ``web_live_check.py``, whose helpers it uses, so a change in either needs
+a new record. None of it comes from an idea, a test idea or a run. At the price of 29 December
+2026 (0.75 dollars per 1,000 searches) it costs 0.0075 dollars.
 
-THE COUNTING RULE. A product counts as found when its name stands, word for word, in the
-title or the page text of at least one result of its own search. Upper case, accents,
-apostrophes and hyphens make no difference; a part of a longer word does not count. The
-service's snippet and summary do not count, because they may not be the page's own words;
-what they alone would add is shown beside it.
+THE COUNTING RULE. A name counts as found when it stands in the title or the page text of at
+least one result of its own search. Its letters must be the same and in the same order, and it
+must not be part of a longer word. Upper case, accents and trade marks make no difference, nor
+does what stands between the parts of a name: "Magna-Tiles", "MagnaTiles" and "Magna Tiles" are
+one. Two names have a second spelling in the list. The service's snippet and summary do not
+count, because they may not be the page's own words; what they alone would add is shown.
 
 THE LINE. The service finds products well enough only if BOTH hold: at least 24 of the 40
-products are found, and at least 8 of the 10 kinds have 2 or more of their 4. Below either,
-the web step does not count products with this service. If a search went unanswered and
-could still change the answer, it is "cannot tell" (null). So it is if the rule itself looks
-too loose: when more than 2 of the 40 names turn up in the results of the next kind.
+names are found, and at least 8 of the 10 kinds have 2 or more of their 4. Below either, the
+web step does not count products with this service. The answer is "cannot tell" (null), with
+the reason, when a search went unanswered and could still change it, when results came but none
+had page text, or when the line is met but more than 4 names turned up in searches for other
+kinds, because the rule may then be too loose.
 
-What a yes does NOT show: that small, new or unnamed products are found. Famous ones are the
-easy case. A no is the stronger answer.
+What a yes does NOT show: that small, new or unnamed products are found. Most of the names are
+brands, one page can name several, and famous ones are the easy case.
 
 It prints counts and the names from this file only: no page text, no address, no key. The
 card, the kit's own folders, the ceiling, the journal and the spend file work as in
@@ -35,6 +38,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import html
 import json
 import re
 import sys
@@ -50,6 +54,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:  # run as a file: the first check's helpers are beside it
     sys.path.insert(0, str(ROOT))
 
+from scripts import web_live_check  # noqa: E402
 from scripts.web_live_check import (  # noqa: E402
     PRICE_USD,
     URL,
@@ -63,7 +68,7 @@ from scripts.web_live_check import (  # noqa: E402
 KIND = "web-product-check-v1"
 COUNT = 20
 PRODUCTS: dict[str, tuple[str, str, str, str]] = {
-    "turntable for vinyl records": ("Audio-Technica", "Technics", "Rega", "Pro-Ject"),
+    "turntable for vinyl records": ("Audio-Technica", "Technics", "Rega", "Thorens"),
     "model railway starter set": ("Hornby", "Märklin", "Bachmann", "Lionel"),
     "clip-on guitar tuner": ("Snark", "PolyTune", "Korg", "D'Addario"),
     "magnetic building tiles for children": (
@@ -79,19 +84,18 @@ PRODUCTS: dict[str, tuple[str, str, str, str]] = {
     "watercolour paint set": ("Winsor & Newton", "Schmincke", "Daniel Smith", "Sennelier"),
     "folding pocket multi-tool": ("Leatherman", "Victorinox", "Gerber", "SOG"),
 }
+SECOND_SPELLING = {"Märklin": "Maerklin", "Winsor & Newton": "Winsor and Newton"}
 LEAST_FOUND = 24  # of the 40
 LEAST_IN_A_KIND = 2  # of its 4
 LEAST_KINDS = 8  # of the 10
-MOST_STRAY = 2  # names found in the results of the next kind
+MOST_STRAY = 4  # names found in searches for other kinds
 MAX_USD = 0.008
 
 
 def digest() -> str:
-    """Of all that decides the answer, the rule's own words included."""
-    line = [LEAST_FOUND, LEAST_IN_A_KIND, LEAST_KINDS, MOST_STRAY]
-    return hashlib.sha256(
-        json.dumps([__doc__, URL, COUNT, list(PRODUCTS.items()), line]).encode()
-    ).hexdigest()
+    """Of the code itself: the list, the rule, the line and the helpers."""
+    files = (Path(__file__), Path(web_live_check.__file__))
+    return hashlib.sha256(b"\0".join(path.read_bytes() for path in files)).hexdigest()
 
 
 def template(evidence_root: Path) -> dict[str, Any]:
@@ -101,7 +105,7 @@ def template(evidence_root: Path) -> dict[str, Any]:
         "kind": KIND,
         "searches": len(PRODUCTS),
         "max_spend_usd": MAX_USD,
-        "searches_sha256": digest(),
+        "script_sha256": digest(),
         "kit_sha256": kit_of(evidence_root),
     }
 
@@ -120,57 +124,77 @@ def approved(path: Path, evidence_root: Path) -> tuple[bytes, str]:
     return data, card
 
 
-def words(text: object) -> str:
-    """The text's words in one form, with a space on both sides."""
-    folded = unicodedata.normalize("NFKD", str(text or "")).casefold()
-    plain = "".join(c for c in folded if not unicodedata.combining(c))
-    return f" {' '.join(re.findall(r'[^\W_]+', re.sub(r"['\u2018\u2019]", '', plain)))} "
+def plain(text: object) -> str:
+    """Without accents, trade marks and the codes a web page writes for a sign."""
+    decoded = html.unescape(html.unescape(str(text or "")))
+    folded = unicodedata.normalize("NFKD", re.sub("[\u2122\u00ae\u00a9]", " ", decoded))
+    return "".join(c for c in folded if not unicodedata.combining(c))
+
+
+def pattern(name: str) -> re.Pattern[str]:
+    """The name's parts in order, with at most three signs or spaces between them."""
+    spellings = [name, *([SECOND_SPELLING[name]] if name in SECOND_SPELLING else [])]
+    parts = [re.findall(r"[A-Z][a-z]+|[A-Z]+|[a-z]+", plain(s)) for s in spellings]
+    either = "|".join("[^a-z0-9]{0,3}".join(p).casefold() for p in parts)
+    return re.compile(f"(?<![a-z0-9])(?:{either})(?![a-z0-9])")
 
 
 def names_in(
     rows: list[dict[str, Any]], fields: tuple[str, ...], names: tuple[str, ...]
 ) -> set[str]:
-    texts = [words(row.get(field)) for row in rows for field in fields]
-    return {name for name in names if any(words(name) in text for text in texts)}
+    texts = [plain(row.get(field)).casefold() for row in rows for field in fields]
+    return {n for n in names if any(pattern(n).search(text) for text in texts)}
 
 
 def describe(kind: str, results: list[Any]) -> dict[str, Any]:
-    rows = [r for r in results if isinstance(r, dict)]
-    kinds = list(PRODUCTS)
-    others = PRODUCTS[kinds[(kinds.index(kind) + 1) % len(kinds)]]
+    if not all(isinstance(r, dict) for r in results):
+        raise ValueError("a result in another form")  # unanswered, not "found nothing"
     names, own = PRODUCTS[kind], ("title", "content")
-    found = names_in(rows, own, names)
+    others = tuple(n for k, four in PRODUCTS.items() if k != kind for n in four)
+    found = names_in(results, own, names)
     return {
-        "results": len(rows),
-        "with_page_text": sum(bool(str(r.get("content") or "").strip()) for r in rows),
+        "results": len(results),
+        "with_page_text": sum(bool(str(r.get("content") or "").strip()) for r in results),
         "found": sorted(found),
-        "in_a_title": len(names_in(rows, ("title",), names)),
-        "only_in_snippet_or_summary": sorted(names_in(rows, ("snippet", "summary"), names) - found),
-        "names_of_the_next_kind": len(names_in(rows, own, others)),
+        "in_a_title": len(names_in(results, ("title",), names)),
+        "only_in_snippet_or_summary": sorted(
+            names_in(results, ("snippet", "summary"), names) - found
+        ),
+        "names_of_other_kinds": len(names_in(results, own, others)),
     }
 
 
 def verdict(found: dict[str, dict[str, Any]]) -> dict[str, Any]:
-    """The line, applied to what was answered. An unanswered search leaves the answer open
-    only if it could still change it."""
+    """The line, applied to what was answered. A no stands when nothing still open could
+    lift it; a yes needs every search."""
     got = [len(row["found"]) for row in found.values()]
     unanswered = len(PRODUCTS) - len(found)
     total, kinds = sum(got), sum(n >= LEAST_IN_A_KIND for n in got)
-    stray = sum(row["names_of_the_next_kind"] for row in found.values())
+    stray = sum(row["names_of_other_kinds"] for row in found.values())
+    no_text = any(row["results"] for row in found.values()) and not any(
+        row["with_page_text"] for row in found.values()
+    )
     answer: bool | None = None
-    if stray <= MOST_STRAY:
-        if total >= LEAST_FOUND and kinds >= LEAST_KINDS:
-            answer = True
-        elif total + 4 * unanswered < LEAST_FOUND or kinds + unanswered < LEAST_KINDS:
-            answer = False
+    reason: str | None = None
+    if no_text:
+        reason = "results came, but none had page text"
+    elif total + 4 * unanswered < LEAST_FOUND or kinds + unanswered < LEAST_KINDS:
+        answer = False
+    elif unanswered:
+        reason = "a search went unanswered"
+    elif stray > MOST_STRAY:
+        reason = "too many names of other kinds: the rule may be too loose"
+    else:
+        answer = True
     return {
         "finds products well enough": answer,
-        "products_found": total,
+        "why it cannot tell": reason,
+        "names_found": total,
         "of": sum(len(names) for names in PRODUCTS.values()),
         "kinds_with_two_or_more": kinds,
         "kinds": len(PRODUCTS),
         "searches_unanswered": unanswered,
-        "names_of_the_next_kind": stray,
+        "names_of_other_kinds": stray,
     }
 
 
