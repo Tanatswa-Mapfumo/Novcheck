@@ -109,3 +109,23 @@ def test_a_loose_or_odd_file_is_refused_without_its_values(
     code, seen = run(monkeypatch, credentials(tmp_path, text, mode))
     out = capsys.readouterr().out
     assert code == 2 and seen == [] and KEY not in out and SECRET not in out
+
+
+def test_a_file_that_is_not_text_is_refused_without_a_byte_of_it(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    path = credentials(tmp_path)
+    path.write_bytes(path.read_bytes() + b"\xff")
+    code, seen = run(monkeypatch, path)
+    out = capsys.readouterr().out
+    assert code == 2 and seen == []
+    assert out == "REFUSED: credentials file must be plain UTF-8 text\n"
+
+
+def test_an_unexpected_error_shows_only_its_kind(tmp_path, monkeypatch, capsys) -> None:
+    def broken(path):
+        raise ValueError(KEY)
+
+    monkeypatch.setattr(epo_live_check, "read_credentials", broken)
+    code, _ = run(monkeypatch, credentials(tmp_path))
+    assert code == 2 and capsys.readouterr().out == "STOPPED: ValueError\n"
