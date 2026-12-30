@@ -13,7 +13,7 @@ contract, so every later step reads what it reads today.
 Without the rule nothing here runs (decomposition-a/b-v4 stay byte-identical).
 """
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Literal
 
@@ -68,21 +68,23 @@ to list "a step of its operation" as a candidate; everything else above still ap
    list of the whole-idea combination with the ids it involves, or a METHOD_STEP
    candidate whose carried_by lists the ids of the COMPONENT candidates that carry it.
    Either way it is attached to the idea as a whole and is not judged as a part of its
-   own. A step no listed COMPONENT carries is a METHOD_STEP with carried_by empty and
-   stays a part, whatever the idea's kind (a step of making a material, or of a
-   method, stays a part). Only a METHOD_STEP has carried_by.
+   own, except when the idea has only one other candidate: then the step stays a part
+   and the two are stated with the whole-idea combination. A step no listed COMPONENT
+   carries is a METHOD_STEP with carried_by empty and stays a part, whatever the idea's
+   kind (a step of making a material, or of a method, stays a part). Only a METHOD_STEP
+   has carried_by.
 4. A host and what runs in it is one part (a timer running in a microcontroller is the
    timer, with the microcontroller as a feature). When the idea gives the host its own
    job, that job is a behaviour of the same part.
 5. Combinations: exactly one combination has whole_idea true; its members are every
    top-level candidate. A single top-level candidate is only for an idea that really is
-   one part with nothing under it; then there is no whole-idea combination. An idea with
-   two or more parts in all is stated as those parts plus the whole-idea combination,
-   never as one part that holds the others. A combination may name any candidate: a
-   sub-part is read as its parent and an attached step as the components that carry
-   it. Add another combination only for a sub-assembly the idea itself calls new.
-   "What is new", "how the parts work together" and "the architecture" are the
-   whole-idea combination.
+   one part with nothing under it and no step; then there is no whole-idea
+   combination. An idea with two or more parts in all is stated as those parts plus
+   the whole-idea combination, never as one part that holds the others. A combination
+   may name any candidate: a sub-part is read as its parent and an attached step as the
+   components that carry it. Add another combination only for a sub-assembly the idea
+   itself calls new. "What is new", "how the parts work together" and "the
+   architecture" are the whole-idea combination.
 6. Limit: at most 8 top-level candidates (attached steps and sub-parts not counted).
    This is a limit, not a target: never merge or drop parts to meet it. When the idea
    has more, and only then, give the further parts a parent_id naming a top-level
@@ -149,6 +151,10 @@ OPERATION_ELSEWHERE = "typed: operation steps outside the whole-idea combination
 OPERATION_UNKNOWN_ID = "typed: an operation step involves an unknown candidate"
 RESERVED_FEATURE_ID = "typed: a feature id uses a reserved prefix"
 FOLD_REFUSED = "typed: the folded reading does not hold together"
+# Build thread rulings of 30 Dec 00:05: after a rejected v5 answer, the next one keeps
+# every behaviour and operation sentence, every kind and every tie (unless the refusal
+# named it), so a re-ask never eases a verdict or attaches a part.
+TYPED_NOT_KEPT = "typed: something of an earlier answer was not kept"
 TYPED_MESSAGES = (
     QUOTE_NOT_IN_INPUT,
     TOO_MANY_TOP_LEVEL,
@@ -163,6 +169,7 @@ TYPED_MESSAGES = (
     OPERATION_UNKNOWN_ID,
     RESERVED_FEATURE_ID,
     FOLD_REFUSED,
+    TYPED_NOT_KEPT,
 )
 _RESERVED = ("behaviour:", "sub:", "step:", "field:", "assembly:")
 _FIELDS = ("mechanism", "purpose", "object_or_target", "intended_effect", "context")
@@ -190,6 +197,34 @@ def plain(answer: TypedDecomposition) -> MCUDecomposition:
             for k in answer.combinations
         ),
     )
+
+
+def retention_view(answer: TypedDecomposition) -> MCUDecomposition:
+    """ADR-114's retention reads a typed answer as v4 does (``plain``), except that a
+    combination naming a part also holds that part's sub-parts and the attached steps
+    it carries, as the fold reads them. So an answer that nests a part under one already
+    in a combination still states that combination (the TOO_MANY_TOP_LEVEL way out)."""
+    flat = plain(answer)
+    attached = {c.mcu.mcu_id: c.carried_by for c in attached_steps(answer)}
+    combinations: list[CombinationCandidate] = []
+    for k in flat.combinations:
+        members = list(k.combination.member_ids)
+        for c in answer.candidates:
+            cid = c.mcu.mcu_id
+            if cid in members:
+                continue
+            if (c.parent_id is not None and c.parent_id in members) or (
+                cid in attached and set(attached[cid]) & set(members)
+            ):
+                members.append(cid)
+        combinations.append(
+            k.model_copy(
+                update={
+                    "combination": k.combination.model_copy(update={"member_ids": tuple(members)})
+                }
+            )
+        )
+    return flat.model_copy(update={"combinations": tuple(combinations)})
 
 
 def attached_steps(answer: TypedDecomposition) -> tuple[TypedCandidate, ...]:
@@ -753,6 +788,10 @@ def fold_with_notes(
             if (r.subject, r.relation, r.object) not in seen:
                 seen.add((r.subject, r.relation, r.object))
                 links.append(r)
+        # Counted before the same-words merge (confirmation minor): an operation sentence
+        # that merges into a statement is still a step, for the record and mark 3b.
+        behaviour_count = sum(1 for f in features if f.feature_id.startswith("behaviour:"))
+        step_count = sum(1 for f in features if f.feature_id.startswith("step:"))
         features, _ = _one_feature_per_words(fid, features, [], notes)
         combination = group.first.combination.model_copy(
             update={
@@ -764,8 +803,6 @@ def fold_with_notes(
         combinations.append(CombinationCandidate(combination=combination, source_support=support))
         # On the row that stands: how many of its features are behaviours and how many
         # are steps' (operation sentences and attached steps' facts).
-        behaviour_count = sum(1 for f in features if f.feature_id.startswith("behaviour:"))
-        step_count = sum(1 for f in features if f.feature_id.startswith("step:"))
         for cid in group.ids:
             rows.append(
                 TypedRow(
@@ -846,3 +883,85 @@ def idea_kind_note(records: dict[str, dict[str, object]]) -> dict[str, object]:
     used to choose a reading)."""
     kinds = {task: str(record.get("idea_kind", "")) for task, record in records.items()}
     return {"idea_kinds": kinds, "idea_kind_differs": len(set(kinds.values())) > 1}
+
+
+NESTING_REFUSALS = (TOO_MANY_TOP_LEVEL, ONE_PARENT_TOO_MANY)  # the two that ask for nesting
+
+
+def typed_kept_faults(
+    rejected: Sequence[tuple[TypedDecomposition, str, frozenset[str]]],
+    answer: TypedDecomposition,
+    original: str,
+) -> tuple[tuple[str, str], ...]:
+    """What a later answer lost of the rejected v5 answers before it (each with the
+    message that refused it and the candidates a part-scope refusal named, which are
+    left to ADR-114), beyond ADR-114's candidate retention: the Mac's five points
+    as ruled on 30 Dec (kind of fault, an id of a rejected answer; never idea text).
+
+    - SENTENCE: a behaviour or operation sentence of a rejected answer that is an exact
+      excerpt of the input no longer stands as a behaviour of some candidate or as an
+      operation sentence. One that is not an excerpt (what QUOTE_NOT_IN_INPUT names) may
+      change or go: EXEMPT, recorded.
+    - QUOTE: a candidate's source quote that is an excerpt of the input is no candidate's
+      quote now (one that is not an excerpt may go: EXEMPT).
+    - QUESTION: an open question or global unknown is no question or unknown now.
+    - KIND: a kept candidate (same id, else same statement) became a METHOD_STEP.
+    - TIE: it gained carried_by.
+    - PARENT: it gained a parent_id, unless a refusal so far asked for nesting
+      (TOO_MANY_TOP_LEVEL, ONE_PARENT_TOO_MANY).
+    The baseline for KIND, TIE and PARENT is the first rejected answer that held the
+    candidate, as ADR-114's first re-asked answer is."""
+    faults: list[tuple[str, str]] = []
+    stands = {b for c in answer.candidates for b in c.behaviours}
+    stands |= {s.quote for k in answer.combinations for s in k.operation}
+    quotes = {q for c in answer.candidates for q in c.source_support}
+    questions = {q for c in answer.candidates for q in c.unresolved_questions}
+    questions |= set(answer.global_unknowns)
+    nesting = any(message in NESTING_REFUSALS for _, message, _ in rejected)
+    for earlier, _, named in rejected:
+        for c in earlier.candidates:
+            cid = c.mcu.mcu_id
+            if cid in named:
+                continue  # a part-scope refusal named it: ADR-114 holds it its own way
+            for b in c.behaviours:
+                if b not in original:
+                    faults.append(("EXEMPT", cid))
+                elif b not in stands:
+                    faults.append(("SENTENCE", cid))
+            for q in c.source_support:
+                if q not in original:
+                    faults.append(("EXEMPT", cid))
+                elif q not in quotes:
+                    faults.append(("QUOTE", cid))
+            if any(q not in questions for q in c.unresolved_questions):
+                faults.append(("QUESTION", cid))
+        for k in earlier.combinations:
+            for step in k.operation:
+                if step.quote not in original:
+                    faults.append(("EXEMPT", k.combination.combination_id))
+                elif step.quote not in stands:
+                    faults.append(("SENTENCE", k.combination.combination_id))
+        if any(q not in questions for q in earlier.global_unknowns):
+            faults.append(("QUESTION", "global_unknowns"))
+    by_id = {c.mcu.mcu_id: c for c in answer.candidates}
+    by_statement = {_fold_words(c.mcu.statement): c for c in answer.candidates}
+    pinned: set[str] = set()
+    for earlier, _, named in rejected:
+        for c in earlier.candidates:
+            if c.mcu.mcu_id in named:
+                continue
+            now = by_id.get(c.mcu.mcu_id) or by_statement.get(_fold_words(c.mcu.statement))
+            if now is None or now.mcu.mcu_id in pinned:
+                continue  # ADR-114's candidate retention holds what it stated
+            pinned.add(now.mcu.mcu_id)
+            if now.kind == "METHOD_STEP" and c.kind != "METHOD_STEP":
+                faults.append(("KIND", c.mcu.mcu_id))
+            if now.carried_by and not c.carried_by:
+                faults.append(("TIE", c.mcu.mcu_id))
+            if now.parent_id is not None and c.parent_id is None and not nesting:
+                faults.append(("PARENT", c.mcu.mcu_id))
+    return tuple(dict.fromkeys(faults))
+
+
+def _fold_words(text: str) -> str:
+    return " ".join(text.casefold().split())

@@ -755,9 +755,10 @@ def _typed_split_lines(notice: BackgroundNotice | None) -> list[str]:
         "(how a part acts or must not act toward other parts) was attached the same way, "
         "to your idea as a whole: a source showing your idea has to show it, while the "
         "part is judged on its own statement and features. Parts beyond the limit of 8 "
-        "are sub-parts of the part named on their line: a part with sub-parts is judged "
-        "as a group, so it is harder to find as already existing until each sub-part's "
-        "own element test; combinations across two parents were not judged.",
+        "are sub-parts of the part named on their line: these sub-parts are judged "
+        "together with their parent as one group, so the group is harder to find as "
+        "existing; each gets its own test once the element test is built. Combinations "
+        "across two parents were not judged.",
         "",
     ]
     if notice.typed_split_unreadable:

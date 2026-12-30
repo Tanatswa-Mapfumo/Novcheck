@@ -1187,3 +1187,16 @@ def test_f4_a_link_end_is_never_merged_away():
     assert [(r.subject, r.object) for r in filt.mcu.relationships] == [
         ("sub:mcu_carbon:f_a", "sub:mcu_carbon:f_b")
     ]
+
+
+def test_an_operation_sentence_merged_into_a_statement_still_counts_as_a_step():
+    """Confirmation minor: the whole idea's step count is taken before the same-words
+    merge, so mark 3b and the reader still see the step."""
+    data = answer()
+    data["combinations"].append(combo("comb_again", list(BASE), [DRAW]))
+    folded, rows, notes = fold_with_notes(typed(data))
+    assert ("step:A:1", "assembly:A:comb_again:statement") in {
+        (n.item_id, n.same_as) for n in notes if n.same_as
+    }
+    whole = next(r for r in rows if r.item_id == "comb_whole")
+    assert (whole.steps, whole.behaviours) == (1, 1)
