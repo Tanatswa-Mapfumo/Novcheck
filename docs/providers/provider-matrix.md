@@ -90,6 +90,12 @@ Exclusion needs explicit semantic rationale and input support; unsupported exclu
 remain UNRESOLVED. Textual grounding does not prove semantic incompatibility, so the
 independent critic must review exclusions too.
 
+## EPO Open Patent Services (Proposed, not registered)
+
+`providers/epo_ops.py` (ADR-151) searches patent titles and abstracts, one page of 25 a
+query, at most ten searches a minute. It needs a free key and secret. No run can select
+it, and it has not met the live service: `scripts/epo_live_check.py` does that first.
+
 ## Official API references
 
 Checked 2026-09-27; these are provider capabilities, not claims of corpus completeness:
