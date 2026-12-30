@@ -3,6 +3,7 @@
 - Status: **Proposed**. Built at 0 paid calls and without a key. NOT approved. It is not registered on any path a run can take, so it changes no run. Wiring it in is ADR-152, after the live check.
 - Branch: `claude/v12-search-epo`, on `claude/v11-source-guard` (ADR-136 and ADR-137).
 - Date: 29 December 2026.
+- Changed by ADR-152: only an English abstract counts as text to compare; every number seen is noted with its family, so an exclusion can work on the whole family; one family takes one place over all searches of a run.
 
 ## Context
 
