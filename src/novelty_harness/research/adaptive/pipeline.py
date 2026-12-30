@@ -669,35 +669,54 @@ async def run_adaptive_research(
             other_sources = {action_key(a) for a in held}
             not_sent = len(held)
             failures = 0  # of the first source, in a row
-            while initial or held:
+            # Queries for other sources that wait until each branch had its first one.
+            waiting: list[ResearchAction] = []
+
+            def branch_to_come() -> bool:
+                return any(
+                    a.provider_name == first_source and branch_of(a) not in asked for a in initial
+                )
+
+            while initial or held or waiting:
+                if waiting and not branch_to_come():
+                    initial, waiting = waiting + initial, []
                 if not initial:  # ADR-155: the rest goes only to branches still without a result
                     initial = [a for a in held if not found(branch_of(a))]
                     held.clear()
                     continue
-                pending_initial = len(initial)
+                pending_initial = len(initial) + len(waiting)
                 action = initial.pop(0)
                 requests = usage.provider_calls
                 await execute(action, screening=True)
                 if action_key(action) in other_sources and usage.provider_calls > requests:
                     not_sent -= 1
-                if not held or action.provider_name != first_source:
+                if action.provider_name != first_source:
                     continue
                 key, code = branch_of(action), failure_codes.get(action_key(action))
+                first_time = key not in asked
+                asked.add(key)
+                if not held and not waiting:
+                    continue
                 failures = failures + 1 if code in SOURCE_IS_DOWN else 0
-                if (code is not None or key not in asked) and not found(key):
+                if (code is not None or first_time) and not found(key):
                     same = [a for a in held if a.query_id == action.query_id]
                     held = [a for a in held if a not in same]
-                    initial = same + initial
-                asked.add(key)
+                    if code is None and any(
+                        (c.mcu_id, c.evidence_family) == key for b in batches for c in b.candidates
+                    ):  # titles only: they took document slots, so later branches go first
+                        waiting += same
+                    else:
+                        initial = same + initial
                 if failures == FAILURES_BEFORE_SOURCES_SWAP:
                     # It is down: branches without a result go to the other sources now, and
                     # its own queries are tried last.
                     initial = [
                         *(a for a in initial if a.provider_name != first_source),
+                        *waiting,
                         *(a for a in held if not found(branch_of(a))),
                         *(a for a in initial if a.provider_name == first_source),
                     ]
-                    held = [a for a in held if found(branch_of(a))]
+                    held, waiting = [a for a in held if found(branch_of(a))], []
             pending_initial = None
         terminal: dict[tuple[str, EvidenceFamily], StopAssessment] = {}
         while True:

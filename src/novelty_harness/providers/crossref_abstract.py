@@ -120,7 +120,10 @@ def _plain(markup: str, names: frozenset[str] | None) -> str:
 
 def _fence(tag: str) -> list[_Piece]:
     """The brackets and the separator a MathML fence draws; "(", ")" and "," if not given."""
-    given = dict(re.findall(r"\b(open|close|separators)\s*=\s*[\"']([^\"']*)", html.unescape(tag)))
+    found = re.findall(
+        r"\b(open|close|separators)\s*=\s*(?:[\"']([^\"']*)|([^\s>\"']+))", html.unescape(tag)
+    )
+    given = {name: quoted or bare for name, quoted, bare in found}
     return [("", given.get(k, v)) for k, v in (("open", "("), ("close", ")"), ("separators", ","))]
 
 
@@ -138,7 +141,7 @@ def _render(name: str, pieces: Sequence[_Piece]) -> str:
         return " ".join(p.strip() for p in parts)
     if name == "mfenced":  # its first three pieces are its brackets and separator
         (_, opened), (_, shut), (_, between) = pieces[:3]
-        inside = [text.strip() for kind, text in pieces[3:] if kind and text.strip()]
+        inside = [text.strip() for _, text in pieces[3:] if text.strip()]
         return opened + f"{between[:1].strip()} ".join(inside) + shut
     if name in {"msqrt", "mroot"}:
         return f"sqrt({' '.join(p.strip() for p in parts)})" if name == "msqrt" else " ".join(parts)
