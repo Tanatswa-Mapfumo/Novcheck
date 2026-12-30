@@ -5,6 +5,7 @@ recording, so these tests prove the code against that description, not the servi
 
 import base64
 import json
+import pickle
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
@@ -13,6 +14,8 @@ import pytest
 
 from novelty_harness.application.evidence_phase5 import Phase5EvidenceComponents
 from novelty_harness.domain.enums import EvidenceFamily
+from novelty_harness.evidence.normalization.models import CanonicalIdentifiers
+from novelty_harness.evidence.pipeline import _identifier_overlap
 from novelty_harness.ports.models import SearchQuery
 from novelty_harness.ports.retrieval import NativeRetrievalProvider
 from novelty_harness.ports.retrieval_audit import BudgetedRetrievalProvider, BudgetExhausted
@@ -30,7 +33,7 @@ from novelty_harness.research.fusion.clustering import cluster_candidates
 from novelty_harness.research.models import SearchIntent
 from novelty_harness.research.query_taxonomy import QueryFamily
 from novelty_harness.research.retrieval.executor import strategy_for
-from novelty_harness.research.source_guard import SourceGuard
+from novelty_harness.research.source_guard import SourceGuard, parse_exclusions
 from novelty_harness.runtime.artifacts.writer import RunArtifactWriter
 from novelty_harness.runtime.tracing.sinks import InMemoryTraceSink
 from novelty_harness.web.assessment import MetadataOnlyResolver
@@ -415,3 +418,45 @@ async def test_the_evidence_step_reads_a_patent_as_a_patent(tmp_path) -> None:
     assert source.source_type.value == "PATENT"
     assert source.dates.model_dump(mode="json")["patent_priority_date"] == "2014-11-03"
     assert len(evidence.passages) == 3  # every patent with an abstract
+
+
+def shared_identity(one: str, two: str) -> bool:
+    return _identifier_overlap(
+        CanonicalIdentifiers(patent_numbers=(one,)), CanonicalIdentifiers(patent_numbers=(two,))
+    )
+
+
+def test_two_forms_of_one_patent_are_joined_and_two_patents_are_not() -> None:
+    assert shared_identity("EP9000001", "EP9000001A1")
+    assert not shared_identity("EP9000001", "EP9000003A1")
+
+
+async def test_an_exclusion_works_in_every_form_of_the_number() -> None:
+    for name in ("EP9000001", "ep 9000001 b1", "JP09000004"):
+        adapter = provider(Service())
+        adapter.set_source_guard(SourceGuard(AS_OF, parse_exclusions(name)))
+        left = numbers(await retrieve(adapter))
+        gone = "JPH09000004A" if name.startswith("JP") else "EP9000001A1"
+        assert gone not in left and len(left) == 3, name
+
+
+async def test_it_has_its_http_runtime_for_itself() -> None:
+    adapter = provider(Service())
+    ask = {"query_id": "qry_1", "method": "GET", "endpoint": "https://a.example/x"}
+    with pytest.raises(RuntimeError, match="reserved"):
+        await adapter.runtime.request(provider="openalex", **ask)
+    with pytest.raises(ValueError, match="its own"):
+        EpoOpsProvider(adapter.runtime, key=Value(KEY), secret=Value(SECRET))
+    used = HTTPRuntime(httpx.AsyncClient(transport=httpx.MockTransport(Service())))
+    await used.request(provider="openalex", **ask)
+    with pytest.raises(ValueError, match="its own"):
+        EpoOpsProvider(used, key=Value(KEY), secret=Value(SECRET))
+
+
+async def test_the_token_hides_itself() -> None:
+    adapter = provider(Service())
+    await retrieve(adapter)
+    token = adapter._token
+    assert TOKEN not in f"{token} {token!r} {vars(adapter)}"
+    with pytest.raises(TypeError):
+        pickle.dumps(token)

@@ -244,6 +244,24 @@ def one_per_family(
     return chosen
 
 
+class _Token:
+    """The access token. Printed, copied into text or pickled, it shows nothing."""
+
+    __slots__ = ("_value", "until")
+
+    def __init__(self, value: str, until: float) -> None:
+        self._value, self.until = value, until
+
+    def header(self) -> str:
+        return "Bearer " + self._value
+
+    def __repr__(self) -> str:
+        return "Token(hidden)"
+
+    def __reduce__(self) -> str:
+        raise TypeError("the access token is not written anywhere")
+
+
 class EpoOpsProvider(NativeRequests):
     name = "epo_ops"
     compiler = EpoOpsCompiler()
@@ -256,9 +274,12 @@ class EpoOpsProvider(NativeRequests):
     )
 
     def __init__(self, runtime: HTTPRuntime, *, key: SecretSource, secret: SecretSource) -> None:
+        if runtime.attempts or runtime.request_guards or runtime.reserved_for is not None:
+            raise ValueError("the EPO provider needs an HTTP runtime of its own")
+        runtime.reserved_for = self.name
         super().__init__(runtime)
         self._key, self._secret = key, secret
-        self._token: tuple[str, float] | None = None
+        self._token: _Token | None = None
         self._pace = SECONDS_BETWEEN
         runtime.longest_waits[self.name] = LONGEST_WAIT
 
@@ -268,7 +289,7 @@ class EpoOpsProvider(NativeRequests):
     def headers(self) -> dict[str, str]:
         headers = {"User-Agent": "novcheck/0.1", "Accept": "application/xml"}
         if self._token is not None:
-            headers["Authorization"] = "Bearer " + self._token[0]
+            headers["Authorization"] = self._token.header()
         return headers
 
     async def retrieval_capabilities(self) -> RetrievalCapabilities:
@@ -293,7 +314,7 @@ class EpoOpsProvider(NativeRequests):
         """Fetch an access token when there is none or it is about to run out. This is one
         wire request like any other: guarded, counted and recorded, without its secrets."""
         now = self.runtime.clock().timestamp()
-        if self._token is not None and now < self._token[1]:
+        if self._token is not None and now < self._token.until:
             return
         self._token = None
         key, secret = self._key.resolve(), self._secret.resolve()
@@ -366,7 +387,7 @@ class EpoOpsProvider(NativeRequests):
                 result.call,
             )
         seconds = int(str(lasts)) if re.fullmatch(r"\d{1,6}", str(lasts)) else _TOKEN_SECONDS  # pyright: ignore[reportUnknownArgumentType]
-        self._token = (token, now + max(0, seconds - 60))
+        self._token = _Token(token, now + max(0, seconds - 60))
 
     def _read_throttle(self, result: HTTPResult) -> None:
         """OPS says after each answer how many searches a minute it now accepts."""
