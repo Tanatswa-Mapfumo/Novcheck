@@ -229,7 +229,7 @@ def _refused_as_lost(
 def _allowed(rejected: Data, loss: str) -> bool:
     """A parent may be gained only with a nesting finding on the baseline itself, whatever
     refused it first (more than 8 top-level parts, or one part holding more than 8)."""
-    return loss == "parent" and parent_findings(typed(rejected))[0]
+    return loss == "parent" and parent_findings(typed(rejected)).nesting
 
 
 @pytest.mark.parametrize("loss", LOSSES)
@@ -389,3 +389,37 @@ def test_a_bad_parent_may_be_mended_to_another_parent(tmp_path):
     _cand(mended, "mcu_carbon")["parent_id"] = "mcu_pump"
     result, requests = _go(tmp_path, [first, mended], TEXT)
     assert isinstance(result, TypedDecomposition) and len(requests) == 2
+
+
+def _loose_tied() -> Data:
+    from tests.unit.mcu.test_typed_decomposition import with_draw
+
+    data = with_draw(answer(), carried_by=("mcu_pump",))  # 8 top-level, the step attached
+    _cand(data, "mcu_draw")["carried_by"] = ["mcu_ghost"]  # CARRIER_UNKNOWN
+    return data
+
+
+def test_a_detach_actually_made_opens_nesting(tmp_path):
+    """Fourth confirmation M1: emptying the unknown tie detaches the step into a count
+    of 8; the TOO_MANY_TOP_LEVEL it reveals may then be met by nesting a part."""
+    from tests.unit.mcu.test_typed_decomposition import with_draw
+
+    untied = with_draw(answer())  # the step a part of its own: 9 top-level
+    nested = _copy(untied)
+    _cand(nested, "mcu_lid")["parent_id"] = "mcu_tank"
+    nested["combinations"][0]["combination"]["member_ids"].remove("mcu_lid")
+    result, requests = _go(tmp_path, [_loose_tied(), untied, nested], TEXT)
+    assert _category(TOO_MANY_TOP_LEVEL) in requests[2]
+    assert isinstance(result, TypedDecomposition) and len(requests) == 3
+
+
+def test_a_detach_not_made_opens_nothing(tmp_path):
+    """Safety of the same rule: an answer that re-ties the step to a real component
+    (no detach, still 8 top-level) may not nest a part on the strength of it."""
+    retied = _loose_tied()
+    _cand(retied, "mcu_draw")["carried_by"] = ["mcu_pump"]
+    _cand(retied, "mcu_lid")["parent_id"] = "mcu_tank"
+    retied["combinations"][0]["combination"]["member_ids"].remove("mcu_lid")
+    result, requests = _go(tmp_path, [_loose_tied(), retied, retied], TEXT)
+    assert _category(TYPED_NOT_KEPT) in requests[2]
+    assert isinstance(result, ValueError) and str(result) in LOST
