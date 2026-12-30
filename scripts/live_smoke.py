@@ -268,6 +268,7 @@ def overrides(
     copy_with_text: bool = False,
     openalex_first: bool = False,
     crossref_abstracts: bool = False,
+    patent_search_requests: int | None = None,
 ) -> dict[str, str]:
     validate_run_bounds(cap, deadline)
     if model not in MODEL_PRICES:
@@ -354,6 +355,12 @@ def overrides(
         values["NOVCHECK_ALPHA_OPENALEX_FIRST"] = "true"
     if crossref_abstracts:  # ADR-156; absent by default
         values["NOVCHECK_ALPHA_CROSSREF_ABSTRACTS"] = "true"
+    if patent_search_requests is not None:  # ADR-152; absent by default
+        if type(patent_search_requests) is not int or not 1 <= patent_search_requests <= 16:
+            raise ValueError("patent search requests must be within 1..16")
+        if max_targets is None or stop_after_decomposition:
+            raise ValueError("a patent search needs the finish check and a full run")
+        values["NOVCHECK_ALPHA_PATENT_SEARCH_REQUESTS"] = str(patent_search_requests)
     return values
 
 
@@ -466,6 +473,7 @@ def validate_approval(
     copy_with_text: bool = False,
     openalex_first: bool = False,
     crossref_abstracts: bool = False,
+    patent_search_requests: int | None = None,
 ) -> list[str]:
     """Return every mismatch between the owner approval record and this run."""
     expected: dict[str, Any] = {
@@ -595,6 +603,14 @@ def validate_approval(
         problems.append(
             f"crossref_abstracts: expected {crossref_abstracts!r}, "
             f"found {record.get('crossref_abstracts')!r}"
+        )
+    # ADR-152: the patent step's own requests are named exactly, or not at all.
+    found_patents = record.get("patent_search_requests")
+    if found_patents != patent_search_requests or type(found_patents) is not type(
+        patent_search_requests
+    ):
+        problems.append(
+            f"patent_search_requests: expected {patent_search_requests!r}, found {found_patents!r}"
         )
     found_rules = record.get("verdict_rules", [])
     if found_rules != sorted(set(verdict_rules)):
@@ -981,6 +997,9 @@ def preflight(
             copy_with_text=getattr(args, "copy_with_text", False),
             openalex_first=getattr(args, "openalex_first", False),
             crossref_abstracts=getattr(args, "crossref_abstracts", False),
+            patent_search_requests=getattr(args, "patent_search_requests", None)
+            if max_targets is not None and not args.stop_after_decomposition
+            else None,
         ).items()
     }
     checks.append(
@@ -990,6 +1009,8 @@ def preflight(
             f"forced by derived config overlay: {PROFILE} (web default legacy-v1 unchanged)",
         )
     )
+    if (patents := getattr(args, "patent_search_requests", None)) is not None:  # ADR-152
+        checks.append(Check("patent_search", True, patent_worst_case(patents, args.max_targets)))
     checks.append(config_presence(args.config))
     facts["DEEPSEEK_API_KEY_env_present_informational"] = (
         os.environ.get("DEEPSEEK_API_KEY") is not None
@@ -1142,6 +1163,7 @@ def preflight(
                 copy_with_text=getattr(args, "copy_with_text", False),
                 openalex_first=getattr(args, "openalex_first", False),
                 crossref_abstracts=getattr(args, "crossref_abstracts", False),
+                patent_search_requests=getattr(args, "patent_search_requests", None),
             )
             consumed = consumed_approvals(args.evidence_root)
             digest = hashlib.sha256(args.approval_record.read_bytes()).hexdigest()
@@ -1265,6 +1287,8 @@ def summarize_job(job: Path) -> dict[str, Any]:
             summary["openalex_first"] = recorded["openalex_first"]
         if "crossref_abstracts" in recorded:  # ADR-156
             summary["crossref_abstracts"] = recorded["crossref_abstracts"]
+        if "patent_search_requests" in recorded:  # ADR-152
+            summary["patent_search_requests"] = recorded["patent_search_requests"]
         if "search_review_failure_permission" in recorded:
             summary["search_review_failure_permission"] = recorded[
                 "search_review_failure_permission"
@@ -1387,6 +1411,7 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
         copy_with_text=getattr(args, "copy_with_text", False),
         openalex_first=getattr(args, "openalex_first", False),
         crossref_abstracts=getattr(args, "crossref_abstracts", False),
+        patent_search_requests=getattr(args, "patent_search_requests", None),
     )
     write_smoke_overlay(args.config, derived, values)
     settings = read_private_settings(derived)
@@ -1427,6 +1452,8 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
         effective["openalex_first"] = True
     if settings.crossref_abstracts:  # ADR-156; absent by default
         effective["crossref_abstracts"] = True
+    if settings.patent_search_requests is not None:  # ADR-152; absent by default
+        effective["patent_search_requests"] = settings.patent_search_requests
     if settings.verdict_rule_names:  # ADR-125 onward; absent by default
         effective["verdict_rules"] = list(settings.verdict_rule_names)
     print("effective settings: " + json.dumps(effective))
@@ -1464,6 +1491,7 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
         or settings.search_follow_up_requests != getattr(args, "search_follow_up_requests", None)
         or settings.openalex_first is not getattr(args, "openalex_first", False)
         or settings.crossref_abstracts is not getattr(args, "crossref_abstracts", False)
+        or settings.patent_search_requests != getattr(args, "patent_search_requests", None)
         or settings.disagreement_scope
         != getattr(args, "disagreement_scope", DEFAULT_DISAGREEMENT_SCOPE)
         or settings.verdict_rule_names
@@ -1604,6 +1632,9 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     # ADR-156 (Proposed): a Crossref record keeps its abstract; the record must say
     # crossref_abstracts.
     parser.add_argument("--crossref-abstracts", action="store_true")
+    # ADR-152 (Proposed): one patent search step with this many requests of its own (1..16),
+    # and one extra comparison a target; the record must name the same number.
+    parser.add_argument("--patent-search-requests", type=int, default=None)
     parser.add_argument("--native-guard-dir", type=Path)
     # The owner-approved overall ledger ceiling; the approval record must name it.
     parser.add_argument("--overall-cap", type=int, default=OVERALL_CALL_CAP)
@@ -1766,10 +1797,50 @@ def resolve_search_follow_up(args: argparse.Namespace) -> str | None:
     return None
 
 
+def patent_worst_case(requests: int, max_targets: int | None) -> str:
+    """ADR-152: the most the flag can add, so that the record's cap is set knowing it."""
+    from novelty_harness.web.patents import CALLS_PER_PLACE, MAX_PLACES
+
+    places = MAX_PLACES if max_targets is None else min(MAX_PLACES, max_targets)
+    return (
+        f"at most {requests} free patent requests and {CALLS_PER_PLACE * places} extra model "
+        f"calls ({places} parts and combinations, {CALLS_PER_PLACE} each) inside the call cap; "
+        "a cap too small is refused once the idea has been split, after the splitting calls"
+    )
+
+
+def resolve_patent_search(args: argparse.Namespace) -> str | None:
+    """ADR-152: refuse a bad number, a probe, a yardstick run whose patent lookup was not
+    done, or a missing key file, before any other work."""
+    requests = getattr(args, "patent_search_requests", None)
+    if requests is None:
+        return None
+    if not 1 <= requests <= 16:
+        return "--patent-search-requests must be within 1..16"
+    if args.max_targets is None or args.stop_after_decomposition:
+        return "--patent-search-requests needs the finish check and a full run"
+    if getattr(args, "source_guard", None) is not None:
+        from novelty_harness.research.source_guard import patent_list_refusal
+
+        refusal = patent_list_refusal(frozenset(args.excluded_source_ids))
+        if refusal is not None:
+            return "--patent-search-requests: " + refusal
+    from novelty_harness.web.patents import CREDENTIALS_FILE, BadFile, read_credentials
+
+    try:
+        read_credentials(args.config.parent / CREDENTIALS_FILE)
+    except BadFile as error:
+        return f"--patent-search-requests: {CREDENTIALS_FILE}: {error}"
+    return None
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse(argv)
     model_refusal = (
-        resolve_model_prices(args) or resolve_source_guard(args) or resolve_search_follow_up(args)
+        resolve_model_prices(args)
+        or resolve_source_guard(args)
+        or resolve_search_follow_up(args)
+        or resolve_patent_search(args)
     )
     if model_refusal is not None:
         print("REFUSED: " + model_refusal)
