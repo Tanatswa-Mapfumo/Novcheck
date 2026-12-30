@@ -888,80 +888,112 @@ def idea_kind_note(records: dict[str, dict[str, object]]) -> dict[str, object]:
 NESTING_REFUSALS = (TOO_MANY_TOP_LEVEL, ONE_PARENT_TOO_MANY)  # the two that ask for nesting
 
 
+@dataclass(frozen=True)
+class HeldAnswer:
+    """ADR-140: a rejected v5 answer as held for the answers after it: the message that
+    refused it, the candidates a part-scope refusal named (ADR-114 lets them go), and
+    the candidates that fail v4's own-candidate grounding or graph check (a grounding
+    refusal names them: an invented part may go)."""
+
+    answer: TypedDecomposition
+    message: str
+    scope_named: frozenset[str] = frozenset()
+    ungrounded: frozenset[str] = frozenset()
+
+
+def ungrounded_ids(answer: TypedDecomposition, original: str) -> frozenset[str]:
+    """The candidates whose own grounding or graph check (v4's ``validate_candidate``)
+    fails; empty for any answer v4's grounding accepted."""
+    from novelty_harness.mcu.decomposition import validate_candidate
+
+    failing: set[str] = set()
+    for c in plain(answer).candidates:
+        try:
+            validate_candidate(c, original)
+        except ValueError:
+            failing.add(c.mcu.mcu_id)
+    return frozenset(failing)
+
+
 def typed_kept_faults(
-    rejected: Sequence[tuple[TypedDecomposition, str, frozenset[str]]],
+    rejected: Sequence[HeldAnswer],
     answer: TypedDecomposition,
     original: str,
 ) -> tuple[tuple[str, str], ...]:
-    """What a later answer lost of the rejected v5 answers before it (each with the
-    message that refused it and the candidates a part-scope refusal named, which are
-    left to ADR-114), beyond ADR-114's candidate retention: the Mac's five points
-    as ruled on 30 Dec (kind of fault, an id of a rejected answer; never idea text).
+    """What a later answer lost of the rejected v5 answers before it, beyond ADR-114's
+    candidate retention: the Mac's five points and the build thread's rulings of 30 Dec
+    (kind of fault, an id of a rejected answer; never idea text). Identity is the id.
 
+    - ID: a candidate of the first rejected answer (the baseline, as for ADR-114) that
+      no refusal named is not in this answer under its own id. A candidate first given
+      in a later rejected answer is not required (it was not in the baseline; its
+      sentences, quotes and questions are held all the same), so a rejected rename is
+      no dead end.
     - SENTENCE: a behaviour or operation sentence of a rejected answer that is an exact
       excerpt of the input no longer stands as a behaviour of some candidate or as an
-      operation sentence. One that is not an excerpt (what QUOTE_NOT_IN_INPUT names) may
-      change or go: EXEMPT, recorded.
+      operation sentence (held for named candidates too). One that is not an excerpt
+      (what QUOTE_NOT_IN_INPUT names) may change or go: EXEMPT, recorded.
+    - QUESTION: an open question or global unknown is no question or unknown now (held
+      for named candidates too: the strict side).
     - QUOTE: a candidate's source quote that is an excerpt of the input is no candidate's
-      quote now (one that is not an excerpt may go: EXEMPT).
-    - QUESTION: an open question or global unknown is no question or unknown now.
-    - KIND: a kept candidate (same id, else same statement) became a METHOD_STEP.
-    - TIE: it gained carried_by.
-    - PARENT: it gained a parent_id, unless a refusal so far asked for nesting
-      (TOO_MANY_TOP_LEVEL, ONE_PARENT_TOO_MANY).
-    The baseline for KIND, TIE and PARENT is the first rejected answer that held the
-    candidate, as ADR-114's first re-asked answer is."""
+      quote now (one that is not an excerpt may go: EXEMPT). Not held for a candidate a
+      part-scope refusal named: a framing sentence supports no real part.
+    - KIND: a candidate became a METHOD_STEP; TIE: it gained carried_by; PARENT: it
+      gained a parent_id, unless a refusal so far asked for nesting (TOO_MANY_TOP_LEVEL,
+      ONE_PARENT_TOO_MANY). Checked id to id against the first rejected answer that held
+      the id; not for a candidate a part-scope refusal named."""
     faults: list[tuple[str, str]] = []
     stands = {b for c in answer.candidates for b in c.behaviours}
     stands |= {s.quote for k in answer.combinations for s in k.operation}
     quotes = {q for c in answer.candidates for q in c.source_support}
     questions = {q for c in answer.candidates for q in c.unresolved_questions}
     questions |= set(answer.global_unknowns)
-    nesting = any(message in NESTING_REFUSALS for _, message, _ in rejected)
-    for earlier, _, named in rejected:
-        for c in earlier.candidates:
+    nesting = any(h.message in NESTING_REFUSALS for h in rejected)
+    scope_named = frozenset[str]().union(*(h.scope_named for h in rejected))
+    may_go = scope_named.union(*(h.ungrounded for h in rejected))
+    by_id = {c.mcu.mcu_id: c for c in answer.candidates}
+    baseline: dict[str, TypedCandidate] = {}
+    for held in rejected:
+        for c in held.answer.candidates:
             cid = c.mcu.mcu_id
-            if cid in named:
-                continue  # a part-scope refusal named it: ADR-114 holds it its own way
+            baseline.setdefault(cid, c)
             for b in c.behaviours:
                 if b not in original:
                     faults.append(("EXEMPT", cid))
                 elif b not in stands:
                     faults.append(("SENTENCE", cid))
+            if any(q not in questions for q in c.unresolved_questions):
+                faults.append(("QUESTION", cid))
+            if cid in scope_named:
+                continue  # a framing or summary part: its quotes may go (ADR-114)
             for q in c.source_support:
                 if q not in original:
                     faults.append(("EXEMPT", cid))
                 elif q not in quotes:
                     faults.append(("QUOTE", cid))
-            if any(q not in questions for q in c.unresolved_questions):
-                faults.append(("QUESTION", cid))
-        for k in earlier.combinations:
+        for k in held.answer.combinations:
             for step in k.operation:
                 if step.quote not in original:
                     faults.append(("EXEMPT", k.combination.combination_id))
                 elif step.quote not in stands:
                     faults.append(("SENTENCE", k.combination.combination_id))
-        if any(q not in questions for q in earlier.global_unknowns):
+        if any(q not in questions for q in held.answer.global_unknowns):
             faults.append(("QUESTION", "global_unknowns"))
-    by_id = {c.mcu.mcu_id: c for c in answer.candidates}
-    by_statement = {_fold_words(c.mcu.statement): c for c in answer.candidates}
-    pinned: set[str] = set()
-    for earlier, _, named in rejected:
-        for c in earlier.candidates:
-            if c.mcu.mcu_id in named:
-                continue
-            now = by_id.get(c.mcu.mcu_id) or by_statement.get(_fold_words(c.mcu.statement))
-            if now is None or now.mcu.mcu_id in pinned:
-                continue  # ADR-114's candidate retention holds what it stated
-            pinned.add(now.mcu.mcu_id)
-            if now.kind == "METHOD_STEP" and c.kind != "METHOD_STEP":
-                faults.append(("KIND", c.mcu.mcu_id))
-            if now.carried_by and not c.carried_by:
-                faults.append(("TIE", c.mcu.mcu_id))
-            if now.parent_id is not None and c.parent_id is None and not nesting:
-                faults.append(("PARENT", c.mcu.mcu_id))
+    required: set[str] = (
+        {c.mcu.mcu_id for c in rejected[0].answer.candidates} if rejected else set()
+    )
+    for cid, c in baseline.items():
+        if cid in scope_named:
+            continue
+        now = by_id.get(cid)
+        if now is None:
+            if cid in required and cid not in may_go:
+                faults.append(("ID", cid))
+            continue
+        if now.kind == "METHOD_STEP" and c.kind != "METHOD_STEP":
+            faults.append(("KIND", cid))
+        if now.carried_by and not c.carried_by:
+            faults.append(("TIE", cid))
+        if now.parent_id is not None and c.parent_id is None and not nesting:
+            faults.append(("PARENT", cid))
     return tuple(dict.fromkeys(faults))
-
-
-def _fold_words(text: str) -> str:
-    return " ".join(text.casefold().split())

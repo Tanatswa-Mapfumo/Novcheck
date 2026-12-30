@@ -93,11 +93,13 @@ from novelty_harness.mcu.typed_decomposition import (
     TYPED_MESSAGES,
     TYPED_NOT_KEPT,
     WHOLE_IDEA_COUNT,
+    HeldAnswer,
     TypedDecomposition,
     idea_kind_note,
     plain,
     retention_view,
     typed_kept_faults,
+    ungrounded_ids,
     validate_typed,
 )
 from novelty_harness.ports.llm import LLMProvider
@@ -305,10 +307,11 @@ _TYPED_NOTES: dict[str, tuple[str, str]] = {
             "one combination with whole_idea true holding every top-level part (a step tied "
             "to the only component is a part here, so the two need it).",
             TYPED_NOT_KEPT: "Keep everything of your earlier answer that the refusal did not "
-            "name: every behaviour and operation sentence word for word (as a behaviour or "
-            "an operation sentence), every candidate's quotes, every open question and "
-            "global unknown; never make a candidate a METHOD_STEP, give it carried_by, or "
-            "give it a parent_id unless a refusal asked for nesting.",
+            "name: every candidate under its own mcu_id, every behaviour and operation "
+            "sentence word for word (as a behaviour or an operation sentence), every "
+            "candidate's quotes, every open question and global unknown; never make a "
+            "candidate a METHOD_STEP, give it carried_by, or give it a parent_id unless a "
+            "refusal asked for nesting.",
             ONE_PARENT_NO_WHOLE: "Keep every part, sub-part and sentence as they are; add "
             "the whole-idea combination (whole_idea true) holding every part.",
             ONE_PARENT_TOO_MANY: "Give up to 8 top-level parts and the whole-idea "
@@ -736,25 +739,27 @@ class AlphaSemanticRunner(SemanticRunner):
     @staticmethod
     def _typed_hold(
         data: dict[str, JsonValue], error: Exception, context: Sequence[ContextBlock]
-    ) -> tuple[TypedDecomposition, str, frozenset[str]] | None:
+    ) -> HeldAnswer | None:
         """ADR-140: a rejected v5 answer as held for the next one; None if unreadable."""
         try:
             answer = TypedDecomposition.model_validate_json(canonical_json(data), strict=True)
+            idea = _context_idea(context)
             # A candidate a part-scope refusal named (framing or summary) may go, as
-            # ADR-114 lets it; ADR-114 holds it its own way.
+            # ADR-114 lets it; so may one failing its own grounding (an invented part).
             named = (
-                frozenset(f.mcu_id for f in scope_flags(plain(answer), _context_idea(context)))
+                frozenset(f.mcu_id for f in scope_flags(plain(answer), idea))
                 if isinstance(error, _ScopeRejection)
                 else frozenset[str]()
             )
+            ungrounded = ungrounded_ids(answer, idea.original_input)
         except ValueError:
             return None  # unreadable: nothing of it can be held
-        return answer, str(error), named
+        return HeldAnswer(answer, str(error), named, ungrounded)
 
     def _check_typed_kept(
         self,
         task: str,
-        held: Sequence[tuple[TypedDecomposition, str, frozenset[str]]],
+        held: Sequence[HeldAnswer],
         answer: TypedDecomposition,
         context: Sequence[ContextBlock],
     ) -> None:
@@ -944,7 +949,7 @@ class AlphaSemanticRunner(SemanticRunner):
         named_blocks: tuple[ContextBlock, ...] = ()
         last_named: MCUDecomposition | None = None
         # ADR-140: every rejected v5 answer, with the message that refused it.
-        typed_held: list[tuple[TypedDecomposition, str, frozenset[str]]] = []
+        typed_held: list[HeldAnswer] = []
         if spec.output_model is NormalizationDraft and spec.task_name == "normalize_idea":
             contract = (
                 "\nNative validation contract: "

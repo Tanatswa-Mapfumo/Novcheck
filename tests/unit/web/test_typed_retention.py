@@ -216,6 +216,11 @@ def _enrich(data: Data, text: str) -> Data:
     return data
 
 
+def _renamed(data: Data, old: str) -> Data:
+    """The same answer with one candidate under a new id (every reference follows)."""
+    return json.loads(json.dumps(data).replace(f'"{old}"', f'"{old}_2"'))
+
+
 def _drop(data: Data, gone: str) -> Data:
     data = _copy(data)
     data["candidates"] = [c for c in data["candidates"] if c["mcu"]["mcu_id"] != gone]
@@ -253,7 +258,18 @@ async def test_an_honest_re_ask_is_accepted(tmp_path, case):
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "damage",
-    ["part", "behaviour", "operation", "quote", "question", "unknown", "kind", "tie", "parent"],
+    [
+        "part",
+        "id",
+        "behaviour",
+        "operation",
+        "quote",
+        "question",
+        "unknown",
+        "kind",
+        "tie",
+        "parent",
+    ],
 )
 @pytest.mark.parametrize("case", sorted(CASES))
 async def test_a_re_ask_that_loses_something_is_refused_by_name(tmp_path, case, damage):
@@ -266,6 +282,8 @@ async def test_a_re_ask_that_loses_something_is_refused_by_name(tmp_path, case, 
     target = next(c for c in damaged["candidates"] if c["mcu"]["mcu_id"] == component)
     if damage == "part":
         damaged, expect = _drop(damaged, gone), RETENTION_MESSAGE
+    elif damage == "id":
+        damaged = _renamed(damaged, component)
     elif damage == "behaviour":
         if not behaviours:
             pytest.skip("the rejected answer has no behaviour sentence from the input")
@@ -336,3 +354,125 @@ async def test_a_grounding_refusal_of_an_invented_part_is_no_dead_end(tmp_path):
     result, requests, _ = await _run(tmp_path, [first, honest], TEXT)
     assert "GROUNDING" in str(requests[1]["context"]).upper()
     assert isinstance(result, TypedDecomposition) and len(requests) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_renamed_and_reworded_step_cannot_gain_a_tie(tmp_path):
+    """Confirmation F1: the draw step, refused with the rest under TOO_MANY_TOP_LEVEL,
+    came back under a new id, reworded, tied to the pump, and was accepted. Identity is
+    the id (build thread ruling, 30 Dec): its id is missing, so it is refused by name."""
+
+    def untied(statement: str, cid: str = "mcu_draw") -> Data:
+        data = with_draw(answer())
+        draw = next(c for c in data["candidates"] if c["mcu"]["mcu_id"] == "mcu_draw")
+        draw["mcu"]["statement"] = draw["mcu"]["mechanism"] = statement
+        return _renamed(data, "mcu_draw") if cid != "mcu_draw" else data
+
+    first = untied("the pump draws water from the tank.")
+    tied = untied(DRAW, "mcu_draw_2")
+    step = next(c for c in tied["candidates"] if c["mcu"]["mcu_id"] == "mcu_draw_2")
+    step["carried_by"] = ["mcu_pump"]
+    nested = untied("the pump draws water from the tank.")
+    meter = next(c for c in nested["candidates"] if c["mcu"]["mcu_id"] == "mcu_meter")
+    meter["parent_id"] = "mcu_pump"
+    nested["combinations"][0]["combination"]["member_ids"].remove("mcu_meter")
+    result, requests, _ = await _run(tmp_path, [first, tied, nested], TEXT)
+    assert _category(TOO_MANY_TOP_LEVEL) in str(requests[1]["context"])
+    assert _category(TYPED_NOT_KEPT) in str(requests[2]["context"])
+    assert isinstance(result, TypedDecomposition) and len(requests) == 3
+
+
+@pytest.mark.asyncio
+async def test_after_a_grounding_refusal_a_real_part_keeps_its_id(tmp_path):
+    """Confirmation F1 (b): after a grounding refusal of an invented part, the meter came
+    back renamed, reworded and as a tied step. The invented part may go (its own
+    grounding fails: the refusal names it); the meter may not change its id."""
+    from tests.unit.mcu.test_typed_decomposition import part
+
+    first = answer()
+    first["candidates"].append(part("mcu_fan", "Fan", ["A fan cools the pump."]))
+    first["combinations"][0]["combination"]["member_ids"].append("mcu_fan")
+    renamed = _renamed(answer(), "mcu_meter")
+    result, requests, _ = await _run(tmp_path, [first, renamed, answer()], TEXT)
+    assert "GROUNDING" in str(requests[1]["context"]).upper()
+    assert _category(TYPED_NOT_KEPT) in str(requests[2]["context"])
+    assert isinstance(result, TypedDecomposition) and len(requests) == 3
+
+
+def _framing(also_cited: bool) -> Data:
+    data = answer()
+    indoor = {
+        **_copy(data["candidates"][0]),
+        "mcu": {
+            **_copy(data["candidates"][0]["mcu"]),
+            "mcu_id": "mcu_indoor",
+            "label": "Indoor use",
+            "statement": "Only indoors.",
+            "mechanism": None,
+            "features": [],
+        },
+        "source_support": ["Only indoors."],
+    }
+    data["candidates"].append(indoor)
+    data["combinations"][0]["combination"]["member_ids"].append("mcu_indoor")
+    if also_cited:
+        _also_cite(data)
+    return data
+
+
+def _also_cite(data: Data) -> None:
+    lid = next(c for c in data["candidates"] if c["mcu"]["mcu_id"] == "mcu_lid")
+    lid["source_support"] = [*lid["source_support"], "Only indoors."]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("also_cited", [False, True])
+async def test_a_named_framing_part_honestly_removed_is_accepted(tmp_path, also_cited):
+    """Build thread ruling F2: a part a part-scope refusal named may go with its quote
+    (a framing sentence supports no real part), whether or not a real part cites it."""
+    honest = answer()
+    if also_cited:
+        _also_cite(honest)
+    result, requests, _ = await _run(tmp_path, [_framing(also_cited), honest], TEXT)
+    assert "Native rejection category PART_SCOPE_FRAMING" in str(requests[1]["context"])
+    assert isinstance(result, TypedDecomposition) and len(requests) == 2
+    assert "mcu_indoor" not in {c.mcu.mcu_id for c in result.candidates}
+
+
+def _summary() -> Data:
+    data = answer()
+    valve = next(c for c in data["candidates"] if c["mcu"]["mcu_id"] == "mcu_valve")
+    valve["behaviours"] = []
+    both = ["A pump moves water through a filter. The filter holds a carbon layer."]
+    data["candidates"].append(
+        {
+            **_copy(data["candidates"][0]),
+            "mcu": {
+                **_copy(data["candidates"][0]["mcu"]),
+                "mcu_id": "mcu_flow",
+                "label": "Flow control",
+                "statement": both[0],
+                "mechanism": None,
+                "features": [],
+            },
+            "source_support": both,
+            "behaviours": ["The valve never opens while the pump runs."],
+        }
+    )
+    data["combinations"][0]["combination"]["member_ids"].append("mcu_flow")
+    return data
+
+
+@pytest.mark.asyncio
+async def test_a_named_summary_part_may_go_but_not_its_behaviour_sentence(tmp_path):
+    """Build thread ruling F2: a summary part a part-scope refusal named may go, but its
+    behaviour sentence (often the only copy of how the parts act on each other) must
+    stand on another candidate or as an operation sentence."""
+    lost = answer()
+    valve = next(c for c in lost["candidates"] if c["mcu"]["mcu_id"] == "mcu_valve")
+    valve["behaviours"] = []
+    result, requests, _ = await _run(tmp_path, [_summary(), lost, answer()], TEXT)
+    assert "Native rejection category PART_SCOPE_SUMMARY" in str(requests[1]["context"])
+    assert _category(TYPED_NOT_KEPT) in str(requests[2]["context"])
+    assert isinstance(result, TypedDecomposition) and len(requests) == 3
+    assert "mcu_flow" not in {c.mcu.mcu_id for c in result.candidates}
