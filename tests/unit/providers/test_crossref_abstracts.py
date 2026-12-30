@@ -100,6 +100,7 @@ def test_a_hostile_abstract_takes_no_time(piece) -> None:
             formula("<math><mfenced><mn>0.5</mn><mn>1.5</mn></mfenced></math>"),
             f"{WORDS} (0.5, 1.5) now",
         ),
+        (formula("<math><mfenced open=[ close=]>1 2</mfenced></math>"), f"{WORDS} [1 2] now"),
         (formula("<math><mrow><mn>5</mn><mspace/><mn>10</mn></mrow></math>"), f"{WORDS} 5 10 now"),
         (
             formula("<math><mrow><mn>5</mn><mtext> </mtext><mn>10</mn></mrow></math>"),

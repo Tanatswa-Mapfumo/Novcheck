@@ -62,7 +62,7 @@ async def search(
                     "published": {"date-parts": [[2020, 1, 2]]},
                     "URL": "https://doi.org/10.5555/x",
                     "score": 5.0,
-                    "abstract": "<jats:p>A relay opens when it is hot.</jats:p>",
+                    "abstract": "<jats:p>A relay opens the gate when it is very hot.</jats:p>",
                 }
                 for _ in range(size)
             ]
@@ -171,9 +171,26 @@ async def test_titles_alone_count_as_nothing_once_crossref_can_bring_text(tmp_pa
     assert asked == ["openalex", "crossref", "openalex", "openalex", "openalex"]
     assert {unit for name, unit in sources(both) if name == "crossref"} == {"mcu_unit2"}
     assert any("without any result with an abstract" in line for line in result.limitations)
+    texts_of = {
+        c.provider_name
+        for b in result.batches
+        for c in b.candidates
+        if c.mcu_id == "mcu_unit2" and c.raw_metadata.get("abstract")
+    }
+    assert texts_of == {"crossref"}
     # Where every part has text, the two behave the same.
     plain, texts = await search(tmp_path / "c"), await search(tmp_path / "d", needs_text=True)
     assert plain[1] == texts[1]
+
+
+async def test_titles_alone_never_cost_a_later_part_its_first_documents(tmp_path) -> None:
+    """8 parts, 36 document slots: five parts with titles only must not use up the slots."""
+    result, sent = await search(tmp_path, needs_text=True, units=ALL, titles_only=ALL[:5])
+    assert sources(sent)[:8] == [("openalex", unit) for unit in ALL]
+    assert sources(sent)[8:12] == [("crossref", unit) for unit in ALL[:4]]
+    kept = [c for b in result.batches for c in b.candidates]
+    assert {c.mcu_id for c in kept} == set(ALL)
+    assert {c.mcu_id for c in kept if c.raw_metadata.get("abstract")} == set(ALL) - {ALL[4]}
 
 
 @pytest.mark.parametrize("parts", [3, 5, 8])
