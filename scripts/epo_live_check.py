@@ -13,8 +13,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
-import os
-import stat
 import sys
 from collections.abc import Callable
 from datetime import date
@@ -37,54 +35,12 @@ from novelty_harness.providers.http import HTTPRuntime, RetryPolicy
 from novelty_harness.research.models import SearchIntent
 from novelty_harness.research.query_taxonomy import QueryFamily
 from novelty_harness.research.retrieval.executor import strategy_for
+from novelty_harness.web.patents import BadFile, read_credentials
 
-NAMES = ("EPO_OPS_KEY", "EPO_OPS_SECRET")
 MAX_REQUESTS = 10
 TOTAL_CEILING = 10_000  # OPS reports no total above this
 WORDS = "solar panel cleaning robot"
 CUT_OFF = date(2015, 6, 30)
-
-
-class BadFile(ValueError):
-    """Its text is one of the fixed ones below, so it can be printed."""
-
-
-class PrivateValue:
-    def __init__(self, value: str) -> None:
-        self._value = value
-
-    def resolve(self) -> str:
-        return self._value
-
-    def __repr__(self) -> str:
-        return "PrivateValue(hidden)"
-
-
-def read_credentials(path: Path) -> tuple[PrivateValue, PrivateValue]:
-    """Exactly the two names, in a private file. No message ever holds a value."""
-    info = path.lstat()
-    if (
-        not stat.S_ISREG(info.st_mode)
-        or stat.S_IMODE(info.st_mode) & 0o077
-        or info.st_uid != os.getuid()
-    ):
-        raise BadFile("credentials file must be your own plain file, readable by you alone")
-    found: dict[str, str] = {}
-    try:
-        text = path.read_text(encoding="utf-8")
-    except UnicodeDecodeError:  # its message would quote a byte of the file
-        raise BadFile("credentials file must be plain UTF-8 text") from None
-    for line in text.splitlines():
-        if not line.strip() or line.lstrip().startswith("#"):
-            continue
-        name, _, value = line.partition("=")
-        name, value = name.strip(), value.strip().strip("\"'")
-        if name not in NAMES or name in found or not value:
-            raise BadFile(f"credentials file must hold exactly {' and '.join(NAMES)}")
-        found[name] = value
-    if set(found) != set(NAMES):
-        raise BadFile(f"credentials file must hold exactly {' and '.join(NAMES)}")
-    return PrivateValue(found[NAMES[0]]), PrivateValue(found[NAMES[1]])
 
 
 def describe(runtime: HTTPRuntime, result: Any) -> dict[str, Any]:
