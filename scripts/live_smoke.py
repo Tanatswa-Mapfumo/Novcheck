@@ -1009,8 +1009,8 @@ def preflight(
             f"forced by derived config overlay: {PROFILE} (web default legacy-v1 unchanged)",
         )
     )
-    if (patents := getattr(args, "patent_search_requests", None)) is not None:  # ADR-152
-        checks.append(Check("patent_search", True, patent_worst_case(patents, args.max_targets)))
+    if getattr(args, "patent_search_requests", None) is not None:  # ADR-152
+        checks.append(Check("patent_search", True, patent_worst_case(args)))
     checks.append(config_presence(args.config))
     facts["DEEPSEEK_API_KEY_env_present_informational"] = (
         os.environ.get("DEEPSEEK_API_KEY") is not None
@@ -1797,15 +1797,27 @@ def resolve_search_follow_up(args: argparse.Namespace) -> str | None:
     return None
 
 
-def patent_worst_case(requests: int, max_targets: int | None) -> str:
+def patent_worst_case(args: argparse.Namespace) -> str:
     """ADR-152: the most the flag can add, so that the record's cap is set knowing it."""
+    from novelty_harness.research.follow_up import CALL_MARGIN, MAX_MODEL_CALLS
+    from novelty_harness.web.config import PHASE6_DEFAULT_MAX_SOURCES_PER_MCU
     from novelty_harness.web.patents import CALLS_PER_PLACE, MAX_PLACES
 
-    places = MAX_PLACES if max_targets is None else min(MAX_PLACES, max_targets)
+    targets = MAX_PLACES if args.max_targets is None else args.max_targets
+    places = min(MAX_PLACES, targets)
+    sources = args.phase6_max_sources_per_mcu or PHASE6_DEFAULT_MAX_SOURCES_PER_MCU
+    # Calls such a run may spend without patents too, but which the finish check leaves out.
+    # A combination has at least two parts.
+    others = CALLS_PER_PLACE * sources * max(0, targets - 2)
+    if getattr(args, "search_follow_up_requests", None) is not None:
+        others += CALL_MARGIN * MAX_MODEL_CALLS
+    extra = CALLS_PER_PLACE * places
     return (
-        f"at most {requests} free patent requests and {CALLS_PER_PLACE * places} extra model "
+        f"at most {args.patent_search_requests} free patent requests and {extra} extra model "
         f"calls ({places} parts and combinations, {CALLS_PER_PLACE} each) inside the call cap; "
-        "a cap too small is refused once the idea has been split, after the splitting calls"
+        f"the cap must have room for up to {extra + others} calls above the finish check's own "
+        "number, and a cap too small is refused once the idea has been split, after the "
+        "splitting calls"
     )
 
 

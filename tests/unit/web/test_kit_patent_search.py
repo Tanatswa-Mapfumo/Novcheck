@@ -69,7 +69,25 @@ def test_a_bad_request_is_refused_first(tmp_path, changes, key_file, refused) ->
     assert answer is None if refused is None else refused in (answer or "")
 
 
-def test_the_preflight_states_the_most_the_flag_can_add() -> None:
-    assert "16 extra model calls (8 parts" in live_smoke.patent_worst_case(16, 8)
-    assert "16 extra model calls (8 parts" in live_smoke.patent_worst_case(16, 32)
-    assert "6 extra model calls (3 parts" in live_smoke.patent_worst_case(9, 3)
+@pytest.mark.parametrize(
+    ("targets", "sources", "round_", "extra", "room"),
+    [
+        (8, None, None, "16 extra model calls (8 parts", 16 + 36),  # 6 combinations, 3 papers
+        (8, 1, 16, "16 extra model calls (8 parts", 16 + 12 + 4),
+        (32, 1, None, "16 extra model calls (8 parts", 16 + 60),
+        (3, 3, 16, "6 extra model calls (3 parts", 16),  # as in the recorded run
+    ],
+)
+def test_the_preflight_states_the_most_the_flag_can_add(
+    tmp_path, targets, sources, round_, extra, room
+) -> None:
+    args = namespace(
+        tmp_path,
+        max_targets=targets,
+        phase6_max_sources_per_mcu=sources,
+        search_follow_up_requests=round_,
+        patent_search_requests=9,
+    )
+    text = live_smoke.patent_worst_case(args)
+    assert "at most 9 free patent requests" in text and extra in text
+    assert f"up to {room} calls above" in text
