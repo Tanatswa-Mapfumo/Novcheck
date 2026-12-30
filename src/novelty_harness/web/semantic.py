@@ -756,16 +756,14 @@ class AlphaSemanticRunner(SemanticRunner):
             named = frozenset(f.mcu_id for f in scope_flags(plain(answer), idea))
         except ValueError:
             named = frozenset[str]()
-        found = parent_findings(answer)
+        nesting, bad_parent = parent_findings(answer)
         return HeldAnswer(
             answer,
             str(error),
             named,
             ungrounded_ids(answer, idea.original_input),
-            found.nesting,
-            found.bad_parent,
-            found.top_count,
-            found.detachable,
+            nesting,
+            bad_parent,
         )
 
     def _check_typed_kept(
