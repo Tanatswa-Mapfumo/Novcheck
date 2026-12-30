@@ -49,7 +49,9 @@ Three facts shape the design:
 
 ## Marks before any paid test
 
-`docs/evaluation/ADR-150-marks.md`, frozen in a pushed commit before the first paid sample.
+`docs/evaluation/ADR-150-marks.md`, frozen in a pushed commit before the first paid sample, and changed once before it, with the reason in the file.
+
+A limit of that test: added documents and controls always carry an abstract, while a first-round document can have a title only. A reader could tell from a title-only entry that it comes from the first round. Before and after are read by the same reader, and a title alone rarely earns a level, so this is accepted.
 
 ## Review
 
