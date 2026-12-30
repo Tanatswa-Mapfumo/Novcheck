@@ -43,8 +43,8 @@ async def no_sleep(_seconds) -> None:
 def test_both_searches_are_sent_and_the_families_listed(tmp_path, monkeypatch, capsys) -> None:
     office = Office(
         {
-            "in any": page(patent("EP9000002A1", 7, title="Bimetal latch"), patent("US90001A1", 8)),
-            "ta all": page(patent("US9000001A1", 7, title="Latch")),
+            "in any": told(patent("EP9000002A1", 7, title="Bimetal latch"), patent("US90001A1", 8)),
+            "ta all": told(patent("US9000001A1", 7, title="Latch")),
         }
     )
     code, found, out = go(tmp_path, monkeypatch, office)
@@ -60,6 +60,10 @@ def test_both_searches_are_sent_and_the_families_listed(tmp_path, monkeypatch, c
     assert stat.S_IMODE(out.stat().st_mode) == 0o600
     printed = capsys.readouterr().out.casefold()
     assert "latch" not in printed and "oldname" not in printed and "made-up" not in printed
+
+
+def told(*records):
+    return page(f'<biblio-search total-result-count="{len(records)}"/>', *records)
 
 
 def test_nothing_found_is_a_complete_answer(tmp_path, monkeypatch) -> None:
@@ -98,6 +102,15 @@ def test_a_bad_works_file_is_refused_without_quoting_it(
         ("Wa\u0142\u0119sa, \u0141.", ("walesa",)),
         ("\u00d8ster, B", ("oster", "oester")),
         ("van der Berg, Jo", ("berg",)),
+        ("Le, Van", ("le",)),
+        ("Garc\u00eda M\u00e1rquez, G", ("garcia", "marquez")),
+        ("Smith, John, Jr.", ("smith",)),
+        ("Anderson, Andy", ("anderson",)),
+        ("Smith, J.; Wu, B.", ()),
+        ("Smith, J., Wu, B.", ()),
+        ("Smith, John and Wu, Bo", ()),
+        ("Smith, John and Bo", ()),
+        ("Smith, J. et al.", ()),
         ("O'Neil, A", ("oneil",)),
         ("Smith Jr., John", ("smith",)),
         ("Smith-Jones, B", ("smith-jones",)),
@@ -135,8 +148,9 @@ def test_every_author_is_searched(tmp_path, monkeypatch) -> None:
     assert office.queries[2].startswith('in any "ivy yew" ')
 
 
-def counted(total, received):
-    records = (patent(f"EP9{n:06}A1", n + 1) for n in range(received))
+def counted(total, received, twice=0):
+    records = [patent(f"EP9{n:06}A1", n + 1) for n in range(received)]
+    records += records[:twice]
     return page(f'<biblio-search total-result-count="{total}"/>', *records)
 
 
@@ -165,8 +179,14 @@ def test_too_many_matches_are_narrowed_and_a_cut_is_named(
 
 
 def test_a_match_without_title_or_text_is_still_listed(tmp_path, monkeypatch) -> None:
-    office = Office({"in any": page(patent("EP9000002A1", 7, title="", text=""))})
+    office = Office({"in any": told(patent("EP9000002A1", 7, title="", text=""))})
     code, found, _ = go(tmp_path, monkeypatch, office)
     (row,) = found["works"]
     assert code == 0 and row["families"][0]["family"] == "7"
     assert row["families"][0]["patents"][0]["number"] == "EP9000002A1"
+
+
+@pytest.mark.parametrize("answer", [page(), counted(30, 25, twice=5)])
+def test_no_result_page_and_repeats_are_not_read_to_the_end(tmp_path, monkeypatch, answer) -> None:
+    code, found, _ = go(tmp_path, monkeypatch, Office({"in any": answer}))
+    assert code == 1 and found["works"][0]["problems"] == ["authors: not read to the end"]

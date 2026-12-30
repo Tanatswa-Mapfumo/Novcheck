@@ -5,7 +5,8 @@ Run it on the owner's machine only, never in the cloud and never in a test.
         --works /private/works.json --out /private/families.json
 
 ``works.json`` is a private list of {"id", "title", "authors"}, every author written
-"Family, Given". For each work it searches the title's words, and all the authors' family
+"Family, Given", one
+person an entry. For each work it searches the title's words, and all the authors' family
 names (in groups) with any of the title's three longest words. When an author search finds
 more than can be read, it is asked again with two of those words required. ``families.json``
 lists the families found, for a person to check: a family is a suggestion, not a match.
@@ -59,6 +60,9 @@ SPELLED = str.maketrans(
     {"\u00e4": "ae", "\u00f6": "oe", "\u00fc": "ue", "\u00f8": "oe", "\u00e5": "aa"}
 )
 SUFFIXES = {"jr", "jr.", "sr", "sr.", "ii", "iii", "iv"}
+# Parts of a family name too common to search by; used only when there is nothing else.
+PARTICLES = set("al bin da de del den der des di do dos du el la le ten ter van von y".split())
+SEVERAL = re.compile(r"[;&/]|\b(?:and|et|with)\b", re.IGNORECASE)
 READ = 100  # the most the service returns in one answer
 FINAL = {
     FailureCategory.RATE_LIMITED,
@@ -93,20 +97,23 @@ def queries(title: str, authors: list[str]) -> tuple[dict[str, list[str]], list[
 
 
 def family_names(author: str) -> tuple[str, ...]:
-    """The spellings of the last word of the family name, however short. None when there is
-    no comma, because "Smith J" and "Wei Li" cannot be told apart, or no Latin letters."""
-    family, comma, given = author.partition(",")
+    """The spellings of each word of the family name, however short. None when there is
+    no comma, because "Smith J" and "Wei Li" cannot be told apart, when the entry may hold
+    several people, or when a word is not in Latin letters."""
+    family, *given = (part.strip() for part in author.split(","))
+    given = [g for g in given if g.casefold() not in SUFFIXES]
     words = [w for w in family.casefold().split() if w not in SUFFIXES]
-    if not comma or not words or given.strip().casefold() in {"", *SUFFIXES}:
+    if len(given) != 1 or not given[0] or not words or SEVERAL.search(author):
         return ()
-    last = unicodedata.normalize("NFC", re.sub(r"['\u2019]", "", words[-1]))
     found: dict[str, None] = {}
-    for spelled in (last, last.translate(SPELLED)):
-        folded = unicodedata.normalize("NFKD", spelled.translate(LETTERS))
-        name = "".join(c for c in folded if not unicodedata.combining(c))
-        if not re.fullmatch(r"[a-z]+(?:-[a-z]+)*", name):
-            return ()
-        found[name] = None
+    for word in [w for w in words if w not in PARTICLES] or words[-1:]:
+        plain = unicodedata.normalize("NFC", re.sub(r"['\u2019]", "", word))
+        for spelled in (plain, plain.translate(SPELLED)):
+            folded = unicodedata.normalize("NFKD", spelled.translate(LETTERS))
+            name = "".join(c for c in folded if not unicodedata.combining(c))
+            if not re.fullmatch(r"[a-z]+(?:-[a-z]+)*", name):
+                return ()
+            found[name] = None
     return tuple(found)
 
 
@@ -159,12 +166,14 @@ async def look_up(
                 continue
             told = [t for e in root.iter() if (t := e.get("total-result-count"))]
             total = int(told[0]) if told and told[0].isdecimal() else None
-            received = sum(e.tag.rpartition("}")[2] == "exchange-document" for e in root.iter())
-            read[kind] = received < READ if total is None else total <= received
+            members = family_numbers(root)
+            received = len(members)
+            # Without a total this may be no search result at all.
+            read[kind] = total is not None and total <= received
             answers.append({"search": kind, "query": q, "matches": total, "received": received})
             shown = {str(d["number"]): d for d in read_documents(root)}
             # Also the patents without a usable title or text: a person can look them up.
-            for number, family in family_numbers(root).items():
+            for number, family in members.items():
                 if not family:
                     problems.append(f"{kind}: a patent without a family number")
                     continue
