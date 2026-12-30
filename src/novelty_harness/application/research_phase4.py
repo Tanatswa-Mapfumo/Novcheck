@@ -17,6 +17,7 @@ from novelty_harness.research.adaptive.stopping import StoppingPolicy
 from novelty_harness.research.coverage import CoveragePolicy
 from novelty_harness.research.follow_up import FollowUpLoop, follow_up_limits
 from novelty_harness.research.models import ResearchPlan
+from novelty_harness.research.patent_step import PatentStep
 from novelty_harness.research.review_failure import SearchPlanReviewFailure
 from novelty_harness.runtime.artifacts.writer import RunArtifactWriter
 from novelty_harness.runtime.budgets.controller import BudgetController
@@ -43,6 +44,7 @@ class Phase4ResearchComponents:
         follow_up: FollowUpLoop | None = None,
         first_source: str | None = None,
         first_source_needs_text: bool = False,
+        patents: PatentStep | None = None,
     ) -> None:
         self.registry, self.coverage_policy = registry, coverage_policy
         self.budget_limits, self.stopping_policy = budget_limits, stopping_policy
@@ -59,6 +61,9 @@ class Phase4ResearchComponents:
         self.first_source = first_source
         # ADR-155 with ADR-156: a part has a result only once a document of it has an abstract.
         self.first_source_needs_text = first_source_needs_text
+        # ADR-152: None (the default) sends no patent search. A step that finds no patent
+        # hands back the very result it was given.
+        self.patents = patents
 
     async def execute(
         self,
@@ -92,19 +97,33 @@ class Phase4ResearchComponents:
             first_source_needs_text=self.first_source_needs_text,
             review_failure=review_failure,
         )
-        if looping is None:
+        searching = self.patents if budget_allowance is None else None  # ADR-152
+        if looping is None and searching is None:
             return result
-        first_usage = result.budget_usage
-        result = await looping.run(
-            assessment_id=assessment.assessment_id,
-            first=result,
-            mcus=mcus,
-            plan=plan,
-            registry=self.registry,
-            capacity=self.first_round_limits.max_retrieved_documents,
-            writer=writer,
-            clock=clock,
-        )
+        found, first_usage = result, result.budget_usage
+        if looping is not None:
+            result = await looping.run(
+                assessment_id=assessment.assessment_id,
+                first=result,
+                mcus=mcus,
+                plan=plan,
+                registry=self.registry,
+                capacity=self.first_round_limits.max_retrieved_documents,
+                writer=writer,
+                clock=clock,
+            )
+        if searching is not None:
+            result = await searching.run(
+                assessment_id=assessment.assessment_id,
+                first=result,
+                mcus=mcus,
+                plan=plan,
+                more_queries=() if looping is None else looping.queries,
+                writer=writer,
+                clock=clock,
+            )
+        if result is found:  # no follow-up round, and no patent to add
+            return result
         self.budget_limits = follow_up_limits(
             self.first_round_limits, first_usage, result.budget_usage
         )

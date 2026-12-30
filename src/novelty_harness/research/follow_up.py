@@ -461,6 +461,7 @@ class FollowUpLoop:
         self.max_requests, self.calls_to_spare = max_requests, calls_to_spare
         self.time_to_spare = time_to_spare
         self.providers, self.family = tuple(providers), family
+        self.queries: tuple[SearchIntent, ...] = ()  # the round's own, for ADR-152
 
     async def run(
         self,
@@ -725,6 +726,7 @@ class FollowUpLoop:
             "dropped": tuple(dropped),
             "queries": intents,
         }
+        self.queries = intents
         return intents
 
     async def _search(
