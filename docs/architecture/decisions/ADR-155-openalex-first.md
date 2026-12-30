@@ -19,7 +19,7 @@ With `openalex_first`:
 4. After the OpenAlex queries, a part and source family that still has no result at all gets its remaining queries sent to Crossref, as far as the limits allow.
 5. A source family OpenAlex does not serve is searched as before.
 6. The result says so in its limitations, with the number of planned queries not sent to the other sources (which ones: the plan's queries without a request event that holds an attempt). The rule never makes coverage look fuller: "screened" still needs every query answered by every source, so it stays possible only for a part where every query did go to both.
-7. "No result" means no document kept. With the dated-source guard on, a part whose OpenAlex documents were all dropped counts as having none. **Together with ADR-156** (`crossref_abstracts`), "no result" means no document with an abstract: Crossref can then bring the only text for a part of which OpenAlex holds titles alone. Without ADR-156 it brings no text, so a title from OpenAlex is enough to leave it out. A part with titles only waits for its Crossref query until every part has had its first OpenAlex query, because the titles took document slots. No setting of its own: both flags on select it.
+7. "No result" means no document kept. With the dated-source guard on, a part whose OpenAlex documents were all dropped counts as having none. **Together with ADR-156** (`crossref_abstracts`), "no result" means no document with an abstract: Crossref can then bring the only text for a part of which OpenAlex holds titles alone. Without ADR-156 it brings no text, so a title from OpenAlex is enough to leave it out. A part with titles only waits for its Crossref query until every part has had its first OpenAlex query, because the titles took document slots. A part with nothing at all always goes before one that waits, also when OpenAlex counts as down (point 3), which ends the wait early. No setting of its own: both flags on select it.
 8. It also holds for a research request Phase 7 makes. Such a request runs the same plan again, so it asks OpenAlex again and does not fill the gap at Crossref.
 
 It needs the round-robin schedule of the reference profile and is refused without it.
@@ -35,14 +35,14 @@ In the test with 3 parts, 12 queries and 36 slots, both ways send 12 requests. W
 - **One source.** An error in OpenAlex's index now reaches the whole first round. The follow-up round asks only OpenAlex too, so it cannot repair that.
 - **A short outage can cost a whole run its abstracts.** After two failed queries (six tries) Crossref can fill the document slots before OpenAlex is tried again. No part loses coverage by it.
 - **Late parts.** With 8 parts the documents can run out in the second round, with or without the rule.
-- **Titles that stay titles.** With both flags, a part with titles only takes one more request and a page of slots. Where Crossref has no abstract either (about half of current articles), these come out of other documents with text. With 3 parts, one of them with titles only, 21 documents have text instead of 24.
+- **Titles that stay titles.** With both flags, a part with titles only takes at least one more request and a page of slots. Where Crossref has no abstract either (about half of current articles), these come out of other documents with text. With 3 parts, one of them with titles only, 21 documents have text instead of 24. If OpenAlex also fails often, the extra requests can use up the limits before a part's later OpenAlex query. In 340 random simulated runs, against ADR-155 alone, more parts had text in 137; 3 runs lost the text of one or two parts, one of them all documents of a part, each with a quarter of the queries failing.
 - The paid test of ADR-150 already uses an OpenAlex-only first round, so its result fits a run with this rule.
 
 ## Review
 
 Cloud review, round 1 (at e6b29b3): NOT CONFORMING. In a real outage a run with five or more parts got less than today, because failed queries are tried three times. Corrected by points 2 and 3, with the case as a test. Nine minors, corrected or stated above. Round 2: CONFORMING WITH FINDINGS, four minors (the count of unsent queries, a refused query taken for an outage, needless queries after a late outage), corrected.
 
-Asked by the lead thread before the Mac's review: a part for which OpenAlex has titles only. The rule for both flags together was added for it (point 7). Cloud review of that rule: NOT CONFORMING, one material finding: asked at once, Crossref could use the slots of a later part, which then got nothing. Corrected by the wait in point 7, with the case as a test.
+Asked by the lead thread before the Mac's review: a part for which OpenAlex has titles only. The rule for both flags together was added for it (point 7). Cloud review of that rule: NOT CONFORMING, one material finding: asked at once, Crossref could use the slots of a later part, which then got nothing. Corrected by the wait in point 7. Its second look found the same harm when the last part is empty or fails, or OpenAlex goes down early: corrected by the order in point 7, with all cases as tests.
 
 ## Tests
 

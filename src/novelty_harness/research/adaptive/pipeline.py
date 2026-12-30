@@ -679,7 +679,15 @@ async def run_adaptive_research(
 
             while initial or held or waiting:
                 if waiting and not branch_to_come():
-                    initial, waiting = waiting + initial, []
+                    # Behind a query that replaces an empty or failed answer: that branch has
+                    # nothing at all, while a waiting one has titles.
+                    initial = [
+                        *(a for a in initial if a.provider_name != first_source),
+                        *(a for a in waiting if not found(branch_of(a))),
+                        *(a for a in initial if a.provider_name == first_source),
+                    ]
+                    waiting = []
+                    continue
                 if not initial:  # ADR-155: the rest goes only to branches still without a result
                     initial = [a for a in held if not found(branch_of(a))]
                     held.clear()
@@ -709,11 +717,15 @@ async def run_adaptive_research(
                         initial = same + initial
                 if failures == FAILURES_BEFORE_SOURCES_SWAP:
                     # It is down: branches without a result go to the other sources now, and
-                    # its own queries are tried last.
+                    # its own queries are tried last. One query of each branch not asked yet
+                    # goes before those that wait, whose branches have titles.
+                    unasked = {branch_of(a): a for a in reversed(held) if branch_of(a) not in asked}
+                    ahead = [a for a in held if unasked.get(branch_of(a)) is a]
                     initial = [
                         *(a for a in initial if a.provider_name != first_source),
-                        *waiting,
-                        *(a for a in held if not found(branch_of(a))),
+                        *ahead,
+                        *(a for a in waiting if not found(branch_of(a))),
+                        *(a for a in held if a not in ahead and not found(branch_of(a))),
                         *(a for a in initial if a.provider_name == first_source),
                     ]
                     held, waiting = [a for a in held if found(branch_of(a))], []
