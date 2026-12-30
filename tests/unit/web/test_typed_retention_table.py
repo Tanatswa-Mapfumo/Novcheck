@@ -27,11 +27,12 @@ from novelty_harness.mcu.typed_decomposition import (
     TOO_MANY_TOP_LEVEL,
     TYPED_NOT_KEPT,
     TypedDecomposition,
+    parent_findings,
 )
 from novelty_harness.ports.models import ContextBlock
 from novelty_harness.runtime.semantic.structured import SemanticTaskSpec
 from novelty_harness.web.semantic import AlphaSemanticRunner
-from tests.unit.mcu.test_typed_decomposition import TEXT, answer, idea, part
+from tests.unit.mcu.test_typed_decomposition import TEXT, answer, idea, part, typed
 from tests.unit.web.test_semantic_recovery import SequentialProvider
 from tests.unit.web.test_typed_decomposition_runner import TYPED_A_VERSION
 from tests.unit.web.test_typed_retention import (
@@ -225,8 +226,10 @@ def _refused_as_lost(
     return str(result) in LOST or not isinstance(alone, TypedDecomposition)
 
 
-def _allowed(kind: str, loss: str) -> bool:
-    return loss == "parent" and kind in NESTING
+def _allowed(rejected: Data, loss: str) -> bool:
+    """A parent may be gained only with a nesting finding on the baseline itself, whatever
+    refused it first (more than 8 top-level parts, or one part holding more than 8)."""
+    return loss == "parent" and parent_findings(typed(rejected))[0]
 
 
 @pytest.mark.parametrize("loss", LOSSES)
@@ -246,7 +249,7 @@ def test_two_attempts_a_loss_after_each_refusal_kind(tmp_path, kind, loss):
         pytest.skip("this loss cannot be built on this case")
     result, requests = _go(tmp_path, [rejected, damaged, honest], text)
     assert category in requests[1]
-    if _allowed(kind, loss):
+    if _allowed(rejected, loss):
         assert isinstance(result, TypedDecomposition) and len(requests) == 2
     else:
         assert _refused_as_lost(tmp_path, damaged, text, result, requests, 2)
@@ -277,7 +280,7 @@ def test_three_attempts_a_later_naming_excuses_nothing(tmp_path, kind, loss, rou
     result, requests = _go(tmp_path, [rejected, later, damaged], text)
     assert category in requests[1]
     assert len(requests) == 3
-    if _allowed(kind, loss):
+    if _allowed(rejected, loss):
         assert isinstance(result, TypedDecomposition)
     else:
         assert _refused_as_lost(tmp_path, damaged, text, result, requests, 3)
@@ -347,3 +350,42 @@ def test_two_attempts_a_naming_in_the_baseline(tmp_path, route, loss):
     else:
         assert _refused_as_lost(tmp_path, damaged, TEXT, result, requests, 2)
         assert isinstance(result, TypedDecomposition) and len(requests) == 3
+
+
+def test_a_throwaway_part_in_a_later_answer_unlocks_no_nesting(tmp_path):
+    """Third confirmation, minor 1: a nesting finding in a LATER answer (a throwaway
+    ninth part) gives no candidate of the baseline a parent."""
+    first = answer()
+    first["combinations"][0]["whole_idea"] = False  # WHOLE_IDEA_COUNT, 8 top-level
+    later = _copy(answer())
+    later["candidates"].append(part("mcu_gauge", "Gauge", ["A meter shows the flow."]))
+    later["combinations"][0]["combination"]["member_ids"].append("mcu_gauge")
+    nested = answer()
+    _cand(nested, "mcu_meter")["parent_id"] = "mcu_pump"
+    nested["combinations"][0]["combination"]["member_ids"].remove("mcu_meter")
+    result, requests = _go(tmp_path, [first, later, nested], TEXT)
+    assert len(requests) == 3
+    assert isinstance(result, ValueError) and str(result) in LOST
+
+
+def test_a_parent_may_not_change_without_a_finding_on_the_baseline(tmp_path):
+    """Third confirmation, minor 2: a sub-part moved to another parent is a parent
+    change; WHOLE_IDEA_COUNT opens no parent."""
+    first = answer()
+    first["combinations"][0]["whole_idea"] = False
+    moved = answer()
+    _cand(moved, "mcu_carbon")["parent_id"] = "mcu_pump"
+    result, requests = _go(tmp_path, [first, moved, answer()], TEXT)
+    assert _category(TYPED_NOT_KEPT) in requests[2]
+    assert isinstance(result, TypedDecomposition) and len(requests) == 3
+
+
+def test_a_bad_parent_may_be_mended_to_another_parent(tmp_path):
+    """BAD_PARENT on the baseline opens that candidate's parent: it may name a real
+    top-level part instead."""
+    first = answer()
+    _cand(first, "mcu_carbon")["parent_id"] = "mcu_none"
+    mended = answer()
+    _cand(mended, "mcu_carbon")["parent_id"] = "mcu_pump"
+    result, requests = _go(tmp_path, [first, mended], TEXT)
+    assert isinstance(result, TypedDecomposition) and len(requests) == 2
