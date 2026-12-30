@@ -157,6 +157,7 @@ async def run_adaptive_research(
     initial_page_floor: int | None = None,
     review_failure: SearchPlanReviewFailure | None = None,
     first_source: str | None = None,
+    first_source_needs_text: bool = False,
 ) -> ResearchResult:
     # ADR-068: a page floor only with unit-round-robin-v2, which requires one.
     if initial_scheduling is None:
@@ -300,7 +301,12 @@ async def run_adaptive_research(
         return action.mcu_id, action.evidence_family
 
     def found(key: tuple[str, EvidenceFamily]) -> bool:
-        return any((c.mcu_id, c.evidence_family) == key for b in batches for c in b.candidates)
+        return any(
+            (c.mcu_id, c.evidence_family) == key
+            and (not first_source_needs_text or str(c.raw_metadata.get("abstract") or "").strip())
+            for b in batches
+            for c in b.candidates
+        )
 
     def coverage() -> tuple[CoverageCell, ...]:
         return evaluate_coverage(
@@ -800,7 +806,7 @@ async def run_adaptive_research(
                 *(
                     ()
                     if first_source is None
-                    else (first_source_limitation(first_source, not_sent),)
+                    else (first_source_limitation(first_source, not_sent, first_source_needs_text),)
                 ),
             ),
         )
