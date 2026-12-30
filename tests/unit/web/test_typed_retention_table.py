@@ -229,7 +229,7 @@ def _refused_as_lost(
 def _allowed(rejected: Data, loss: str) -> bool:
     """A parent may be gained only with a nesting finding on the baseline itself, whatever
     refused it first (more than 8 top-level parts, or one part holding more than 8)."""
-    return loss == "parent" and parent_findings(typed(rejected)).nesting
+    return loss == "parent" and parent_findings(typed(rejected))[0]
 
 
 @pytest.mark.parametrize("loss", LOSSES)
@@ -399,9 +399,11 @@ def _loose_tied() -> Data:
     return data
 
 
-def test_a_detach_actually_made_opens_nesting(tmp_path):
-    """Fourth confirmation M1: emptying the unknown tie detaches the step into a count
-    of 8; the TOO_MANY_TOP_LEVEL it reveals may then be met by nesting a part."""
+def test_a_detach_revealing_too_many_fails_closed(tmp_path):
+    """A stated limit (option C, build thread ruling of 30 Dec): emptying the unknown
+    tie detaches the step into a count of 8; the TOO_MANY_TOP_LEVEL it reveals cannot
+    be met, since the baseline had no nesting finding. The step fails closed: refused,
+    never accepted with a part nested."""
     from tests.unit.mcu.test_typed_decomposition import with_draw
 
     untied = with_draw(answer())  # the step a part of its own: 9 top-level
@@ -410,7 +412,7 @@ def test_a_detach_actually_made_opens_nesting(tmp_path):
     nested["combinations"][0]["combination"]["member_ids"].remove("mcu_lid")
     result, requests = _go(tmp_path, [_loose_tied(), untied, nested], TEXT)
     assert _category(TOO_MANY_TOP_LEVEL) in requests[2]
-    assert isinstance(result, TypedDecomposition) and len(requests) == 3
+    assert isinstance(result, ValueError) and str(result) in LOST
 
 
 def test_a_detach_not_made_opens_nothing(tmp_path):
@@ -423,3 +425,31 @@ def test_a_detach_not_made_opens_nothing(tmp_path):
     result, requests = _go(tmp_path, [_loose_tied(), retied, retied], TEXT)
     assert _category(TYPED_NOT_KEPT) in requests[2]
     assert isinstance(result, ValueError) and str(result) in LOST
+
+
+def test_round_five_a_lift_at_eight_opens_no_nesting(tmp_path):
+    """The fifth confirmation's reproduction: a baseline of 7 real parts, a framing part
+    and a sub-part with a bad parent; the next answer drops the framing part, lifts the
+    sub-part (8 top-level: no nesting needed) and nests the lid under the tank. The lid
+    may not stop being a target: refused. The honest repair (the lift alone) passes."""
+
+    def without_meter(data: Data) -> Data:
+        data["candidates"] = [c for c in data["candidates"] if c["mcu"]["mcu_id"] != "mcu_meter"]
+        members = data["combinations"][0]["combination"]["member_ids"]
+        data["combinations"][0]["combination"]["member_ids"] = [
+            m for m in members if m != "mcu_meter"
+        ]
+        return data
+
+    first = without_meter(_framing(False))
+    _cand(first, "mcu_carbon")["parent_id"] = "mcu_nowhere"
+    lifted = without_meter(answer())
+    _cand(lifted, "mcu_carbon")["parent_id"] = None
+    lifted["combinations"][0]["combination"]["member_ids"].append("mcu_carbon")
+    nested = _copy(lifted)
+    _cand(nested, "mcu_lid")["parent_id"] = "mcu_tank"
+    nested["combinations"][0]["combination"]["member_ids"].remove("mcu_lid")
+    result, requests = _go(tmp_path, [first, nested, lifted], TEXT)
+    assert _category(TYPED_NOT_KEPT) in requests[2]
+    assert isinstance(result, TypedDecomposition) and len(requests) == 3
+    assert _cand(lifted, "mcu_lid").get("parent_id") is None

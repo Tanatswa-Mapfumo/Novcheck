@@ -344,8 +344,18 @@ INJECT: dict[str, Callable[[Data], Data | None]] = {
     "misplaced_on_part": _misplaced_on_part,
 }
 
-# (shape, fault) pairs the table lists as a limit: none so far.
-LIMITS: dict[tuple[str, str], str] = {}
+# (shape, fault) the table lists as a limit: a repair that detaches a candidate into a
+# count of 8 reveals TOO_MANY_TOP_LEVEL, which the baseline's permissions cannot meet
+# (no nesting finding on it). Each fails closed: refused, never accepted.
+_DETACH = "a repair detaches a candidate into a count of 8 (ADR-140 limit 3)"
+LIMITS: dict[tuple[str, str], str] = {
+    ("eight_top_tied", "loose_tie"): _DETACH,
+    ("eight_top_flat", "carrier_unknown"): _DETACH,
+    ("eight_top_nested", "bad_parent"): _DETACH,
+    ("eight_top_nested", "bad_parent_any"): _DETACH,
+    ("eight_top_tied", "bad_parent"): _DETACH,
+    ("eight_top_tied", "bad_parent_any"): _DETACH,
+}
 
 
 def _category_of(request: str) -> str | None:
@@ -380,20 +390,22 @@ def test_every_revealed_finding_is_resolvable(tmp_path, shape, fault):
     if first is None or len(set(_ids(first))) != len(_ids(first)):
         pytest.skip("this fault cannot be built on this shape")
     result, named = _sequence(tmp_path, first)
-    if (shape, fault) in LIMITS:
-        pytest.skip(LIMITS[(shape, fault)])
+    if (shape, fault) in LIMITS:  # listed: it must fail closed, never pass
+        assert not isinstance(result, TypedDecomposition), (shape, fault, named)
+        assert _category(TOO_MANY_TOP_LEVEL) in named, (shape, fault, named)
+        return
     assert not LOST & set(n for n in named if n), (shape, fault, named)
     assert isinstance(result, TypedDecomposition), (shape, fault, named)
 
 
 def test_the_generator_does_reveal_findings(tmp_path):
-    """The reveal of the last confirmation: emptying a tie with an unknown carrier at
-    8 top-level parts reveals TOO_MANY_TOP_LEVEL, and nesting is then allowed."""
+    """The reveal of the fourth confirmation: emptying a tie with an unknown carrier at
+    8 top-level parts reveals TOO_MANY_TOP_LEVEL; a listed limit, it fails closed."""
     first = _loose_tie(SHAPES["eight_top_tied"]())
     assert first is not None
     result, named = _sequence(tmp_path, first)
-    assert named == [_category(CARRIER_UNKNOWN), _category(TOO_MANY_TOP_LEVEL)]
-    assert isinstance(result, TypedDecomposition)
+    assert named[:2] == [_category(CARRIER_UNKNOWN), _category(TOO_MANY_TOP_LEVEL)]
+    assert not isinstance(result, TypedDecomposition)
 
 
 PAIRS = [(a, b) for i, a in enumerate(sorted(INJECT)) for b in sorted(INJECT)[i + 1 :]]
