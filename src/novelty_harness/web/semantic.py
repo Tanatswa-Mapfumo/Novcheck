@@ -57,6 +57,7 @@ from novelty_harness.mcu.part_scope import (
     combination_snapshot,
     framing_faults,
     retention_faults,
+    scope_flags,
     scope_outcomes,
     summary_faults,
     validate_part_scope,
@@ -90,9 +91,13 @@ from novelty_harness.mcu.typed_decomposition import (
     TYPED_A_VERSION,
     TYPED_B_VERSION,
     TYPED_MESSAGES,
+    TYPED_NOT_KEPT,
+    WHOLE_IDEA_COUNT,
     TypedDecomposition,
     idea_kind_note,
     plain,
+    retention_view,
+    typed_kept_faults,
     validate_typed,
 )
 from novelty_harness.ports.llm import LLMProvider
@@ -296,6 +301,14 @@ _TYPED_NOTES: dict[str, tuple[str, str]] = {
             "empty everywhere else.",
             TOO_MANY_TOP_LEVEL: "Give the further parts a parent_id naming the top-level "
             "part they belong to; never merge or drop a part, and keep every combination.",
+            WHOLE_IDEA_COUNT: "Keep every part, step and sentence as they are; give exactly "
+            "one combination with whole_idea true holding every top-level part (a step tied "
+            "to the only component is a part here, so the two need it).",
+            TYPED_NOT_KEPT: "Keep everything of your earlier answer that the refusal did not "
+            "name: every behaviour and operation sentence word for word (as a behaviour or "
+            "an operation sentence), every candidate's quotes, every open question and "
+            "global unknown; never make a candidate a METHOD_STEP, give it carried_by, or "
+            "give it a parent_id unless a refusal asked for nesting.",
             ONE_PARENT_NO_WHOLE: "Keep every part, sub-part and sentence as they are; add "
             "the whole-idea combination (whole_idea true) holding every part.",
             ONE_PARENT_TOO_MANY: "Give up to 8 top-level parts and the whole-idea "
@@ -313,6 +326,15 @@ _DECOMPOSITION_MODELS = (MCUDecomposition, TypedDecomposition)
 
 def _typed_version(task: str) -> str:
     return TYPED_A_VERSION if task == "decompose_a" else TYPED_B_VERSION
+
+
+def _for_retention(data: JsonValue, prompt_version: str | None) -> MCUDecomposition:
+    """ADR-140: a typed answer as retention reads it (``retention_view``); others as
+    ``_as_decomposition``."""
+    if prompt_version in {TYPED_A_VERSION, TYPED_B_VERSION}:
+        text = canonical_json(data)
+        return retention_view(TypedDecomposition.model_validate_json(text, strict=True))
+    return _as_decomposition(data, prompt_version)
 
 
 def _as_decomposition(data: JsonValue, prompt_version: str | None) -> MCUDecomposition:
@@ -702,6 +724,7 @@ class AlphaSemanticRunner(SemanticRunner):
         # attributes. None until recorded, so other runs write no key.
         self.typed_attributes: list[dict[str, object]] | None = None
         self.typed_decompositions: dict[str, dict[str, object]] | None = None  # ADR-140
+        self.typed_retention_exempt: dict[str, list[str]] = {}  # ADR-140
 
     def record_typed_decomposition(self, task: str, record: dict[str, object]) -> None:
         """ADR-140: what the fold did with one reading's typed answer."""
@@ -709,6 +732,44 @@ class AlphaSemanticRunner(SemanticRunner):
             self.typed_decompositions = {}
         self.typed_decompositions[task] = record
         self._write_part_scope()
+
+    @staticmethod
+    def _typed_hold(
+        data: dict[str, JsonValue], error: Exception, context: Sequence[ContextBlock]
+    ) -> tuple[TypedDecomposition, str, frozenset[str]] | None:
+        """ADR-140: a rejected v5 answer as held for the next one; None if unreadable."""
+        try:
+            answer = TypedDecomposition.model_validate_json(canonical_json(data), strict=True)
+            # A candidate a part-scope refusal named (framing or summary) may go, as
+            # ADR-114 lets it; ADR-114 holds it its own way.
+            named = (
+                frozenset(f.mcu_id for f in scope_flags(plain(answer), _context_idea(context)))
+                if isinstance(error, _ScopeRejection)
+                else frozenset[str]()
+            )
+        except ValueError:
+            return None  # unreadable: nothing of it can be held
+        return answer, str(error), named
+
+    def _check_typed_kept(
+        self,
+        task: str,
+        held: Sequence[tuple[TypedDecomposition, str, frozenset[str]]],
+        answer: TypedDecomposition,
+        context: Sequence[ContextBlock],
+    ) -> None:
+        """ADR-140: refuse an answer that lost something of a rejected v5 answer."""
+        kept = typed_kept_faults(held, answer, _context_idea(context).original_input)
+        if any(kind != "EXEMPT" for kind, _ in kept):
+            raise _TypedRejection(TYPED_NOT_KEPT)
+        self._record_typed_exempt(task, [item for kind, item in kept if kind == "EXEMPT"])
+
+    def _record_typed_exempt(self, task: str, items: list[str]) -> None:
+        """ADR-140: sentences of a rejected v5 answer that were not in the input (what
+        QUOTE_NOT_IN_INPUT names) and were left out of the accepted one (ids only)."""
+        if items:
+            self.typed_retention_exempt[task] = sorted(set(items))
+            self._write_part_scope()
 
     def record_typed_attributes(self, rows: list[dict[str, object]]) -> None:
         self.typed_attributes = list(rows)
@@ -739,6 +800,8 @@ class AlphaSemanticRunner(SemanticRunner):
             record["structural_set_asides"] = self.structural_set_asides
         if self.typed_attributes is not None:
             record["typed_attributes"] = self.typed_attributes
+        if self.typed_retention_exempt:  # ADR-140: only when a sentence was let go
+            record["typed_retention_exempt"] = self.typed_retention_exempt
         if self.typed_decompositions is not None:  # ADR-140
             record["typed_decompositions"] = self.typed_decompositions
             record["typed_idea_kinds"] = idea_kind_note(self.typed_decompositions)
@@ -880,6 +943,8 @@ class AlphaSemanticRunner(SemanticRunner):
         named_proposals: list[str] = []  # the answers the flags' positions refer to
         named_blocks: tuple[ContextBlock, ...] = ()
         last_named: MCUDecomposition | None = None
+        # ADR-140: every rejected v5 answer, with the message that refused it.
+        typed_held: list[tuple[TypedDecomposition, str, frozenset[str]]] = []
         if spec.output_model is NormalizationDraft and spec.task_name == "normalize_idea":
             contract = (
                 "\nNative validation contract: "
@@ -997,9 +1062,19 @@ class AlphaSemanticRunner(SemanticRunner):
                     flat = plain(result) if isinstance(result, TypedDecomposition) else result
                     if flagged:
                         try:
-                            validate_retention(flagged, flat, flagged_combinations)
+                            validate_retention(
+                                flagged,
+                                retention_view(result)
+                                if isinstance(result, TypedDecomposition)
+                                else flat,
+                                flagged_combinations,
+                            )
                         except ValueError as error:
                             raise _ScopeRejection(str(error)) from error
+                    if isinstance(result, TypedDecomposition) and typed_held:
+                        # ADR-140 (the Mac's five points, ruled 30 Dec), after ADR-114's
+                        # candidate retention, so a lost part is named as such.
+                        self._check_typed_kept(spec.task_name, typed_held, result, context)
                     self._record_part_scope(spec.task_name, scope_outcomes(flagged, flat))
                 return result
             except (
@@ -1042,12 +1117,26 @@ class AlphaSemanticRunner(SemanticRunner):
                     else _GROUNDING_NOTES
                 )
                 scope_detail: str | None = None
-                if scoped_run and isinstance(error, _ScopeRejection):
+                # ADR-140 (confirmation of the Mac-review delta): a typed rejection is
+                # held as a scope rejection is, so the next answer keeps every candidate
+                # of the rejected one (ADR-114 retention; it never ran after a typed
+                # re-ask before). Without the typed rule no _TypedRejection exists.
+                if scoped_run and spec.prompt_version in {TYPED_A_VERSION, TYPED_B_VERSION}:
+                    # ADR-140 (the Mac's five points): every rejected v5 answer that can be
+                    # read is held, whatever raised the rejection.
+                    held = self._typed_hold(self.capture.result.data, error, context)
+                    if held is not None:
+                        typed_held.append(held)
+                if scoped_run and isinstance(error, (_ScopeRejection, _TypedRejection)):
                     try:
                         text = canonical_json(self.capture.result.data)
                         named = _as_decomposition(self.capture.result.data, spec.prompt_version)
                         if str(error) == RETENTION_MESSAGE:
-                            faults = retention_faults(flagged, named, flagged_combinations)
+                            faults = retention_faults(
+                                flagged,
+                                _for_retention(self.capture.result.data, spec.prompt_version),
+                                flagged_combinations,
+                            )
                             scope_detail = describe_faults(faults, DECOMPOSITION_RULE, limit=None)
                             # Show the earlier answers those positions refer to.
                             used = sorted({f.answer for f in flagged})
@@ -1075,7 +1164,13 @@ class AlphaSemanticRunner(SemanticRunner):
                                 )
                             else:
                                 flagged_combinations.extend(
-                                    combination_snapshot(named, idea, answer=number)
+                                    combination_snapshot(
+                                        _for_retention(
+                                            self.capture.result.data, spec.prompt_version
+                                        ),
+                                        idea,
+                                        answer=number,
+                                    )
                                 )
                             if snapshot:
                                 named_proposals.append(text)

@@ -140,7 +140,8 @@ def test_the_report_reads_the_split_and_the_reader_says_what_was_carried():
         "comb\\_whole (your idea as a whole): 1 feature(s) from operating steps and 1 "
         "behaviour(s) attached" in text
     )
-    assert "combinations across two parents were not judged" in text
+    assert "Combinations across two parents were not judged" in text
+    assert "judged together with their parent as one group" in text
     assert _typed_split_lines(None) == []
     broken = json.loads(json.dumps(record))
     broken["typed_decompositions"]["decompose_a"]["rows"][0]["depth"] = 3
@@ -155,19 +156,34 @@ def test_the_report_reads_the_split_and_the_reader_says_what_was_carried():
 
 
 @pytest.mark.asyncio
-async def test_a_scope_re_ask_then_a_tied_step_passes_retention_as_v4(tmp_path):
-    """Review rounds 1 to 3 (M3, MAT-2, MAT-A): no typed re-ask asks a part to move, so
-    retention reads the answer as v4 does and a tied step is still a candidate there."""
-    first = with_draw(answer())
+async def test_a_scope_re_ask_cannot_tie_a_step_the_rejected_answer_left_untied(tmp_path):
+    """Was: a scope re-ask, then a tied step, passed retention. The Mac's point (3),
+    ruled 30 Dec: a re-ask answer may not give a candidate a tie (pressure must never
+    attach a part); keeping it untied is accepted."""
+
+    def untied():
+        data = with_draw(answer())  # 9 top-level: the meter goes under the pump
+        meter = next(c for c in data["candidates"] if c["mcu"]["mcu_id"] == "mcu_meter")
+        meter["parent_id"] = "mcu_pump"
+        data["combinations"][0]["combination"]["member_ids"].remove("mcu_meter")
+        return data
+
+    first = untied()
     indoor = part("mcu_indoor", "Indoor use", ["Only indoors."])
     indoor["mcu"]["mechanism"] = None  # framing only: ADR-114 names it
     first["candidates"].append(indoor)
     first["combinations"][0]["combination"]["member_ids"].append("mcu_indoor")
-    later = with_draw(answer(), carried_by=("mcu_pump",))
-    result, requests, _ = await run(tmp_path, [first, later])
-    assert len(requests) == 2
+    tied = untied()
+    next(c for c in tied["candidates"] if c["mcu"]["mcu_id"] == "mcu_draw")["carried_by"] = [
+        "mcu_pump"
+    ]
+    result, requests, _ = await run(tmp_path, [first, tied, untied()])
+    assert len(requests) == 3
     assert "Native rejection category PART_SCOPE_FRAMING" in str(requests[1]["context"])
+    assert "TYPED_SOMETHING_OF_AN_EARLIER_ANSWER_WAS_NOT_KEPT" in str(requests[2]["context"])
     assert isinstance(result, TypedDecomposition)
+    draw = next(c for c in result.candidates if c.mcu.mcu_id == "mcu_draw")
+    assert draw.carried_by == ()
 
 
 def test_m7_a_depth_that_is_not_an_integer_is_unreadable():
@@ -233,7 +249,6 @@ def test_the_reader_says_when_a_hierarchy_was_lifted():
         _typed_split_lines(BackgroundNotice(items=(), typed_split=_typed_split(record)))
     )
     assert "mcu\\_carbon (content or material): given as a sub-part of mcu\\_filter; judged" in text
-    assert "a part with sub-parts is judged as a group" in text
 
 
 @pytest.mark.asyncio
@@ -338,3 +353,28 @@ async def test_m2_the_one_plus_8_probe_is_refused_and_its_re_ask_passes_retentio
         "mcu_purifier",
         *(p[0] for p in PROBE_PARTS),
     }
+
+
+@pytest.mark.asyncio
+async def test_f2_one_component_and_its_tied_step_re_ask_passes_retention(tmp_path):
+    """Review of the delta F2: one component and a step tied to it are two parts, so the
+    answer without a whole-idea combination is re-asked by name; the answer adding it
+    keeps every candidate, passes retention, and the step stays a part."""
+    from novelty_harness.mcu.typed_decomposition import fold
+    from tests.unit.mcu.test_typed_decomposition import DRAW, combo
+
+    text = "A pump moves water. Step 1: the pump draws water from the tank."
+    pump = part("mcu_pump", "Pump", ["A pump moves water."], features=(("f_pump", "pump"),))
+    step = part("mcu_draw", "Draw", [DRAW], kind="METHOD_STEP", carried_by=("mcu_pump",))
+    first = answer(candidates=[pump, step], combinations=[])
+    later = answer(
+        candidates=[pump, step],
+        combinations=[
+            combo("comb_w", ["mcu_pump", "mcu_draw"], ["A pump moves water."], whole=True)
+        ],
+    )
+    result, requests, _ = await run(tmp_path, [first, later], text=text)
+    assert isinstance(result, TypedDecomposition) and len(requests) == 2
+    assert "TYPED_NOT_EXACTLY_ONE_WHOLE-IDEA_COMBINATION" in trusted(requests[1])
+    folded, _ = fold(result)
+    assert [c.mcu.mcu_id for c in folded.candidates] == ["mcu_pump", "mcu_draw"]
