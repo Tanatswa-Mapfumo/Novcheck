@@ -902,15 +902,16 @@ class HeldAnswer:
 
 
 def ungrounded_ids(answer: TypedDecomposition, original: str) -> frozenset[str]:
-    """The candidates whose own grounding or graph check (v4's ``validate_candidate``)
-    fails; empty for any answer v4's grounding accepted."""
-    from novelty_harness.mcu.decomposition import validate_candidate
-
+    """The candidates a grounding refusal names by their own statement or quotes: a
+    quote that is not an exact excerpt of the input, or a statement inside none of the
+    candidate's quotes (v4's ``validate_candidate``, its first two tests). A feature,
+    relationship or graph fault names no candidate (the fix is to the feature), and
+    the set is empty for any answer v4's grounding accepted."""
     failing: set[str] = set()
-    for c in plain(answer).candidates:
-        try:
-            validate_candidate(c, original)
-        except ValueError:
+    for c in answer.candidates:
+        if any(q not in original for q in c.source_support) or not any(
+            c.mcu.statement in q for q in c.source_support
+        ):
             failing.add(c.mcu.mcu_id)
     return frozenset(failing)
 
@@ -949,14 +950,15 @@ def typed_kept_faults(
     questions = {q for c in answer.candidates for q in c.unresolved_questions}
     questions |= set(answer.global_unknowns)
     nesting = any(h.message in NESTING_REFUSALS for h in rejected)
-    scope_named = frozenset[str]().union(*(h.scope_named for h in rejected))
-    may_go = scope_named.union(*(h.ungrounded for h in rejected))
     by_id = {c.mcu.mcu_id: c for c in answer.candidates}
-    baseline: dict[str, TypedCandidate] = {}
+    # The baseline of an id: the first rejected answer holding it, and how that answer's
+    # refusal named it. A naming in a later answer excuses nothing the baseline held.
+    baseline: dict[str, tuple[TypedCandidate, bool, bool]] = {}
     for held in rejected:
         for c in held.answer.candidates:
             cid = c.mcu.mcu_id
-            baseline.setdefault(cid, c)
+            in_scope = cid in held.scope_named
+            baseline.setdefault(cid, (c, in_scope, cid in held.ungrounded))
             for b in c.behaviours:
                 if b not in original:
                     faults.append(("EXEMPT", cid))
@@ -964,8 +966,8 @@ def typed_kept_faults(
                     faults.append(("SENTENCE", cid))
             if any(q not in questions for q in c.unresolved_questions):
                 faults.append(("QUESTION", cid))
-            if cid in scope_named:
-                continue  # a framing or summary part: its quotes may go (ADR-114)
+            if in_scope:
+                continue  # its quotes in THIS answer are framing or summary words
             for q in c.source_support:
                 if q not in original:
                     faults.append(("EXEMPT", cid))
@@ -979,15 +981,13 @@ def typed_kept_faults(
                     faults.append(("SENTENCE", k.combination.combination_id))
         if any(q not in questions for q in held.answer.global_unknowns):
             faults.append(("QUESTION", "global_unknowns"))
-    required: set[str] = (
-        {c.mcu.mcu_id for c in rejected[0].answer.candidates} if rejected else set()
-    )
-    for cid, c in baseline.items():
-        if cid in scope_named:
-            continue
+    required = {c.mcu.mcu_id for c in rejected[0].answer.candidates} if rejected else set[str]()
+    for cid, (c, scope_named, ungrounded) in baseline.items():
+        if scope_named:
+            continue  # named in its own baseline by part scope: it may go or change
         now = by_id.get(cid)
         if now is None:
-            if cid in required and cid not in may_go:
+            if cid in required and not ungrounded:
                 faults.append(("ID", cid))
             continue
         if now.kind == "METHOD_STEP" and c.kind != "METHOD_STEP":
