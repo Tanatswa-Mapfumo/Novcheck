@@ -98,7 +98,7 @@ def test_a_hostile_abstract_takes_no_time(piece) -> None:
         ),
         (
             formula("<math><mfenced><mn>0.5</mn><mn>1.5</mn></mfenced></math>"),
-            f"{WORDS} 0.5 1.5 now",
+            f"{WORDS} (0.5, 1.5) now",
         ),
         (formula("<math><mrow><mn>5</mn><mspace/><mn>10</mn></mrow></math>"), f"{WORDS} 5 10 now"),
         (
@@ -111,6 +111,15 @@ def test_a_hostile_abstract_takes_no_time(piece) -> None:
         (f"<p>5<sup><xref>3</xref></sup> {WORDS}</p>", f"5 3 {WORDS}"),
         (f"<p>10<sup>–3</sup>, 10<sup>&#x2212;4</sup> {WORDS}</p>", f"10^–3, 10^−4 {WORDS}"),
         (f"<p>2<sup>1</sup>/<sub>2</sub> {WORDS}</p>", f"2 1/2 {WORDS}"),
+        (f"<p>10<sup>6</sup>/mL, 10<sup>-3</sup>/s {WORDS}</p>", f"10^6/mL, 10^-3/s {WORDS}"),
+        (
+            formula(
+                "<math><mn>2</mn><mfenced><mrow><mi>a</mi><mo>+</mo><mi>b</mi></mrow></mfenced>"
+                "<mi>c</mi><mfenced open='[' close=\"]\" separators=';'><mn>1</mn><mn>2</mn>"
+                "</mfenced><mfenced separators=''><mn>3</mn><mn>4</mn></mfenced></math>"
+            ),
+            f"{WORDS} 2(a+b)c[1; 2](3 4) now",
+        ),
         (
             f"&lt;p&gt;{WORDS} &lt;mml:math&gt;&lt;mml:msup&gt;&lt;mml:mn&gt;10&lt;/mml:mn&gt;"
             "&lt;mml:mn&gt;5&lt;/mml:mn&gt;&lt;/mml:msup&gt;&lt;/mml:math&gt;&lt;/p&gt;",

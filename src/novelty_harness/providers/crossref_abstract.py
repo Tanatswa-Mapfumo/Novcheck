@@ -104,7 +104,7 @@ def _plain(markup: str, names: frozenset[str] | None) -> str:
         if name in _EMPTY or tag["empty"]:
             stack[-1][1].append((name, " "))
         elif not tag["close"]:
-            stack.append((name, []))
+            stack.append((name, _fence(tag[0]) if name == "mfenced" else []))
             open_names[name] = open_names.get(name, 0) + 1
         elif open_names.get(name):
             while stack[-1][0] != name:
@@ -118,6 +118,12 @@ def _plain(markup: str, names: frozenset[str] | None) -> str:
     return _join(stack[0][1])
 
 
+def _fence(tag: str) -> list[_Piece]:
+    """The brackets and the separator a MathML fence draws; "(", ")" and "," if not given."""
+    given = dict(re.findall(r"\b(open|close|separators)\s*=\s*[\"']([^\"']*)", html.unescape(tag)))
+    return [("", given.get(k, v)) for k, v in (("open", "("), ("close", ")"), ("separators", ","))]
+
+
 def _render(name: str, pieces: Sequence[_Piece]) -> str:
     parts = [text for kind, text in pieces if kind and text.strip()]
     if name == "mfrac" and len(parts) == 2:
@@ -128,8 +134,12 @@ def _render(name: str, pieces: Sequence[_Piece]) -> str:
         return f"{_join([('', parts[0].strip()), ('sub', parts[1].strip())])}^{_group(parts[2])}"
     if name == "msub" and len(parts) == 2:
         return _join([("", parts[0].strip()), ("sub", parts[1].strip())])
-    if name in {"munder", "munderover", "mfenced"}:
+    if name in {"munder", "munderover"}:
         return " ".join(p.strip() for p in parts)
+    if name == "mfenced":  # its first three pieces are its brackets and separator
+        (_, opened), (_, shut), (_, between) = pieces[:3]
+        inside = [text.strip() for kind, text in pieces[3:] if kind and text.strip()]
+        return opened + f"{between[:1].strip()} ".join(inside) + shut
     if name in {"msqrt", "mroot"}:
         return f"sqrt({' '.join(p.strip() for p in parts)})" if name == "msqrt" else " ".join(parts)
     if name in {"semantics", "math"} and any(
@@ -156,10 +166,15 @@ def _join(pieces: Sequence[_Piece]) -> str:
     heavy = False
     pieces = [p for p in pieces if p[1]]
     for index, (name, text) in enumerate(pieces):
-        after = pieces[index + 1][1] if index + 1 < len(pieces) else ""
         if name == "sup" and last.isdigit() and re.match(r"\s*[-+\u2212\u2013\d]", text):
-            # 2<sup>1</sup>/<sub>2</sub> is two and a half, not a power.
-            text = (" " if after[:1] in {"/", "\u2044"} else "^") + text.strip()
+            # 2<sup>1</sup>/<sub>2</sub> is two and a half; 10<sup>6</sup>/mL is a power.
+            match pieces[index + 1 : index + 3]:
+                case [(_, slash), ("sub", below)] if (
+                    slash.strip() in {"/", "\u2044"} and below.strip().isdigit()
+                ):
+                    text = " " + text.strip()
+                case _:
+                    text = "^" + text.strip()
         elif last.isdigit() and text[0].isdigit():
             text = ("_" if name == "sub" else " ") + text
         elif heavy and text[0].isupper():  # a bold heading run into its paragraph
