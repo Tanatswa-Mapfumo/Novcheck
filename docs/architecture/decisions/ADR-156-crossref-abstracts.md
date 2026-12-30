@@ -36,6 +36,7 @@ Crossref sends an abstract with a record when the publisher deposited one: about
 - A raised number after a letter or a bracket still loses its mark (m<sup>2</sup> reads m2), because it cannot be told from a footnote or a chemical name. Tables and matrices in MathML read as a row of terms.
 - Text a publisher struck through is kept as if it still stood.
 - In a document escaped twice, the publisher's own words in angle brackets are lost if they equal a tag name and another tag is closed.
+- A number of which one digit is set in bold is broken up (0.0<b>5</b> reads 0.0 5). Entities are decoded twice, so the rare text "&amp;copy" inside an address reads ©.
 - Not yet seen on live records. The Mac's free lookup is owed before this is used in a run.
 
 ## Review
@@ -43,6 +44,8 @@ Crossref sends an abstract with a record when the publisher deposited one: about
 Cloud review, round 1 (at 50dbddc): NOT CONFORMING, two material findings, both fixed: a formula given only in LaTeX vanished, and joined digits could make a number the abstract does not contain. Eight minors, fixed or stated above.
 
 Round 2 (at 4d1c83c): numbers from neighbouring elements were still joined outside powers and fractions (a mixed number, a sum's limits, a citation after a digit). Fixed by one rule wherever two pieces meet. Minors fixed: a dash as a minus sign, MathML escaped twice, a formula held only in an annotation, an unclosed LaTeX tag.
+
+Round 3 (at 1937376): the joined numbers are closed. One new material fault from the fix, corrected: 10<sup>6</sup>/mL had lost its power sign. Minor fixed: brackets that MathML draws by itself.
 
 ## Tests
 
