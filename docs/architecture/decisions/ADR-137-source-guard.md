@@ -1,6 +1,6 @@
 # ADR-137: A source guard for yardstick runs (date cut-off and excluded sources)
 
-- Status: **Proposed**. Built at 0 paid calls on the build thread's request of 29 Dec 2026 (yardstick, change 5). NOT approved: it is on the paid path and needs the Mac's independent review.
+- Status: **Accepted** after the Mac's independent review (CONFORMING WITH FINDINGS, no material finding open) and the owner card cmsg_013vPvbKqECnSwXDG4Wp1Fhm2Wy28mZQykR2W52n1eMEw1, answer cmsg_013vPvbKqECnSwXDG4Wp1FhmQ4fjy4uaNPzBGkZwf969qU: Tanatswa, 31 Dec 2026 20:55 UTC, option "Yes, merge and run the test"; merged on main by fast-forward to d5250839. Earlier: Built at 0 paid calls on the build thread's request of 29 Dec 2026 (yardstick, change 5). NOT approved: it is on the paid path and needs the Mac's independent review.
 - Branch: `claude/v11-source-guard`, on `claude/v11-kit-model` (ADR-136).
 - Selector: the run setting `source_guard: source-guard-v1` and `excluded_sources`, set only by the live-smoke kit's `--source-guard source-guard-v1` and `--exclude-sources FILE`. Both must be named exactly in the approval record. Off by default; without them every byte is unchanged.
 - Date: 29 December 2026.

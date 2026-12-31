@@ -1,6 +1,6 @@
 # ADR-132: A part with its own settled match is never also "contained" in another part
 
-- Status: **Proposed**. Built at 0 paid calls on the build thread's request after the Mac's and the cloud's independent gold labels for run 18 (29 Dec 2026). NOT approved for use or merge: it changes what reaches reconciliation, so it needs the cloud's adversarial review, the Mac's review and the owner's card.
+- Status: **Accepted** after the Mac's independent review (CONFORMING WITH FINDINGS, no material finding open) and the owner card cmsg_013vPvbKqECnSwXDG4Wp1Fhm2Wy28mZQykR2W52n1eMEw1, answer cmsg_013vPvbKqECnSwXDG4Wp1FhmQ4fjy4uaNPzBGkZwf969qU: Tanatswa, 31 Dec 2026 20:55 UTC, option "Yes, merge and run the test"; merged on main by fast-forward to d5250839. Earlier: Built at 0 paid calls on the build thread's request after the Mac's and the cloud's independent gold labels for run 18 (29 Dec 2026). NOT approved for use or merge: it changes what reaches reconciliation, so it needs the cloud's adversarial review, the Mac's review and the owner's card.
 - Branch: `claude/v11-pair-guard`, on `claude/v11-typed-parts` (450e09b3), which is on main e49170a.
 - Amends: ADR-120 and its amendment (call-confirmed-v2). Uses ADR-125's `verdict_rules`; rule name `settled-partner-separate-v1`, refused without `call-confirmed-v2`.
 - Date: 29 December 2026.
