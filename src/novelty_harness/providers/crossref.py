@@ -161,6 +161,30 @@ class CrossrefProvider(HTTPSearchAdapter):
                     },
                 )
             )
+            if self._source_guard is not None and "date_parts" not in hits[-1].metadata:
+                # ADR-137: the guard reads the precision Crossref gave, not the padded day.
+                # "issued" too, as the native path keeps it (Mac minor, round 3); read from
+                # the raw item so the wire model, and so every id hash, stays unchanged.
+                guard_parts: dict[str, JsonValue] = {
+                    key: value
+                    for key, value in work.model_dump(mode="json", by_alias=True).items()
+                    if key in {"published", "published-online", "published-print"}
+                }
+                issued = _raw_issued(data, rank - 1)
+                if issued is not None:
+                    guard_parts["issued"] = issued
+                hits[-1].metadata["date_parts"] = guard_parts
         return SearchPage(
             results=hits, next_cursor=wire.message.next_cursor, call=result.call
         ), tuple(notes)
+
+
+def _raw_issued(data: JsonValue, index: int) -> JsonValue | None:
+    """The raw Crossref "issued" date of the item at ``index``, if it is an object."""
+    message = data.get("message") if isinstance(data, dict) else None
+    items = message.get("items") if isinstance(message, dict) else None
+    if not isinstance(items, list) or not 0 <= index < len(items):
+        return None
+    item = items[index]
+    issued = item.get("issued") if isinstance(item, dict) else None
+    return issued if isinstance(issued, dict) else None

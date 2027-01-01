@@ -105,6 +105,11 @@ class AlphaSettings(BaseSettings):
     # ADR-125 onward (Proposed): research verdict rules, comma-separated, each named by
     # the approval record; only with scoped-v1. Empty (the default) changes nothing.
     verdict_rules: str = ""
+    # ADR-137 (Proposed): source-guard-v1 drops every search result dated after the
+    # run's as_of or undated, and every result on excluded_sources (comma-separated
+    # DOIs, OpenAlex ids or URLs). Marked reference-profile live smoke runs only.
+    source_guard: Literal["off", "source-guard-v1"] = "off"
+    excluded_sources: str = ""
 
     @property
     def verdict_rule_names(self) -> tuple[str, ...]:
@@ -126,10 +131,14 @@ class AlphaSettings(BaseSettings):
             # ADR-121: only with the v3 part rules and the finish check (stricter floor).
             raise ValueError("scoped disagreement rule needs part-scope-v3 and the finish check")
         from novelty_harness.adjudication.disagreement_scope import (
+            CALL_CONFIRMED_V2,
             COMBINATION_STATEMENT,
+            DIRECT_MATCH_THIN,
             GENERAL_NOTE_RULES,
             LINKS_TO_COMBINATION,
+            SETTLED_SEPARATE,
             STATED_UNKNOWN_RULES,
+            TYPED_PARTS,
             VERDICT_RULES,
         )
 
@@ -141,6 +150,14 @@ class AlphaSettings(BaseSettings):
             or (
                 LINKS_TO_COMBINATION in self.verdict_rule_names
                 and COMBINATION_STATEMENT not in self.verdict_rule_names
+            )
+            or (  # ADR-131 needs ADR-130
+                DIRECT_MATCH_THIN in self.verdict_rule_names
+                and TYPED_PARTS not in self.verdict_rule_names
+            )
+            or (  # ADR-132 needs the ADR-120 amendment
+                SETTLED_SEPARATE in self.verdict_rule_names
+                and CALL_CONFIRMED_V2 not in self.verdict_rule_names
             )
         ):
             raise ValueError("research verdict rules need scoped-v1 and known rule names")
@@ -200,6 +217,16 @@ class AlphaSettings(BaseSettings):
                 "a search-plan review failure permission requires a marked reference-profile "
                 "live smoke run"
             )
+        return self
+
+    @model_validator(mode="after")
+    def bound_source_guard(self) -> "AlphaSettings":
+        if self.excluded_sources.strip() and self.source_guard == "off":
+            raise ValueError("excluded sources need source-guard-v1")
+        if self.source_guard != "off" and not (
+            self.live_smoke_run and self.execution_profile == "private-alpha-reference-batch-v1"
+        ):
+            raise ValueError("source-guard-v1 requires a marked reference-profile live smoke run")
         return self
 
     @model_validator(mode="after")
@@ -301,6 +328,8 @@ _OVERLAY_FIELDS = frozenset(
         "disagreement_scope",
         "verdict_rules",
         "probe_full_run_calls",
+        "source_guard",
+        "excluded_sources",
     }
 )
 

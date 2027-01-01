@@ -2484,7 +2484,9 @@ def _validate_phase7_freeze_in_session(
         if localization != (witness.counterfactual if witness is not None else None):
             raise Phase7AuthorityError("Counterfactual is not the resolved judge proposal")
         gate_c = evaluate_gate_c(packet, target, witness)
-        gate_d = evaluate_gate_d(packet, target, witness, localization)
+        gate_d = evaluate_gate_d(
+            packet, target, witness, localization, proposed_needs=proposed_needs
+        )
         for kind, model, expected_gate in (
             ("GATE_A", GateAFinding, gate_a),
             ("GATE_B", GateBFinding, gate_b),
@@ -2522,7 +2524,12 @@ def _validate_phase7_freeze_in_session(
                         gate_b=gate_b,
                         gate_c=gate_c,
                         gate_d=evaluate_gate_d(
-                            packet, target, witness, localization, disagreement_scope=rescope.scope
+                            packet,
+                            target,
+                            witness,
+                            localization,
+                            disagreement_scope=rescope.scope,
+                            proposed_needs=proposed_needs,
                         ),
                         stability=stability,
                         robustness=robustness,

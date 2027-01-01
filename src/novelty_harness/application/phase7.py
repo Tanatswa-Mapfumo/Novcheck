@@ -558,7 +558,9 @@ async def _run_phase7_attempt(
                 gate_a,
                 evaluate_gate_b_with_gaps(packet, target, proposed_gaps),
                 evaluate_gate_c(packet, target, witness),
-                evaluate_gate_d(packet, target, witness, localization),
+                evaluate_gate_d(
+                    packet, target, witness, localization, proposed_needs=proposed_needs
+                ),
             )
 
             def record(kind: str, document: TargetScoped) -> None:

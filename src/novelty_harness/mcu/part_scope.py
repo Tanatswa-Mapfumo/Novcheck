@@ -155,6 +155,21 @@ def framing_path(
     return found
 
 
+def sentence_paths(
+    statement: str,
+    fields: tuple[tuple[str, str], ...],
+    *,
+    original: str | None = None,
+    concepts: Iterable[str] = (),
+) -> tuple[str | None, ...]:
+    """The framing path each sentence of a statement restates (None where none does),
+    a leading heading set aside as ``framing_path`` sets it aside. Used by ADR-130."""
+    body = _body(statement, original, tuple(concepts))
+    return tuple(
+        _covering_path(sentence, fields) for sentence in _SENTENCE_BREAK.split(body) if sentence
+    )
+
+
 def _body(statement: str, original: str | None, concepts: Iterable[str]) -> str:
     text = _norm(statement)
     match = _HEADING.match(text)

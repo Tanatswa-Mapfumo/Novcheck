@@ -68,6 +68,16 @@ def load_idea(path: Path | None, as_of: str | None) -> tuple[str, str, str]:
 
 PROFILE = "private-alpha-reference-batch-v1"
 MODEL = "deepseek-v4-pro"
+# ADR-136 (Proposed): the model a run uses, with the prices its spend check uses, per
+# million tokens, every input priced as a cache miss: (input, output) off-peak and peak.
+# DeepSeek's pricing page, read 29 Dec 2026. A model not named here is refused. Only the
+# default model takes --price-input/--price-output (unchanged); any other model's prices
+# come from this table alone and price arguments are refused.
+SOURCE_GUARD = "source-guard-v1"  # ADR-137
+MODEL_PRICES: dict[str, dict[str, tuple[float, float]]] = {
+    "deepseek-v4-pro": {"off_peak": (0.66, 1.98), "peak": (1.32, 3.96)},
+    "deepseek-flash": {"off_peak": (0.15, 0.60), "peak": (0.30, 1.20)},
+}
 MAX_OUTPUT_TOKENS = 32768
 MAX_REPORT_CALLS = 0
 # Owner-approved 2026-12-13T04:01Z, up to 60 calls a run (ADR-054). 75 (ADR-106, Accepted:
@@ -137,27 +147,36 @@ DISAGREEMENT_SCOPE_KEY = "NOVCHECK_ALPHA_DISAGREEMENT_SCOPE"
 VERDICT_RULES = (
     "call-confirmed-v2",
     "combination-statement-v1",
+    "direct-match-thin-description-v1",
     "existence-only-mechanism-v1",
     "general-note-new-only-v1",
     "general-note-new-only-v2",
     "link-differences-to-combination-v1",
     "set-aside-features-v1",
+    "settled-partner-separate-v1",
     "stated-unknown-limits-v1",
     "stated-unknown-limits-v2",
     "structural-scope-v2",
+    "typed-parts-v1",
 )
 GENERAL_NOTE_RULES = ("general-note-new-only-v1", "general-note-new-only-v2")  # one at most
 STATED_UNKNOWN_RULES = ("stated-unknown-limits-v1", "stated-unknown-limits-v2")  # one at most
 # ADR-129: the link rule needs Rule 5's link comparison.
 LINK_RULE_NEEDS = ("link-differences-to-combination-v1", "combination-statement-v1")
+# ADR-131: the thin-description direct match needs typed parts (ADR-130).
+THIN_RULE_NEEDS = ("direct-match-thin-description-v1", "typed-parts-v1")
+# ADR-132: the settled-partner guard needs the ADR-120 amendment's pairing.
+SEPARATE_RULE_NEEDS = ("settled-partner-separate-v1", "call-confirmed-v2")
 
 
 def _rules_conflict(rules: tuple[str, ...] | list[str]) -> bool:
-    """Two versions of one rule, or the ADR-129 link rule without Rule 5."""
+    """Two versions of one rule, or a rule without the rule it needs (ADR-129, 131, 132)."""
     return (
         set(GENERAL_NOTE_RULES) <= set(rules)
         or set(STATED_UNKNOWN_RULES) <= set(rules)
         or (LINK_RULE_NEEDS[0] in rules and LINK_RULE_NEEDS[1] not in rules)
+        or (THIN_RULE_NEEDS[0] in rules and THIN_RULE_NEEDS[1] not in rules)
+        or (SEPARATE_RULE_NEEDS[0] in rules and SEPARATE_RULE_NEEDS[1] not in rules)
     )
 
 
@@ -251,10 +270,17 @@ def overrides(
     probe_full_run_cap: int | None = None,
     disagreement_scope: str = DEFAULT_DISAGREEMENT_SCOPE,
     verdict_rules: tuple[str, ...] = (),
+    model: str = MODEL,
+    source_guard: str | None = None,
+    excluded_sources: tuple[str, ...] = (),
 ) -> dict[str, str]:
     validate_run_bounds(cap, deadline)
+    if model not in MODEL_PRICES:
+        raise ValueError(f"model {model!r} is not in the kit's price table")
+    if excluded_sources and source_guard is None:
+        raise ValueError("excluded sources need --source-guard")
     values = {
-        "NOVCHECK_ALPHA_MODEL": MODEL,
+        "NOVCHECK_ALPHA_MODEL": model,
         "NOVCHECK_ALPHA_MAX_MODEL_CALLS": str(cap),
         "NOVCHECK_ALPHA_MAX_OUTPUT_TOKENS": str(MAX_OUTPUT_TOKENS),
         "NOVCHECK_ALPHA_MAX_REPORT_CALLS": str(MAX_REPORT_CALLS),
@@ -316,6 +342,9 @@ def overrides(
         ):
             raise ValueError(f"verdict rules need scoped-v1 and must be in {VERDICT_RULES}")
         values[VERDICT_RULES_KEY] = ",".join(sorted(set(verdict_rules)))
+    if source_guard is not None:  # ADR-137; absent by default
+        values["NOVCHECK_ALPHA_SOURCE_GUARD"] = source_guard
+        values["NOVCHECK_ALPHA_EXCLUDED_SOURCES"] = ",".join(excluded_sources)
     return values
 
 
@@ -421,13 +450,16 @@ def validate_approval(
     probe_full_run_cap: int | None = None,
     disagreement_scope: str = DEFAULT_DISAGREEMENT_SCOPE,
     verdict_rules: tuple[str, ...] = (),
+    model: str = MODEL,
+    source_guard: str | None = None,
+    excluded_sources: tuple[str, ...] = (),
 ) -> list[str]:
     """Return every mismatch between the owner approval record and this run."""
     expected: dict[str, Any] = {
         "status": "EXPLICITLY_APPROVED",
         "input_sha256": input_sha256,
         "execution_profile": PROFILE,
-        "model": MODEL,
+        "model": model,
         "authorized_submissions": 1,
         "automatic_resubmission": False,
         "maximum_output_tokens_per_call": MAX_OUTPUT_TOKENS,
@@ -515,6 +547,17 @@ def validate_approval(
             f"disagreement_scope: expected {disagreement_scope!r}, found {found_disagreement!r}"
         )
     # ADR-125 onward: absent means none; each rule must be named, in sorted order.
+    # ADR-137: the source guard and its exclusion list are named exactly, or not at all.
+    if record.get("source_guard") != source_guard:
+        problems.append(
+            f"source_guard: expected {source_guard!r}, found {record.get('source_guard')!r}"
+        )
+    found_excluded = record.get("excluded_sources", [])
+    if found_excluded != sorted(set(excluded_sources)):
+        problems.append(
+            f"excluded_sources: expected {sorted(set(excluded_sources))!r}, "
+            f"found {found_excluded!r}"
+        )
     found_rules = record.get("verdict_rules", [])
     if found_rules != sorted(set(verdict_rules)):
         problems.append(
@@ -889,6 +932,9 @@ def preflight(
             and set(rules) <= set(VERDICT_RULES)
             and not _rules_conflict(rules)
             else (),
+            model=getattr(args, "model", MODEL),
+            source_guard=getattr(args, "source_guard", None),
+            excluded_sources=getattr(args, "excluded_source_ids", ()),
         ).items()
     }
     checks.append(
@@ -977,6 +1023,9 @@ def preflight(
     checks.append(Check("platform_darwin", sys.platform == "darwin", sys.platform))
     bound = token_bound(args.cap, input_tokens_per_call=args.assumed_input_tokens_per_call)
     facts["token_bound"] = bound
+    if getattr(args, "model", MODEL) != MODEL:  # ADR-136; no line for the default model
+        facts["model"] = args.model
+        facts["model_prices_per_mtok"] = [args.price_input_per_mtok, args.price_output_per_mtok]
     if args.price_input_per_mtok is not None and args.price_output_per_mtok is not None:
         spend = spend_bound(
             args.cap,
@@ -1040,6 +1089,9 @@ def preflight(
                 probe_full_run_cap=args.probe_full_run_cap,
                 disagreement_scope=getattr(args, "disagreement_scope", DEFAULT_DISAGREEMENT_SCOPE),
                 verdict_rules=tuple(getattr(args, "verdict_rule", None) or ()),
+                model=getattr(args, "model", MODEL),
+                source_guard=getattr(args, "source_guard", None),
+                excluded_sources=getattr(args, "excluded_source_ids", ()),
             )
             consumed = consumed_approvals(args.evidence_root)
             digest = hashlib.sha256(args.approval_record.read_bytes()).hexdigest()
@@ -1271,6 +1323,9 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
         probe_full_run_cap=args.probe_full_run_cap,
         disagreement_scope=getattr(args, "disagreement_scope", DEFAULT_DISAGREEMENT_SCOPE),
         verdict_rules=tuple(getattr(args, "verdict_rule", None) or ()),
+        model=getattr(args, "model", MODEL),
+        source_guard=getattr(args, "source_guard", None),
+        excluded_sources=getattr(args, "excluded_source_ids", ()),
     )
     write_smoke_overlay(args.config, derived, values)
     settings = read_private_settings(derived)
@@ -1306,7 +1361,14 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
     if settings.verdict_rule_names:  # ADR-125 onward; absent by default
         effective["verdict_rules"] = list(settings.verdict_rule_names)
     print("effective settings: " + json.dumps(effective))
-    wanted = (PROFILE, MODEL, args.cap, MAX_OUTPUT_TOKENS, MAX_REPORT_CALLS, args.deadline_seconds)
+    wanted = (
+        PROFILE,
+        getattr(args, "model", MODEL),  # ADR-136 (review F1): the run's own model
+        args.cap,
+        MAX_OUTPUT_TOKENS,
+        MAX_REPORT_CALLS,
+        args.deadline_seconds,
+    )
     if (
         settings.execution_profile,
         settings.model,
@@ -1327,6 +1389,8 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
         or settings.stop_after_decomposition is not args.stop_after_decomposition
         or settings.decomposition_scope != args.decomposition_scope
         or settings.probe_full_run_calls != args.probe_full_run_cap
+        or settings.source_guard != (getattr(args, "source_guard", None) or "off")
+        or settings.excluded_sources != ",".join(getattr(args, "excluded_source_ids", ()))
         or settings.disagreement_scope
         != getattr(args, "disagreement_scope", DEFAULT_DISAGREEMENT_SCOPE)
         or settings.verdict_rule_names
@@ -1449,6 +1513,12 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--price-input-per-mtok", type=float)
     parser.add_argument("--price-output-per-mtok", type=float)
     parser.add_argument("--max-spend", type=float)
+    # ADR-136: the record's model must equal it; a model other than the default takes
+    # its prices from MODEL_PRICES only.
+    parser.add_argument("--model", default=MODEL)
+    # ADR-137: yardstick runs. The record names both exactly; needs --idea-file and --as-of.
+    parser.add_argument("--source-guard", choices=(SOURCE_GUARD,), default=None)
+    parser.add_argument("--exclude-sources", type=Path, default=None)
     parser.add_argument("--native-guard-dir", type=Path)
     # The owner-approved overall ledger ceiling; the approval record must name it.
     parser.add_argument("--overall-cap", type=int, default=OVERALL_CALL_CAP)
@@ -1519,8 +1589,90 @@ def refusal(args: argparse.Namespace, checks: list[Check]) -> str | None:
     return None
 
 
+def job_models(job_dir: Path) -> set[str]:
+    """ADR-136: the models a saved job's calls were answered by.
+
+    Read from the live usage journal and the end-of-run observations (same record
+    shape); a row without a model counts as the unknown model "".
+    """
+    models: set[str] = set()
+    for name in ("model-usage-live.jsonl", "model-observations.jsonl"):
+        path = job_dir / name
+        if not path.exists():
+            continue
+        for line in path.read_text().splitlines():
+            if line.strip():
+                row: Any = json.loads(line)
+                value = (
+                    cast(dict[str, Any], row).get("actual_model") if isinstance(row, dict) else None
+                )
+                models.add(value if isinstance(value, str) else "")
+    return models
+
+
+def other_model_refusal(job_dir: Path) -> str | None:
+    """Pro-only tools (continuation, final-stage probe) refuse a job another model ran,
+    and a job whose model cannot be shown (no journal, or a row without a model)."""
+    try:
+        models = job_models(job_dir)
+    except (OSError, ValueError):
+        return "the job's usage journal is unreadable, so its model is unknown"
+    if not models or "" in models:
+        return "the job's model is unknown (no usage journal or a row without a model)"
+    other = models - {MODEL}
+    if other:
+        return f"the job ran on {', '.join(sorted(other))}; this tool runs {MODEL} only"
+    return None
+
+
+def resolve_model_prices(args: argparse.Namespace) -> str | None:
+    """ADR-136: refuse an unknown model; price any non-default model from the table only."""
+    model = getattr(args, "model", MODEL)
+    if model not in MODEL_PRICES:
+        return f"--model {model!r} is not in the kit's price table ({', '.join(MODEL_PRICES)})"
+    window = "peak" if args.peak_hours_permission is not None else "off_peak"
+    if model == MODEL:
+        # The default model takes the price arguments as before, but never below the
+        # table's price for the window (Mac m1: a low price would under-count spend).
+        floor_in, floor_out = MODEL_PRICES[model][window]
+        given = (args.price_input_per_mtok, args.price_output_per_mtok)
+        if any(p is not None and p < f for p, f in zip(given, (floor_in, floor_out))):
+            return (
+                f"--price-input/output-per-mtok are below {model}'s {window} price "
+                f"({floor_in}/{floor_out} USD per million tokens)"
+            )
+        return None
+    if args.price_input_per_mtok is not None or args.price_output_per_mtok is not None:
+        return f"--model {model} takes its prices from the kit's table; give no price arguments"
+    args.price_input_per_mtok, args.price_output_per_mtok = MODEL_PRICES[model][window]
+    return None
+
+
+def resolve_source_guard(args: argparse.Namespace) -> str | None:
+    """ADR-137: read the exclusion list; the guard needs a dated idea file."""
+    guard = getattr(args, "source_guard", None)
+    path = getattr(args, "exclude_sources", None)
+    args.excluded_source_ids = ()
+    if guard is None:
+        return None if path is None else "--exclude-sources needs --source-guard"
+    if getattr(args, "idea_file", None) is None or getattr(args, "as_of", None) is None:
+        return "--source-guard needs --idea-file and --as-of (the cut-off)"
+    if path is not None:
+        from novelty_harness.research.source_guard import parse_exclusions
+
+        try:
+            args.excluded_source_ids = tuple(sorted(parse_exclusions(path.read_text())))
+        except OSError as error:
+            return f"--exclude-sources unreadable: {type(error).__name__}"
+    return None
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse(argv)
+    model_refusal = resolve_model_prices(args) or resolve_source_guard(args)
+    if model_refusal is not None:
+        print("REFUSED: " + model_refusal)
+        return 2
     args.config = args.config.absolute()
     checks, facts = preflight(args)
     for check in checks:

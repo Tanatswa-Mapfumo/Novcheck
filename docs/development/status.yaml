@@ -605,6 +605,27 @@ compatibility_decisions:
     scope: 'alignment rule call-confirmed-v1 only (part-scope-v3): an alignment-call answer still refused after its one re-ask (reference check, step guard, or version echo) leaves every pair as the deterministic rule judged it, exactly as a call that maps nothing; recorded as call_refused in mcu_alignment.json (key left out when unset); provider failures and budget denials still end the run; other rules unchanged'
     user_approval: NONE (needs the owner card before any selection or merge)
     paid_calls: NONE
+  ADR-132:
+    status: ACCEPTED
+    artifact: docs/architecture/decisions/ADR-132-settled-partner-separate.md
+    branch: claude/v11-pair-guard (on claude/v11-typed-parts 450e09b3)
+    scope: 'opt-in verdict rule settled-partner-separate-v1 (needs call-confirmed-v2): an unmapped SUBSUMES pair whose two parts each have another settled partner is SEPARATE_PARTS_SHARED_TEXT (shown, not merged or counted); gold runs 15-18: no true pair changed, run 18 A timer / B switch separated; unset byte-identical'
+    user_approval: 'OWNER_CARD_20261231T205548Z Yes, merge and run the test (cmsg_013vPvbKqECnSwXDG4Wp1Fhm2Wy28mZQykR2W52n1eMEw1 / cmsg_013vPvbKqECnSwXDG4Wp1FhmQ4fjy4uaNPzBGkZwf969qU), Tanatswa, 31 Dec 2026 20:55 UTC'
+    paid_calls: NONE
+  ADR-131:
+    status: ACCEPTED
+    artifact: docs/architecture/decisions/ADR-131-direct-match-despite-thin-description.md
+    branch: claude/v11-typed-parts (after ADR-130)
+    scope: 'research C4, opt-in verdict rule direct-match-thin-description-v1 (needs typed-parts-v1): when the only Gate A miss is phase2_sufficiency, no role or judge need and no disagreement reaches it, and it does not only restate the framing, a DIRECT_ESTABLISHED target with every commitment shown may be NOT_NOVEL_AT_CLAIMED_LEVEL, never new; frozen run 15 frees e1abbb43 only; unset byte-identical'
+    user_approval: 'OWNER_CARD_20261231T205548Z Yes, merge and run the test (cmsg_013vPvbKqECnSwXDG4Wp1Fhm2Wy28mZQykR2W52n1eMEw1 / cmsg_013vPvbKqECnSwXDG4Wp1FhmQ4fjy4uaNPzBGkZwf969qU), Tanatswa, 31 Dec 2026 20:55 UTC'
+    paid_calls: NONE
+  ADR-130:
+    status: ACCEPTED
+    artifact: docs/architecture/decisions/ADR-130-typed-parts.md
+    branch: claude/v11-typed-parts (on main e49170a)
+    scope: 'research C3, opt-in verdict rule typed-parts-v1: a candidate with no mechanism, question or role that wholly restates constraint, claimed benefit or context sentences of one kind, named by no link, becomes an attribute of the parts it names (or the whole idea), never judged alone; a constraint is carried onto the combinations (else it stays a part); all listed in part-scope-v1.json typed_attributes and the reader report; unset byte-identical'
+    user_approval: 'OWNER_CARD_20261231T205548Z Yes, merge and run the test (cmsg_013vPvbKqECnSwXDG4Wp1Fhm2Wy28mZQykR2W52n1eMEw1 / cmsg_013vPvbKqECnSwXDG4Wp1FhmQ4fjy4uaNPzBGkZwf969qU), Tanatswa, 31 Dec 2026 20:55 UTC'
+    paid_calls: NONE
   ADR-129:
     status: ACCEPTED
     user_approval: OWNER_CARD_20261228T230015Z adopt the researched rules, then one run (cmsg_013vPvbKqECnSwXDG4Wp1FhmFMspJyVJpyJDXxQcamXjo5 / cmsg_013vPvbKqECnSwXDG4Wp1FhmFhMALWK5RTVS9V2jJeQEgX)

@@ -107,29 +107,52 @@ COMBINATION_STATEMENT = "combination-statement-v1"
 #   whose links differ is one part; the difference is an item on its combinations.
 #   Needs combination-statement-v1. Applied at alignment and reconciliation.
 LINKS_TO_COMBINATION = "link-differences-to-combination-v1"
+# - typed-parts-v1 (ADR-130): a candidate that only restates a constraint, claimed
+#   benefit or context of the idea is an attribute of the parts it names, never judged
+#   alone; a constraint is carried onto the combinations. Applied before alignment.
+TYPED_PARTS = "typed-parts-v1"
+# - direct-match-thin-description-v1 (ADR-131): when the only thing Gate A misses is the
+#   idea-wide sufficiency check (A1), a part that one verified source shows with every
+#   stated feature (Gate C DIRECT_ESTABLISHED) may be found to exist already at the
+#   level stated; never new. Needs typed-parts-v1; a part that only restates the
+#   idea's framing, a part a disagreement reaches, and a part a role's or judge's
+#   request for input names (A7) never get it.
+DIRECT_MATCH_THIN = "direct-match-thin-description-v1"
+# - settled-partner-separate-v1 (ADR-132): a pair the feature rule calls "contained"
+#   (SUBSUMES), which the call did not map, whose two parts each already have a settled
+#   partner, is two separate parts sharing text: shown, never merged or counted. Needs
+#   call-confirmed-v2. Applied at alignment.
+SETTLED_SEPARATE = "settled-partner-separate-v1"
+DIRECT_MATCH_THIN_LIMIT = "phase2_insufficient_direct_match_only"
 VERDICT_RULES = (
     CALL_CONFIRMED_V2,
     COMBINATION_STATEMENT,
+    DIRECT_MATCH_THIN,
     EXISTENCE_ONLY_MECHANISM,
     GENERAL_NOTE_NEW_ONLY,
     GENERAL_NOTE_NEW_ONLY_V2,
     LINKS_TO_COMBINATION,
     SET_ASIDE_FEATURES,
+    SETTLED_SEPARATE,
     STATED_UNKNOWN_LIMITS,
     STATED_UNKNOWN_LIMITS_V2,
     STRUCTURAL_SCOPE_V2,
+    TYPED_PARTS,
 )
 VerdictRule = Literal[
     "call-confirmed-v2",
     "combination-statement-v1",
+    "direct-match-thin-description-v1",
     "existence-only-mechanism-v1",
     "general-note-new-only-v1",
     "general-note-new-only-v2",
     "link-differences-to-combination-v1",
     "set-aside-features-v1",
+    "settled-partner-separate-v1",
     "stated-unknown-limits-v1",
     "stated-unknown-limits-v2",
     "structural-scope-v2",
+    "typed-parts-v1",
 ]
 STATED_UNKNOWN_LIMIT = "stated_unknown_new_verdict_withheld"
 EXISTENCE_ONLY_LIMIT = "mechanism_unstated_existence_only"
@@ -305,6 +328,10 @@ class DisagreementScope(ContractModel):
             raise ValueError("verdict rules name both versions of the stated-unknown rule")
         if LINKS_TO_COMBINATION in value and COMBINATION_STATEMENT not in value:
             raise ValueError("link-differences-to-combination-v1 needs combination-statement-v1")
+        if DIRECT_MATCH_THIN in value and TYPED_PARTS not in value:
+            raise ValueError("direct-match-thin-description-v1 needs typed-parts-v1")
+        if SETTLED_SEPARATE in value and CALL_CONFIRMED_V2 not in value:
+            raise ValueError("settled-partner-separate-v1 needs call-confirmed-v2")
         return value
 
     @model_serializer(mode="wrap")

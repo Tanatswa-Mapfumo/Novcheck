@@ -155,6 +155,8 @@ ALIGNMENT_TERMINAL = frozenset(
         "unsupported alignment rule",
         # ADR-129: a settings error, raised before any call.
         "moving link differences needs call-confirmed alignment",
+        # ADR-132: a settings error, raised before any call.
+        "the settled-partner guard needs call-confirmed-v2 alignment",
     }
 )
 # ADR-123: under call-confirmed-v1 these refusals of the call's answer leave the pairs as
@@ -502,6 +504,21 @@ def apply_mutual_best(
     return result
 
 
+def _empty_containment(
+    pair: MCUAlignmentPair,
+    a_by_id: dict[str, MCUCandidate],
+    b_by_id: dict[str, MCUCandidate],
+) -> bool:
+    """ADR-132: a SUBSUMES pair whose "contained" part has no features at all, so the
+    containment says only that the two share a quoted sentence (review: a containment
+    resting on real features is left as it is)."""
+    if pair.relation == "RIGHT_SUBSUMES_LEFT":
+        return not a_by_id[pair.left_mcu_id].mcu.features
+    if pair.relation == "LEFT_SUBSUMES_RIGHT":
+        return not b_by_id[pair.right_mcu_id].mcu.features
+    return False
+
+
 def apply_call_confirmed(
     pairs: list[MCUAlignmentPair],
     left: MCUDecomposition,
@@ -510,6 +527,7 @@ def apply_call_confirmed(
     *,
     corroborate: bool = False,
     links_to_combination: bool = False,
+    separate_settled: bool = False,
 ) -> list[MCUAlignmentPair]:
     """ADR-120: the call decides which parts are one; the score only guards.
 
@@ -528,6 +546,10 @@ def apply_call_confirmed(
     - An UNRESOLVED pair the call did not map, whose two parts each have a settled
       partner other than each other, is SEPARATE_PARTS_SHARED_TEXT: shown to the
       reader, not counted as a disagreement.
+    - With ``separate_settled`` (ADR-132): the same holds for a LEFT_ or
+      RIGHT_SUBSUMES pair whose "contained" part has no features (an empty feature set
+      is contained in any other), so a part with its own settled partner is never also
+      contained in another part on a shared sentence alone.
     - Every other pair stays exactly as the original rule judged it; nothing is dropped.
       A call that maps nothing settles nothing."""
     a_by_id = {c.mcu.mcu_id: c for c in left.candidates}
@@ -639,7 +661,10 @@ def apply_call_confirmed(
                 )
             )
         elif (
-            pair.relation == "UNRESOLVED"
+            (
+                pair.relation == "UNRESOLVED"
+                or (separate_settled and _empty_containment(pair, a_by_id, b_by_id))
+            )
             and (a, b) not in mappings
             and any(x == a and y != b for x, y in settled)
             and any(y == b and x != a for x, y in settled)
@@ -886,11 +911,14 @@ async def align_decompositions(
     runner: SemanticRunner | None = None,
     rule: AlignmentRule = "exact-scope-v1",
     links_to_combination: bool = False,
+    separate_settled: bool = False,
 ) -> DecompositionAlignment:
     if rule not in ALIGNMENT_RULES:
         raise ValueError("unsupported alignment rule")
     if links_to_combination and rule not in CALL_CONFIRMED_RULES:
         raise ValueError("moving link differences needs call-confirmed alignment")
+    if separate_settled and rule != "call-confirmed-v2":
+        raise ValueError("the settled-partner guard needs call-confirmed-v2 alignment")
     pairs = candidate_pairs(left, right)
     mappings: dict[tuple[str, str], SemanticMapping] = {}
     a_by_id = {c.mcu.mcu_id: c for c in left.candidates}
@@ -937,6 +965,7 @@ async def align_decompositions(
             mappings,
             corroborate=rule == "call-confirmed-v2",
             links_to_combination=links_to_combination,
+            separate_settled=separate_settled,
         )
     equivalent_pairs = tuple(p for p in pairs if p.relation == "EQUIVALENT")
     for index, pair in enumerate(pairs):
