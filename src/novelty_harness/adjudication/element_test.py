@@ -35,7 +35,7 @@ from typing import Any, Literal
 from novelty_harness.adjudication.disagreement_scope import ELEMENT_TEST as ELEMENT_TEST
 from novelty_harness.adjudication.disagreement_scope import TYPED_PARTS
 from novelty_harness.adjudication.packet import AdjudicationCasePacket
-from novelty_harness.domain.enums import PrecedentState
+from novelty_harness.domain.enums import PrecedentState, TraceStatus
 from novelty_harness.evidence.element_chart import (
     CellState,
     Column,
@@ -90,6 +90,8 @@ class ElementDecision:
     # Ruling 16: related works with a named gap that the target's own searches (or a
     # member's) did not find; recorded and counted by the reader, never on the floor.
     elsewhere: tuple["FloorWork", ...] = ()
+    # Related works some source of which has no recorded routing: never on the floor.
+    unrouted: tuple["FloorWork", ...] = ()
 
     @property
     def mark(self) -> str:
@@ -383,32 +385,46 @@ class FloorWork:
     misses: tuple[str, ...]  # allow-list element ids not shown or contradicted
 
 
+def routed_finds(
+    packet: AdjudicationCasePacket | Any, target_id: str, priority: int
+) -> frozenset[str]:
+    """Ruling 16: the sources Phase 6 assessed for ``target_id`` with this routing
+    priority in the sealed candidate ledger (0: found by a search for the target or a
+    member; 1: found only by searches for other parts)."""
+    outcomes = getattr(getattr(packet, "phase6_view", None), "candidate_outcomes", ()) or ()
+    return frozenset(
+        str(o.source_id)
+        for o in outcomes
+        if str(o.target_id) == target_id and o.routing_priority == priority
+    )
+
+
 def own_finds(packet: AdjudicationCasePacket | Any, target_id: str) -> frozenset[str]:
     """Ruling 16: the sources Phase 6 assessed for ``target_id`` that a search for the
     target or one of its members found (a discovery path with that part's id). Read from
     the sealed Phase 6 view's candidate ledger, whose routing priority 0 records exactly
     that (``select_candidate_sources``'s "wanted" set); a record without it is not own."""
-    outcomes = getattr(getattr(packet, "phase6_view", None), "candidate_outcomes", ()) or ()
-    return frozenset(
-        str(o.source_id)
-        for o in outcomes
-        if str(o.target_id) == target_id and o.routing_priority == 0
-    )
+    return routed_finds(packet, target_id, 0)
+
+
+WorkSide = Literal["own", "elsewhere", "unrouted"]
 
 
 def floor_record(
-    packet: AdjudicationCasePacket | Any, chart: TargetChart, *, own: bool = True
+    packet: AdjudicationCasePacket | Any, chart: TargetChart, *, side: WorkSide = "own"
 ) -> tuple[FloorWork, ...]:
-    """Each floor work of ``chart``: its sources, relations, and the mechanism, feature
-    and link elements it shows and misses, sorted by work. With ``own=False``, the
-    related works found only by searches for other parts instead (ruling 16)."""
+    """Each related work of ``chart`` with a named gap: its sources, relations, and the
+    mechanism, feature and link elements it shows and misses, sorted by work. Sources
+    are joined into works first (lineage, then ruling 14); then (ruling 16) a work is
+    ``own`` (the floor) when any of its sources was found by the target's own searches,
+    ``elsewhere`` when every source is recorded as found only for other parts, and
+    ``unrouted`` otherwise (no routing recorded for some source)."""
     keys = work_keys(packet)
     items = _target_items(packet, chart.target_id)
     rows = [r for r in chart.material_rows() if r.kind in GAP_KINDS]
     mine = own_finds(packet, chart.target_id)
-    columns = [
-        i for i in _floor_columns(packet, chart) if (chart.columns[i].source_id in mine) == own
-    ]
+    theirs = routed_finds(packet, chart.target_id, 1)
+    columns = list(_floor_columns(packet, chart))
     # Ruling 14: a source whose compared text is the same, after white space is
     # normalised, as another's is the same work (identical text cannot be several pieces
     # of evidence). Joined source by source, then with the lineage keys (union-find);
@@ -440,6 +456,10 @@ def floor_record(
         by_work.setdefault(members[0] if members else f"col:{i}", []).append(i)
     out: list[FloorWork] = []
     for work, cols in sorted(by_work.items()):
+        ids = {chart.columns[i].source_id for i in cols}
+        found = "own" if ids & mine else "elsewhere" if ids <= theirs else "unrouted"
+        if found != side:
+            continue
         out.append(
             FloorWork(
                 work,
@@ -527,7 +547,9 @@ def planned_searches(
     sent = {
         str(getattr(e.compiled_query, "query_id", ""))
         for e in research.request_events
-        if e.compiled_query is not None and getattr(e, "failure_code", None) is None
+        if e.compiled_query is not None
+        and getattr(e, "failure_code", None) is None
+        and getattr(getattr(e, "call", None), "status", None) == TraceStatus.SUCCESS
     }
     out = []
     for member in members:
@@ -538,6 +560,24 @@ def planned_searches(
         }
         out.append((member, len(planned & sent), len(planned)))
     return tuple(out)
+
+
+def last_round_only(packet: AdjudicationCasePacket | Any) -> bool:
+    """Ruling 15 (b), the Mac's M2b: True when the sealed manifest's query history holds
+    queries sent in an earlier research round (a Phase 7 escalation replaces the research
+    record, and the earlier round's answers are not sealed), so ``planned_searches``
+    counts the last round's answered queries only."""
+    manifest = packet.manifest
+    research = getattr(manifest, "research_result", None)
+    history = tuple(getattr(manifest, "query_history", ()) or ())
+    if research is None or not history:
+        return False
+    current = {
+        str(getattr(e.compiled_query, "query_id", ""))
+        for e in research.request_events
+        if e.compiled_query is not None
+    }
+    return any(str(q) not in current for q in history)
 
 
 def _value(x: Any) -> str:
@@ -609,20 +649,21 @@ def element_decision(packet: AdjudicationCasePacket, target_id: str) -> ElementD
     record = floor_record(packet, chart)
     works = len(record)
     unrelated = unrelated_sources(packet, chart)
-    elsewhere = floor_record(packet, chart, own=False)
+    elsewhere = floor_record(packet, chart, side="elsewhere")
+    unrouted = floor_record(packet, chart, side="unrouted")
     if chart.finding == Finding.ALL_IN_ONE:
         # m2: a source shows every element, but the rule's own guard (decisive, whole
         # verification supported, no named gap, Gate C's join) does not hold for it.
         return ElementDecision(
-            "UNDECIDED", every, (), sources, "GUARD", works, unrelated, record, elsewhere
+            "UNDECIDED", every, (), sources, "GUARD", works, unrelated, record, elsewhere, unrouted
         )
     if chart.finding != Finding.NOT_SHOWN:
         return ElementDecision(
-            "UNDECIDED", every, (), sources, "", works, unrelated, record, elsewhere
+            "UNDECIDED", every, (), sources, "", works, unrelated, record, elsewhere, unrouted
         )
     if held_by_ruling_10(chart):
         return ElementDecision(
-            "UNDECIDED", every, (), sources, "HELD", works, unrelated, record, elsewhere
+            "UNDECIDED", every, (), sources, "HELD", works, unrelated, record, elsewhere, unrouted
         )
     profile = _profile(packet, target_id)
     members = (
@@ -632,7 +673,7 @@ def element_decision(packet: AdjudicationCasePacket, target_id: str) -> ElementD
     )
     if _open(packet, chart) or any(m is not None and _open(packet, m) for m in members):
         return ElementDecision(
-            "UNDECIDED", every, (), sources, "OPEN", works, unrelated, record, elsewhere
+            "UNDECIDED", every, (), sources, "OPEN", works, unrelated, record, elsewhere, unrouted
         )
     floor_met = works >= FLOOR
     # Ruling 3: for a combination, each member part is itself not found in at least
@@ -656,4 +697,5 @@ def element_decision(packet: AdjudicationCasePacket, target_id: str) -> ElementD
         unrelated,
         record,
         elsewhere,
+        unrouted,
     )

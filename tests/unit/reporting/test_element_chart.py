@@ -995,6 +995,9 @@ def test_ruling_15b_a_held_floor_gives_the_planned_searches():
 
 def test_ruling_15b_planned_searches_from_the_record():
     from novelty_harness.adjudication import element_test
+    from novelty_harness.domain.enums import TraceStatus
+
+    OK = TraceStatus.SUCCESS  # q1's request has no answered call: not run
 
     packet = NS(
         manifest=NS(
@@ -1002,7 +1005,10 @@ def test_ruling_15b_planned_searches_from_the_record():
                 intents=tuple(NS(query_id=f"q{i}", mcu_id="a" if i < 3 else "b") for i in range(5))
             ),
             research_result=NS(
-                request_events=tuple(NS(compiled_query=NS(query_id=q)) for q in ("q0", "q0", "q3"))
+                request_events=tuple(
+                    NS(compiled_query=NS(query_id=q), failure_code=None, call=NS(status=st))
+                    for q, st in (("q0", OK), ("q0", OK), ("q3", OK), ("q1", None))
+                )
             ),
         ),
         target_profiles=(
@@ -1048,3 +1054,58 @@ def test_ruling_16_the_reader_counts_works_found_for_other_parts():
     line = rule_lines(_rule_chart(), _finding("element_test_not_found_below_floor"), 3, decision)[0]
     assert "1 further related work was found only by the searches for other parts" in line
     assert "not counted toward the floor" in line
+    unrouted = ElementDecision("BELOW_FLOOR", (), (), 3, "", 2, 0, (), (), (other,))
+    line = rule_lines(_rule_chart(), _finding("element_test_not_found_below_floor"), 3, unrouted)[0]
+    assert "1 further related work has no recorded search route" in line
+    assert "found only by the searches for other parts" not in line
+
+
+def test_s2_n1_the_idea_s_own_words_never_stand_for_the_scope(report_shape):
+    import novelty_harness.reporting.reader as module
+
+    shaped = _scoped_report(report_shape)
+    first = shaped.ir.target_findings[0]
+    own = first.model_copy(update={"claim_scope": f"{first.claim_scope} ({_SCOPE})"})
+    ir = shaped.ir.model_copy(update={"target_findings": (own, *shaped.ir.target_findings[1:])})
+    worded = shaped.model_copy(update={"ir": ir})
+    out = reader.render_reader_report(worded)
+    view = module._View(worded, None, None, None)
+    lines = out.summary.splitlines()
+    i = next(n for n, line in enumerate(lines) if line.startswith("- ") and "[E1]" in line)
+    head, cut, tail = lines[i].rpartition(f" ({_SCOPE})")
+    assert cut
+    lines[i] = head + tail
+    with pytest.raises(ValueError, match="lacks its scope"):
+        module._check_rule_scope(view, "\n".join(lines), out.evidence)
+
+
+def test_m2b_an_earlier_research_round_is_named():
+    from novelty_harness.adjudication import element_test
+
+    def packet(history):
+        return NS(
+            manifest=NS(
+                query_history=history,
+                research_result=NS(request_events=(NS(compiled_query=NS(query_id="q2")),)),
+            )
+        )
+
+    assert not element_test.last_round_only(packet(("q2",)))
+    assert element_test.last_round_only(packet(("q0", "q1", "q2")))
+    line = rule_lines(
+        _rule_chart(),
+        _finding("element_test_not_found_floor_met", "budget_stopped"),
+        3,
+        searches=(("Part", 1, 4),),
+        last_round_only=True,
+    )[0]
+    assert "1 of 4 planned searches were run, counting the last research round only" in line
+
+
+def test_s2_a_claim_word_inside_the_rendered_scope_never_hides_it():
+    from novelty_harness.reporting.reader import _rendered
+
+    line = f'- "patents": possibly new ({_SCOPE}). [E1]'
+    assert _rendered(line, _SCOPE, ['"patents"', "patents"])
+    quoted = f'- "A part ({_SCOPE})": possibly new. [E1]'
+    assert not _rendered(quoted, _SCOPE, [f'"A part ({_SCOPE})"'])

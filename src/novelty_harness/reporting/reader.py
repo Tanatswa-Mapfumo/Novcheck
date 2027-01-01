@@ -1108,7 +1108,13 @@ def _element_chart_summary(view: _View, chart: ElementChartNotice | None) -> lis
             searched = getattr(chart, "searches_for", None)
             searches = searched(part.finding.target_id) if searched is not None else ()
             body += lines[:1] + rule_lines(
-                found, part.finding, RULE_FLOOR, decision, framing, searches
+                found,
+                part.finding,
+                RULE_FLOOR,
+                decision,
+                framing,
+                searches,
+                bool(getattr(chart, "last_round_only", False)),
             )
             body += lines[1:]
     if not body:
@@ -1396,7 +1402,8 @@ def _questions(view: _View, sources_per_unit: int | None = None) -> list[str]:
         if scope and wording.language_class == LanguagePermissionClass.SCOPED_POTENTIAL:
             # ADR-144 ruling 15 (a): the sentence the reader is told to repeat names the
             # families that were never searched.
-            phrase = phrase.replace(f" as of {view.as_of};", f" as of {view.as_of} ({scope});")
+            head, cut, tail = phrase.rpartition(f" as of {view.as_of};")
+            phrase = head + f" as of {view.as_of} ({scope});" + tail if cut else phrase
         say.append(f"- Say: {phrase} [W{number}]")
     if any(p.finding.verdict != VerdictState.STRONG_EVIDENCE_OF_NOVELTY for p in view.parts):
         say.append("- Avoid: saying the whole idea is new, or that nobody has done it.")
@@ -1681,6 +1688,20 @@ _VERDICT_WORDS = re.compile(
 )
 
 
+def _rendered(line: str, scope: str, user: list[str]) -> bool:
+    """n1: ``scope`` occurs in ``line`` at least once outside every span of the idea's
+    own words (so a claim quoting the scope never stands for it, and a claim word that
+    happens to lie inside the rendered scope never hides it)."""
+    spans = [(m.start(), m.start() + len(t)) for t in user for m in re.finditer(re.escape(t), line)]
+    start = line.find(scope)
+    while start != -1:
+        end = start + len(scope)
+        if not any(a <= start and end <= b for a, b in spans):
+            return True
+        start = line.find(scope, start + 1)
+    return False
+
+
 def _check_rule_scope(view: "_View", summary: str, evidence: str) -> None:
     """Ruling 15 (a): refuse a reader report that prints a part's "potentially new" under
     the element rule without the scope that goes with it.
@@ -1743,10 +1764,10 @@ def _check_rule_scope(view: "_View", summary: str, evidence: str) -> None:
             if line.startswith("  - Element rule:") and item in anchors:
                 ids.add(anchors[item])
             overall = line.startswith(("**", "Overall:"))
-            if ids:
-                missing = any(scoped[i] not in line for i in ids if i in scoped)
+            if ids:  # the scope must be the renderer's, not the idea's own words (n1)
+                missing = any(not _rendered(line, scoped[i], user) for i in ids if i in scoped)
             elif overall:
-                missing = not any(g in line for g in general)
+                missing = not any(_rendered(line, g, user) for g in general)
             else:
                 continue
             if missing:

@@ -861,7 +861,8 @@ def test_ruling_16_a_record_without_routing_is_not_own(fake_joins) -> None:
         NS(target_id=o.target_id, source_id=o.source_id, routing_priority=None)
         for o in packet.phase6_view.candidate_outcomes
     )
-    assert element_decision(packet, "t").floor_works == 0
+    decision = element_decision(packet, "t")
+    assert (decision.floor_works, len(decision.elsewhere), len(decision.unrouted)) == (0, 0, 3)
     # Exists is untouched: a source showing every element counts wherever it was found.
     assert element_decision(_packet(_item("t", "s1", ALL, found_for="u")), "t").kind == "EXISTS"
 
@@ -880,3 +881,44 @@ def test_ruling_16_a_combination_counts_its_members_finds(fake_joins) -> None:
     other = [*items[:2], _item("mcu_comb_x", "s3", MISS, found_for="z")]
     decision = element_decision(_packet(*other, *members, profiles=(comb,)), "mcu_comb_x")
     assert (decision.kind, decision.floor_works, len(decision.elsewhere)) == ("BELOW_FLOOR", 2, 1)
+
+
+def test_ruling_16_joins_works_before_sorting_them(fake_joins) -> None:
+    # Lineage joins s1 (own) and s2 (found for u): one work, on the floor, not elsewhere.
+    items = [
+        _item("t", "s1", MISS),
+        _item("t", "s2", MISS, found_for="u"),
+        _item("t", "s3", MISS),
+        _item("t", "s4", MISS),
+    ]
+    packet = _packet(*items)
+    packet.phase6_view.lineage = _lineage((("s1", "s2"), ("s1",))).lineage
+    decision = element_decision(packet, "t")
+    assert [w.source_ids for w in decision.floor] == [("s1", "s2"), ("s3",), ("s4",)]
+    assert decision.elsewhere == ()
+    # The same by ruling 14's same text.
+    same = [
+        _item("t", "s1", MISS, passage_text="Same words."),
+        _item("t", "s2", MISS, passage_text="Same words.", found_for="u"),
+        _item("t", "s3", MISS),
+    ]
+    decision = element_decision(_packet(*same), "t")
+    assert ([w.source_ids for w in decision.floor], decision.elsewhere) == (
+        [("s1", "s2"), ("s3",)],
+        (),
+    )
+
+
+def test_ruling_16_unrouted_works_are_neither_floor_nor_elsewhere(fake_joins) -> None:
+    packet = _packet(*[_item("t", s, MISS) for s in ("s1", "s2")])
+    packet.phase6_view.candidate_outcomes = packet.phase6_view.candidate_outcomes[:1]
+    decision = element_decision(packet, "t")
+    assert (len(decision.floor), len(decision.elsewhere), len(decision.unrouted)) == (1, 0, 1)
+
+
+def test_ruling_16_an_undecided_decision_keeps_its_unrouted_works(fake_joins) -> None:
+    items = [_item("t", "s1", MISS), _item("t", "s2", MISS), _item("t", "s3", PURPOSE_ONLY)]
+    packet = _packet(*items)
+    packet.phase6_view.candidate_outcomes = packet.phase6_view.candidate_outcomes[:1]
+    decision = element_decision(packet, "t")
+    assert (decision.kind, len(decision.floor), len(decision.unrouted)) == ("UNDECIDED", 1, 1)

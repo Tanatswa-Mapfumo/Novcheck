@@ -19,6 +19,7 @@ from novelty_harness.adjudication.element_test import (
     ElementDecision,
     element_decision,
     held_by_ruling_10,
+    last_round_only,
     planned_searches,
     rule_chart,
 )
@@ -323,6 +324,7 @@ class RuleChartNotice(ElementChartNotice):
     # Ruling 15 (b): per target, (part name, planned searches run, planned searches) for
     # the part or each member of a combination.
     searches: tuple[tuple[str, tuple[tuple[str, int, int], ...]], ...] = ()
+    last_round_only: bool = False  # the Mac's M2b: an earlier research round's answers
 
     def searches_for(self, target_id: str) -> tuple[tuple[str, int, int], ...]:
         return next((s for t, s in self.searches if t == target_id), ())
@@ -358,6 +360,7 @@ def rule_lines(
     decision: ElementDecision | None = None,
     framing: bool = False,
     searches: tuple[tuple[str, int, int], ...] = (),
+    last_round_only: bool = False,
 ) -> list[str]:
     """ADR-144 (element-test-v1): what the rule decided for this target, in words,
     from the finding's recorded mark, verdict and decisive ids. ``decision`` (the rule's
@@ -386,6 +389,15 @@ def rule_lines(
         )
     else:
         left_out = ""
+    if decision is not None and decision.unrouted:
+        n = len(decision.unrouted)
+        left_out += (
+            f" {_count(n, 'further related work')} "
+            + ("has" if n == 1 else "have")
+            + " no recorded search route and "
+            + ("is" if n == 1 else "are")
+            + " not counted toward the floor."
+        )
     if decision is not None and decision.elsewhere:
         n = len(decision.elsewhere)
         left_out += (
@@ -446,10 +458,14 @@ def rule_lines(
             for name, run, planned in searches
         )
         whose = "its parts" if len(searches) > 1 else "this part"
+        if last_round_only:
+            counts += ", counting the last research round only"
         line = (
             f"Not found in {compared}, but the run's search budget ended before its "
-            f"planned searches were all run (for {whose}, {counts}). The element rule "
-            "does not decide on a search cut short, so this part stays undecided."
+            f"planned searches were all run (for {whose}, {counts}).{left_out} The "
+            "element rule "
+            "does not call a part potentially new on a search cut short (nor while any "
+            "other check holds it), so this part stays undecided."
         )
     elif (
         kind in {"EXISTS", "NOT_FOUND"}
@@ -622,4 +638,5 @@ def element_chart_for_report(
             )
             for c in charts
         ),
+        last_round_only(sealed),
     )
