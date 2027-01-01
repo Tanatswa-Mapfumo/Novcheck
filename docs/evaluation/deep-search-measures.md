@@ -13,15 +13,15 @@ This is development on ideas already seen. It decides whether to build, and prov
 OpenAlex only, no model call. Every answer is saved and never fetched twice. In this order:
 
 1. Each known work by its id (free of charge).
-2. Each distinct keyword query of both rounds of the follow-up test, as sent there: same text, `to_publication_date` at the idea's cut-off, 100 results.
+2. Each distinct keyword query written in both rounds of the follow-up test: same text, `to_publication_date` at the idea's cut-off, 100 results.
 3. For each part, one search by meaning (`search.semantic`) with the part's statement, cut at a whole word to 1,500 characters: 50 results, years up to the cut-off's.
 
-Results pass the run's source guard (ADR-137) before anything is counted. A place is counted after the guard.
+An answer that is hollow (fewer results than its own count says, no result by meaning, or no date and abstract fields) is a failure and is not saved. The saved rounds and the known works are fixed by a hash at the first fetch. Results pass the run's source guard (ADR-137) before anything is counted. A place is counted after the guard.
 
 ## The design being measured
 
 - **Requests:** at most 24 an idea. First the search by meaning of every part, then the first round's keyword queries, one for each part in turn. The follow-up round's queries are not part of the design.
-- **Order within a part:** two lists are joined by reciprocal rank fusion (constant 60, as in a run): (a) works by their fused places in the part's result lists; (b) works by the share of the part's words found in title and abstract, each word weighted by its rarity in the part's pool. Ties go by list (a), then by id. Works without an abstract come last.
+- **Order within a part:** two lists are joined by reciprocal rank fusion (constant 60, as in a run): (a) works by their fused places in the part's result lists; (b) works by the share of the part's words found in title and abstract, each word weighted by its rarity in the part's pool. Ties go by list (a), then by id. Works without an abstract come last, and a known work kept without one does not count.
 - **Kept:** each part in turn takes its best work not yet kept, until 36.
 
 ## Measures
@@ -32,7 +32,7 @@ Results pass the run's source guard (ADR-137) before anything is counted. A plac
 | 3 | For each known work, the largest share of one query's words found in its title and abstract; and for how many queries the whole result list was seen (100 results or fewer) |
 | 2 | Known works among the 36, and among the best three of any part, with the keyword queries alone |
 | 4 | Known works among the 50 results by meaning, and how many of them no keyword query has in its first 100; then measure 2 again for the whole design |
-| 5 | Known works one step away (references, related works) from the best three works of each part, and how many of them nothing else found |
+| 5 | Known works one step away (references, related works) from the best three works of each part, and how many of them nothing else found. This means within reach, not kept: no such work has won a place among the 36 |
 
 Words are compared after one simple cut of common endings, cruder than OpenAlex's own. Measure 3 can therefore miss a match, and it does not see the full text that OpenAlex searches for some works.
 
@@ -40,4 +40,4 @@ Shown beside measures 2 and 4, deciding nothing: each known work's best place in
 
 ## Stop rule
 
-If the whole design keeps fewer than **4 of the 19** known works among the 36 documents of their idea, deep search is not built. If an answer the design needs is missing, the result is "cannot tell", not no. Nothing else decides.
+If the whole design keeps fewer than **4 of the 19** known works among the 36 documents of their idea, deep search is not built. If any answer is missing, the result is "cannot tell", not no. Two listed works that OpenAlex has merged count once. Nothing else decides.

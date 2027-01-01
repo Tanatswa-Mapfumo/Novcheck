@@ -54,7 +54,7 @@ IDEAS = ("D04", "D06", "D07")
 API = "https://api.openalex.org/works"
 MAX_REQUESTS, MAX_KEPT, COMPARED = 24, 36, 3
 DEPTH, SEMANTIC_DEPTH, SEMANTIC_CHARS = 100, 50, 1500
-LEAST_KEPT = 4  # the stop rule
+LEAST_KEPT, KNOWN_WORKS = 4, 19  # the stop rule: 4 of the 19
 PAUSE_SECONDS = 1.1  # OpenAlex allows one search by meaning a second
 LONGEST_WAIT = 60.0  # a longer one means: another day
 TRIES = 3
@@ -187,8 +187,26 @@ def read_idea(test: Path, gold: Path, name: str) -> Idea:
     return Idea(name, cutoff, excluded, sources, parts, texts, frozenset(today))
 
 
-def read_ideas(args: argparse.Namespace) -> list[Idea]:
-    return [read_idea(args.test_dir, args.gold, name) for name in IDEAS]
+def read_ideas(args: argparse.Namespace, out: Path) -> list[Idea]:
+    """The inputs, the same ones as at the first fetch."""
+    ideas = [read_idea(args.test_dir, args.gold, name) for name in IDEAS]
+    if (found := sum(len(i.gold) for i in ideas)) != KNOWN_WORKS:
+        raise Refused(f"{found} known works, not the {KNOWN_WORKS} the stop rule is for")
+    rows = [
+        [i.name, i.cutoff.isoformat(), sorted(i.excluded), i.gold, sorted(i.today)]
+        + [
+            [p.name, p.words, *(q.params for q in (p.meaning, *p.planned, *p.later))]
+            for p in i.parts
+        ]
+        for i in ideas
+    ]
+    digest = hashlib.sha256(json.dumps(rows).encode()).hexdigest()
+    path = out / "inputs.json"
+    if not path.exists():
+        write(path, json.dumps({"sha256": digest}).encode())
+    elif load(path) != {"sha256": digest}:
+        raise Refused("the saved rounds or the known works changed since the first fetch")
+    return ideas
 
 
 def needed(ideas: Sequence[Idea]) -> list[Request]:
@@ -268,23 +286,33 @@ def _reason(response: httpx.Response) -> str:
     return said if isinstance(said, str) and re.fullmatch(r"[a-z_]{1,40}", said) else "no reason"
 
 
-def _usable(request: Request, answer: Any) -> bool:
+def _fault(request: Request, answer: Any, moved: bool) -> str | None:
+    """Why an answer must not be saved: a hollow one would later read as "not found"."""
     if not isinstance(answer, dict):
-        return False
+        return "OTHER_FORM"
+    rows, meta = [answer] if request.path else answer.get("results"), answer.get("meta")
+    if not isinstance(rows, list) or not all(
+        isinstance(r, dict)
+        and isinstance(r.get("id"), str)
+        and {"publication_date", "abstract_inverted_index"} <= set(r)
+        for r in rows
+    ):
+        return "OTHER_FORM"
     if request.path:
-        return isinstance(answer.get("id"), str)
-    rows, meta = answer.get("results"), answer.get("meta")
-    return (
-        isinstance(rows, list)
-        and all(isinstance(r, dict) and isinstance(r.get("id"), str) for r in rows)
-        and isinstance(meta, dict)
-        and isinstance(meta.get("count"), int)
-    )
+        same = normalize_source_id(answer["id"]) == request.path[1:].lower()
+        return None if same or moved else "ANOTHER_WORK"
+    params = dict(request.params)
+    if "search.semantic" in params:  # by meaning there is always a nearest work
+        return None if rows else "HOLLOW"
+    count = meta.get("count") if isinstance(meta, dict) else None
+    if not isinstance(count, int):
+        return "OTHER_FORM"
+    return "HOLLOW" if len(rows) < min(count, int(params["per_page"])) else None
 
 
 def ask(client: httpx.Client, request: Request, sleep: Callable[[float], None]) -> Any:
     """The answer, {"missing": True} for an unknown id, or a failure's short name."""
-    url, params, why = API + request.path, dict(request.params), "none"
+    url, params, why, moved = API + request.path, dict(request.params), "none", None
     for turn in range(TRIES):
         sleep(PAUSE_SECONDS * (1 if turn == 0 else 4 * turn))
         try:
@@ -318,7 +346,7 @@ def ask(client: httpx.Client, request: Request, sleep: Callable[[float], None]) 
             answer = response.json()
         except ValueError:
             return "NOT_JSON"
-        return answer if _usable(request, answer) else "OTHER_FORM"
+        return _fault(request, answer, moved is not None) or answer
     if why.startswith("429"):
         raise Stop(why)
     return why
@@ -330,8 +358,8 @@ def fetch(
     transport: httpx.BaseTransport | None = None,
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
-    out, ideas = private_folder(args.out), read_ideas(args)
-    out.mkdir(mode=0o700, parents=True, exist_ok=True)
+    out = private_folder(args.out)
+    ideas = read_ideas(args, out)
     todo = [r for r in needed(ideas) if saved(out, r) is None]
     headers = {}
     if args.credentials is not None:
@@ -350,7 +378,8 @@ def fetch(
                 break
             if isinstance(answer, str):
                 failed[answer] = failed.get(answer, 0) + 1
-                in_a_row += 1
+                # A refusal of one request says nothing about the next one.
+                in_a_row += answer.endswith("Error") or answer.endswith("Timeout") or " 5" in answer
                 if in_a_row == TRIES:
                     stop = "three failures in a row"
                     break
@@ -507,8 +536,11 @@ def one_idea(out: Path, idea: Idea) -> dict[str, Any]:
     # A known work is found under its listed id, the id it was merged into, or its DOI.
     known = {s: {s} | (set(there[s].names) if s in there else set()) for s in idea.gold}
 
+    # Two listed works that are one by now count once, under the first.
+    same = {s: next(t for t in idea.gold if known[t] & known[s]) for s in idea.gold}
+
     def hit(names: set[str]) -> list[str]:
-        return sorted(s for s in idea.gold if known[s] & names)
+        return sorted({same[s] for s in idea.gold if known[s] & names})
 
     queries = list(dict.fromkeys(q for p in idea.parts for q in (*p.planned, *p.later)))
     lists = {q: results(out, q, idea) for q in queries}
@@ -544,7 +576,7 @@ def one_idea(out: Path, idea: Idea) -> dict[str, Any]:
             "requests": len({r for rows in plan.values() for r in rows}),
             "pool": len({w.id for rows in orders.values() for w in rows}),
             "kept": len(kept),
-            "known_kept": hit(names_of(kept)),
+            "known_kept": hit(names_of(w for w in kept if w.has_text)),
             "known_in_a_parts_best_three": hit(
                 names_of(w for rows in orders.values() for w in rows[:COMPARED])
             ),
@@ -557,11 +589,12 @@ def one_idea(out: Path, idea: Idea) -> dict[str, Any]:
     starts = [w for rows in orders.values() for w in rows[:COMPARED]]
     steps: dict[str, Any] = {}
     linked: set[str] = set()
+    barred = {name for s, w in there.items() if w.refused for name in known[s]}
     for field in ("referenced_works", "related_works"):
         given = [x for w in starts if (x := w.links[field]) is not None]
-        linked |= {name for names in given for name in names}
+        linked |= {name for names in given for name in names} - barred
         # No list at all, or only empty ones: the field may be gone, so nothing is known.
-        steps[field] = hit({n for names in given for n in names}) if any(given) else None
+        steps[field] = hit({n for names in given for n in names} - barred) if any(given) else None
     elsewhere = {s for s in idea.gold if place[s] is not None} | set(by_meaning)
     return {
         "known_works": len(idea.gold),
@@ -571,6 +604,7 @@ def one_idea(out: Path, idea: Idea) -> dict[str, Any]:
             "with_an_abstract": sum(w.has_text for w in there.values()),
             "refused_by_the_guard": {s: w.refused for s, w in there.items() if w.refused},
             "not_found": sorted(set(idea.gold) - set(there)),
+            "listed_twice": sorted(s for s, t in same.items() if s != t),
             "under_another_id_now": sorted(s for s, w in there.items() if w.id != s),
         },
         "3 words": {
@@ -598,7 +632,8 @@ def one_idea(out: Path, idea: Idea) -> dict[str, Any]:
 
 
 def measure(args: argparse.Namespace) -> dict[str, Any]:
-    out, ideas = private_folder(args.out), read_ideas(args)
+    out = private_folder(args.out)
+    ideas = read_ideas(args, out)
     per_idea: dict[str, Any] = {}
     for idea in ideas:
         rows = needed([idea])
@@ -629,6 +664,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         said = fetch(args) if args.step == "fetch" else measure(args)
     except Refused as error:
         print("REFUSED:", error)
+        return 2
+    except Exception as error:  # noqa: BLE001 - its text could quote a file
+        print("FAILED:", type(error).__name__)
         return 2
     print(json.dumps(said, indent=1))
     return 3 if args.step == "fetch" and said["left"] else 0

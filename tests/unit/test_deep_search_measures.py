@@ -33,7 +33,8 @@ def work(number, title="Plain title", text="some text", day="2020-05-05", **more
 
 
 @pytest.fixture
-def args(tmp_path):
+def args(tmp_path, monkeypatch):
+    monkeypatch.setattr(script, "KNOWN_WORKS", 6)
     test, gold = tmp_path / "test", tmp_path / "gold"
     gold.mkdir()
     (gold / "GOLD.json").write_text(
@@ -80,10 +81,15 @@ def args(tmp_path):
     )
 
 
+def nearest(params, rows):
+    """A search by meaning always gives something."""
+    return rows or ([work(4000)] if "search.semantic" in params else [])
+
+
 class Service:
     """OpenAlex, made up: ``by_id``, and ``answer`` for a search."""
 
-    def __init__(self, answer=lambda params: [], by_id=lambda number: work(number)):
+    def __init__(self, answer=lambda p: nearest(p, []), by_id=lambda number: work(number)):
         self.answer, self.by_id, self.sent, self.broken = answer, by_id, [], {}
 
     def __call__(self, request):
@@ -222,7 +228,9 @@ def test_a_merged_work_is_followed_on_openalex_only(args) -> None:
         return work(number)
 
     service = Service(
-        answer=lambda p: [work(77)] if p.get("search") == "first kettle D04 P1 0" else [],
+        answer=lambda p: nearest(
+            p, [work(77)] if p.get("search") == "first kettle D04 P1 0" else []
+        ),
         by_id=by_id,
     )
     assert fetch(args, service)["left"] == 0  # the service asserts the host
@@ -264,7 +272,7 @@ def deep_service():
                 work(23, day="2023-01-05"),
                 work(999),
             ]
-        return []
+        return nearest(p, [])
 
     return Service(answer, lambda n: work(n) if n != 32 else httpx.Response(404))
 
@@ -282,7 +290,7 @@ def test_the_measures_and_the_stop_rule(args) -> None:
     assert design["known_kept"] == ["w11", "w12"]
     assert design["known_in_a_parts_best_three"] == ["w12"]
     places = design["best_place_in_a_part_joined_by_places_by_words"]
-    assert places["w11"][1:] == [41, 1] and 1 < places["w11"][0] < 41
+    assert places["w11"][1:] == [42, 1] and 1 < places["w11"][0] < 42
     assert (design["requests"], design["kept"]) == (6, 36)
     # The guard: W22 lies inside the cut-off month, W23 after it, W999 is excluded.
     assert d06["2 and 4, the design"]["known_kept"] == ["w22"]
@@ -303,6 +311,77 @@ def test_a_fourth_known_work_passes_the_rule(args) -> None:
     )
     fetch(args, service)
     assert script.measure(args)["build"] is True
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"meta": {"count": 5000}, "results": []},
+        {"meta": {"count": 3}, "results": [work(1), work(2)]},
+        {"meta": {"count": 1}, "results": [{"id": "https://openalex.org/W1"}]},
+        {"meta": {}, "results": []},
+    ],
+)
+def test_a_hollow_answer_is_never_saved_and_never_a_no(args, answer) -> None:
+    service = Service()
+    service.broken[7] = httpx.Response(200, json=answer)
+    assert fetch(args, service)["left"] == 1
+    assert script.measure(args)["build"] is None
+
+
+def test_by_meaning_there_is_always_a_result(args) -> None:
+    said = fetch(args, Service(answer=lambda p: []))
+    assert said["failed"] == {"HOLLOW": 6} and said["stopped"] is None
+
+
+def test_another_work_in_place_of_the_asked_one_is_refused(args) -> None:
+    assert fetch(args, Service(by_id=lambda number: work(5)))["failed"] == {"ANOTHER_WORK": 6}
+
+
+def test_changed_inputs_are_refused_on_another_day(args) -> None:
+    fetch(args, Service())
+    path = args.gold / "exclude-D06.txt"
+    path.write_text(path.read_text() + "W998\n")
+    for step in (script.measure, lambda a: fetch(a, Service())):
+        with pytest.raises(script.Refused):
+            step(args)
+
+
+def test_the_rule_is_for_19_known_works(args, monkeypatch) -> None:
+    monkeypatch.setattr(script, "KNOWN_WORKS", 19)
+    with pytest.raises(script.Refused):
+        fetch(args, Service())
+
+
+def test_two_listed_works_that_are_one_count_once(args) -> None:
+    def by_id(number):
+        return work(number, doi="https://doi.org/10.1/x" if number in {11, 12} else None)
+
+    service = Service(by_id=by_id)
+    first = service.answer
+    service.answer = lambda p: (
+        [work(n, doi="https://doi.org/10.1/x") for n in (11, 12)]
+        if p.get("search") == "first kettle D04 P1 0"
+        else first(p)
+    )
+    fetch(args, service)
+    idea = script.measure(args)["ideas"]["D04"]
+    assert idea["2 and 4, the design"]["known_kept"] == ["w11"]
+    assert idea["1 by id"]["listed_twice"] == ["w12"]
+
+
+def test_lasting_refusals_at_the_front_do_not_block_the_rest(args) -> None:
+    service = Service()
+    service.broken = {n: httpx.Response(400) for n in range(1, 5)}
+    said = fetch(args, service)
+    assert (said["left"], said["stopped"]) == (4, None)
+
+
+def test_an_unexpected_error_prints_its_kind_only(args, capsys) -> None:
+    (args.gold / "GOLD.json").write_text('{"ideas": [{"idea": "D04", "cutoff": "kettle"}]}')
+    flags = ["--test-dir", args.test_dir, "--gold", args.gold, "--out", args.out]
+    assert script.main(["measure", *map(str, flags)]) == 2
+    assert capsys.readouterr().out == "FAILED: ValueError\n"
 
 
 def test_the_output_holds_ids_and_counts_only(args, capsys) -> None:
@@ -378,7 +457,7 @@ def test_saved_queries_that_fit_no_part_are_refused(args) -> None:
 
 def test_the_rule_in_the_script_is_the_one_in_the_document() -> None:
     page = Path("docs/evaluation/deep-search-measures.md").read_text()
-    assert f"fewer than **{script.LEAST_KEPT} of the 19**" in page
+    assert f"fewer than **{script.LEAST_KEPT} of the {script.KNOWN_WORKS}**" in page
     assert (script.MAX_REQUESTS, script.MAX_KEPT, script.RRF_K) == (24, 36, 60)
     assert "1,500 characters: 50 results" in page and script.DEPTH == 100
     assert os.path.basename(script.__file__) == "deep_search_measures.py"
