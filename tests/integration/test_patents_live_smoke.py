@@ -340,3 +340,50 @@ def test_the_key_file_must_be_private_and_hold_exactly_two_names(tmp_path) -> No
     with pytest.raises(BadFile) as refused:
         read_credentials(file)
     assert "secret-value" not in str(refused.value)
+
+
+def key_file(folder: Path) -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    file = folder / "epo-ops.env"
+    file.write_text("EPO_OPS_KEY=abc\nEPO_OPS_SECRET=def\n")
+    file.chmod(0o600)
+    return file
+
+
+def test_a_link_on_the_way_to_the_key_file_is_refused(tmp_path) -> None:
+    real = key_file(tmp_path / "real")
+    (tmp_path / "real" / "inner").mkdir()
+    (tmp_path / "safe").mkdir()
+    (tmp_path / "folder").symlink_to(tmp_path / "real")
+    (tmp_path / "safe" / "link").symlink_to(tmp_path / "real" / "inner")
+    (tmp_path / "file.env").symlink_to(real)
+    for way in ("folder/epo-ops.env", "safe/link/../epo-ops.env", "file.env"):
+        assert (tmp_path / way).read_text()  # the system does find it
+        with pytest.raises(BadFile):
+            read_credentials(tmp_path / way)
+    assert read_credentials(tmp_path / "safe" / ".." / "real" / "epo-ops.env")
+
+
+def test_a_file_swapped_after_the_look_is_judged_by_what_was_opened(tmp_path, monkeypatch) -> None:
+    file, other = key_file(tmp_path / "a"), key_file(tmp_path / "b")
+    other.write_text("EPO_OPS_KEY=swapped\nEPO_OPS_SECRET=swapped\n")
+    open_file = os.open
+
+    def swap(path, *rest, **more):
+        descriptor = open_file(path, *rest, **more)
+        if path == file:
+            os.replace(other, file)
+        return descriptor
+
+    monkeypatch.setattr(os, "open", swap)
+    assert [v.resolve() for v in read_credentials(file)] == ["abc", "def"]
+
+
+def test_a_pipe_or_a_long_file_is_refused_at_once(tmp_path) -> None:
+    os.mkfifo(tmp_path / "pipe", 0o600)
+    with pytest.raises(BadFile):
+        read_credentials(tmp_path / "pipe")
+    file = key_file(tmp_path / "long")
+    file.write_text("#" * 5000 + file.read_text())
+    with pytest.raises(BadFile, match="too long"):
+        read_credentials(file)

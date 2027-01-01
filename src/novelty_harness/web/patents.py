@@ -19,6 +19,7 @@ from novelty_harness.application.execution_budget import (
 
 CREDENTIALS_FILE: Final = "epo-ops.env"  # beside the owner's protected file
 HOST: Final = "ops.epo.org"
+MAX_BYTES: Final = 4096
 NAMES: Final = ("EPO_OPS_KEY", "EPO_OPS_SECRET")
 # One more comparison (a mapping and a check) for at most this many targets.
 MAX_PLACES: Final = 8
@@ -51,23 +52,38 @@ class PatentAccess:
     budget: WireBudgetPort
 
 
-def read_credentials(path: Path) -> tuple[PrivateValue, PrivateValue]:
-    """Exactly the two names, in a private file. No message ever holds a value."""
+def _private_text(path: Path) -> str:
+    """The pattern of ADR-157's key file: opened without following a link, then judged by
+    the open file itself, and refused where a link on the way leads to another place."""
     try:
-        info = path.lstat()
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
     except OSError:
         raise BadFile("credentials file is not there or cannot be read") from None
-    if (
-        not stat.S_ISREG(info.st_mode)
-        or stat.S_IMODE(info.st_mode) & 0o077
-        or info.st_uid != os.getuid()
-    ):
-        raise BadFile("credentials file must be your own plain file, readable by you alone")
-    found: dict[str, str] = {}
     try:
-        text = path.read_text(encoding="utf-8")
+        if os.path.realpath(path) != os.path.abspath(path):
+            raise BadFile("credentials file must not be reached through a link")
+        info = os.fstat(descriptor)
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or stat.S_IMODE(info.st_mode) & 0o077
+            or info.st_uid != os.getuid()
+        ):
+            raise BadFile("credentials file must be your own plain file, readable by you alone")
+        data = os.read(descriptor, MAX_BYTES + 1)
+    finally:
+        os.close(descriptor)
+    if len(data) > MAX_BYTES:
+        raise BadFile("credentials file is too long")
+    try:
+        return data.decode("utf-8")
     except UnicodeDecodeError:  # its message would quote a byte of the file
         raise BadFile("credentials file must be plain UTF-8 text") from None
+
+
+def read_credentials(path: Path) -> tuple[PrivateValue, PrivateValue]:
+    """Exactly the two names, in a private file. No message ever holds a value."""
+    text = _private_text(path)
+    found: dict[str, str] = {}
     for line in text.splitlines():
         if not line.strip() or line.lstrip().startswith("#"):
             continue

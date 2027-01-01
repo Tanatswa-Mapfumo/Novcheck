@@ -18,7 +18,7 @@ A run compares papers only. For a device idea the closest earlier work is often 
 6. **Finding no patent changes nothing.** The step then hands back the very result it was given, and Phase 6's record names patent places only when one was used. A patent found for one part is no candidate for another, not even an uncompared one. The patent entry of the coverage stays "no provider", whatever the step did.
 7. **A failure keeps what was found.** A rate limit, a refused key or the end of the time or requests stops the step; the patents already found are still compared. What is lost is the claim: `complete` in `phase4/patents.json` is true only when every part had an answered search and nothing but the request limit ended the step.
 8. **Exclusions for a dated test work on the whole family.** Every patent number seen on any page is noted with its family, also when its record is left out for its date or for lack of text; a page that gives no family for it does not undo that. A family is excluded when the list names it (`family:<number>`) or any member seen. A run with the dated-source guard and this step is refused, before anything is sent, unless its exclusion list has the line `patent-lookup:done`; a list that names a patent by number is refused too, because its siblings could not be known. `scripts/patent_family_lookup.py` finds candidate families from a private file of titles and authors, free; a person checks them. It searches every author, and calls a work searched only when each author's name could be used and every search was sent, answered and read to the end; otherwise it says what was missing.
-9. **The key** is read from `epo-ops.env` beside the owner's protected file, before anything else, and reaches no record.
+9. **The key** is read from `epo-ops.env` beside the owner's protected file, before anything else, and reaches no record. As in ADR-157 the file is opened without following a link and judged by the open file; a path that leads through a link to another place is refused, and so is a file over 4,096 bytes. When this joins ADR-157, both use one helper.
 
 10. **The reader report says what the step did.** Under "What was not checked" it states the searches tried and answered, the parts searched, the parts for which the provider failed or no search was finished, whether the step reached its request limit or was cut short, that only titles and English abstracts were read, that a patent search here is never complete, and "at most N papers and at most one patent per unit". Patents are then no longer listed among the kinds of source without a provider. A step that was skipped or broke off is said to have been so; a record that cannot be read, or that names a part the report does not have, is told as patents not searched. The text is made from the run's own settings and record after the report is accepted; no gate reads it, and without the step the report is byte-identical.
 
@@ -34,9 +34,11 @@ A run compares papers only. For a device idea the closest earlier work is often 
 
 ## Review
 
-An independent cloud review read the earlier form in three rounds. Round 1: not conforming. Setting the patent calls aside made the follow-up round skip itself (no longer part of this); and the lookup script called works searched that it had not fully searched. Round 2: the run conforms, the script still had gaps. Round 3: conforming with four small findings, all in the script, fixed after it with tests. The Mac has not read it: that waits for ADR-151's live check.
+An independent cloud review read the earlier form in three rounds. Round 1: not conforming. Setting the patent calls aside made the follow-up round skip itself (no longer part of this); and the lookup script called works searched that it had not fully searched. Round 2: the run conforms, the script still had gaps. Round 3: conforming with four small findings, all in the script, fixed after it with tests.
 
 This form, without the follow-up round, was read once more against the earlier one and against main (at bd8b3772): conforming, with two sentences added here.
+
+The Mac's first read (at bbcd7aa1): CONFORMING WITH FINDINGS, one minor, fixed: a linked folder on the way to the key file, or a file swapped between the look and the read, was not refused.
 
 ## Limits
 
