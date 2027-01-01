@@ -1008,6 +1008,24 @@ async def _run_with_clients(
         }
     if settings.answer_recovery_names:  # ADR-139: never omitted when selected
         run_settings["answer_recovery"] = list(settings.answer_recovery_names)
+    copy_with_text = reference_profile and settings.copy_with_text
+    if copy_with_text:  # ADR-154
+        run_settings |= {
+            "copy_with_text": True,
+            "copy_with_text_source": "live-smoke per-run owner approval (ADR-154)",
+        }
+    openalex_first = reference_profile and settings.openalex_first
+    if openalex_first:  # ADR-155
+        run_settings |= {
+            "openalex_first": True,
+            "openalex_first_source": "live-smoke per-run owner approval (ADR-155)",
+        }
+    crossref_abstracts = reference_profile and settings.crossref_abstracts
+    if crossref_abstracts:  # ADR-156
+        run_settings |= {
+            "crossref_abstracts": True,
+            "crossref_abstracts_source": "live-smoke per-run owner approval (ADR-156)",
+        }
     if run_settings:
         (data_dir / "run-settings.json").write_text(json.dumps(run_settings) + "\n")
     repeats_read_once = "duplicate-keys-identical-v1" in settings.answer_recovery_names
@@ -1218,6 +1236,8 @@ async def _run_with_clients(
         registry = ProviderRegistry()
         openalex = OpenAlexRetrievalProvider(runtime)
         crossref = CrossrefRetrievalProvider(runtime)
+        if crossref_abstracts:  # ADR-156
+            crossref.carry_abstracts = True
         if reference_profile and settings.source_guard == "source-guard-v1":
             # ADR-137: every page from either provider passes the guard first.
             guard = SourceGuard(
@@ -1341,8 +1361,10 @@ async def _run_with_clients(
                 ),
                 # ADR-068: v2's page floor, only with per-run search documents.
                 initial_page_floor=search_page_floor,
+                first_source=openalex.name if openalex_first else None,  # ADR-155
+                first_source_needs_text=openalex_first and crossref_abstracts,
             ),
-            evidence=Phase5EvidenceComponents(),
+            evidence=Phase5EvidenceComponents(copy_with_text=copy_with_text),
             phase6=Phase6EvidenceComponents(
                 runner(),
                 reask=step_reask,

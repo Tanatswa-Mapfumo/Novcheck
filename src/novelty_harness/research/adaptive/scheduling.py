@@ -139,3 +139,44 @@ def fair_page_size(
     if remaining_documents == 0:
         return 0
     return min(remaining_documents, max(floor, remaining_documents // remaining_actions))
+
+
+# ADR-155: after so many failed first-source queries in a row the other sources go first.
+FAILURES_BEFORE_SOURCES_SWAP: Final = 2
+# Failure categories that speak of the source and not of one query.
+SOURCE_IS_DOWN: Final = frozenset(
+    {
+        "AUTHENTICATION_FAILURE",
+        "AUTHORIZATION_FAILURE",
+        "RATE_LIMITED",
+        "QUOTA_EXHAUSTED",
+        "TIMEOUT",
+        "TRANSPORT_FAILURE",
+        "SERVER_FAILURE",
+        "PROVIDER_UNAVAILABLE",
+    }
+)
+
+
+def split_first_source(
+    actions: Sequence[ResearchAction], first_source: str | None
+) -> tuple[list[ResearchAction], list[ResearchAction]]:
+    """The actions to run first, and those held back for branches it finds nothing for.
+
+    A family the first source does not serve keeps all its actions."""
+    if first_source is None:
+        return list(actions), []
+    served = {a.evidence_family for a in actions if a.provider_name == first_source}
+    first = [
+        a for a in actions if a.provider_name == first_source or a.evidence_family not in served
+    ]
+    return first, [a for a in actions if a not in first]
+
+
+def first_source_limitation(first_source: str, not_sent: int, needs_text: bool = False) -> str:
+    result = "result with an abstract" if needs_text else "result"
+    return (
+        f"First-source rule: initial queries went to {first_source} first; other sources of the "
+        f"same family were asked only for a target without any {result}, or when it failed; "
+        f"{not_sent} planned queries were not sent to them"
+    )

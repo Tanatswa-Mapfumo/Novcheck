@@ -67,9 +67,13 @@ from novelty_harness.evidence.quality.models import (
     EvidenceQualityAssessment,
     SourceRelevanceAssessment,
 )
+from novelty_harness.evidence.verification.gates import PUBLIC_DISCLOSURE_FIELDS
 from novelty_harness.ports.content import ContentResolver
+from novelty_harness.providers.crossref_abstract import ABSTRACT_PROJECTION
 from novelty_harness.research.adaptive.pipeline import ResearchResult
+from novelty_harness.research.expansion.chronology import capture_chronology
 from novelty_harness.research.retrieval.models import RetrievalCandidate
+from novelty_harness.research.source_guard import latest_publication_day
 from novelty_harness.runtime.artifacts.writer import RunArtifactWriter
 from novelty_harness.runtime.tracing.models import TraceEvent
 from novelty_harness.runtime.tracing.sinks import TraceSink
@@ -112,15 +116,28 @@ def _provider_rank(name: str) -> tuple[int, str]:
     return (len(_PROVIDER_PRECEDENCE), name)
 
 
-def _best_candidate(candidates: Sequence[RetrievalCandidate]) -> RetrievalCandidate:
+def _best_candidate(
+    candidates: Sequence[RetrievalCandidate], *, copy_with_text: bool = False
+) -> RetrievalCandidate:
+    """``copy_with_text`` (ADR-154): a copy that carries an abstract goes before one that
+    does not, whatever its provider. Off, provider order alone decides. ADR-156: a text
+    from Crossref (perhaps a publisher's notice) yields to any other provider's."""
+    texts = [c for c in candidates if _abstract_from_metadata(c) is not None]
+    other_text = any(not _crossref_text(c) for c in texts)
     return min(
         candidates,
         key=lambda candidate: (
+            copy_with_text and _abstract_from_metadata(candidate) is None,
+            other_text and _crossref_text(candidate),
             *_provider_rank(candidate.provider_name),
             candidate.source.provider_source_id,
             candidate.strategy.value,
         ),
     )
+
+
+def _crossref_text(candidate: RetrievalCandidate) -> bool:
+    return candidate.raw_metadata.get("abstract_projection") == ABSTRACT_PROJECTION
 
 
 def _abstract_from_metadata(candidate: RetrievalCandidate) -> str | None:
@@ -141,10 +158,12 @@ def _abstract_index_limitations(candidate: RetrievalCandidate) -> tuple[str, ...
 async def _resolve_content(
     candidates: Sequence[RetrievalCandidate],
     resolver: ContentResolver | None,
+    *,
+    copy_with_text: bool = False,
 ) -> ResolvedContent | None:
     if resolver is None:
         return None
-    candidate = _best_candidate(candidates)
+    candidate = _best_candidate(candidates, copy_with_text=copy_with_text)
     reference = candidate.source
     index_notes = _abstract_index_limitations(candidate)
     try:
@@ -334,6 +353,61 @@ def _merge_source_group(
     return merged, tuple(dict.fromkeys(conflicts)), tuple(dict.fromkeys(unresolved))
 
 
+def _public_periods(copy: RetrievalCandidate) -> tuple[tuple[date, date], ...]:
+    """The first and last day a copy's public date can mean, in each way the chronology
+    check reads one: the earliest of the disclosure fields, and the cited version's date.
+
+    A Crossref copy with no full date has a month or a year, kept at the precision the
+    provider gave.
+    """
+    dates = capture_chronology(copy)
+    known = [getattr(dates, field, None) for field in PUBLIC_DISCLOSURE_FIELDS]
+    days = [day for day in known if isinstance(day, date)]
+    if days:
+        cited = dates.publication_date or dates.first_public_version or min(days)
+        return (min(days), min(days)), (cited, cited)
+    given = copy.raw_metadata.get("date_parts")
+    last = latest_publication_day({"date_parts": given})
+    if last is None or not isinstance(given, dict):
+        return ()
+    starts: list[date] = []
+    for name in ("published", "published-online", "published-print", "issued"):
+        entry = given.get(name)
+        listed = entry.get("date-parts") if isinstance(entry, dict) else None
+        for parts in listed if isinstance(listed, list) else ():
+            numbers = [n for n in parts if isinstance(n, int)] if isinstance(parts, list) else []
+            try:
+                starts.append(date(*(*numbers, 1, 1)[:3]))
+            except (ValueError, OverflowError, TypeError):
+                continue
+    period = (min((*starts, last)), last)
+    return period, period
+
+
+def _dates_disagree(copies: Sequence[RetrievalCandidate], as_of: date) -> bool:
+    """Whether one joined copy is surely public by ``as_of`` and another surely only later."""
+    readings = zip(*(periods for c in copies if (periods := _public_periods(c))), strict=True)
+    return any(
+        any(end <= as_of for _, end in periods) and any(start > as_of for start, _ in periods)
+        for periods in readings
+    )
+
+
+def _withhold_dates(
+    source: SourceRecord, versions: Sequence[SourceVersionRecord]
+) -> tuple[SourceRecord, tuple[SourceVersionRecord, ...]]:
+    """ADR-154: without a public date the chronology check answers UNCERTAIN."""
+    dates = source.dates.model_copy(update=dict.fromkeys(PUBLIC_DISCLOSURE_FIELDS))
+    note = (
+        "Joined copies give public dates on both sides of the assessment date; "
+        "the date is withheld and chronology is uncertain"
+    )
+    return (
+        source.model_copy(update={"dates": dates, "limitations": (*source.limitations, note)}),
+        tuple(v.model_copy(update={"published_date": None}) for v in versions),
+    )
+
+
 def _link_versions(
     versions: Sequence[SourceVersionRecord], *, source_id: SourceId
 ) -> tuple[SourceVersionRecord, ...]:
@@ -439,6 +513,8 @@ async def run_evidence_normalization(
     trace_sink: TraceSink,
     graph_ref: str,
     clock: Callable[[], datetime] = utc_now,
+    copy_with_text: bool = False,
+    as_of: date | None = None,
 ) -> EvidenceNormalizationResult:
     """Run the Phase 5 pipeline end-to-end and persist the evidence graph."""
 
@@ -463,7 +539,9 @@ async def run_evidence_normalization(
     conflicts: list[str] = []
     unresolved: list[str] = []
     for cluster in clusters:
-        resolved = await _resolve_content(cluster.discoveries, resolver)
+        resolved = await _resolve_content(
+            cluster.discoveries, resolver, copy_with_text=copy_with_text
+        )
         result = await normalize_candidate_cluster(
             cluster,
             observed_at=clock(),
@@ -518,6 +596,12 @@ async def run_evidence_normalization(
             [version for _, _, _, version in members if version is not None],
             source_id=merged.source_id,
         )
+        if (
+            copy_with_text
+            and as_of is not None
+            and _dates_disagree([c for i in member_indices for c in clusters[i].discoveries], as_of)
+        ):
+            merged, linked_versions = _withhold_dates(merged, linked_versions)
         versions.extend(linked_versions)
         best_resolved: ResolvedContent | None = max(
             (resolved for _, _, resolved, _ in members if resolved is not None),

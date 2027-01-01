@@ -125,8 +125,11 @@ class Phase5EvidenceComponents:
         repository_factory: Callable[[Path], EvidenceGraphRepository] = (
             SqlAlchemyEvidenceGraphRepository
         ),
+        *,
+        copy_with_text: bool = False,
     ) -> None:
         self.repository_factory = repository_factory
+        self.copy_with_text = copy_with_text  # ADR-154; off is provider order
 
     async def execute(
         self,
@@ -152,6 +155,8 @@ class Phase5EvidenceComponents:
                 trace_sink=trace_sink,
                 graph_ref=GRAPH_REF,
                 clock=clock,
+                copy_with_text=self.copy_with_text,
+                as_of=assessment.request.as_of,
             )
         finally:
             repository.close()
