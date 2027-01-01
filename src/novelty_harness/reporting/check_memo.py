@@ -18,12 +18,12 @@ A failing check is never stored, so it fails again on every call.
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Callable, Generator, Hashable
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any
-
-from novelty_harness.runtime.tracing.hashing import canonical_hash
 
 if TYPE_CHECKING:
     from pydantic import BaseModel
@@ -88,7 +88,18 @@ def forget_bundles() -> None:
 
 
 def model_key(model: BaseModel) -> str:
-    return canonical_hash(model.model_dump(mode="json"))
+    """A full-content digest of the model's JSON-mode dump. The standard library only, as
+    the Phase 1 reporting guard asks: for a JSON-mode dump this equals the runtime's
+    canonical_hash (same json.dumps arguments), which a test checks on real report data.
+    The key lives only in the open memo and is never written anywhere."""
+    text = json.dumps(
+        model.model_dump(mode="json"),
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+        allow_nan=False,
+    )
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def memoized[T](kind: str, key: tuple[Hashable, ...] | None, compute: Callable[[], T]) -> T:

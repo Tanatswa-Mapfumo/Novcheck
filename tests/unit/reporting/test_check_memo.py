@@ -11,6 +11,7 @@ from novelty_harness.reporting.check_memo import (
     bundle_key,
     keyed,
     memoized,
+    model_key,
     report_check_memo,
 )
 from tests.unit.reporting.test_obligations import report_case as _report_case
@@ -162,3 +163,40 @@ def test_real_fallback_checks_are_reused_and_a_forgery_still_fails(
         for _ in range(2):
             with pytest.raises(ReportAuthorityError):
                 repository.record_report_artifact(compilation.compilation_id, forged)
+
+
+def test_model_key_is_the_runtime_canonical_hash_and_is_never_written(
+    report_case, compilation
+) -> None:
+    """The memo key is built with the standard library only (Phase 1 reporting guard). On
+    real report data it equals the runtime's canonical_hash of the same JSON-mode dump,
+    and no stored artifact carries it."""
+    from novelty_harness.reporting.artifacts import ReportArtifactKind, make_report_artifact
+    from novelty_harness.reporting.fallback import FallbackRecord, render_fallback_section
+    from novelty_harness.runtime.tracing.hashing import canonical_hash
+
+    bundle = report_case.bundle
+    section = render_fallback_section(bundle, compilation, question_id=1)
+    models = (bundle, compilation, section, *bundle.language_envelopes, *bundle.target_findings)
+    assert len(models) > 3
+    for model in models:
+        assert model_key(model) == canonical_hash(model.model_dump(mode="json"))
+
+    record = FallbackRecord(
+        scope=compilation.scope,
+        compilation_id=compilation.compilation_id,
+        question_id=1,
+        bundle_digest=bundle.bundle_digest,
+        section=section,
+    )
+    artifact = make_report_artifact(
+        compilation, ReportArtifactKind.FALLBACK, record, method_version="p8-fallback-v1"
+    )
+    key = model_key(compilation)  # the key the memo builds from a model (fallback, store)
+    with report_check_memo() as memo:
+        report_case.repository.record_report_artifact(compilation.compilation_id, artifact)
+        stored = report_case.repository.load_report_artifacts(compilation.compilation_id)
+        held = {part for k in memo.values for part in k if isinstance(part, str)}
+    assert key in held
+    written = "".join(a.model_dump_json() for a in stored)
+    assert stored and key not in written

@@ -49,6 +49,7 @@ Cloud review round 1: CONFORMING WITH FINDINGS, nothing material. No path found 
 - **A check that is not pure.** If one of the reused checks read anything other than its arguments (a clock, a file, a global setting changed mid-step), reuse would hide a change. The four checks were read for this; none does. A test runs the phase 8 adversarial and revalidation suites with the memo open (`pytest --report-check-memo`) and every attack still fails.
 - **A bundle changed in place.** Report contracts are frozen models; a bundle object is not changed after it is built.
 - **Hash collision** of canonical SHA-256 digests: not a practical risk.
+- **The key's digest (1 Jan 2027).** `model_key` hashes the model's JSON-mode dump with the standard library (sha256 of `json.dumps` with sorted keys, compact separators, ASCII, no NaN), because the Phase 1 guard lets reporting import only domain code and the standard library; the earlier import of the runtime's `canonical_hash` broke that guard unseen, since it already fails on known files. For a JSON-mode dump the two are the same digest (tested on real report data). The key lives only in the open memo and is never written.
 
 ## Tests
 
