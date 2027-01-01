@@ -688,3 +688,46 @@ def test_n1_the_research_gap_loop_reads_gate_d_without_the_rule() -> None:
             )
             for n in inner
         )
+
+
+# --- ruling 13: a floor source shows a mechanism, feature or link too -----------------
+
+
+def test_ruling_13_a_floor_source_shares_a_mechanism_feature_or_link(fake_joins) -> None:
+    # Related only by purpose (the classifier's ANALOGOUS), missing mechanism and feature.
+    purpose_only = {"mech": "NOT_SUPPORTED", "feat:0": "NOT_SUPPORTED", "purpose": "SUPPORTED"}
+    items = [
+        _item("t", s, purpose_only, relation=PrecedentState.ANALOGOUS_PRECEDENT)
+        for s in ("s1", "s2", "s3")
+    ]
+    decision = element_decision(_packet(*items), "t")
+    assert (decision.kind, decision.floor_works, decision.unrelated) == ("BELOW_FLOOR", 0, 3)
+    assert decision.floor == ()
+
+
+def test_ruling_13_a_part_with_one_such_element_is_never_new_alone(fake_joins, monkeypatch) -> None:
+    kinds = (("mech", "MECHANISM"), ("purpose", "PURPOSE"))
+    monkeypatch.setattr(
+        element_test,
+        "build_proposition",
+        lambda profile: NS(commitments=tuple(NS(commitment_id=c, text=c) for c, _ in kinds)),
+    )
+    monkeypatch.setattr(sys.modules[__name__], "ELEMENTS", kinds)
+    monkeypatch.setattr(sys.modules[__name__], "MATERIAL", ("mech", "purpose"))
+    missing = {"mech": "NOT_SUPPORTED", "purpose": "SUPPORTED"}
+    items = [_item("t", s, missing) for s in ("s1", "s2", "s3", "s4")]
+    assert element_decision(_packet(*items), "t").kind == "BELOW_FLOOR"
+
+
+def test_ruling_13_the_decision_records_each_floor_work(fake_joins) -> None:
+    items = [_item("t", s, MISS) for s in ("s1", "s2", "s3")]
+    packet = _packet(*items)
+    decision = element_decision(packet, "t")
+    assert decision.kind == "NOT_FOUND"
+    assert [(w.source_ids, w.relations, w.shows, w.misses) for w in decision.floor] == [
+        ((s,), ("COMPONENT_PRECEDENT_ONLY",), ("mech",), ("feat:0",)) for s in ("s1", "s2", "s3")
+    ]
+    packet.phase6_view = _lineage((("s1", "s2"), ("s1",)))
+    record = element_decision(packet, "t").floor
+    assert [w.source_ids for w in record] == [("s1", "s2"), ("s3",)]
+    assert record[0].work == "root:s1"

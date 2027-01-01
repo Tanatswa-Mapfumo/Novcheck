@@ -315,8 +315,8 @@ def rule_lines(
         left_out = (
             f" {_count(decision.unrelated, 'further compared source')} "
             + ("was" if decision.unrelated == 1 else "were")
-            + " left out as unrelated (the comparison did not find it related with a "
-            "named gap)."
+            + " left out as unrelated (not related to it with a named gap, or sharing no "
+            "mechanism, feature or link with it)."
         )
     else:
         left_out = ""
@@ -334,8 +334,8 @@ def rule_lines(
             (
                 f"Not found in {compared}: each has "
                 "complete context in the text compared, is related to this part with a "
-                "named gap, and does not show at least one stated mechanism, feature or "
-                f"link.{left_out} {_kinds(chart)}"
+                "named gap, shows at least one of its stated mechanisms, features or links, "
+                f"and does not show at least one.{left_out} {_kinds(chart)}"
             )
             if decision is not None
             # No decision to read counts from: the neutral words, claiming no relatedness.
@@ -371,15 +371,16 @@ def rule_lines(
         line = (
             f"Not found in {compared}.{left_out} The "
             f"element rule needs at least {floor} distinct works, each related with a named "
-            "gap and missing a mechanism, feature or link (for a combination, as many for "
-            "each of its parts, none of which any counted source shows in full), before it "
+            "gap, showing a mechanism, feature or link and missing one (for a combination, "
+            "as many for each of its parts, none of which any counted source shows in full), "
+            "before it "
             "can call a part potentially new, so this part stays undecided."
         )
     elif secondary:
         line = (
             f"In {inert(secondary[0].title)} the only elements not shown are not a "
-            "mechanism, feature or link (the stated purpose, problem, target, context, "
-            "constraint, test or outcome); every mechanism, feature and link is shown in it "
+            "mechanism, feature or link (the stated purpose, target, context, constraint or "
+            "outcome); every mechanism, feature and link is shown in it "
             "or cannot be told. The element rule does not settle a new use of a known thing "
             "from that silence, so this part stays undecided."
         )

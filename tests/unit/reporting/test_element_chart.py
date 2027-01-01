@@ -635,7 +635,7 @@ def test_rule_lines_say_a_purpose_only_gap_in_words():
     chart = _one(_item("mcu_a", "src_1", {**ALL, "purpose": "NOT_SUPPORTED"}))
     line = rule_lines(chart, _finding("element_test_undecided"), 3)[0]
     assert "In Title src\\_1 the only elements not shown are not a mechanism" in line
-    assert "(the stated purpose, problem, target, context, constraint, test or outcome)" in line
+    assert "(the stated purpose, target, context, constraint or outcome)" in line
     assert "every mechanism, feature and link is shown in it or cannot be told" in line
 
 
@@ -780,6 +780,17 @@ def test_n4_a_run_selecting_the_rule_fails_without_its_sealed_rules(same_proposi
         "                            else None"
     ) in source
     assert source.count("element_chart_for_report(") == 1
+    # n4': the report-only continuation too, from the job's own run settings.
+    from scripts import job_continuation
+
+    script = inspect.getsource(job_continuation)
+    assert (
+        "element_chart_for_report(repository, report, required=True)\n"
+        '            if "element-test-v1" in (job.settings.get("verdict_rules") or ())\n'
+        "            else None"
+    ) in script
+    assert script.count("element_chart_for_report(") == 1
+    assert 'run_settings["verdict_rules"] = list(settings.verdict_rule_names)' in source
 
 
 def test_the_reader_rebuilt_twice_from_one_store_is_byte_identical(same_proposition, report_shape):

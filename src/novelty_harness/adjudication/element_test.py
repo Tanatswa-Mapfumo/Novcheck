@@ -79,8 +79,11 @@ class ElementDecision:
     # m2), "OPEN" (a counted comparison is unassessable, unresolved or contradictory,
     # ruling 11 b), "HELD" (ruling 10), or "" (anything else).
     reason: str = ""
-    floor_works: int = 0  # ruling 11 a and 12: distinct works on the floor (the target's)
-    unrelated: int = 0  # counted sources with a gap that are not related with a named gap
+    floor_works: int = 0  # rulings 11 a, 12 and 13: distinct works on the floor (the target's)
+    unrelated: int = 0  # counted sources with a gap left off the floor (not a near miss)
+    # Ruling 13's record: each floor work of the target, recomputed from the sealed packet
+    # at 0 calls (it is not stored); nothing in the rule reads it.
+    floor: tuple["FloorWork", ...] = ()
 
     @property
     def mark(self) -> str:
@@ -337,34 +340,95 @@ def work_keys(packet: AdjudicationCasePacket | Any) -> dict[str, str]:
     return keys
 
 
+def shows_gap_kind(chart: TargetChart, i: int) -> bool:
+    """Ruling 13: column ``i`` shows at least one mechanism, feature or link of the
+    target (read from the rule's chart, the one source of truth)."""
+    return any(
+        r.kind in GAP_KINDS and r.cells[i].state == CellState.SHOWN for r in chart.material_rows()
+    )
+
+
 def _floor_columns(packet: AdjudicationCasePacket | Any, chart: TargetChart) -> tuple[int, ...]:
     """Counted columns with complete context that do not show a mechanism, feature or
     link (ruling 10: purpose, target, context or outcome alone never count, and a cell
-    that cannot tell is no gap), every comparison of which is related with a named gap
-    (ruling 11 a)."""
+    that cannot tell is no gap), that show at least one (ruling 13: a near miss shares
+    something real and lacks something real), and every comparison of which is related
+    with a named gap (ruling 11 a)."""
     items = _target_items(packet, chart.target_id)
     return tuple(
         i
         for i in chart.not_showing_columns()
         if real_gap(chart, i)
+        and shows_gap_kind(chart, i)
         and (group := _column_items(items, chart.columns[i]))
         and all(related_with_gap(x) for x in group)
     )
 
 
+@dataclass(frozen=True)
+class FloorWork:
+    """One floor work, for scoring a stricter floor at 0 calls (the build thread's
+    addition to ruling 13). Nothing in the rule reads it."""
+
+    work: str
+    source_ids: tuple[str, ...]
+    relations: tuple[str, ...]
+    shows: tuple[str, ...]  # allow-list element ids shown in the work's columns
+    misses: tuple[str, ...]  # allow-list element ids not shown or contradicted
+
+
+def floor_record(packet: AdjudicationCasePacket | Any, chart: TargetChart) -> tuple[FloorWork, ...]:
+    """Each floor work of ``chart``: its sources, relations, and the mechanism, feature
+    and link elements it shows and misses, sorted by work."""
+    keys = work_keys(packet)
+    items = _target_items(packet, chart.target_id)
+    rows = [r for r in chart.material_rows() if r.kind in GAP_KINDS]
+    by_work: dict[str, list[int]] = {}
+    for i in _floor_columns(packet, chart):
+        sid = chart.columns[i].source_id
+        by_work.setdefault(keys.get(sid, "source:" + sid), []).append(i)
+    out: list[FloorWork] = []
+    for work, cols in sorted(by_work.items()):
+        out.append(
+            FloorWork(
+                work,
+                tuple(sorted(chart.columns[i].source_id for i in cols)),
+                tuple(
+                    sorted(
+                        {
+                            str(getattr(x.comparison.classification.relation, "value", ""))
+                            or str(x.comparison.classification.relation)
+                            for i in cols
+                            for x in _column_items(items, chart.columns[i])
+                        }
+                    )
+                ),
+                tuple(
+                    r.commitment_id
+                    for r in rows
+                    if any(r.cells[i].state == CellState.SHOWN for i in cols)
+                ),
+                tuple(
+                    r.commitment_id
+                    for r in rows
+                    if any(
+                        r.cells[i].state in {CellState.NOT_SHOWN, CellState.CONTRADICTED}
+                        for i in cols
+                    )
+                ),
+            )
+        )
+    return tuple(out)
+
+
 def floor_works(packet: AdjudicationCasePacket | Any, chart: TargetChart) -> int:
     """Ruling 12: distinct works among the floor columns."""
-    keys = work_keys(packet)
-    return len(
-        {
-            keys.get(chart.columns[i].source_id, "source:" + chart.columns[i].source_id)
-            for i in _floor_columns(packet, chart)
-        }
-    )
+    return len(floor_record(packet, chart))
 
 
 def unrelated_sources(packet: AdjudicationCasePacket | Any, chart: TargetChart) -> int:
-    """Ruling 11 (c): counted sources with a real gap left off the floor as unrelated."""
+    """Ruling 11 (c): counted sources with a real gap left off the floor as unrelated
+    (not related with a named gap, or showing no mechanism, feature or link)."""
     floor = set(_floor_columns(packet, chart))
     return sum(1 for i in chart.not_showing_columns() if real_gap(chart, i) and i not in floor)
 
@@ -419,16 +483,17 @@ def element_decision(packet: AdjudicationCasePacket, target_id: str) -> ElementD
             chart.columns[i].source_id == str(x.comparison.comparison.source_id) for i in counted
         )
     )
-    works = floor_works(packet, chart)
+    record = floor_record(packet, chart)
+    works = len(record)
     unrelated = unrelated_sources(packet, chart)
     if chart.finding == Finding.ALL_IN_ONE:
         # m2: a source shows every element, but the rule's own guard (decisive, whole
         # verification supported, no named gap, Gate C's join) does not hold for it.
-        return ElementDecision("UNDECIDED", every, (), sources, "GUARD", works, unrelated)
+        return ElementDecision("UNDECIDED", every, (), sources, "GUARD", works, unrelated, record)
     if chart.finding != Finding.NOT_SHOWN:
-        return ElementDecision("UNDECIDED", every, (), sources, "", works, unrelated)
+        return ElementDecision("UNDECIDED", every, (), sources, "", works, unrelated, record)
     if held_by_ruling_10(chart):
-        return ElementDecision("UNDECIDED", every, (), sources, "HELD", works, unrelated)
+        return ElementDecision("UNDECIDED", every, (), sources, "HELD", works, unrelated, record)
     profile = _profile(packet, target_id)
     members = (
         [rule_chart(packet, str(m)) for m in profile.combination_members]
@@ -436,7 +501,7 @@ def element_decision(packet: AdjudicationCasePacket, target_id: str) -> ElementD
         else []
     )
     if _open(packet, chart) or any(m is not None and _open(packet, m) for m in members):
-        return ElementDecision("UNDECIDED", every, (), sources, "OPEN", works, unrelated)
+        return ElementDecision("UNDECIDED", every, (), sources, "OPEN", works, unrelated, record)
     floor_met = works >= FLOOR
     # Ruling 3: for a combination, each member part is itself not found in at least
     # FLOOR distinct works.
@@ -450,5 +515,12 @@ def element_decision(packet: AdjudicationCasePacket, target_id: str) -> ElementD
             floor_met = False
             break
     return ElementDecision(
-        "NOT_FOUND" if floor_met else "BELOW_FLOOR", every, (), sources, "", works, unrelated
+        "NOT_FOUND" if floor_met else "BELOW_FLOOR",
+        every,
+        (),
+        sources,
+        "",
+        works,
+        unrelated,
+        record,
     )

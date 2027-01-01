@@ -1010,6 +1010,11 @@ async def _run_with_clients(
         }
     if settings.answer_recovery_names:  # ADR-139: never omitted when selected
         run_settings["answer_recovery"] = list(settings.answer_recovery_names)
+    if ELEMENT_TEST in settings.verdict_rule_names:
+        # ADR-144 (n4'): a report-only continuation reads the rule from here, so it
+        # loads the sealed context only when the run selected the rule. Written only
+        # under the rule, so no other run's settings change.
+        run_settings["verdict_rules"] = list(settings.verdict_rule_names)
     if run_settings:
         (data_dir / "run-settings.json").write_text(json.dumps(run_settings) + "\n")
     repeats_read_once = "duplicate-keys-identical-v1" in settings.answer_recovery_names

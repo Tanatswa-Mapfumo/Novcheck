@@ -941,8 +941,14 @@ async def compile_and_export(
             repository, assessment_id, report.scope.adjudication_id
         ),  # ADR-115: the frozen run's own part-scope record, when it was made with one.
         background=load_background_notice(job.path, job.asm_dir),
-        # ADR-144: the chart when the sealed rules name element-test-v1 (else None).
-        element_chart=element_chart_for_report(repository, report),
+        # ADR-144 (n4'): the chart only when the job's settings select element-test-v1,
+        # and then it must be sealed too; a job without the rule never loads the
+        # Phase 7 context here.
+        element_chart=(
+            element_chart_for_report(repository, report, required=True)
+            if "element-test-v1" in (job.settings.get("verdict_rules") or ())
+            else None
+        ),
     )
     outputs |= {"summary.md": summary_path, "evidence.md": evidence_path}
     result.outputs = {k: str(v) for k, v in outputs.items()}
