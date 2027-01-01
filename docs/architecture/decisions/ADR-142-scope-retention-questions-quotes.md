@@ -29,11 +29,11 @@ It acts only in a v4 part-scope decomposition (`decomposition-a-v4` / `b-v4`). A
 
 **Required of every later answer:**
 - **QUESTION:** each unresolved question of each held candidate, and each held global unknown, is an unresolved question of some candidate or a global unknown. This holds for candidates named as framing too, the strict side, as in ADR-140.
-- **QUOTE:** each source quote of a held candidate or combination that is an exact excerpt of the input is a source quote of some candidate or combination.
-  - This is not held for a candidate named as framing in that answer: its quotes are background words, and ADR-114 lets it be set aside.
+- **QUOTE:** each source quote of a held candidate or combination that is an exact excerpt of the input is a source quote of some candidate or combination. A candidate named as a summary keeps its quotes.
+  - This is not held for a candidate named as framing in that answer, identified by its position: its quotes are background words, and ADR-114 lets it be set aside.
   - A quote that is not an excerpt may go, because grounding refuses it anyway.
 
-**Order of the checks.** The check runs after ADR-114's candidate retention, so a lost part is still named as a lost part. A loss is refused with its own message and category, `PART_SCOPE_QUESTIONS_QUOTES`. The re-ask names the losses by position only (for example "candidates[0] of held proposal 1: source_support 1"), never by text, and shows the held proposals as untrusted context. The rule's note is added to the native contract only when the rule is named. It stays within the loop's three attempts, and a loss never fixed ends the step as any other refusal does.
+**Order of the checks.** The check runs after ADR-114's candidate retention, so a lost part is still named as a lost part. A loss is refused with its own message and category, `PART_SCOPE_QUESTIONS_QUOTES`. The re-ask names the losses by position only (for example "candidates[0] of held proposal 1: source_support 1"), never by text, with its own fix line. It shows the held proposals as `alpha_part_scope_held_proposal_N` blocks, with a sentence saying they are untrusted. When ADR-114's retention refuses the same answer, its question and quote losses are named in that same re-ask. The rule's note is added to the native contract only when the rule is named. It stays within the loop's three attempts, and a loss never fixed ends the step as any other refusal does.
 
 **What does not change:** ADR-114's candidate retention and its records, grounding, the typed path, alignment, reconciliation and every verdict. No new model call is made.
 
@@ -43,14 +43,36 @@ It acts only in a v4 part-scope decomposition (`decomposition-a-v4` / `b-v4`). A
 - **Liveness.** An answer that keeps everything is accepted at once (tested). Every required item can be met by copying it into any candidate, so no dead end exists in the rule's own terms. It can still combine with ADR-114's requirements in one answer, as ADR-140 does.
 - **Limit.** Identity is exact text. A question reworded is a loss, which is the strict side, as in ADR-140.
 
+**Batch scorer.** The frozen ADR-140 batch scorer (a61b9462) does not count PART_SCOPE_QUESTIONS_QUOTES among its retention kinds. That is ruled by the build thread on 1 Jan: ADR-142 is not in that batch, and the scorer's hash must not move. A later batch run with ADR-142 selected needs a scorer version that counts it, frozen before that batch.
+
+## Review
+
+Cloud adversarial review (1 Jan 2027, at 109ea46c): CONFORMING WITH FINDINGS, no material finding. Minors fixed:
+- m1: the held blocks now have their own untrusted sentence.
+- m2: the detail now has its own fix line.
+- m3: question and quote losses are named together with an ADR-114 retention loss.
+- m4: the scorer is left as ruled, see Batch scorer above.
+- m5: lint.
+- m6: framing is matched by position, not by id.
+- m7: a comment.
+- m8: more tests.
+
 ## Tests
 
-tests/unit/web/test_scope_kept.py has 11 tests:
+tests/unit/web/test_scope_kept.py has 19 tests:
 - Off (default or false): the loss stays accepted, and every request is byte-identical to the default.
 - On: a dropped question, global unknown or quote is re-asked under the new category, with positions and no text. The contract states the rule.
 - The honest answer is accepted at once.
 - A loss never fixed ends the step after three attempts.
 - A framing candidate may take its quotes with it, and without that naming the same loss is a fault.
 - Faults name positions only.
+- Off, whole requests (untrusted blocks too) and the written records are byte-identical.
+- On:
+  - the recovery row's category, the held block and its untrusted sentence;
+  - a grounding refusal between the scope refusal and the last answer keeps the held proposal;
+  - a part loss and a question loss are named in one re-ask;
+  - a combination quote of a second held proposal is numbered "held proposal 2";
+  - a summary-named candidate keeps its quotes;
+  - v2 and v3 runs, without part scope, are unchanged.
 
-The existing suites on this branch pass unchanged: part-scope re-ask, semantic recovery, answer-recovery settings, typed retention, typed runner, part-scope kit, unreadable retry, assessment wiring, live-smoke kit and critic recovery.
+The existing suites on this branch pass unchanged (325 passed and 12 skipped with the new file; typed retention table and liveness 956 passed and 415 skipped): part-scope re-ask, semantic recovery, answer-recovery settings, typed retention, typed runner, part-scope kit, unreadable retry, assessment wiring, live-smoke kit and critic recovery.
