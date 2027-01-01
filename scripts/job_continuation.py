@@ -62,6 +62,7 @@ import ast
 import asyncio
 import contextlib
 import fcntl
+import functools
 import hashlib
 import json
 import os
@@ -71,7 +72,7 @@ import stat
 import sys
 import tempfile
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Coroutine, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -861,32 +862,27 @@ async def continue_job(
 report_check_memo_on = False
 
 
+def _with_report_check_memo[**P](
+    step: Callable[P, Coroutine[Any, Any, None]],
+) -> Callable[P, Coroutine[Any, Any, None]]:
+    """Open the ADR-135 check memo around the report step when --report-check-memo is given."""
+
+    @functools.wraps(step)
+    async def run(*args: P.args, **kwargs: P.kwargs) -> None:
+        if not report_check_memo_on:
+            await step(*args, **kwargs)
+            return
+        from novelty_harness.reporting.check_memo import report_check_memo
+
+        with report_check_memo() as memo:
+            await step(*args, **kwargs)
+            print(f"report-check-memo-v1: {memo.hits} reused, {memo.misses} computed", flush=True)
+
+    return run
+
+
+@_with_report_check_memo
 async def compile_and_export(
-    job: Job,
-    repository: Any,
-    assessment_id: Any,
-    adjudication_id: str,
-    workdir: Path,
-    sink: Any,
-    reused_notice: Any,
-    result: Continued,
-) -> None:
-    """The report step, with the ADR-135 check memo open when --report-check-memo is given."""
-    if not report_check_memo_on:
-        await _compile_and_export(
-            job, repository, assessment_id, adjudication_id, workdir, sink, reused_notice, result
-        )
-        return
-    from novelty_harness.reporting.check_memo import report_check_memo
-
-    with report_check_memo() as memo:
-        await _compile_and_export(
-            job, repository, assessment_id, adjudication_id, workdir, sink, reused_notice, result
-        )
-        print(f"report-check-memo-v1: {memo.hits} reused, {memo.misses} computed", flush=True)
-
-
-async def _compile_and_export(
     job: Job,
     repository: Any,
     assessment_id: Any,
