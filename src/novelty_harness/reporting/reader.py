@@ -1100,7 +1100,9 @@ def _element_chart_summary(view: _View, chart: ElementChartNotice | None) -> lis
             label = f"{_quote(part.finding.claim_scope)} [{part.anchor}]"
             lines = summary_lines(found, label)
             # ADR-144: under the element rule, the decision it made, from the finding.
-            body += lines[:1] + rule_lines(found, part.finding, RULE_FLOOR)
+            decide = getattr(chart, "decision", None)
+            decision = decide(part.finding.target_id) if decide is not None else None
+            body += lines[:1] + rule_lines(found, part.finding, RULE_FLOOR, decision)
             body += lines[1:]
     if not body:
         return []

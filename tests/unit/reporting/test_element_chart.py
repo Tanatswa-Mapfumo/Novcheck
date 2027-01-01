@@ -86,10 +86,17 @@ def _item(
     return NS(
         comparison=NS(
             comparison=NS(mcu_id=target, source_id=source, chain=chain),
-            classification=NS(classification_id=f"cls_{target}_{source}"),
+            classification=NS(
+                classification_id=f"cls_{target}_{source}",
+                relation=None,
+                missing_elements=(),
+                missing_relationships=(),
+                configuration_gap=None,
+            ),
         ),
         cited_passages=(),
         commit_id="commit_1",
+        graph_edge_ids=(),
         projection_status="GRAPH_AUTHORIZED",
     )
 
@@ -582,7 +589,7 @@ def test_rule_lines_name_each_decision():
     chart = _rule_chart()
     below = rule_lines(chart, _finding("element_test_not_found_below_floor"), 3)
     assert "Not found in the 2 counted sources compared" in below[0]
-    assert "needs at least 3 counted sources" in below[0]
+    assert "needs at least 3 distinct works" in below[0]
     assert "for a combination, as many for each of its parts" in below[0]
     found = rule_lines(
         chart, _finding("element_test_not_found_floor_met", verdict="POTENTIALLY_NOVEL"), 3
@@ -627,7 +634,8 @@ def test_rule_lines_say_a_purpose_only_gap_in_words():
     # Ruling 10: the source shows the mechanism and every feature; only the purpose is not.
     chart = _one(_item("mcu_a", "src_1", {**ALL, "purpose": "NOT_SUPPORTED"}))
     line = rule_lines(chart, _finding("element_test_undecided"), 3)[0]
-    assert "In Title src\\_1 the only elements not shown are the stated purpose" in line
+    assert "In Title src\\_1 the only elements not shown are not a mechanism" in line
+    assert "(the stated purpose, problem, target, context, constraint, test or outcome)" in line
     assert "every mechanism, feature and link is shown in it or cannot be told" in line
 
 
@@ -662,7 +670,7 @@ def _repository(rules, items=None):
     return NS(
         load_phase7_context=lambda assessment_id, context_id: context,
         load_phase6_assessment=lambda assessment_id, snapshot_id: NS(
-            committed_comparisons=items, targets=targets
+            committed_comparisons=items, targets=targets, authorized_graph_relations=(), lineage=()
         ),
     )
 
@@ -713,3 +721,77 @@ def test_reader_places_the_rule_line_after_the_finding(report_shape):
     assert lines[at - 1].startswith("- **")  # straight after the part's finding line
     assert lines[at + 1].startswith(("  - Closest compared source:", "  - Compared source:"))
     assert summary.count("Element rule:") == 1
+
+
+# --- the Mac's read of ADR-144: counts, reasons, n4, and a byte-stable rebuild ---------
+
+
+def _decision(kind, reason="", works=0, unrelated=0, sources=2):
+    from novelty_harness.adjudication.element_test import ElementDecision
+
+    return ElementDecision(kind, (), (), sources, reason, works, unrelated)
+
+
+def test_rule_lines_count_distinct_related_works_and_the_unrelated():
+    chart = _rule_chart()
+    below = rule_lines(
+        chart, _finding("element_test_not_found_below_floor"), 3, _decision("BELOW_FLOOR", "", 1, 1)
+    )[0]
+    assert "Not found in the 1 distinct work compared that are related to it." in below
+    assert "1 further compared source was left out as unrelated" in below
+    found = rule_lines(
+        chart,
+        _finding("element_test_not_found_floor_met", verdict="POTENTIALLY_NOVEL"),
+        3,
+        _decision("NOT_FOUND", "", 3, 2),
+    )[0]
+    assert "Not found in the 3 distinct works compared that are related to it: each" in found
+    assert "2 further compared sources were left out as unrelated" in found
+    # A decision whose mark is not the recorded one gives no counts.
+    other = rule_lines(
+        chart, _finding("element_test_not_found_below_floor"), 3, _decision("NOT_FOUND", "", 3)
+    )[0]
+    assert "Not found in the 2 counted sources compared." in other
+
+
+def test_rule_lines_give_each_undecided_reason():
+    shows_all = _one(_item("mcu_a", "src_1", ALL))
+    undecided = _finding("element_test_undecided")
+    guard = rule_lines(shows_all, undecided, 3, _decision("UNDECIDED", "GUARD"))[0]
+    assert "One compared source shows every stated element, but its comparison" in guard
+    assert "the other checks" not in guard
+    blocked = rule_lines(shows_all, undecided, 3, _decision("EXISTS"))[0]
+    assert "the other checks" in blocked
+    opened = rule_lines(_rule_chart(), undecided, 3, _decision("UNDECIDED", "OPEN"))[0]
+    assert "could not be assessed, was left unresolved, or contradicts itself" in opened
+
+
+def test_n4_a_run_selecting_the_rule_fails_without_its_sealed_rules(same_proposition):
+    with pytest.raises(ValueError, match="sealed rules do not"):
+        element_chart_for_report(_repository(("typed-parts-v1",)), REPORT, required=True)
+    import inspect
+
+    from novelty_harness.web import assessment
+
+    source = inspect.getsource(assessment)
+    assert (
+        "element_chart_for_report(repository, result.report, required=True)\n"
+        "                            if ELEMENT_TEST in settings.verdict_rule_names\n"
+        "                            else None"
+    ) in source
+    assert source.count("element_chart_for_report(") == 1
+
+
+def test_the_reader_rebuilt_twice_from_one_store_is_byte_identical(same_proposition, report_shape):
+    items = (
+        _item("mcu_a", "src_1", {**ALL, "mech": "NOT_SUPPORTED"}),
+        _item("mcu_a", "src_2", ALL),
+    )
+    repo = _repository(("element-test-v1", "typed-parts-v1"), items)
+    first = element_chart_for_report(repo, REPORT, required=True)
+    second = element_chart_for_report(repo, REPORT, required=True)
+    assert first == second and first is not None
+    assert first.decision("mcu_a") is not None
+    renders = [reader.render_reader_report(report_shape, element_chart=n) for n in (first, second)]
+    assert renders[0].summary.encode() == renders[1].summary.encode()
+    assert renders[0].evidence.encode() == renders[1].evidence.encode()

@@ -2556,6 +2556,7 @@ def _validate_phase7_freeze_in_session(
                         stability=stability,
                         robustness=robustness,
                         domain=domain,
+                        disagreement_scope=rescope.scope,
                     ),
                     target_no_decisions,
                 )

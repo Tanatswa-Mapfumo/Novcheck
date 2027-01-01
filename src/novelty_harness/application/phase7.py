@@ -286,7 +286,11 @@ async def _run_phase7_attempt(
                         role_gaps[0]
                         if role_gaps
                         else gate_d_research_gap(
-                            packet, target, evaluate_gate_d(packet, target, None, None)
+                            packet,
+                            target,
+                            # ADR-144 (n1): the research-gap loop reads Gate D as
+                            # without the element rule.
+                            evaluate_gate_d(packet, target, None, None, element_rule=False),
                         )
                     )
                     if request is None and packet.manifest.remaining_gaps:

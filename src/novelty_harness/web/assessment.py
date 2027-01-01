@@ -25,6 +25,7 @@ from novelty_harness.adjudication.compact_display import (
 from novelty_harness.adjudication.disagreement_scope import (
     CALL_CONFIRMED_V2,
     COMBINATION_STATEMENT,
+    ELEMENT_TEST,
     LINKS_TO_COMBINATION,
     SET_ASIDE_FEATURES,
     SETTLED_SEPARATE,
@@ -1475,8 +1476,13 @@ async def _run_with_clients(
                         direct_matches=direct_matches,
                         background=background,
                         # ADR-144: selecting the element rule selects its chart; a run
-                        # under it (always scoped) fails here rather than omit it.
-                        element_chart=element_chart_for_report(repository, result.report),
+                        # under it (always scoped) fails here rather than omit it. A run
+                        # without it never loads the sealed context here (n4).
+                        element_chart=(
+                            element_chart_for_report(repository, result.report, required=True)
+                            if ELEMENT_TEST in settings.verdict_rule_names
+                            else None
+                        ),
                     )
                 except Exception as error:
                     if scoped:

@@ -69,6 +69,7 @@ def _run(packet, target, scope, needs=(), stability=JudgeStability.STABLE):
         stability=stability,
         robustness=robustness,
         domain=domain,
+        disagreement_scope=scope,
     )
     return gate_d, finding
 
@@ -161,6 +162,7 @@ def test_the_policy_checks_the_exists_mark_again(packet, monkeypatch) -> None:
         stability=JudgeStability.STABLE,
         robustness=robustness,
         domain=domain,
+        disagreement_scope=scope,
     )
     assert finding.verdict == VerdictState.UNASSESSABLE
 
@@ -301,14 +303,22 @@ def _item(target: str, source: str, states: dict[str, str], *, complete=True, **
         ),
     )
     version = f"ver_{source}"
+    gaps = tuple(c for c, st in states.items() if st != "SUPPORTED")
     return NS(
         comparison=NS(
             comparison=NS(mcu_id=target, source_id=source, source_version_id=version, chain=chain),
             classification=NS(
                 classification_id=f"cls_{target}_{source}_{over.get('n', 0)}",
-                relation=over.get("relation", PrecedentState.DIRECT_PRECEDENT),
+                # As the classifier would: a source missing an element is a related
+                # source with that gap named (ruling 11 a), unless a test says otherwise.
+                relation=over.get(
+                    "relation",
+                    PrecedentState.COMPONENT_PRECEDENT_ONLY
+                    if gaps
+                    else PrecedentState.DIRECT_PRECEDENT,
+                ),
                 decisive=over.get("decisive", True),
-                missing_elements=over.get("missing", ()),
+                missing_elements=over.get("missing", gaps),
                 missing_relationships=(),
                 configuration_gap=None,
                 contradictions=over.get("contradictions", ()),
@@ -498,3 +508,183 @@ def test_the_debate_impact_check_never_sees_the_rule(packet) -> None:
 def test_no_comparison_is_undecided() -> None:
     assert element_decision(_packet(), "t") == ElementDecision("UNDECIDED", (), (), 0)
     assert element_test.FLOOR == 3
+
+
+# --- the Mac's read of ADR-144: rulings 11 and 12, m1, m2, n1, n3 ----------------------
+
+
+def _lineage(*clusters):
+    return NS(
+        lineage=tuple(
+            NS(source_ids=tuple(members), root_source_ids=tuple(roots))
+            for members, roots in clusters
+        )
+    )
+
+
+def test_ruling_11a_only_related_sources_with_a_named_gap_count(fake_joins) -> None:
+    for relation in (
+        PrecedentState.NO_DIRECT_PRECEDENT_IDENTIFIED,
+        PrecedentState.SUPERFICIAL_SIMILARITY,
+        PrecedentState.DIRECT_PRECEDENT,
+    ):
+        items = [_item("t", s, MISS, relation=relation) for s in ("s1", "s2", "s3")]
+        decision = element_decision(_packet(*items), "t")
+        assert decision.kind == "BELOW_FLOOR", relation
+        assert (decision.floor_works, decision.unrelated) == (0, 3)
+    # Related, but no gap named: not on the floor either.
+    unnamed = [_item("t", s, MISS, missing=()) for s in ("s1", "s2", "s3")]
+    assert element_decision(_packet(*unnamed), "t").kind == "BELOW_FLOOR"
+    for relation in (
+        PrecedentState.STRONG_PARTIAL_PRECEDENT,
+        PrecedentState.COMPONENT_PRECEDENT_ONLY,
+        PrecedentState.ANALOGOUS_PRECEDENT,
+    ):
+        items = [_item("t", s, MISS, relation=relation) for s in ("s1", "s2", "s3")]
+        decision = element_decision(_packet(*items), "t")
+        assert (decision.kind, decision.floor_works, decision.unrelated) == ("NOT_FOUND", 3, 0)
+    # One unrelated source of four: the three related still meet the floor.
+    mixed = [
+        *(_item("t", s, MISS) for s in ("s1", "s2", "s3")),
+        _item("t", "s4", MISS, relation=PrecedentState.SUPERFICIAL_SIMILARITY),
+    ]
+    decision = element_decision(_packet(*mixed), "t")
+    assert (decision.kind, decision.floor_works, decision.unrelated) == ("NOT_FOUND", 3, 1)
+    # A merged column counts only when every comparison in it is related with a gap.
+    merged = [
+        *(_item("t", s, MISS) for s in ("s1", "s2", "s3")),
+        _item("t", "s3", MISS, n=1, relation=PrecedentState.NO_DIRECT_PRECEDENT_IDENTIFIED),
+    ]
+    assert element_decision(_packet(*merged), "t").kind == "BELOW_FLOOR"
+
+
+def test_ruling_11b_an_open_comparison_blocks_not_found(fake_joins) -> None:
+    base = [_item("t", s, MISS) for s in ("s1", "s2", "s3")]
+    for relation in (
+        PrecedentState.UNASSESSABLE,
+        PrecedentState.UNRESOLVED,
+        PrecedentState.CONTRADICTORY_EVIDENCE,
+    ):
+        items = [*base, _item("t", "s4", MISS, relation=relation)]
+        decision = element_decision(_packet(*items), "t")
+        assert (decision.kind, decision.reason) == ("UNDECIDED", "OPEN"), relation
+    # Only counted comparisons: a late open one is left out and does not block.
+    late = [*base, _item("t", "s4", MISS, relation=relation, chronology="POSTDATES_CUTOFF")]
+    assert element_decision(_packet(*late), "t").kind == "NOT_FOUND"
+    # A combination member's open comparison blocks the combination.
+    comb = NS(target_id="mcu_comb_x", target_kind="COMBINATION", combination_members=("a", "b"))
+    items = [_item("mcu_comb_x", s, MISS) for s in ("s1", "s2", "s3")]
+    a_items = [_item("a", s, MISS) for s in ("s1", "s2", "s3")]
+    b_items = [
+        *(_item("b", s, MISS) for s in ("s1", "s2", "s3")),
+        _item("b", "s4", MISS, relation=PrecedentState.UNRESOLVED),
+    ]
+    decision = element_decision(_packet(*items, *a_items, *b_items, profiles=(comb,)), "mcu_comb_x")
+    assert (decision.kind, decision.reason) == ("UNDECIDED", "OPEN")
+
+
+def test_ruling_12_the_floor_counts_distinct_works(fake_joins) -> None:
+    items = [_item("t", s, MISS) for s in ("s1", "s2", "s3")]
+    packet = _packet(*items)
+    assert element_decision(packet, "t").floor_works == 3
+    # s1 and s2 are one work (a version or mirror joined by lineage, one root).
+    packet.phase6_view = _lineage((("s1", "s2"), ("s1",)), (("s3",), ("s3",)))
+    decision = element_decision(packet, "t")
+    assert (decision.kind, decision.floor_works, decision.sources) == ("BELOW_FLOOR", 2, 3)
+    # Clusters joined through a shared source count once, whatever their roots say.
+    packet.phase6_view = _lineage((("s1", "s2"), ("s1", "s2")), (("s2", "s3"), ("s3",)))
+    assert element_decision(packet, "t").floor_works == 1
+    # Singleton clusters are their own works.
+    packet.phase6_view = _lineage(*((((s,), (s,))) for s in ("s1", "s2", "s3")))
+    assert element_decision(packet, "t").kind == "NOT_FOUND"
+    # A combination member's floor counts works too.
+    comb = NS(target_id="mcu_comb_x", target_kind="COMBINATION", combination_members=("a",))
+    three = [_item("mcu_comb_x", s, MISS) for s in ("s1", "s2", "s3")]
+    a_items = [_item("a", s, MISS) for s in ("s1", "s2", "s3")]
+    packet = _packet(*three, *a_items, profiles=(comb,))
+    assert element_decision(packet, "mcu_comb_x").kind == "NOT_FOUND"
+    packet.phase6_view = _lineage((("s1", "s2"), ("s1",)))
+    assert element_decision(packet, "mcu_comb_x").kind == "BELOW_FLOOR"
+
+
+def test_m2_a_guard_stop_of_exists_has_its_own_reason(fake_joins) -> None:
+    for over in ({"decisive": False}, {"vstate": SupportVerificationState.PARTIALLY_SUPPORTED}):
+        decision = element_decision(_packet(_item("t", "s1", ALL, **over)), "t")
+        assert (decision.kind, decision.reason) == ("UNDECIDED", "GUARD"), over
+    held = [_item("t", s, PURPOSE_ONLY) for s in ("s1", "s2", "s3")]
+    assert element_decision(_packet(*held), "t").reason == "HELD"
+
+
+def test_n3_only_mechanism_feature_and_link_rows_are_gaps(fake_joins, monkeypatch) -> None:
+    kinds = (*ELEMENTS, ("limit", "CONSTRAINTS"))
+    monkeypatch.setattr(
+        element_test,
+        "build_proposition",
+        lambda profile: NS(commitments=tuple(NS(commitment_id=c, text=c) for c, _ in kinds)),
+    )
+    states = {**ALL, "limit": "NOT_SUPPORTED"}
+    items = [_item("t", s, states, extra=(("limit", "CONSTRAINTS"),)) for s in ("s1", "s2", "s3")]
+    decision = element_decision(_packet(*items), "t")
+    assert (decision.kind, decision.reason) == ("UNDECIDED", "HELD")
+    assert element_test.GAP_KINDS == {
+        "MECHANISM",
+        "ARCHITECTURE",
+        "FEATURES",
+        "RELATIONSHIPS",
+        "CONTROL_FLOW",
+    }
+
+
+def test_m1_the_policy_ignores_a_mark_without_the_sealed_rules(packet) -> None:
+    scope = _scope(packet, RULES)
+    gate_d, ruled = _run(packet, CONTROL, scope)
+    assert ELEMENT_EXISTS_LIMIT in gate_d.limiting_factors
+    robustness, domain = _qualifications(packet, CONTROL)
+    gate_a, _ = evaluate_gate_a_with_needs(packet, CONTROL, (), disagreement_scope=scope)
+    gates_only = _scope(packet, (TYPED_PARTS,))
+    for rules in (None, NS(rules=(ELEMENT_TEST,)), gates_only):
+        finding = VerdictPermissionPolicy().evaluate(
+            packet=packet,
+            gate_a=gate_a,
+            gate_b=evaluate_gate_b(packet, CONTROL),
+            gate_c=evaluate_gate_c(packet, CONTROL, None),
+            gate_d=gate_d,
+            stability=JudgeStability.STABLE,
+            robustness=robustness,
+            domain=domain,
+            disagreement_scope=rules,
+        )
+        assert not any(m.startswith(DEBATE_DIFFERS_PREFIX) for m in finding.limiting_factors)
+        assert finding.decisive_phase6_ids != ruled.decisive_phase6_ids or (
+            finding.supporting_phase6_ids != ruled.supporting_phase6_ids
+        ), rules
+
+
+def test_n1_the_research_gap_loop_reads_gate_d_without_the_rule() -> None:
+    import ast
+    import inspect
+
+    from novelty_harness.application import phase7
+
+    tree = ast.parse(inspect.getsource(phase7))
+    calls = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "gate_d_research_gap"
+    ]
+    assert calls
+    for call in calls:
+        inner = [
+            n
+            for n in ast.walk(call)
+            if isinstance(n, ast.Call) and getattr(n.func, "id", None) == "evaluate_gate_d"
+        ]
+        assert inner and all(
+            any(
+                k.arg == "element_rule"
+                and isinstance(k.value, ast.Constant)
+                and k.value.value is False
+                for k in n.keywords
+            )
+            for n in inner
+        )

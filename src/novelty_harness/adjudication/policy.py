@@ -6,6 +6,7 @@ from novelty_harness.adjudication.disagreement_scope import (
     EXISTENCE_ONLY_LIMIT,
     G1_LIMIT,
     STATED_UNKNOWN_LIMIT,
+    DisagreementScope,
 )
 from novelty_harness.adjudication.element_test import (
     DEBATE_DIFFERS_PREFIX,
@@ -13,6 +14,7 @@ from novelty_harness.adjudication.element_test import (
     ELEMENT_MARKS,
     ELEMENT_NOT_FOUND_LIMIT,
     element_decision,
+    rule_selected,
 )
 from novelty_harness.adjudication.frozen import LanguagePermissionClass, TargetFinding
 from novelty_harness.adjudication.gates import (
@@ -45,7 +47,10 @@ class VerdictPermissionPolicy:
         stability: JudgeStability,
         robustness: RobustnessQualification,
         domain: DomainQualification,
+        disagreement_scope: DisagreementScope | None = None,
     ) -> TargetFinding:
+        """``disagreement_scope``: the rules in force when they are not the packet's
+        sealed ones (a rescope); only the element rule's check reads it (ADR-144, m1)."""
         packet = AdjudicationCasePacket.model_validate_json(packet.model_dump_json())
         gate_a = GateAFinding.model_validate_json(gate_a.model_dump_json())
         gate_b = GateBFinding.model_validate_json(gate_b.model_dump_json())
@@ -192,9 +197,10 @@ class VerdictPermissionPolicy:
             decisive = ()
             supporting = ()
         marks = [m for m in ELEMENT_MARKS if m in gate_d.limiting_factors]
-        if marks:
+        if marks and rule_selected(packet, disagreement_scope):
             # ADR-144 (element-test-v1 only): the element chart decides; the verdict the
-            # gates and the debate would give is recorded beside it when it differs.
+            # gates and the debate would give is recorded beside it when it differs. The
+            # policy reads the sealed rules itself (m1): a mark without them is ignored.
             element = element_decision(packet, target_id)
             gates_verdict = verdict
             element_exists = (

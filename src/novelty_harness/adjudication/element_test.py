@@ -11,8 +11,10 @@ debate:
   sufficiency check alone does not block it; an input request does).
 - "potentially novel": every compared source has complete context and at least one
   material element not shown (or contradicted), and none shows them all, with the rule's
-  own floor: at least ``FLOOR`` distinct compared sources, and for a combination the
-  same for each member part. Gate A must allow it fully, Gate B must grant its positive
+  own floor: at least ``FLOOR`` distinct works (ruling 12) among the counted sources
+  the classifier found related with a named gap (ruling 11 a), and for a combination the
+  same for each member part; no counted comparison may be unassessable, unresolved or
+  contradictory (ruling 11 b). Gate A must allow it fully, Gate B must grant its positive
   permission, and no budget stop or provider failure may touch the target.
 - otherwise Undecided; below the floor the finding records that the target was not
   found in the N sources compared.
@@ -31,10 +33,10 @@ from dataclasses import dataclass, replace
 from typing import Any, Literal
 
 from novelty_harness.adjudication.disagreement_scope import ELEMENT_TEST as ELEMENT_TEST
+from novelty_harness.adjudication.disagreement_scope import TYPED_PARTS
 from novelty_harness.adjudication.packet import AdjudicationCasePacket
 from novelty_harness.domain.enums import PrecedentState
 from novelty_harness.evidence.element_chart import (
-    SECONDARY_KINDS,
     CellState,
     Column,
     Finding,
@@ -43,9 +45,10 @@ from novelty_harness.evidence.element_chart import (
 )
 from novelty_harness.evidence.graph.assessment_view import CommittedComparisonView
 from novelty_harness.evidence.mapping.dimensions import build_proposition
+from novelty_harness.evidence.provenance.independence import independent_root_map
 from novelty_harness.evidence.verification.models import SupportVerificationState
 
-FLOOR = 3  # ruling 3: distinct compared sources before "not found" can count
+FLOOR = 3  # rulings 3, 11 and 12: distinct related works before "not found" can count
 # Gate D marks (one per target under the rule; the policy checks each again).
 ELEMENT_EXISTS_LIMIT = "element_test_one_source_shows_all"
 ELEMENT_NOT_FOUND_LIMIT = "element_test_not_found_floor_met"
@@ -71,6 +74,13 @@ class ElementDecision:
     classification_ids: tuple[str, ...]
     passage_ids: tuple[str, ...]
     sources: int  # distinct counted sources
+    # Why an UNDECIDED decision is undecided, for the reader's words: "GUARD" (one
+    # source shows every element but its comparison is not decisive or fully supported,
+    # m2), "OPEN" (a counted comparison is unassessable, unresolved or contradictory,
+    # ruling 11 b), "HELD" (ruling 10), or "" (anything else).
+    reason: str = ""
+    floor_works: int = 0  # ruling 11 a and 12: distinct works on the floor (the target's)
+    unrelated: int = 0  # counted sources with a gap that are not related with a named gap
 
     @property
     def mark(self) -> str:
@@ -81,6 +91,32 @@ class ElementDecision:
             "UNDECIDED": ELEMENT_UNDECIDED_LIMIT,
         }[self.kind]
 
+
+# Ruling 11 (a): the relations the ADR-028 classifier gives a source that is related to
+# the target and has a named gap (gates.py: STRONG_PARTIAL needs matched mechanism and
+# more; COMPONENT_PRECEDENT_ONLY a supported component; ANALOGOUS a supported analogous
+# commitment; each lists what is missing). NO_DIRECT_PRECEDENT_IDENTIFIED is left out:
+# the classifier gives it when verification is not supported or nothing matched, so it
+# says nothing of relatedness; SUPERFICIAL_SIMILARITY, UNRESOLVED, UNASSESSABLE and
+# CONTRADICTORY_EVIDENCE say the source is not (or not knowably) related.
+_FLOOR_RELATIONS = frozenset(
+    {
+        PrecedentState.STRONG_PARTIAL_PRECEDENT,
+        PrecedentState.COMPONENT_PRECEDENT_ONLY,
+        PrecedentState.ANALOGOUS_PRECEDENT,
+    }
+)
+# Ruling 11 (b): while any counted comparison of the target (or of a combination's
+# member) has one of these, the rule never calls the target potentially new.
+_OPEN_RELATIONS = frozenset(
+    {
+        PrecedentState.UNASSESSABLE,
+        PrecedentState.UNRESOLVED,
+        PrecedentState.CONTRADICTORY_EVIDENCE,
+    }
+)
+# n3: the kinds of row whose absence is a real gap (mechanism, feature or link).
+GAP_KINDS = frozenset({"MECHANISM", "ARCHITECTURE", "FEATURES", "RELATIONSHIPS", "CONTROL_FLOW"})
 
 _BAD_RELATIONS = frozenset(
     {
@@ -200,10 +236,10 @@ def rule_chart(
 
 
 def real_gap(chart: TargetChart, i: int) -> bool:
-    """Column ``i`` does not show (or contradicts) a mechanism, feature or link."""
+    """Column ``i`` does not show (or contradicts) a mechanism, feature or link: an
+    allow-list of kinds (n3), so a problem, constraint or test row is never a gap."""
     return any(
-        r.kind not in SECONDARY_KINDS
-        and r.cells[i].state in {CellState.NOT_SHOWN, CellState.CONTRADICTED}
+        r.kind in GAP_KINDS and r.cells[i].state in {CellState.NOT_SHOWN, CellState.CONTRADICTED}
         for r in chart.material_rows()
     )
 
@@ -236,12 +272,110 @@ def _exists_guard(packet: AdjudicationCasePacket, item: CommittedComparisonView)
     )
 
 
-def _floor_sources(chart: TargetChart) -> int:
-    """Distinct counted sources with complete context that do not show a mechanism,
-    feature or link (ruling 10: purpose, target, context or outcome alone never count,
-    and a cell that cannot tell is no gap)."""
+def rule_selected(packet: AdjudicationCasePacket | Any, scope: Any | None = None) -> bool:
+    """m1: the rules in force (``scope``, a rescope's, else the packet's sealed ones)
+    name element-test-v1 with typed-parts-v1."""
+    scope = scope or packet.manifest.disagreement_scope
+    rules = set(scope.rules) if scope is not None else set()
+    return ELEMENT_TEST in rules and TYPED_PARTS in rules
+
+
+def _column_items(
+    items: list[CommittedComparisonView], col: Column
+) -> list[CommittedComparisonView]:
+    return [x for x in items if str(x.comparison.comparison.source_id) == col.source_id]
+
+
+def related_with_gap(item: CommittedComparisonView) -> bool:
+    """Ruling 11 (a): the classifier says related, and names what is missing."""
+    c = item.comparison.classification
+    return c.relation in _FLOOR_RELATIONS and bool(
+        c.missing_elements or c.missing_relationships or c.configuration_gap
+    )
+
+
+def work_keys(packet: AdjudicationCasePacket | Any) -> dict[str, str]:
+    """Ruling 12: the work each source belongs to, from the sealed Phase 5 lineage.
+
+    Fusion already merges one DOI (or one provider id) into one source before Phase 5;
+    lineage clusters then join versions, mirrors and other confirmed dependencies. A
+    source maps to its cluster's one root; where any cluster it is joined to has more
+    than one root, or a source's root is ambiguous, the whole joined group counts as one
+    work (the safe side: it can only lower the floor count). A source in no cluster is its
+    own work. Titles or equal text never join two sources (ADR on fusion identity)."""
+    lineage = tuple(getattr(getattr(packet, "phase6_view", None), "lineage", ()) or ())
+    parent: dict[str, str] = {}
+
+    def find(x: str) -> str:
+        while parent.setdefault(x, x) != x:
+            x = parent[x]
+        return x
+
+    for cluster in lineage:
+        members = [str(s) for s in cluster.source_ids]
+        for m in members[1:]:
+            a, b = find(members[0]), find(m)
+            if a != b:
+                parent[max(a, b)] = min(a, b)
+    roots = {
+        str(k): (str(v) if v is not None else None)
+        for k, v in independent_root_map(lineage).items()
+    }
+    group_roots: dict[str, set[str | None]] = {}
+    for cluster in lineage:
+        for sid in cluster.source_ids:
+            group_roots.setdefault(find(str(sid)), set()).add(roots.get(str(sid)))
+    keys: dict[str, str] = {}
+    for sid in parent:
+        g = find(sid)
+        found = group_roots.get(g, {None})
+        keys[sid] = (
+            "root:" + next(iter(found))  # type: ignore[operator]
+            if len(found) == 1 and None not in found
+            else "group:" + g
+        )
+    return keys
+
+
+def _floor_columns(packet: AdjudicationCasePacket | Any, chart: TargetChart) -> tuple[int, ...]:
+    """Counted columns with complete context that do not show a mechanism, feature or
+    link (ruling 10: purpose, target, context or outcome alone never count, and a cell
+    that cannot tell is no gap), every comparison of which is related with a named gap
+    (ruling 11 a)."""
+    items = _target_items(packet, chart.target_id)
+    return tuple(
+        i
+        for i in chart.not_showing_columns()
+        if real_gap(chart, i)
+        and (group := _column_items(items, chart.columns[i]))
+        and all(related_with_gap(x) for x in group)
+    )
+
+
+def floor_works(packet: AdjudicationCasePacket | Any, chart: TargetChart) -> int:
+    """Ruling 12: distinct works among the floor columns."""
+    keys = work_keys(packet)
     return len(
-        {chart.columns[i].source_id for i in chart.not_showing_columns() if real_gap(chart, i)}
+        {
+            keys.get(chart.columns[i].source_id, "source:" + chart.columns[i].source_id)
+            for i in _floor_columns(packet, chart)
+        }
+    )
+
+
+def unrelated_sources(packet: AdjudicationCasePacket | Any, chart: TargetChart) -> int:
+    """Ruling 11 (c): counted sources with a real gap left off the floor as unrelated."""
+    floor = set(_floor_columns(packet, chart))
+    return sum(1 for i in chart.not_showing_columns() if real_gap(chart, i) and i not in floor)
+
+
+def _open(packet: AdjudicationCasePacket | Any, chart: TargetChart) -> bool:
+    """Ruling 11 (b): a counted comparison is unassessable, unresolved or contradictory."""
+    items = _target_items(packet, chart.target_id)
+    return any(
+        x.comparison.classification.relation in _OPEN_RELATIONS
+        for i in chart.counted_columns()
+        for x in _column_items(items, chart.columns[i])
     )
 
 
@@ -285,21 +419,36 @@ def element_decision(packet: AdjudicationCasePacket, target_id: str) -> ElementD
             chart.columns[i].source_id == str(x.comparison.comparison.source_id) for i in counted
         )
     )
-    if chart.finding != Finding.NOT_SHOWN or held_by_ruling_10(chart):
-        return ElementDecision("UNDECIDED", every, (), sources)
-    floor_met = _floor_sources(chart) >= FLOOR
+    works = floor_works(packet, chart)
+    unrelated = unrelated_sources(packet, chart)
+    if chart.finding == Finding.ALL_IN_ONE:
+        # m2: a source shows every element, but the rule's own guard (decisive, whole
+        # verification supported, no named gap, Gate C's join) does not hold for it.
+        return ElementDecision("UNDECIDED", every, (), sources, "GUARD", works, unrelated)
+    if chart.finding != Finding.NOT_SHOWN:
+        return ElementDecision("UNDECIDED", every, (), sources, "", works, unrelated)
+    if held_by_ruling_10(chart):
+        return ElementDecision("UNDECIDED", every, (), sources, "HELD", works, unrelated)
     profile = _profile(packet, target_id)
-    if floor_met and profile is not None and profile.target_kind == "COMBINATION":
-        # Ruling 3: for a combination, each member part is itself not found in at least
-        # FLOOR counted sources.
-        for member in profile.combination_members:
-            member_chart = rule_chart(packet, str(member))
-            if (
-                member_chart is None
-                or member_chart.finding != Finding.NOT_SHOWN
-                or held_by_ruling_10(member_chart)
-                or _floor_sources(member_chart) < FLOOR
-            ):
-                floor_met = False
-                break
-    return ElementDecision("NOT_FOUND" if floor_met else "BELOW_FLOOR", every, (), sources)
+    members = (
+        [rule_chart(packet, str(m)) for m in profile.combination_members]
+        if profile is not None and profile.target_kind == "COMBINATION"
+        else []
+    )
+    if _open(packet, chart) or any(m is not None and _open(packet, m) for m in members):
+        return ElementDecision("UNDECIDED", every, (), sources, "OPEN", works, unrelated)
+    floor_met = works >= FLOOR
+    # Ruling 3: for a combination, each member part is itself not found in at least
+    # FLOOR distinct works.
+    for member_chart in members if floor_met else []:
+        if (
+            member_chart is None
+            or member_chart.finding != Finding.NOT_SHOWN
+            or held_by_ruling_10(member_chart)
+            or floor_works(packet, member_chart) < FLOOR
+        ):
+            floor_met = False
+            break
+    return ElementDecision(
+        "NOT_FOUND" if floor_met else "BELOW_FLOOR", every, (), sources, "", works, unrelated
+    )
