@@ -72,6 +72,7 @@ from novelty_harness.application.phase8_exports import (
 from novelty_harness.application.phase8_model_adapter import ReportModelAdapter
 from novelty_harness.application.research import Phase3ResearchComponents
 from novelty_harness.application.research_phase4 import Phase4ResearchComponents
+from novelty_harness.application.search_share import search_share_notice
 from novelty_harness.application.understanding import UnderstandingUpdate
 from novelty_harness.application.vertical_slice import (
     Phase7VerticalSliceResult,
@@ -134,9 +135,6 @@ from novelty_harness.reporting.direct_match_notice import direct_match_notice
 from novelty_harness.reporting.models import ReportGenerationLimits, ReportOptions
 from novelty_harness.reporting.prompts import RECOVERY_INSTRUCTION as REPORT_RECOVERY_INSTRUCTION
 from novelty_harness.reporting.reader import ReviewFailureIssue, ReviewFailureNotice
-from novelty_harness.reporting.search_share_notice import (
-    search_share_notice,
-)
 from novelty_harness.research.adaptive.scheduling import UNIT_ROUND_ROBIN_V1, UNIT_ROUND_ROBIN_V2
 from novelty_harness.research.adaptive.stopping import StoppingPolicy
 from novelty_harness.research.applicability import EvidenceFamilyApplicabilityAssessor

@@ -62,3 +62,5 @@ Cloud review, round 1 (at 6bdbebb): CONFORMING WITH FINDINGS. Nothing changes wi
 Found by a recorded run down to its report, and missed by the review: the report knows a combination by another id than the plan, so it called every record with a combination unreadable. Corrected, with the ids compared in the recorded run.
 
 Round 2 (at e6fd8d13): CONFORMING, four minor findings. Taken in: a part without any result is repaired before all else, which brought the 322 parts of the random runs to 314; a query counts as not accepted only when every source for it refused. Not tested: that an incomplete answer of a later step counts as failed.
+
+Found after round 3 by comparing the messages of the known failing architecture tests with those of the base: the reporting package imported the search code, hidden behind a violation that is older than this work. The report now gets plain data (`reporting/search_share_notice.py`), worked out in `application/search_share.py`. The sentences did not change.

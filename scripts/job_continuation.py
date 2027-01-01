@@ -873,10 +873,10 @@ async def compile_and_export(
         export_compiled_report,
         export_reader_report,
     )
+    from novelty_harness.application.search_share import search_share_notice
     from novelty_harness.ports.reporting import ReportPorts
     from novelty_harness.reporting.background_notice import load_background_notice
     from novelty_harness.reporting.models import ReportGenerationLimits, ReportOptions
-    from novelty_harness.reporting.search_share_notice import search_share_notice
     from novelty_harness.research.review_failure import REVIEW_FAILURE_PATH
     from novelty_harness.runtime.artifacts.writer import RunArtifactWriter
     from novelty_harness.web import assessment

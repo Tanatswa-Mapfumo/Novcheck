@@ -3,14 +3,15 @@ up to the Phase 7 freeze the report is written from. Mock transport only; no net
 
 import asyncio
 import json
+from dataclasses import replace
 from datetime import date
 
 import httpx
 import pytest
 
+from novelty_harness.application.search_share import search_share_notice
 from novelty_harness.domain.assessment import AssessmentRequest
 from novelty_harness.evidence.graph.sqlalchemy_repository import SqlAlchemyEvidenceGraphRepository
-from novelty_harness.reporting.search_share_notice import SearchShareNotice, search_share_notice
 from novelty_harness.web.assessment import GRAPH_REF, run_live_assessment
 from novelty_harness.web.config import AlphaSettings
 from tests.fixtures.reference_alpha_transport import ReferenceHTTPRecording
@@ -78,19 +79,17 @@ def test_the_counts_come_from_the_sealed_result_and_the_file_agrees(job) -> None
     assert settings["guaranteed_searches"] == 2
     assert "ADR-159" in settings["guaranteed_searches_source"]
     folder, found = notice(job)
-    assert found is not None and found.confirmed and found.record is not None
-    kinds = [(t.target_kind, [s.state for s in t.guaranteed]) for t in found.record.targets]
+    assert found is not None and found.confirmed
+    kinds = [(t.combination, [state for state, _ in t.searches]) for t in found.rows]
     # The ids are the report's own, also a combination's.
     frozen = json.loads((folder / "phase7" / "frozen-export.json").read_text())["frozen"]
-    assert {t.target_id for t in found.record.targets} == {
-        f["target_id"] for f in frozen["target_findings"]
-    }
+    assert {t.target_id for t in found.rows} == {f["target_id"] for f in frozen["target_findings"]}
     assert kinds == [
-        ("PART", ["ANSWERED", "ANSWERED"]),
-        ("PART", ["ANSWERED", "ANSWERED"]),
-        ("COMBINATION", ["ANSWERED"]),
+        (False, ["ANSWERED", "ANSWERED"]),
+        (False, ["ANSWERED", "ANSWERED"]),
+        (True, ["ANSWERED"]),
     ]
-    assert found.record.fits and found.record.later_steps.not_run
+    assert found.fits and found.later_steps.not_run
 
 
 def test_a_changed_or_missing_file_is_told_and_never_printed(job) -> None:
@@ -104,8 +103,8 @@ def test_a_changed_or_missing_file_is_told_and_never_printed(job) -> None:
         for text in (json.dumps(changed), "{"):
             file.write_text(text)
             _, found = notice(job)
-            assert found == SearchShareNotice(true.record, confirmed=False)
+            assert found == replace(true, confirmed=False)
         file.unlink()
-        assert notice(job)[1] == SearchShareNotice(true.record, confirmed=False)
+        assert notice(job)[1] == replace(true, confirmed=False)
     finally:
         file.write_text(saved)

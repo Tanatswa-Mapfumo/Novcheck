@@ -4,9 +4,10 @@ from types import SimpleNamespace
 
 import pytest
 
+from novelty_harness.application.search_share import reader_notice, search_share_notice
 from novelty_harness.domain.enums import EvidenceFamily
 from novelty_harness.reporting import reader
-from novelty_harness.reporting.search_share_notice import SearchShareNotice, search_share_notice
+from novelty_harness.reporting.search_share_notice import SearchShareNotice
 from novelty_harness.research.adaptive.guaranteed_share import (
     RECORD_PATH,
     GuaranteedSearch,
@@ -81,7 +82,7 @@ def test_the_exact_sentences(report_shape) -> None:
     ids = [f.target_id for f in report_shape.ir.target_findings]
     rows = [target(i, "ANSWERED", "ANSWERED") for i in ids]
     rows.append(target("combox", "EMPTY", combination=True, extras=(0, 0, 0)))
-    summary, evidence = told(report_shape, SearchShareNotice(record(*rows), confirmed=True))
+    summary, evidence = told(report_shape, reader_notice(record(*rows), {}, confirmed=True))
     total = 2 * len(ids) + 1
     assert summary == [
         "- 2 searches were guaranteed for each part and 1 for each combination. "
@@ -103,7 +104,9 @@ def test_what_went_wrong_is_named(report_shape) -> None:
         target(ids[0], "FAILED", "NOT_SENT"),
         target("combox", combination=True),
     ]
-    summary, evidence = told(report_shape, SearchShareNotice(record(*rows, fits=False)))
+    summary, evidence = told(
+        report_shape, reader_notice(record(*rows, fits=False), {}, confirmed=False)
+    )
     text = "\n".join(summary)
     assert f"{2 * len(ids) - 2} of {2 * len(ids) + 1} searches were run and answered" in text
     assert "too small for these searches" in text
@@ -117,7 +120,7 @@ def test_what_went_wrong_is_named(report_shape) -> None:
 def test_a_lost_record_or_one_of_other_parts_is_never_left_unsaid(report_shape) -> None:
     for notice in (
         SearchShareNotice(),
-        SearchShareNotice(record(target("mcu_other", "ANSWERED", "ANSWERED")), confirmed=True),
+        reader_notice(record(target("mcu_other", "ANSWERED", "ANSWERED")), {}, confirmed=True),
     ):
         summary, evidence = told(report_shape, notice)
         assert evidence == ["What became of the guaranteed searches cannot be worked out."]

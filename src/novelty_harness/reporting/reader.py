@@ -47,9 +47,8 @@ from novelty_harness.reporting.review_failure_notice import (
     ReviewFailureNotice,
     statement_lines,
 )
-from novelty_harness.reporting.search_share_notice import SearchShareNotice
+from novelty_harness.reporting.search_share_notice import SearchShareNotice, ShareCounts, ShareRow
 from novelty_harness.reporting.uncertainty import UncertaintyItem
-from novelty_harness.research.adaptive.guaranteed_share import ShareRecord, Tally, required
 from novelty_harness.runtime.semantic.reask import STEP_VERDICT_CHANGED
 
 READER_RENDERER_VERSION = "p8-render-reader-v1"
@@ -1366,36 +1365,33 @@ def _questions(
 _SOURCE_COUNT_WORDS = {1: ("One source", "was"), 2: ("Two sources", "were")}
 
 
-def _share_of(view: _View, notice: SearchShareNotice) -> ShareRecord | None:
-    """The record, if it is about this report's own parts."""
-    record = notice.record
-    if record is None or not set(view.part_by_id) <= {t.target_id for t in record.targets}:
-        return None
-    return record
+def _share_rows(view: _View, notice: SearchShareNotice) -> tuple[ShareRow, ...]:
+    """The targets' rows, if they are about this report's own parts."""
+    about = {row.target_id for row in notice.rows}
+    return notice.rows if set(view.part_by_id) <= about else ()
 
 
 def _share_lines(view: _View, notice: SearchShareNotice) -> list[str]:
     """ADR-159: the guaranteed searches, and what was planned beyond them and not run."""
-    record = _share_of(view, notice)
-    if record is None:
+    rows = _share_rows(view, notice)
+    if not rows:
         return [
             "- What became of each part's guaranteed searches cannot be worked out. Treat the "
             "search of every part as cut short. [C]"
         ]
-    rows = record.targets
-    searches = [s for t in rows for s in t.guaranteed]
-    answered = sum(s.state in {"ANSWERED", "EMPTY"} for s in searches)
+    searches = [s for t in rows for s in t.searches]
+    answered = sum(state in {"ANSWERED", "EMPTY"} for state, _ in searches)
     lines = [
-        f"- {required(record.rule, combination=False)} searches were guaranteed for each part"
+        f"- {notice.part_searches} searches were guaranteed for each part"
         + (
-            f" and {required(record.rule, combination=True)} for each combination"
-            if any(t.target_kind == "COMBINATION" for t in rows)
+            f" and {notice.combination_searches} for each combination"
+            if any(t.combination for t in rows)
             else ""
         )
         + f". {answered} of {_count(sum(t.required for t in rows), 'search', 'searches')} "
         "were run and answered. [C]"
     ]
-    if not record.fits:
+    if not notice.fits:
         lines.append(
             "- The limits of this run were too small for these searches and a reserve for "
             "failed ones. [C]"
@@ -1411,13 +1407,13 @@ def _share_lines(view: _View, notice: SearchShareNotice) -> list[str]:
         if names:
             lines.append(f"- {words}: {', '.join(_quote(view.scope_label(n)) for n in names)}. [C]")
     extras = sum(t.extras.not_run for t in rows)
-    later = record.later_steps.not_run
+    later = notice.later_steps.not_run
     lines.append(
         f"- Beyond these, {_count(extras, 'planned search', 'planned searches')} and "
         f"{_count(later, 'later step', 'later steps')} (more results, citations, searches by "
         "meaning) were not run. [C]"
     )
-    failed = sum(t.extras.failed for t in rows), record.later_steps.failed
+    failed = sum(t.extras.failed for t in rows), notice.later_steps.failed
     if any(failed):
         lines.append(
             f"- Of those that were run, {_count(failed[0], 'planned search', 'planned searches')} "
@@ -1446,30 +1442,29 @@ _NOT_SENT = {
 
 
 def _share_table(view: _View, notice: SearchShareNotice) -> list[str]:
-    record = _share_of(view, notice)
-    if record is None:
+    rows = _share_rows(view, notice)
+    if not rows:
         return ["", "What became of the guaranteed searches cannot be worked out."]
     out = [
         "",
         "| Part or combination | Guaranteed searches | Planned beyond these |",
         "| --- | --- | --- |",
     ]
-    for row in record.targets:
+    for row in rows:
         cells = [
-            _SEARCH_STATE[s.state]
-            + (f" ({_NOT_SENT[s.not_sent_reason]})" if s.not_sent_reason else "")
-            for s in row.guaranteed
+            _SEARCH_STATE[state] + (f" ({_NOT_SENT[reason]})" if reason else "")
+            for state, reason in row.searches
         ]
         cells += ["not planned"] * (row.required - len(cells))
         out.append(
             f"| {_cell(view.scope_label(row.target_id))} | {'; '.join(cells)} | "
             f"{_tally(row.extras)} |"
         )
-    return [*out, "", f"Later steps of the whole run: {_tally(record.later_steps)}."]
+    return [*out, "", f"Later steps of the whole run: {_tally(notice.later_steps)}."]
 
 
-def _tally(tally: Tally) -> str:
-    return f"{tally.sent - tally.failed} answered, {tally.failed} failed, {tally.not_run} not run"
+def _tally(tally: ShareCounts) -> str:
+    return f"{tally.answered} answered, {tally.failed} failed, {tally.not_run} not run"
 
 
 def _not_checked(
