@@ -157,7 +157,8 @@ async def test_a_refused_key_is_dropped_and_the_search_goes_on(
 
 
 async def test_tries_of_another_provider_are_not_taken_for_its_own(tmp_path) -> None:
-    def respond(request):
+    async def respond(request):
+        await asyncio.sleep(0.01)  # so that both are under way at once
         if request.url.host != "api.openalex.org":
             return httpx.Response(200, json={"status": "ok", "message": {"items": []}})
         refused = "authorization" in request.headers
