@@ -1,4 +1,5 @@
 from abc import ABC, abstractmethod
+from dataclasses import replace
 from datetime import date
 
 from pydantic import BaseModel, ConfigDict, JsonValue, ValidationError
@@ -113,23 +114,22 @@ class HTTPSearchAdapter(ABC):
             )
 
         headers = self.headers()
+        start = len(self.runtime.attempts)
         try:
             return await request()
         except ProviderError as error:
-            category = error.failure.category
+            # The status, not the category: an unreadable limit header hides the category.
             if (
                 "Authorization" not in headers
                 or not isinstance(self.credential, RefusableCredential)
-                or category
-                not in {
-                    FailureCategory.AUTHENTICATION_FAILURE,
-                    FailureCategory.AUTHORIZATION_FAILURE,
-                }
+                or not {a.status_code for a in self.runtime.attempts[start:][-1:]} & {401, 403}
             ):
                 raise
-            self.credential.refuse(category.value)
+            self.credential.refuse(error.failure.category.value)
+        earlier = self.runtime.attempts[start:]
         headers = self.headers()
-        return await request()
+        result = await request()
+        return replace(result, attempts=(*earlier, *result.attempts))
 
     def min_interval(self) -> float:
         return 0.1

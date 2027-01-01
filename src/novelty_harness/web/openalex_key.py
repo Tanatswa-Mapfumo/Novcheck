@@ -4,6 +4,7 @@ import os
 import re
 import stat
 from collections.abc import Callable
+from contextlib import suppress
 from pathlib import Path
 from typing import Final
 
@@ -33,7 +34,8 @@ class OpenAlexKey:
     def refuse(self, category: str) -> None:
         if self._value is not None:
             self._value = None
-            self.on_refused(category)
+            with suppress(OSError):  # a note that cannot be written ends no run
+                self.on_refused(category)
 
 
 def read_openalex_key(path: Path) -> OpenAlexKey | None:

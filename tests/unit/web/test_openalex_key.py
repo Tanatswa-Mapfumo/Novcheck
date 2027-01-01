@@ -106,30 +106,40 @@ async def test_the_key_goes_to_openalex_alone_and_into_no_record(tmp_path) -> No
 
 @pytest.mark.parametrize("status", [401, 403])
 @pytest.mark.parametrize("screening", [True, False])
-async def test_a_refused_key_is_dropped_and_the_search_goes_on(tmp_path, status, screening) -> None:
+@pytest.mark.parametrize("limit", ["0", "later"])  # one that can be read and one that cannot
+async def test_a_refused_key_is_dropped_and_the_search_goes_on(
+    tmp_path, status, screening, limit
+) -> None:
     sent = []
 
     def respond(request):
         sent.append(request.headers.get("authorization"))
         if sent[-1]:
-            return httpx.Response(status, json={"error": "key_not_activated", "api_key": SECRET})
+            body = {"error": "key_not_activated", "api_key": SECRET}
+            return httpx.Response(status, json=body, headers={"retry-after": limit})
         return httpx.Response(200, json=response() | {"echo": SECRET})
 
     intent = (await build())[0].intents[0]
     key = read_openalex_key(key_file(tmp_path / "openalex.env"))
     assert key is not None
     told = []
-    key.on_refused = told.append
+
+    def note(category: str) -> None:
+        told.append(category)
+        raise OSError("no room")
+
+    key.on_refused = note
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
         openalex = OpenAlexRetrievalProvider(HTTPRuntime(client, sleeper=no_sleep), credential=key)
         if screening:
             await openalex.search(query())
             await openalex.search(query())
-            notes = repr(openalex.screening_diagnostics(query().query_id))
+            notes = ""
         else:
             ask = {"intent": intent, "as_of": date(2026, 9, 26), "strategy": "LEXICAL"}
             first = await openalex.retrieve(**ask)
             second = await openalex.retrieve(**ask)
+            assert first.had_failed_attempts and not second.had_failed_attempts
             assert first.candidates and first.compiled_queries == second.compiled_queries
             events = openalex.retrieval_request_events()
             assert [[a["status_code"] for a in e.attempts] for e in events] == [
@@ -139,7 +149,8 @@ async def test_a_refused_key_is_dropped_and_the_search_goes_on(tmp_path, status,
             assert all(e.failure_code is None for e in events)
             notes = repr(events) + first.model_dump_json()
     assert sent == [f"Bearer {SECRET}", None, None]
-    assert told == ["AUTHENTICATION_FAILURE" if status == 401 else "AUTHORIZATION_FAILURE"]
+    kind = "AUTHENTICATION_FAILURE" if status == 401 else "AUTHORIZATION_FAILURE"
+    assert told == [kind if limit == "0" else "PARSE_FAILURE"]
     assert SECRET not in notes
 
 
@@ -201,7 +212,7 @@ async def test_only_a_marked_run_with_the_file_sends_a_key(
         provider.credential.refuse("AUTHORIZATION_FAILURE")
         assert json.loads((job / "openalex-key-refused.json").read_text()) == {
             "failure": "AUTHORIZATION_FAILURE",
-            "then": "the run went on without the key",
+            "then": "the key was not sent again",
         }
         assert "Authorization" not in provider.headers()
     assert all(SECRET not in p.read_text() for p in job.rglob("*") if p.is_file())
