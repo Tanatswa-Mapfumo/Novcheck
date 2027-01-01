@@ -190,7 +190,7 @@ def _rules_conflict(rules: tuple[str, ...] | list[str]) -> bool:
 VERDICT_RULES_KEY = "NOVCHECK_ALPHA_VERDICT_RULES"
 # ADR-139 (Proposed): answer recovery rules. None by default; each one must be named by
 # the approval record under answer_recovery.
-# ADR-145 (Proposed): call-time-limit-v1, a wall-clock limit on each Phase 1 to 6 call.
+# ADR-145 (Proposed): call-time-limit-v1, a time limit on each Phase 1 to 6 call.
 ANSWER_RECOVERY_RULES = (
     "decomposition-unreadable-retry-v1",
     "duplicate-keys-identical-v1",

@@ -50,3 +50,8 @@ A tripped call has no read answer, so there is nothing a resend could move. The 
 - The task scan also reads `generate_structured(task=...)`, resolves module constants by their value, and traces a local variable to its assignments in the same function (a parameter is read at the caller's call), so a new Phase 1 to 6 task cannot go unlimited unseen; a test shows the scan finds a new name built in each of those ways, and refuses one it cannot read.
 - The kit's `call_time_limit_decoder` pre-flight line is tested: absent by default and under other rules, passing under this rule, failing without the method.
 - Wording: the limit is described as read on the monotonic clock (awake time), and the decision's list is numbered 1 to 8.
+
+## Join nit from the Mac's read of 3600e4a6 (1 January 2027)
+
+- A positional name in `generate_structured('name', ...)` is now read by the task scan, with a test.
+- The scan's bounds: it reads each `SemanticTaskSpec` name, each `task_name=` and each `generate_structured` task (keyword or first positional); a module constant by its value; a local variable by its assignments in the same function; a function parameter as a name chosen by the caller, whose own call is read only if it is one of those forms. It does not follow a helper that takes the name as a parameter and is called with a literal, nor a name set through `model_copy(update={"task_name": ...})`. None exists today. A name the scan misses is timed, never limited, as every call is without the rule.

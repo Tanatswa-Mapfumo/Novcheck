@@ -281,6 +281,7 @@ def _task_args(node: ast.Call) -> list[ast.expr]:
         found.append(node.args[0])
     if called == "generate_structured":
         found += [k.value for k in node.keywords if k.arg == "task"]
+        found += node.args[:1]  # the Mac's join nit: a positional name is read too
     return found
 
 
@@ -362,6 +363,7 @@ def test_the_task_scan_finds_a_new_name_however_it_is_built(tmp_path, monkeypatc
         "async def f(p):\n    await p.generate_structured(task='new_step', schema={})\n",
         "def f():\n    task = 'new_step'\n    return SemanticTaskSpec(task, 'v', M)\n",
         "NEW = 'new_step'\ndef f():\n    return SemanticTaskSpec(NEW, 'v', M)\n",
+        "async def f(p):\n    await p.generate_structured('new_step', {})\n",
     ]
     for code in cases:
         (bad.parent / "m.py").write_text(code)

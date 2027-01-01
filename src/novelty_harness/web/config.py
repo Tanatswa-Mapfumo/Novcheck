@@ -32,7 +32,7 @@ LIVE_SMOKE_MAX_SEARCH_PAGE_FLOOR = 3
 
 # ADR-139 (Proposed): one retry of an unreadable decomposition answer; an answer whose
 # only fault is a top-level key repeated with identical copies is read once.
-# ADR-145 (Proposed): call-time-limit-v1, a wall-clock limit on each Phase 1 to 6 call.
+# ADR-145 (Proposed): call-time-limit-v1, a time limit on each Phase 1 to 6 call.
 ANSWER_RECOVERY_RULES = (
     "decomposition-unreadable-retry-v1",
     "duplicate-keys-identical-v1",
