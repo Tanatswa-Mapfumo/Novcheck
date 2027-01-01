@@ -38,8 +38,9 @@ class OpenAlexKey:
                 self.on_refused(status, category)
 
 
-def linked_folder(path: Path) -> bool:
-    return any(p.is_symlink() for p in Path(os.path.abspath(path)).parents)
+def through_a_link(path: Path) -> bool:
+    """Whether a link stands anywhere on the way, also one that a ".." hides."""
+    return os.path.realpath(path) != os.path.abspath(path)
 
 
 def read_openalex_key(path: Path) -> OpenAlexKey | None:
@@ -51,7 +52,7 @@ def read_openalex_key(path: Path) -> OpenAlexKey | None:
     except OSError:
         raise BadKeyFile("the OpenAlex key file is not a plain file you can read") from None
     try:
-        if linked_folder(path):
+        if through_a_link(path):
             raise BadKeyFile("the OpenAlex key file must not be reached through a link")
         info = os.fstat(descriptor)
         if (

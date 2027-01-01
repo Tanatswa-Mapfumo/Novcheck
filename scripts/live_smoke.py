@@ -376,7 +376,9 @@ def config_presence(path: Path) -> Check:
 
 def openalex_key_presence(config: Path) -> Check | None:
     """ADR-157: metadata only, like the file above; None where the owner has no key file."""
-    path = config.parent / "openalex.env"
+    from novelty_harness.web.openalex_key import KEY_FILE, through_a_link
+
+    path = config.parent / KEY_FILE
     if not os.path.lexists(path):
         return None
     info = os.lstat(path)
@@ -384,7 +386,7 @@ def openalex_key_presence(config: Path) -> Check | None:
         stat.S_ISREG(info.st_mode)
         and not info.st_mode & 0o077
         and info.st_uid == os.getuid()
-        and not any(p.is_symlink() for p in path.absolute().parents)
+        and not through_a_link(path)
     )
     said = (
         "private regular file; its key is sent to OpenAlex"
