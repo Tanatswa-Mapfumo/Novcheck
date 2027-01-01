@@ -3,7 +3,20 @@ built in ``novelty_harness.evidence.element_chart`` (shared with the element rul
 ADR-144); this module only renders it."""
 
 import re as _re
+from types import SimpleNamespace
+from typing import Any
 
+from novelty_harness.adjudication.context import SealedAssessmentContext
+from novelty_harness.adjudication.disagreement_scope import ELEMENT_TEST, TYPED_PARTS
+from novelty_harness.adjudication.element_test import (
+    DEBATE_DIFFERS_PREFIX,
+    ELEMENT_BELOW_FLOOR_LIMIT,
+    ELEMENT_EXISTS_LIMIT,
+    ELEMENT_NOT_FOUND_LIMIT,
+    ELEMENT_UNDECIDED_LIMIT,
+    held_by_ruling_10,
+    rule_chart,
+)
 from novelty_harness.evidence.element_chart import (
     CHART_NAME,
     SECONDARY_KINDS,
@@ -38,6 +51,7 @@ __all__ = [
     "build_element_chart",
     "chart_counts",
     "code",
+    "element_chart_for_report",
     "element_chart_from_view",
     "evidence_lines",
     "excerpt",
@@ -45,6 +59,7 @@ __all__ = [
     "inert",
     "names_from_graph",
     "names_from_view",
+    "rule_lines",
     "sentences",
     "summary_lines",
 ]
@@ -220,6 +235,102 @@ def summary_lines(chart: TargetChart, label: str) -> list[str]:
     return out
 
 
+# ADR-144: the reader's line for the element rule's own decision, from the finding's
+# recorded marks (the chart changes no verdict; this line only states the one made).
+_KIND_NAMES = {
+    "PAPER": "papers",
+    "PREPRINT": "preprints",
+    "PATENT": "patents",
+    "REPOSITORY": "code repositories",
+    "PRODUCT": "products",
+    "STANDARD": "standards",
+    "WEB": "web pages",
+}
+_RULE_MARKS = {
+    ELEMENT_EXISTS_LIMIT: "EXISTS",
+    ELEMENT_NOT_FOUND_LIMIT: "NOT_FOUND",
+    ELEMENT_BELOW_FLOOR_LIMIT: "BELOW_FLOOR",
+    ELEMENT_UNDECIDED_LIMIT: "UNDECIDED",
+}
+_DEBATE_PREFIX = DEBATE_DIFFERS_PREFIX
+_DEBATE_WORDS = {
+    "not_novel_at_claimed_level": "already exists",
+    "potentially_novel": "potentially new",
+    "strong_evidence_of_novelty": "strong evidence of novelty",
+    "unassessable": "undecided",
+}
+
+
+def _kinds(chart: TargetChart) -> str:
+    compared = {c.source_type for c in chart.columns if c.counted and c.source_type}
+    named = sorted(_KIND_NAMES[k] for k in compared if k in _KIND_NAMES) or ["other sources"]
+    absent = [v for k, v in _KIND_NAMES.items() if k not in compared]
+    text = "Kinds of source compared: " + ", ".join(named) + "."
+    if absent:
+        text += " Not among the compared sources: " + ", ".join(absent) + "."
+    return text
+
+
+def rule_lines(chart: TargetChart, finding: Any, floor: int) -> list[str]:
+    """ADR-144 (element-test-v1): what the rule decided for this target, in words,
+    from the finding's recorded mark, verdict and decisive ids. Counts are of the
+    counted sources (the same columns the rule read); they need not be independent."""
+    factors: tuple[str, ...] = tuple(finding.limiting_factors)
+    kind = next((_RULE_MARKS[m] for m in factors if m in _RULE_MARKS), None)
+    if kind is None:
+        return []
+    n = len(chart.counted_columns())
+    sources = f"{n} counted source" + ("" if n == 1 else "s")
+    verdict = str(getattr(finding.verdict, "value", finding.verdict))
+    decisive = set(finding.decisive_phase6_ids)
+    secondary = [chart.columns[i] for i in held_by_ruling_10(chart)]
+    if kind == "EXISTS" and verdict == "NOT_NOVEL_AT_CLAIMED_LEVEL":
+        col = next((c for c in chart.columns if decisive & set(c.classification_ids)), None)
+        title = inert(col.title) if col is not None else "one compared source"
+        line = f"Already exists as described: {title} shows every stated element."
+    elif kind == "NOT_FOUND" and verdict == "POTENTIALLY_NOVEL":
+        line = (
+            f"Not found in the {sources} compared (not necessarily independent): each has "
+            "complete context in the text compared and does not show at least one stated "
+            f"mechanism, feature or link. {_kinds(chart)}"
+        )
+    elif kind in {"EXISTS", "NOT_FOUND"} or chart.finding == Finding.ALL_IN_ONE:
+        line = (
+            "The chart alone would decide this part, but the other checks (the "
+            "description, a request for input, or the search coverage) do not allow it, "
+            "so it stays undecided."
+        )
+    elif kind == "BELOW_FLOOR":
+        line = (
+            f"Not found in the {sources} compared. The element rule needs at least {floor} "
+            "counted sources that each miss a mechanism, feature or link (for a "
+            "combination, as many for each of its parts, none of which any counted source "
+            "shows in full) before it can call a part potentially new, so this part stays "
+            "undecided."
+        )
+    elif secondary:
+        line = (
+            f"In {inert(secondary[0].title)} the only elements not shown are the stated "
+            "purpose, target, context or outcome; every mechanism, feature and link is "
+            "shown in it or cannot be told. The "
+            "element rule does not settle a new use of a known thing from that silence, "
+            "so this part stays undecided."
+        )
+    else:
+        line = "The element rule could not decide this part from the counted sources."
+    debate = next(
+        (m[len(_DEBATE_PREFIX) :] for m in factors if m.startswith(_DEBATE_PREFIX)),
+        None,
+    )
+    out = [f"  - Element rule: {line}"]
+    if debate is not None:
+        words = _DEBATE_WORDS.get(debate, inert(debate))
+        out.append(
+            f"  - The debate would have said {words}; that is recorded here and not applied."
+        )
+    return out
+
+
 def evidence_lines(chart: TargetChart, label: str) -> list[str]:
     """The evidence file: every cell, with the quote of every shown cell."""
     out = [f"### Element chart: {label}", "", finding_sentence(chart), ""]
@@ -276,3 +387,35 @@ def chart_counts(notice: ElementChartNotice) -> list[dict[str, object]]:
             }
         )
     return rows
+
+
+def element_chart_for_report(repository: Any, report: Any) -> ElementChartNotice | None:
+    """ADR-144: the chart when the run's sealed rules name element-test-v1, else None
+    (no byte changes). It is the rule's own chart (the same columns left out), so the
+    reader sees what decided. Rules naming element-test-v1 without typed-parts-v1 are
+    refused here too, so no untyped target can reach a reader through the chart."""
+    context: SealedAssessmentContext = repository.load_phase7_context(
+        report.scope.assessment_id, context_id=report.scope.assessment_context_id
+    )
+    scope = context.manifest.disagreement_scope
+    rules: set[str] = set(scope.rules) if scope is not None else set()
+    if ELEMENT_TEST not in rules:
+        return None
+    if TYPED_PARTS not in rules:
+        raise ValueError("element-test-v1 needs typed-parts-v1")
+    view = repository.load_phase6_assessment(
+        report.scope.assessment_id, snapshot_id=report.scope.phase6_snapshot_id
+    )
+    sealed = SimpleNamespace(comparisons=view.committed_comparisons, target_profiles=view.targets)
+    names = names_from_view(view, context.manifest.mcu_graph)
+    kinds = {
+        str(t.target_id): "COMBINATION" if str(t.target_kind) == "COMBINATION" else "PART"
+        for t in view.targets
+    }
+    target_ids = sorted({str(c.comparison.comparison.mcu_id) for c in view.committed_comparisons})
+    charts = [
+        chart
+        for t in target_ids
+        if (chart := rule_chart(sealed, t, target_kinds=kinds, names=names)) is not None
+    ]
+    return ElementChartNotice(tuple(charts)) if charts else None

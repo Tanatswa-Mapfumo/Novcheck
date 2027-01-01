@@ -301,6 +301,15 @@ def test_readjudication_is_marked_read_only_and_bound(tmp_path, monkeypatch) -> 
                 adjudication_id=frozen.adjudication_id,
                 scope=DisagreementScope(graph_digest="0" * 64, items=()),
             )
+        # ADR-144: a run not decomposed with typed-parts-v1 cannot be re-read under the
+        # element rule, even when the rescope names typed-parts-v1 itself.
+        from novelty_harness.adjudication.disagreement_scope import ELEMENT_TEST, TYPED_PARTS
+
+        element = _scope(packet).model_copy(update={"rules": (ELEMENT_TEST, TYPED_PARTS)})
+        with pytest.raises(Phase7AuthorityError, match="element-test-v1 needs a run made"):
+            repository.readjudicate_frozen_adjudication(
+                packet.assessment_id, adjudication_id=frozen.adjudication_id, scope=element
+            )
     finally:
         repository.close()
 

@@ -131,6 +131,7 @@ from novelty_harness.reporting.background_notice import (
     load_background_notice,
 )
 from novelty_harness.reporting.direct_match_notice import direct_match_notice
+from novelty_harness.reporting.element_chart import element_chart_for_report
 from novelty_harness.reporting.models import ReportGenerationLimits, ReportOptions
 from novelty_harness.reporting.prompts import RECOVERY_INSTRUCTION as REPORT_RECOVERY_INSTRUCTION
 from novelty_harness.reporting.reader import ReviewFailureIssue, ReviewFailureNotice
@@ -1473,6 +1474,9 @@ async def _run_with_clients(
                         review_failure=notice,
                         direct_matches=direct_matches,
                         background=background,
+                        # ADR-144: selecting the element rule selects its chart; a run
+                        # under it (always scoped) fails here rather than omit it.
+                        element_chart=element_chart_for_report(repository, result.report),
                     )
                 except Exception as error:
                     if scoped:

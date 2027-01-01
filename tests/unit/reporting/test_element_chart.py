@@ -18,11 +18,13 @@ from novelty_harness.reporting.element_chart import (
     build_element_chart,
     chart_counts,
     code,
+    element_chart_for_report,
     evidence_lines,
     excerpt,
     finding_sentence,
     inert,
     names_from_graph,
+    rule_lines,
     sentences,
     summary_lines,
 )
@@ -82,9 +84,13 @@ def _item(
         edge=_edge(complete),
     )
     return NS(
-        comparison=NS(comparison=NS(mcu_id=target, source_id=source, chain=chain)),
+        comparison=NS(
+            comparison=NS(mcu_id=target, source_id=source, chain=chain),
+            classification=NS(classification_id=f"cls_{target}_{source}"),
+        ),
         cited_passages=(),
         commit_id="commit_1",
+        projection_status="GRAPH_AUTHORIZED",
     )
 
 
@@ -552,3 +558,158 @@ def test_chart_for_no_reported_part_adds_nothing(report_shape):
     assert reader.render_reader_report(report_shape, element_chart=notice) == (
         reader.render_reader_report(report_shape)
     )
+
+
+# --- ADR-144: the rule's own line, and selection from the sealed rules ------------------
+
+
+def _rule_chart() -> TargetChart:
+    return _one(
+        _item("mcu_a", "src_1", {**ALL, "mech": "NOT_SUPPORTED"}),
+        _item("mcu_a", "src_2", {**ALL, "feat:1": "NOT_SUPPORTED"}),
+    )
+
+
+def _finding(*factors: str, verdict: str = "UNASSESSABLE", decisive: tuple[str, ...] = ()):
+    return NS(limiting_factors=factors, verdict=NS(value=verdict), decisive_phase6_ids=decisive)
+
+
+def test_rule_lines_say_nothing_without_a_mark():
+    assert rule_lines(_rule_chart(), _finding("phase6_coverage_limited"), 3) == []
+
+
+def test_rule_lines_name_each_decision():
+    chart = _rule_chart()
+    below = rule_lines(chart, _finding("element_test_not_found_below_floor"), 3)
+    assert "Not found in the 2 counted sources compared" in below[0]
+    assert "needs at least 3 counted sources" in below[0]
+    assert "for a combination, as many for each of its parts" in below[0]
+    found = rule_lines(
+        chart, _finding("element_test_not_found_floor_met", verdict="POTENTIALLY_NOVEL"), 3
+    )
+    assert "Not found in the 2 counted sources compared (not necessarily independent)" in (found[0])
+    assert "complete context in the text compared" in found[0]
+    assert "Not among the compared sources: " in found[0] and "patents" in found[0]
+    held = rule_lines(chart, _finding("element_test_not_found_floor_met"), 3)
+    assert "the other checks" in held[0] and "stays undecided" in held[0]
+    exists = rule_lines(
+        _one(_item("mcu_a", "src_1", ALL), _item("mcu_a", "src_2", ALL)),
+        _finding(
+            "element_test_one_source_shows_all",
+            verdict="NOT_NOVEL_AT_CLAIMED_LEVEL",
+            decisive=("cls_mcu_a_src_2",),
+        ),
+        3,
+    )
+    assert exists == [
+        "  - Element rule: Already exists as described: Title src\\_2 shows every stated element."
+    ]
+    debate = rule_lines(
+        chart,
+        _finding(
+            "element_test_undecided", "element_test_debate_would_say_not_novel_at_claimed_level"
+        ),
+        3,
+    )
+    assert debate[1] == (
+        "  - The debate would have said already exists; that is recorded here and not applied."
+    )
+
+
+def test_a_held_exists_says_the_other_checks_held_it():
+    # Second review m1: Gate D writes "undecided" when it blocks a chart that shows all.
+    chart = _one(_item("mcu_a", "src_1", ALL))
+    line = rule_lines(chart, _finding("element_test_undecided"), 3)[0]
+    assert "the other checks" in line and "stays undecided" in line
+
+
+def test_rule_lines_say_a_purpose_only_gap_in_words():
+    # Ruling 10: the source shows the mechanism and every feature; only the purpose is not.
+    chart = _one(_item("mcu_a", "src_1", {**ALL, "purpose": "NOT_SUPPORTED"}))
+    line = rule_lines(chart, _finding("element_test_undecided"), 3)[0]
+    assert "In Title src\\_1 the only elements not shown are the stated purpose" in line
+    assert "every mechanism, feature and link is shown in it or cannot be told" in line
+
+
+@pytest.fixture
+def same_proposition(monkeypatch):
+    from novelty_harness.adjudication import element_test
+
+    monkeypatch.setattr(
+        element_test,
+        "build_proposition",
+        lambda profile: NS(
+            commitments=tuple(NS(commitment_id=c, text=f"element {c}") for c, _ in ELEMENTS)
+        ),
+    )
+
+
+def _repository(rules, items=None):
+    scope = None if rules is None else NS(rules=tuple(rules))
+    context = NS(manifest=NS(disagreement_scope=scope, mcu_graph=NS(mcus=(), combinations=())))
+    items = items if items is not None else (_item("mcu_a", "src_1", ALL),)
+    targets = tuple(
+        NS(
+            target_id=t,
+            target_kind="MCU",
+            label=t,
+            features=(),
+            member_contributions=(),
+            combination_members=(),
+        )
+        for t in dict.fromkeys(i.comparison.comparison.mcu_id for i in items)
+    )
+    return NS(
+        load_phase7_context=lambda assessment_id, context_id: context,
+        load_phase6_assessment=lambda assessment_id, snapshot_id: NS(
+            committed_comparisons=items, targets=targets
+        ),
+    )
+
+
+REPORT = NS(scope=NS(assessment_id="asm", assessment_context_id="ctx", phase6_snapshot_id="s"))
+
+
+def test_chart_selected_only_by_the_sealed_element_rule(same_proposition):
+    assert element_chart_for_report(_repository(None), REPORT) is None
+    assert element_chart_for_report(_repository(("typed-parts-v1",)), REPORT) is None
+    with pytest.raises(ValueError, match="needs typed-parts-v1"):
+        element_chart_for_report(_repository(("element-test-v1",)), REPORT)
+    notice = element_chart_for_report(_repository(("element-test-v1", "typed-parts-v1")), REPORT)
+    assert notice is not None and notice.targets[0].target_id == "mcu_a"
+    assert notice.targets[0].columns[0].counted
+
+
+def test_the_reader_chart_leaves_out_what_the_rule_leaves_out(same_proposition):
+    # Finding 4: the reader and the rule read the same columns.
+    unauthorized = _item("mcu_a", "src_2", ALL)
+    unauthorized.projection_status = "NOT_AUTHORIZED"
+    items = (_item("mcu_a", "src_1", ALL), unauthorized)
+    notice = element_chart_for_report(
+        _repository(("element-test-v1", "typed-parts-v1"), items), REPORT
+    )
+    assert notice is not None
+    columns = {c.source_id: c for c in notice.targets[0].columns}
+    assert columns["src_1"].counted
+    assert columns["src_2"].not_counted == "not authorized for this part in the evidence graph"
+
+
+def test_reader_places_the_rule_line_after_the_finding(report_shape):
+    notice = _notice_for(report_shape)
+    plain = reader.render_reader_report(report_shape, element_chart=notice).summary
+    assert "Element rule:" not in plain  # the fixture's findings carry no element mark
+    first = report_shape.ir.target_findings[0]
+    marked = first.model_copy(
+        update={"limiting_factors": (*first.limiting_factors, "element_test_not_found_below_floor")}
+    )
+    ir = report_shape.ir.model_copy(
+        update={"target_findings": (marked, *report_shape.ir.target_findings[1:])}
+    )
+    summary = reader.render_reader_report(
+        report_shape.model_copy(update={"ir": ir}), element_chart=notice
+    ).summary
+    lines = summary.splitlines()
+    at = next(i for i, line in enumerate(lines) if "Element rule:" in line)
+    assert lines[at - 1].startswith("- **")  # straight after the part's finding line
+    assert lines[at + 1].startswith(("  - Closest compared source:", "  - Compared source:"))
+    assert summary.count("Element rule:") == 1

@@ -106,6 +106,7 @@ class Column:
     source_type: str = ""  # the source record's kind (PAPER, PATENT, WEB, ...)
     not_counted: str = ""  # why findings leave this column out; empty when counted
     comparisons: int = 1  # Phase 6 comparisons merged into this column
+    classification_ids: tuple[str, ...] = ()  # Phase 6 classifications of this column
 
     @property
     def counted(self) -> bool:
@@ -465,6 +466,9 @@ def build_element_chart(
                 source_type=str(g[0].comparison.comparison.chain.source.source_type),
                 not_counted=next((r for r in map(not_counted_reason, g) if r), ""),
                 comparisons=len(g),
+                classification_ids=tuple(
+                    str(i.comparison.classification.classification_id) for i in g
+                ),
             )
             for g in groups
         )

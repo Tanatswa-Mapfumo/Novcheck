@@ -17,6 +17,7 @@ from typing import Literal
 from pydantic import JsonValue
 
 from novelty_harness.adjudication.batch_prompts import SCHEMA_RULE, UNNAMED_RULE
+from novelty_harness.adjudication.element_test import FLOOR as RULE_FLOOR
 from novelty_harness.adjudication.frozen import LanguagePermissionClass, TargetFinding
 from novelty_harness.adjudication.judge_no_decision import (
     STEP_FIELD_PATCH_REJECTED,
@@ -33,6 +34,7 @@ from novelty_harness.reporting.element_chart import (
     EXCERPT_RULE,
     ElementChartNotice,
     evidence_lines,
+    rule_lines,
     summary_lines,
 )
 from novelty_harness.reporting.ir import CompiledAssessmentReport
@@ -1096,7 +1098,10 @@ def _element_chart_summary(view: _View, chart: ElementChartNotice | None) -> lis
         found = chart.get(part.finding.target_id)
         if found is not None:
             label = f"{_quote(part.finding.claim_scope)} [{part.anchor}]"
-            body += summary_lines(found, label)
+            lines = summary_lines(found, label)
+            # ADR-144: under the element rule, the decision it made, from the finding.
+            body += lines[:1] + rule_lines(found, part.finding, RULE_FLOOR)
+            body += lines[1:]
     if not body:
         return []
     return [

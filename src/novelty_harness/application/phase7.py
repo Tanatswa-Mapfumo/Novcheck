@@ -423,7 +423,8 @@ async def _run_phase7_attempt(
                 gate_a=evaluate_gate_a(packet, target)[0],
                 gate_b=evaluate_gate_b(packet, target),
                 undisputed_c=evaluate_gate_c(packet, target, None),
-                undisputed_d=evaluate_gate_d(packet, target, None, None),
+                # ADR-144: the debate's impact check never sees the element rule.
+                undisputed_d=evaluate_gate_d(packet, target, None, None, element_rule=False),
                 robustness=robustness,
                 domain=domain,
             )

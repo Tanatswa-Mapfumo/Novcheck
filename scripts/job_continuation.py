@@ -875,6 +875,7 @@ async def compile_and_export(
     )
     from novelty_harness.ports.reporting import ReportPorts
     from novelty_harness.reporting.background_notice import load_background_notice
+    from novelty_harness.reporting.element_chart import element_chart_for_report
     from novelty_harness.reporting.models import ReportGenerationLimits, ReportOptions
     from novelty_harness.research.review_failure import REVIEW_FAILURE_PATH
     from novelty_harness.runtime.artifacts.writer import RunArtifactWriter
@@ -940,6 +941,8 @@ async def compile_and_export(
             repository, assessment_id, report.scope.adjudication_id
         ),  # ADR-115: the frozen run's own part-scope record, when it was made with one.
         background=load_background_notice(job.path, job.asm_dir),
+        # ADR-144: the chart when the sealed rules name element-test-v1 (else None).
+        element_chart=element_chart_for_report(repository, report),
     )
     outputs |= {"summary.md": summary_path, "evidence.md": evidence_path}
     result.outputs = {k: str(v) for k, v in outputs.items()}

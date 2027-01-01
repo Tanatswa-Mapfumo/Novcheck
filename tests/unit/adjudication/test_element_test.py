@@ -1,0 +1,500 @@
+"""ADR-144 (Proposed): research rule element-test-v1. The element chart decides: one
+source showing every material element gives "already exists as described"; not shown in
+at least 3 compared sources (each member part too, for a combination), with Gate A and
+Gate B allowing it, gives "potentially novel"; otherwise Undecided. The debate's verdict
+is recorded beside it when it differs. Needs typed-parts-v1."""
+
+import sys
+from types import SimpleNamespace as NS
+from typing import Any
+
+import pytest
+
+from novelty_harness.adjudication import element_test, gates, policy
+from novelty_harness.adjudication.disagreement_scope import (
+    DIRECT_MATCH_THIN,
+    ELEMENT_TEST,
+    TYPED_PARTS,
+)
+from novelty_harness.adjudication.element_test import (
+    DEBATE_DIFFERS_PREFIX,
+    ELEMENT_BELOW_FLOOR_LIMIT,
+    ELEMENT_EXISTS_LIMIT,
+    ELEMENT_MARKS,
+    ELEMENT_NOT_FOUND_LIMIT,
+    ELEMENT_UNDECIDED_LIMIT,
+    ElementDecision,
+    element_decision,
+)
+from novelty_harness.adjudication.gates import (
+    evaluate_gate_a_with_needs,
+    evaluate_gate_b,
+    evaluate_gate_c,
+    evaluate_gate_d,
+)
+from novelty_harness.adjudication.judge import JudgeStability
+from novelty_harness.adjudication.models import TargetRef
+from novelty_harness.adjudication.policy import VerdictPermissionPolicy
+from novelty_harness.domain.enums import PrecedentState, VerdictState
+from novelty_harness.evidence.verification.models import SupportVerificationState
+from scripts import live_smoke
+from tests.unit.adjudication.test_direct_match_thin import _role_need, _scope, thin
+from tests.unit.adjudication.test_policy import _qualifications
+from tests.unit.adjudication.test_roles import build_packet
+
+thin_packet = thin  # the fixture: an idea the sufficiency check calls insufficient
+CONTROL = TargetRef(kind="MCU", id="mcu_control")
+STATUS = TargetRef(kind="MCU", id="mcu_status")
+RULES = (ELEMENT_TEST, TYPED_PARTS)
+
+
+@pytest.fixture(scope="module")
+def packet(tmp_path_factory):
+    return build_packet(tmp_path_factory.mktemp("element"))
+
+
+def _run(packet, target, scope, needs=(), stability=JudgeStability.STABLE):
+    gate_a, _ = evaluate_gate_a_with_needs(packet, target, needs, disagreement_scope=scope)
+    gate_c = evaluate_gate_c(packet, target, None)
+    gate_d = evaluate_gate_d(
+        packet, target, None, None, disagreement_scope=scope, proposed_needs=needs
+    )
+    robustness, domain = _qualifications(packet, target)
+    finding = VerdictPermissionPolicy().evaluate(
+        packet=packet,
+        gate_a=gate_a,
+        gate_b=evaluate_gate_b(packet, target),
+        gate_c=gate_c,
+        gate_d=gate_d,
+        stability=stability,
+        robustness=robustness,
+        domain=domain,
+    )
+    return gate_d, finding
+
+
+# --- selection -----------------------------------------------------------------------
+
+
+def test_the_rule_needs_typed_parts(packet) -> None:
+    with pytest.raises(ValueError, match="element-test-v1 needs typed-parts-v1"):
+        _scope(packet, (ELEMENT_TEST,))
+    assert _scope(packet, RULES).rules == tuple(sorted(RULES))
+    assert live_smoke._rules_conflict([ELEMENT_TEST])
+    assert not live_smoke._rules_conflict([ELEMENT_TEST, TYPED_PARTS])
+    assert ELEMENT_TEST in live_smoke.VERDICT_RULES
+
+
+def test_without_the_rule_no_mark_and_no_change(packet) -> None:
+    for target in (CONTROL, STATUS):
+        gate_d, _ = _run(packet, target, _scope(packet, (TYPED_PARTS,)))
+        assert not set(ELEMENT_MARKS) & set(gate_d.limiting_factors)
+
+
+def test_every_target_under_the_rule_carries_exactly_one_mark(packet) -> None:
+    for profile in packet.target_profiles:
+        target = TargetRef(kind=profile.target_kind, id=profile.target_id)
+        gate_d, _ = _run(packet, target, _scope(packet, RULES))
+        assert len(set(ELEMENT_MARKS) & set(gate_d.limiting_factors)) == 1
+        assert not set(ELEMENT_MARKS) & set(gate_d.unresolved_questions)
+
+
+# --- already exists as described ------------------------------------------------------
+
+
+def test_one_source_showing_every_element_exists(packet) -> None:
+    decision = element_decision(packet, CONTROL.id)
+    assert decision.kind == "EXISTS" and decision.classification_ids
+    gate_d, finding = _run(packet, CONTROL, _scope(packet, RULES))
+    assert gate_d.state == "NOT_APPLICABLE_TO_DIRECT"
+    assert gate_d.nearest_comparison_ids == decision.classification_ids
+    assert finding.verdict == VerdictState.NOT_NOVEL_AT_CLAIMED_LEVEL
+    assert finding.decisive_phase6_ids == decision.classification_ids
+    assert set(finding.supporting_phase6_ids) == set(decision.passage_ids)
+
+
+def test_the_debate_does_not_decide_an_exists(packet) -> None:
+    _, finding = _run(
+        packet,
+        CONTROL,
+        _scope(packet, RULES),
+        stability=JudgeStability.MATERIAL_ORDER_INSTABILITY,
+    )
+    assert finding.verdict == VerdictState.NOT_NOVEL_AT_CLAIMED_LEVEL
+    assert DEBATE_DIFFERS_PREFIX + "unassessable" in finding.limiting_factors
+
+
+def test_a_thin_description_does_not_block_exists(thin_packet) -> None:
+    gate_d, finding = _run(thin_packet, CONTROL, _scope(thin_packet, RULES))
+    assert ELEMENT_EXISTS_LIMIT in gate_d.limiting_factors
+    assert finding.verdict == VerdictState.NOT_NOVEL_AT_CLAIMED_LEVEL
+
+
+def test_a_role_request_for_input_blocks_exists(thin_packet) -> None:
+    need = _role_need(thin_packet, CONTROL)
+    gate_d, finding = _run(thin_packet, CONTROL, _scope(thin_packet, RULES), (need,))
+    assert ELEMENT_UNDECIDED_LIMIT in gate_d.limiting_factors
+    assert finding.verdict == VerdictState.UNASSESSABLE
+
+
+def test_a_missing_part_field_blocks_exists(packet) -> None:
+    # mcu_status has no stated mechanism: Gate A misses a part-level field.
+    gate_d, finding = _run(packet, STATUS, _scope(packet, RULES))
+    assert ELEMENT_UNDECIDED_LIMIT in gate_d.limiting_factors
+    assert finding.verdict == VerdictState.UNASSESSABLE
+
+
+def test_the_policy_checks_the_exists_mark_again(packet, monkeypatch) -> None:
+    scope = _scope(packet, RULES)
+    gate_d, _ = _run(packet, CONTROL, scope)
+    monkeypatch.setattr(
+        policy, "element_decision", lambda p, t: ElementDecision("UNDECIDED", (), (), 3)
+    )
+    robustness, domain = _qualifications(packet, CONTROL)
+    gate_a, _ = evaluate_gate_a_with_needs(packet, CONTROL, (), disagreement_scope=scope)
+    finding = VerdictPermissionPolicy().evaluate(
+        packet=packet,
+        gate_a=gate_a,
+        gate_b=evaluate_gate_b(packet, CONTROL),
+        gate_c=evaluate_gate_c(packet, CONTROL, None),
+        gate_d=gate_d,
+        stability=JudgeStability.STABLE,
+        robustness=robustness,
+        domain=domain,
+    )
+    assert finding.verdict == VerdictState.UNASSESSABLE
+
+
+def test_with_the_thin_rule_too_the_element_rule_decides(thin_packet) -> None:
+    scope = _scope(thin_packet, (DIRECT_MATCH_THIN, *RULES))
+    gate_d, finding = _run(thin_packet, CONTROL, scope)
+    assert ELEMENT_EXISTS_LIMIT in gate_d.limiting_factors
+    assert finding.verdict == VerdictState.NOT_NOVEL_AT_CLAIMED_LEVEL
+
+
+# --- not found: potentially novel or undecided -----------------------------------------
+
+
+def _as_not_found(monkeypatch, kind="NOT_FOUND"):
+    def fake(p, t):
+        ids = tuple(
+            str(i.comparison.classification.classification_id)
+            for i in p.comparisons
+            if str(i.comparison.comparison.mcu_id) == t
+        )
+        return ElementDecision(kind, ids, (), 3)
+
+    monkeypatch.setattr(gates, "element_decision", fake)
+    monkeypatch.setattr(policy, "element_decision", fake)
+
+
+def test_not_found_at_the_floor_is_potentially_novel(packet, monkeypatch) -> None:
+    _as_not_found(monkeypatch)
+    gate_d, finding = _run(packet, CONTROL, _scope(packet, RULES))
+    assert ELEMENT_NOT_FOUND_LIMIT in gate_d.limiting_factors
+    gate_b = evaluate_gate_b(packet, CONTROL)
+    assert "MEANINGFUL_BOUNDED_POSITIVE_COMPARISON" in gate_b.permissions
+    assert not {"budget_stopped", "provider_or_access_blocked"} & set(gate_b.limiting_factors)
+    assert finding.verdict == VerdictState.POTENTIALLY_NOVEL  # never strong
+    assert DEBATE_DIFFERS_PREFIX + "not_novel_at_claimed_level" in finding.limiting_factors
+
+
+def test_a_cut_short_search_blocks_new(packet, monkeypatch) -> None:
+    _as_not_found(monkeypatch)
+    real = gates.evaluate_gate_b
+
+    def stopped(p, t):
+        found = real(p, t)
+        return found.model_copy(
+            update={"limiting_factors": (*found.limiting_factors, "budget_stopped")}
+        )
+
+    monkeypatch.setattr(sys.modules[__name__], "evaluate_gate_b", stopped)
+    _, finding = _run(packet, CONTROL, _scope(packet, RULES))
+    assert finding.verdict == VerdictState.UNASSESSABLE
+
+
+def test_below_the_floor_stays_undecided(packet, monkeypatch) -> None:
+    _as_not_found(monkeypatch, "BELOW_FLOOR")
+    gate_d, finding = _run(packet, CONTROL, _scope(packet, RULES))
+    assert ELEMENT_BELOW_FLOOR_LIMIT in gate_d.limiting_factors
+    assert finding.verdict == VerdictState.UNASSESSABLE
+
+
+def test_not_found_needs_gate_a_in_full(thin_packet, monkeypatch) -> None:
+    _as_not_found(monkeypatch)
+    _, finding = _run(thin_packet, CONTROL, _scope(thin_packet, RULES))
+    assert finding.verdict == VerdictState.UNASSESSABLE  # the thin idea blocks "new"
+
+
+# --- the decision from the chart (fake comparisons) -------------------------------------
+
+
+ELEMENTS = (("mech", "MECHANISM"), ("feat:0", "FEATURES"), ("purpose", "PURPOSE"))
+MATERIAL = ("mech", "feat:0", "purpose")
+
+
+@pytest.fixture
+def fake_joins(monkeypatch):
+    """The fake packets carry no graph; Gate C's join and the proposition builder are
+    stood in for (the real ones are covered through build_packet above)."""
+    monkeypatch.setattr(
+        gates,
+        "authorized_gate_c_relations",
+        lambda p, item: ("edge",) if item.projection_status == "GRAPH_AUTHORIZED" else (),
+    )
+    monkeypatch.setattr(
+        element_test,
+        "build_proposition",
+        lambda profile: NS(
+            commitments=tuple(
+                NS(commitment_id=c, text=getattr(profile, "texts", {}).get(c, c))
+                for c, _ in ELEMENTS
+            )
+        ),
+    )
+
+
+def _item(target: str, source: str, states: dict[str, str], *, complete=True, **over: Any):
+    verification = NS(
+        source_id=source,
+        verification_id=f"ver_{target}_{source}_{over.get('n', 0)}",
+        commitment_states=tuple(
+            NS(commitment_id=c, state=s, passage_ids=(f"psg_{source}",)) for c, s in states.items()
+        ),
+        material_commitment_ids=MATERIAL + tuple(c for c, _ in over.get("extra", ())),
+        context_completeness="COMPLETE" if complete else "TRUNCATED",
+        state=over.get("vstate", SupportVerificationState.SUPPORTED),
+    )
+    chain = NS(
+        proposition=NS(
+            commitments=tuple(
+                NS(
+                    commitment_id=c,
+                    dimension=NS(value=d),
+                    text=over.get("texts", {}).get(c, c),
+                    relationship=None,
+                )
+                for c, d in (*ELEMENTS, *over.get("extra", ()))
+            )
+        ),
+        bundle=NS(
+            passages=(
+                NS(
+                    passage_id=f"psg_{source}",
+                    text="x",
+                    access_state=NS(value="ABSTRACT_ONLY"),
+                    attestation=over.get("attestation", NS()),
+                ),
+            )
+        ),
+        verification=verification,
+        source=NS(canonical_title=source, source_type="PAPER"),
+        edge=NS(
+            edge_id="edge",
+            chronology=(chron := NS(state=over.get("chronology", "PREDATES_CUTOFF"))),
+            eligibility=NS(
+                chronology=chron,
+                reasons=over.get("reasons", ())
+                + (() if complete else ("Verification context is TRUNCATED",)),
+            ),
+        ),
+    )
+    version = f"ver_{source}"
+    return NS(
+        comparison=NS(
+            comparison=NS(mcu_id=target, source_id=source, source_version_id=version, chain=chain),
+            classification=NS(
+                classification_id=f"cls_{target}_{source}_{over.get('n', 0)}",
+                relation=over.get("relation", PrecedentState.DIRECT_PRECEDENT),
+                decisive=over.get("decisive", True),
+                missing_elements=over.get("missing", ()),
+                missing_relationships=(),
+                configuration_gap=None,
+                contradictions=over.get("contradictions", ()),
+                unresolved=(),
+                source_id=source,
+                source_version_id=over.get("cls_version", version),
+            ),
+        ),
+        cited_passages=(
+            NS(
+                passage=NS(
+                    passage_id=f"psg_{source}",
+                    text="x",
+                    source_id=source,
+                    source_version_id=version,
+                )
+            ),
+        ),
+        commit_id="c1",
+        graph_edge_ids=("edge",),
+        projection_status=over.get("projection", "GRAPH_AUTHORIZED"),
+    )
+
+
+ALL = {"mech": "SUPPORTED", "feat:0": "SUPPORTED", "purpose": "SUPPORTED"}
+MISS = {"mech": "SUPPORTED", "feat:0": "NOT_SUPPORTED", "purpose": "SUPPORTED"}
+PURPOSE_ONLY = {"mech": "SUPPORTED", "feat:0": "SUPPORTED", "purpose": "NOT_SUPPORTED"}
+
+
+def _packet(*items, profiles=()):
+    known = {p.target_id for p in profiles}
+    extra = tuple(
+        NS(target_id=t, target_kind="MCU", combination_members=())
+        for t in dict.fromkeys(str(i.comparison.comparison.mcu_id) for i in items)
+        if t not in known
+    )
+    return NS(comparisons=items, target_profiles=(*profiles, *extra))
+
+
+def test_decision_exists_needs_every_guard(fake_joins) -> None:
+    assert element_decision(_packet(_item("t", "s1", ALL)), "t").kind == "EXISTS"
+    for over in (
+        {"vstate": SupportVerificationState.PARTIALLY_SUPPORTED},
+        {"chronology": "POSTDATES_CUTOFF"},
+        {"missing": ("feat:0",)},
+        {"projection": "NOT_AUTHORIZED"},
+        {"decisive": False},
+        {"relation": PrecedentState.SUPERFICIAL_SIMILARITY},
+        {"relation": PrecedentState.UNRESOLVED},
+        {"contradictions": ("c",)},
+        {"cls_version": "ver_other"},
+        {"reasons": ("Verifier citations do not attest a complete evidence unit",)},
+        {"texts": {"mech": "an older, narrower wording"}},
+    ):
+        assert element_decision(_packet(_item("t", "s1", ALL, **over)), "t").kind != "EXISTS", over
+
+
+def test_exists_needs_every_comparison_of_the_column(fake_joins) -> None:
+    # Ruling 9 (merged columns): two comparisons of one source; one fails a guard.
+    both = _packet(_item("t", "s1", ALL), _item("t", "s1", ALL, n=1, decisive=False))
+    assert element_decision(both, "t").kind != "EXISTS"
+    # ... or disagree on an element: the merged cell cannot tell.
+    split = _packet(_item("t", "s1", ALL), _item("t", "s1", MISS, n=1))
+    assert element_decision(split, "t").kind != "EXISTS"
+
+
+def test_an_uncounted_source_never_decides(fake_joins) -> None:
+    # A late source showing everything is left out; three counted misses decide alone.
+    items = (
+        _item("t", "late", ALL, chronology="POSTDATES_CUTOFF"),
+        *(_item("t", s, MISS) for s in ("s1", "s2", "s3")),
+    )
+    decision = element_decision(_packet(*items), "t")
+    assert decision.kind == "NOT_FOUND" and decision.sources == 3
+    # An unauthorized source is left out of the count too.
+    two = (
+        _item("t", "x", MISS, projection="NOT_AUTHORIZED"),
+        _item("t", "s1", MISS),
+        _item("t", "s2", MISS),
+    )
+    decision = element_decision(_packet(*two), "t")
+    assert decision.kind == "BELOW_FLOOR" and decision.sources == 2
+
+
+def test_a_purpose_only_gap_is_undecided(fake_joins) -> None:
+    # Ruling 10: purpose, target, context or outcome alone never count towards the floor.
+    items = [_item("t", s, PURPOSE_ONLY) for s in ("s1", "s2", "s3")]
+    assert element_decision(_packet(*items), "t").kind == "UNDECIDED"
+    mixed = [_item("t", "s1", PURPOSE_ONLY), *(_item("t", s, MISS) for s in ("s2", "s3", "s4"))]
+    assert element_decision(_packet(*mixed), "t").kind == "UNDECIDED"
+
+
+def test_a_cannot_tell_mechanism_is_no_gap_for_the_floor(fake_joins) -> None:
+    # Second review B1: a source that only misses the purpose, and cannot tell the
+    # mechanism (two comparisons disagree, or no record), is no floor source.
+    no_mech = {"mech": "NOT_SUPPORTED", "feat:0": "SUPPORTED", "purpose": "NOT_SUPPORTED"}
+    split = [
+        x
+        for s in ("s1", "s2", "s3")
+        for x in (_item("t", s, PURPOSE_ONLY), _item("t", s, no_mech, n=1))
+    ]
+    assert element_decision(_packet(*split), "t").kind != "NOT_FOUND"
+    unrecorded = {"feat:0": "SUPPORTED", "purpose": "NOT_SUPPORTED"}
+    items = [_item("t", s, unrecorded) for s in ("s1", "s2", "s3")]
+    assert element_decision(_packet(*items), "t").kind != "NOT_FOUND"
+
+
+def test_a_left_out_comparison_never_shapes_the_rows(fake_joins) -> None:
+    # Second review B2: an older wording with an extra element is left out, and its
+    # element does not turn "pieces spread" into "not shown".
+    other = {"mech": "NOT_SUPPORTED", "feat:0": "SUPPORTED", "purpose": "SUPPORTED"}
+    spread = [_item("t", "s1", MISS), _item("t", "s2", other), _item("t", "s3", MISS)]
+    assert element_decision(_packet(*spread), "t").kind == "UNDECIDED"
+    stale = _item("t", "s0", ALL, extra=(("oldmech", "MECHANISM"),))
+    packet = _packet(stale, *spread)
+    assert element_decision(packet, "t").kind == "UNDECIDED"
+    chart = element_test.rule_chart(packet, "t")
+    assert chart is not None
+    assert "oldmech" not in {r.commitment_id for r in chart.rows}
+    assert chart.columns[0].not_counted == (
+        "compared with another wording of this part than the current one"
+    )
+
+
+def test_purpose_only_holds_even_beside_a_cell_that_cannot_tell(fake_joins) -> None:
+    # Confirmation F1: a source whose only element not shown is the purpose holds the
+    # part, even when a feature of it cannot be told (no record).
+    items = [_item("t", s, MISS) for s in ("s1", "s2", "s3")]
+    items.append(_item("t", "s4", {"mech": "SUPPORTED", "purpose": "NOT_SUPPORTED"}))
+    assert element_decision(_packet(*items), "t").kind == "UNDECIDED"
+
+
+def test_row_wording_comes_from_counted_comparisons(fake_joins) -> None:
+    # Confirmation F2: a left-out older wording never names a row.
+    items = [_item("t", s, MISS) for s in ("s1", "s2", "s3")]
+    stale = _item("t", "s0", ALL, texts={"feat:0": "OLD"})
+    chart = element_test.rule_chart(_packet(stale, *items), "t")
+    assert chart is not None
+    assert {r.text for r in chart.rows} == {"mech", "feat:0", "purpose"}
+
+
+def test_decision_floor_counts_distinct_complete_sources(fake_joins) -> None:
+    two = _packet(_item("t", "s1", MISS), _item("t", "s2", MISS))
+    assert element_decision(two, "t").kind == "BELOW_FLOOR"
+    three = _packet(_item("t", "s1", MISS), _item("t", "s2", MISS), _item("t", "s3", MISS))
+    decision = element_decision(three, "t")
+    assert decision.kind == "NOT_FOUND" and decision.sources == 3
+    repeated = _packet(_item("t", "s1", MISS), _item("t", "s1", MISS, n=1), _item("t", "s2", MISS))
+    assert element_decision(repeated, "t").kind == "BELOW_FLOOR"
+    truncated = _packet(
+        _item("t", "s1", MISS), _item("t", "s2", MISS), _item("t", "s3", MISS, complete=False)
+    )
+    assert element_decision(truncated, "t").kind == "BELOW_FLOOR"  # left out, not counted
+
+
+def test_decision_pieces_spread_is_undecided(fake_joins) -> None:
+    other = {"mech": "NOT_SUPPORTED", "feat:0": "SUPPORTED", "purpose": "SUPPORTED"}
+    spread = _packet(_item("t", "s1", MISS), _item("t", "s2", other), _item("t", "s3", MISS))
+    assert element_decision(spread, "t").kind == "UNDECIDED"
+
+
+def test_a_combination_needs_the_floor_for_each_member(fake_joins) -> None:
+    comb = NS(target_id="mcu_comb_x", target_kind="COMBINATION", combination_members=("a", "b"))
+    items = [_item("mcu_comb_x", s, MISS) for s in ("s1", "s2", "s3")]
+    a_items = [_item("a", s, MISS) for s in ("s1", "s2", "s3")]
+    b_two = [_item("b", s, MISS) for s in ("s1", "s2")]
+    below = _packet(*items, *a_items, *b_two, profiles=(comb,))
+    assert element_decision(below, "mcu_comb_x").kind == "BELOW_FLOOR"
+    b_three = [*b_two, _item("b", "s3", MISS)]
+    met = _packet(*items, *a_items, *b_three, profiles=(comb,))
+    assert element_decision(met, "mcu_comb_x").kind == "NOT_FOUND"
+    b_purpose = [*b_two, _item("b", "s3", PURPOSE_ONLY)]
+    held = _packet(*items, *a_items, *b_purpose, profiles=(comb,))
+    assert element_decision(held, "mcu_comb_x").kind == "BELOW_FLOOR"
+
+
+def test_the_debate_impact_check_never_sees_the_rule(packet) -> None:
+    scope = _scope(packet, RULES)
+    off = evaluate_gate_d(packet, CONTROL, None, None, disagreement_scope=scope, element_rule=False)
+    bare = evaluate_gate_d(
+        packet, CONTROL, None, None, disagreement_scope=_scope(packet, (TYPED_PARTS,))
+    )
+    assert off == bare
+    assert not set(ELEMENT_MARKS) & set(off.limiting_factors)
+
+
+def test_no_comparison_is_undecided() -> None:
+    assert element_decision(_packet(), "t") == ElementDecision("UNDECIDED", (), (), 0)
+    assert element_test.FLOOR == 3

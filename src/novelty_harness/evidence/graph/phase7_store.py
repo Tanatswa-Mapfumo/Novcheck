@@ -33,7 +33,11 @@ from novelty_harness.adjudication.counterfactual import (
     resolve_counterfactual_choice,
     validate_counterfactual,
 )
-from novelty_harness.adjudication.disagreement_scope import DisagreementScope
+from novelty_harness.adjudication.disagreement_scope import (
+    ELEMENT_TEST,
+    TYPED_PARTS,
+    DisagreementScope,
+)
 from novelty_harness.adjudication.execution import (
     configured_method_set,
     phase7_artifact_id,
@@ -2226,6 +2230,17 @@ def _validate_phase7_freeze_in_session(
         proposed_needs, proposed_gaps = artifact_proposed_needs(artifacts, target.id, packet=packet)
         gate_a, input_needs = evaluate_gate_a_with_needs(packet, target, proposed_needs)
         gate_b = evaluate_gate_b_with_gaps(packet, target, proposed_gaps)
+        if (
+            rescope is not None
+            and ELEMENT_TEST in rescope.scope.rules
+            and (
+                packet.manifest.disagreement_scope is None
+                or TYPED_PARTS not in packet.manifest.disagreement_scope.rules
+            )
+        ):
+            # ADR-144: the element rule reads a typed decomposition; a run not decomposed
+            # with typed-parts-v1 cannot be re-read under it.
+            raise Phase7AuthorityError("element-test-v1 needs a run made with typed-parts-v1")
         rescoped_gate_a = (
             None
             if rescope is None
@@ -2285,7 +2300,8 @@ def _validate_phase7_freeze_in_session(
                 gate_a=gate_a,
                 gate_b=gate_b,
                 undisputed_c=evaluate_gate_c(packet, target, None),
-                undisputed_d=evaluate_gate_d(packet, target, None, None),
+                # ADR-144: the debate's impact check never sees the element rule.
+                undisputed_d=evaluate_gate_d(packet, target, None, None, element_rule=False),
                 robustness=robustness,
                 domain=domain,
             )
@@ -2306,8 +2322,14 @@ def _validate_phase7_freeze_in_session(
                     facts.model_copy(
                         update={
                             "gate_a": rescoped_gate_a,
+                            # ADR-144: the impact check never sees the element rule.
                             "undisputed_d": evaluate_gate_d(
-                                packet, target, None, None, disagreement_scope=rescope.scope
+                                packet,
+                                target,
+                                None,
+                                None,
+                                disagreement_scope=rescope.scope,
+                                element_rule=False,
                             ),
                         }
                     ),

@@ -128,11 +128,18 @@ SETTLED_SEPARATE = "settled-partner-separate-v1"
 #   carried as features, at most 8 top-level parts with sub-parts beyond). Folded into
 #   v4's form at 0 calls. Needs part-scope-v3. Applied at decomposition.
 TYPED_DECOMPOSITION = "typed-decomposition-v1"
+# - element-test-v1 (ADR-144): the element chart decides (one source showing every
+#   material element: already exists as described; not shown in at least 3 compared
+#   sources with Gate A and Gate B allowing it: potentially novel; otherwise
+#   Undecided). The debate runs beside it and decides nothing. Needs typed-parts-v1.
+#   Applied at Gate D and the policy (adjudication/element_test.py).
+ELEMENT_TEST = "element-test-v1"
 DIRECT_MATCH_THIN_LIMIT = "phase2_insufficient_direct_match_only"
 VERDICT_RULES = (
     CALL_CONFIRMED_V2,
     COMBINATION_STATEMENT,
     DIRECT_MATCH_THIN,
+    ELEMENT_TEST,
     EXISTENCE_ONLY_MECHANISM,
     GENERAL_NOTE_NEW_ONLY,
     GENERAL_NOTE_NEW_ONLY_V2,
@@ -149,6 +156,7 @@ VerdictRule = Literal[
     "call-confirmed-v2",
     "combination-statement-v1",
     "direct-match-thin-description-v1",
+    "element-test-v1",
     "existence-only-mechanism-v1",
     "general-note-new-only-v1",
     "general-note-new-only-v2",
@@ -337,6 +345,8 @@ class DisagreementScope(ContractModel):
             raise ValueError("link-differences-to-combination-v1 needs combination-statement-v1")
         if DIRECT_MATCH_THIN in value and TYPED_PARTS not in value:
             raise ValueError("direct-match-thin-description-v1 needs typed-parts-v1")
+        if ELEMENT_TEST in value and TYPED_PARTS not in value:
+            raise ValueError("element-test-v1 needs typed-parts-v1")
         if SETTLED_SEPARATE in value and CALL_CONFIRMED_V2 not in value:
             raise ValueError("settled-partner-separate-v1 needs call-confirmed-v2")
         return value
