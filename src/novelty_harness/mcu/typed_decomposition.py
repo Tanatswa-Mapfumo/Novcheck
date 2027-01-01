@@ -1003,11 +1003,19 @@ def parent_findings(answer: TypedDecomposition) -> tuple[bool, frozenset[str]]:
 # ADR-146 (opt-in rule keep-longer-quote-v1, the build thread's ruling of 1 Jan): a
 # baseline quote counts as kept when the SAME candidate now quotes an exact input span
 # that contains it and stays inside the input sentence or sentences the baseline quote
-# lies in. Sentences are part scope's own split (a space after ".", "!" or "?"), and a
-# line break also ends one (stricter). Such a quote is reported as LONGER, never lost.
+# lies in. Sentences end where part scope's split ends them (white space after ".",
+# "!" or "?"; also after an ellipsis sign, and after closing quote marks or brackets
+# that follow the mark), and at
+# any line or paragraph break (stricter). A quote that starts or ends in the white space
+# between sentences is never kept this way. Such a quote is reported as LONGER.
 KEPT_AS_LONGER = "LONGER"
 NOT_LOST = frozenset({"EXEMPT", KEPT_AS_LONGER})
-_SENTENCE_END = re.compile(r"(?<=[.!?])\s+|\n")
+_MARK = "[.!?\u2026]"
+_CLOSERS = "[\"'\u2019\u201d)\\]]"
+_SENTENCE_END = re.compile(
+    rf"(?:(?<={_MARK})|(?<={_MARK}{_CLOSERS})|(?<={_MARK}{_CLOSERS}{_CLOSERS}))\s+"
+    "|[\r\n\v\f\x1c-\x1e\x85\u2028\u2029]+"
+)
 
 
 def _sentence_spans(original: str) -> list[tuple[int, int]]:
@@ -1035,18 +1043,19 @@ def longer_within_sentences(quote: str, longer: str, original: str) -> bool:
         return False
     spans = _sentence_spans(original)
 
-    def sentence_of(at: int) -> tuple[int, int]:
+    def sentence_of(at: int) -> tuple[int, int] | None:
         for first, last in spans:
-            if first <= at < last or (at == last and first == last):
+            if first <= at < last:
                 return first, last
-        return at, at  # inside a sentence break: no sentence holds it
+        return None  # inside a sentence break: no sentence holds it
 
     for at in _occurrences(longer, original):
         for inner in _occurrences(quote, longer):
-            begin, end = at + inner, at + inner + len(quote)
-            low = sentence_of(begin)[0]
-            high = sentence_of(end - 1)[1]
-            if low <= at and at + len(longer) <= high:
+            first = sentence_of(at + inner)
+            last = sentence_of(at + inner + len(quote) - 1)
+            if first is None or last is None:
+                continue
+            if first[0] <= at and at + len(longer) <= last[1]:
                 return True
     return False
 

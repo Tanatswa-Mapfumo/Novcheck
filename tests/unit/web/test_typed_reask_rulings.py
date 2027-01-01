@@ -102,6 +102,25 @@ def test_3c_a_feature_id_two_parts_declare_or_none_declares_is_left_as_it_is():
     assert repair_answer(model, TEXT, RULE_3C) == (model, ())
 
 
+def test_3c_a_feature_id_a_member_and_a_non_member_both_declare_is_left():
+    data = _linked(obj="f_shared")
+    data["candidates"][1]["mcu"]["features"].append({"feature_id": "f_shared", "concept": "filter"})
+    data["candidates"][2]["mcu"]["features"].append({"feature_id": "f_shared", "concept": "shell"})
+    assert "mcu_carbon" not in data["combinations"][0]["combination"]["member_ids"]
+    repaired, done = repair_answer(typed(data), TEXT, RULE_3C)
+    assert repaired.combinations[0].combination.relationships[0].object == "f_shared"
+    assert [r.path.rsplit(".", 1)[1] for r in done] == ["subject"]
+
+
+def test_3c_never_repeats_a_relationship_the_combination_already_gives():
+    data = _linked()
+    data["combinations"][0]["combination"]["relationships"].insert(
+        0, {"subject": "mcu_pump", "relation": "moves water through", "object": "mcu_filter"}
+    )
+    model = typed(data)
+    assert repair_answer(model, TEXT, RULE_3C) == (model, ())
+
+
 def test_3c_never_makes_a_link_from_a_member_to_itself():
     data = _linked(obj="f_pump2")
     data["candidates"][0]["mcu"]["features"].append({"feature_id": "f_pump2", "concept": "water"})
@@ -155,6 +174,30 @@ def test_a_longer_quote_keeps_a_quote_only_inside_its_sentences(quote, longer, k
     assert longer_within_sentences(quote, longer, TEXT) is kept
 
 
+@pytest.mark.parametrize(
+    ("quote", "longer", "text", "kept"),
+    [
+        # a closing quote mark or bracket after the mark still ends the sentence
+        ("Then", 'said "stop." Then', 'He said "stop." Then he ran.', False),
+        ("Then", "Then he ran.", 'He said "stop." Then he ran.', True),
+        ("Filter", "runs.)  Filter", "Pump runs.)  Filter c.", False),
+        ("Filter", "x\u2026 Filter", "Pump x\u2026 Filter c.", False),  # an ellipsis sign
+        # every kind of line or paragraph break ends one
+        ("c", "x\rFilter c", "Pump x\rFilter c y.", False),
+        ("c", "x\u2028Filter c", "Pump x\u2028Filter c y.", False),
+        ("c", "x\r\nFilter c", "Pump x\r\nFilter c y.", False),
+        # a quote starting in the white space between sentences is never kept this way
+        (" B c", " B c d.", "A.  B c d.", False),
+        ("B c", "B c d.", "A.  B c d.", True),
+        # a quote found in two sentences is kept where the longer span lies
+        ("c", "B c d.", "A c. B c d.", True),
+        ("c", "A c. B c", "A c. B c d.", False),
+    ],
+)
+def test_the_sentence_bound_at_its_edges(quote, longer, text, kept):
+    assert longer_within_sentences(quote, longer, text) is kept
+
+
 def test_a_line_break_ends_a_sentence_too():
     text = "Heading line\nA pump moves water."
     assert not longer_within_sentences("A pump", "Heading line\nA pump", text)
@@ -178,6 +221,38 @@ def test_keeping_off_a_longer_quote_is_a_lost_quote_on_it_is_kept_as_longer():
     assert ("QUOTE", "mcu_filter") in typed_kept_faults(held, now, TEXT)
     on = typed_kept_faults(held, now, TEXT, longer_quote=True)
     assert (KEPT_AS_LONGER, "mcu_filter") in on and ("QUOTE", "mcu_filter") not in on
+
+
+def _lose(kind, data):
+    """``data`` with the one kind of item of the held answer lost that ``kind`` names."""
+    filter_ = data["candidates"][1]
+    if kind == "ID":
+        data["candidates"] = [c for c in data["candidates"] if c is not filter_]
+        data["combinations"][0]["combination"]["member_ids"].remove("mcu_filter")
+    elif kind == "SENTENCE":
+        data["candidates"][3]["behaviours"] = []
+    elif kind == "QUESTION":
+        data["candidates"][-1]["unresolved_questions"] = []
+    elif kind == "KIND":
+        filter_["kind"] = "METHOD_STEP"
+    elif kind == "TIE":
+        filter_["carried_by"] = ["mcu_pump"]
+    elif kind == "PARENT":
+        filter_["parent_id"] = "mcu_pump"
+    return data
+
+
+@pytest.mark.parametrize("kind", ["ID", "SENTENCE", "QUESTION", "KIND", "TIE", "PARENT"])
+def test_keeping_on_every_other_kind_of_loss_is_refused_as_before(kind):
+    held = [HeldAnswer(typed(with_draw(_short_filter(answer()))), "refused")]
+    now = typed(_lose(kind, with_draw(answer())))
+    off = typed_kept_faults(held, now, TEXT)
+    on = typed_kept_faults(held, now, TEXT, longer_quote=True)
+    assert any(f[0] == kind for f in off) and any(f[0] == kind for f in on)
+    # Only the filter's quote may change, and only while the filter stands.
+    moved = ("QUOTE", "mcu_filter") if kind != "ID" else None
+    assert [f for f in on if f[0] != KEPT_AS_LONGER] == [f for f in off if f != moved]
+    assert ((KEPT_AS_LONGER, "mcu_filter") in on) is (kind != "ID")
 
 
 def test_keeping_on_a_quote_that_reaches_the_next_sentence_is_lost_as_today():

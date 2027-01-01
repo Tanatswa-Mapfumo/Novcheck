@@ -16,7 +16,8 @@ is byte-identical.
   declared by one part of the answer and that part is a member of the combination, is
   replaced by that member's id. A feature id declared by no part, by two or more parts,
   or by a part that is not a member is left as it is (the check refuses it as before),
-  and no repair makes a link from a member to itself.
+  and no repair makes a link from a member to itself or repeats a relationship the
+  combination already gives.
 
 A repaired answer then passes every check as any other answer. Each repair is recorded
 by kind and JSON path only (never text), so the report can list it. The repairs work on
@@ -217,8 +218,14 @@ def _repair_combination_endpoints(
                 if len(declared) == 1 and declared <= members:
                     update[end] = next(iter(declared))
             changed = relationship.model_copy(update=update) if update else relationship
-            if update and changed.subject == changed.object:
-                changed = relationship  # a link from a member to itself is never made
+            if update and (
+                changed.subject == changed.object
+                or changed in combination.relationships
+                or changed in relationships
+            ):
+                # A link from a member to itself, or one the combination already gives,
+                # is never made by a repair.
+                changed = relationship
                 update = {}
             for end in update:
                 done.append(
