@@ -12,6 +12,8 @@ from typing import Protocol
 
 from novelty_harness.adjudication.context import SealedAssessmentContext
 from novelty_harness.domain.ids import AssessmentId
+from novelty_harness.domain.mcu import MCUGraph
+from novelty_harness.evidence.mapping.dimensions import build_combination_comparison_profile
 from novelty_harness.research.adaptive.guaranteed_share import (
     RECORD_PATH,
     ShareRecord,
@@ -67,10 +69,26 @@ def search_share_notice(
             usage=result.budget_usage,
             limits=limits,
         )
+        graph = manifest.mcu_graph
+        if not isinstance(graph, MCUGraph):
+            raise ValueError("the sealed context has no graph of its own")
+        # The report knows a combination by the id of its comparison, the plan by its own.
+        named = {
+            c.combination_id: build_combination_comparison_profile(c, graph.mcus).target_id
+            for c in graph.combinations
+        }
+        told = record.model_copy(
+            update={
+                "targets": tuple(
+                    t.model_copy(update={"target_id": named.get(t.target_id, t.target_id)})
+                    for t in record.targets
+                )
+            }
+        )
     except Exception:  # report text only: shown to the reader, never a failed job
         return SearchShareNotice()
     same = type(setting) is int and setting == required(record.rule, combination=False)
-    return SearchShareNotice(record, confirmed=same and _saved(asm_dir / RECORD_PATH) == record)
+    return SearchShareNotice(told, confirmed=same and _saved(asm_dir / RECORD_PATH) == record)
 
 
 def _saved(path: Path) -> ShareRecord | None:

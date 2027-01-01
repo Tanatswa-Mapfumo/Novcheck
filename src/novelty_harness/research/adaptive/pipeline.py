@@ -20,6 +20,7 @@ from novelty_harness.ports.retrieval import NativeRetrievalProvider
 from novelty_harness.ports.retrieval_audit import (
     BudgetedRetrievalProvider,
     BudgetExhausted,
+    KeptBackUsed,
     RetrievalRequestEvent,
 )
 from novelty_harness.providers.errors import ProviderError
@@ -28,7 +29,6 @@ from novelty_harness.research.adaptive.controller import AdaptiveController
 from novelty_harness.research.adaptive.escalation import multilingual_hook
 from novelty_harness.research.adaptive.guaranteed_share import (
     RECORD_PATH,
-    KeptBackUsed,
     SealedShare,
     ShareRecord,
     Tally,
@@ -256,6 +256,7 @@ async def run_adaptive_research(
         else share_rule(guaranteed_searches, first_source, names)  # ADR-159
     )
     later = Tally()
+    not_accepted: dict[str, None] = {}
     preflight = evaluate_coverage(plan, coverage_policy, names, review_failure=review_failure)
     providers: dict[str, NativeRetrievalProvider] = {}
     capabilities: dict[str, RetrievalCapabilities] = {}
@@ -527,7 +528,7 @@ async def run_adaptive_research(
                     enqueue(next_action)
         except KeptBackUsed:  # ADR-159: its first try failed, so this is no budget stop
             assert auditor is not None
-            code = str(auditor.retrieval_request_events()[-1].attempts[-1]["failure"])
+            code = str(auditor.retrieval_request_events()[-1].failure_code)
             errors.append(action.provider_name + ":" + code)
             failed.add(action_key(action))
             failure_codes[action_key(action)] = code
@@ -750,6 +751,17 @@ async def run_adaptive_research(
                 kept_back = min(rule.requests_kept_back, spare)
                 unanswered: set[str] = set()
                 with_result: set[str] = set()
+                sent: set[str] = set()
+
+                def missing(action: ResearchAction) -> bool:
+                    """Whether the other source still has something to give here: an answer,
+                    a target's first result, or a part's first text (ADR-156)."""
+                    assert action.query_id is not None
+                    return (
+                        action.query_id in unanswered
+                        or target_of[action.query_id] not in with_result
+                        or not found(branch_of(action))
+                    )
 
                 async def ask(action: ResearchAction, *, second: bool) -> None:
                     nonlocal tries, second_source, not_sent
@@ -759,6 +771,11 @@ async def run_adaptive_research(
                     await execute(action, screening=True)
                     if action_key(action) in other_sources and usage.provider_calls > requests:
                         not_sent -= 1
+                    if usage.provider_calls > requests:
+                        not_accepted.pop(action.query_id, None)
+                        sent.add(action.query_id)
+                    elif action_key(action) in failed and action.query_id not in sent:
+                        not_accepted[action.query_id] = None
                     outcome = outcomes.get((action.query_id, action.provider_name or ""))
                     if outcome is not None and outcome.complete:
                         unanswered.discard(action.query_id)
@@ -784,11 +801,22 @@ async def run_adaptive_research(
                             )
                         ):
                             break
-                        # A search lost so far keeps its place among the documents, for the
-                        # other source after the share.
-                        pending_initial = len(todo) + len(
-                            {a.query_id for a in held} & (unanswered - {query_id})
-                        )
+                        # A search lost so far, and a target asked and still without a
+                        # result, keeps a place among the documents for the other source
+                        # after the share.
+                        places = {
+                            a.query_id if a.query_id in unanswered else target_of[a.query_id]
+                            for a in held
+                            if a.query_id in target_of
+                            and a.query_id not in todo
+                            and missing(a)
+                            # The running search may still bring its own target's first result.
+                            and (
+                                a.query_id in unanswered
+                                or target_of[a.query_id] != target_of[query_id]
+                            )
+                        }
+                        pending_initial = len(todo) + len(places)
                         await ask(action, second=second)
                         initial = [a for a in initial if a is not action]
                         held = [a for a in held if a is not action]
@@ -798,23 +826,17 @@ async def run_adaptive_research(
                             failures = failures + 1 if code in SOURCE_IS_DOWN else 0
                     todo.pop(0)
                 kept_back = None
-                # What the four requests could not repair comes before any extra: a share
-                # without an answer, a target without a result, a branch with titles alone.
+                # What the four requests could not repair comes before any extra.
                 repair = sorted(
-                    (
-                        a
-                        for a in held
-                        if a.query_id in target_of
-                        and (
-                            a.query_id in unanswered
-                            or target_of[a.query_id] not in with_result
-                            or not found(branch_of(a))
-                        )
-                    ),
+                    (a for a in held if a.query_id in target_of and missing(a)),
                     key=lambda a: a.query_id not in unanswered,
                 )
-                initial = [*repair, *initial]
-                held = [a for a in held if a not in repair]
+                while repair:
+                    if missing(action := repair[0]):
+                        pending_initial = len(repair) + len(initial)
+                        await ask(action, second=False)
+                        held = [a for a in held if a is not action]
+                    repair.pop(0)
                 failures = min(failures, FAILURES_BEFORE_SOURCES_SWAP - 1)
 
             def branch_to_come() -> bool:
@@ -899,13 +921,14 @@ async def run_adaptive_research(
                 coverage_floor_met=convergence(key).coverage_floor_met,
             )
             queues[key].remove(next(a for a in queues[key] if action_key(a) == action_key(action)))
-            requests = usage.provider_calls
+            requests, answers = usage.provider_calls, len(batches)
             await execute(action, screening=False)
             if rule is not None:
                 went = usage.provider_calls > requests
+                lost = len(batches) == answers or not batches[-1].complete
                 later = Tally(
                     sent=later.sent + went,
-                    failed=later.failed + (went and action_key(action) in failed),
+                    failed=later.failed + (went and lost),
                     not_run=later.not_run + (not went),
                 )
         cells = coverage()
@@ -964,7 +987,7 @@ async def run_adaptive_research(
         if rule is not None:  # ADR-159
             waiting_steps = sum(len(queue) for queue in queues.values())
             later = later.model_copy(update={"not_run": later.not_run + waiting_steps})
-            sealed = SealedShare(rule=rule, later_steps=later)
+            sealed = SealedShare(rule=rule, later_steps=later, not_accepted=tuple(not_accepted))
         result = ResearchResult(
             batches=tuple(batches),
             fused_candidates=tuple(fused_all),

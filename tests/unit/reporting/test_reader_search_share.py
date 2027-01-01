@@ -90,6 +90,7 @@ def test_the_exact_sentences(report_shape) -> None:
         'their wording, for: "combox". [C]',
         f"- Beyond these, {3 * len(ids)} planned searches and 9 later steps (more results, "
         "citations, searches by meaning) were not run. [C]",
+        "- Of those that were run, 0 planned searches and 1 later step failed. [C]",
     ]
     assert "| combox | answered, nothing found | 0 answered, 0 failed, 0 not run |" in evidence
     assert "Later steps of the whole run: 0 answered, 1 failed, 9 not run." in evidence
@@ -118,7 +119,8 @@ def test_a_lost_record_or_one_of_other_parts_is_never_left_unsaid(report_shape) 
         SearchShareNotice(),
         SearchShareNotice(record(target("mcu_other", "ANSWERED", "ANSWERED")), confirmed=True),
     ):
-        summary, _ = told(report_shape, notice)
+        summary, evidence = told(report_shape, notice)
+        assert evidence == ["What became of the guaranteed searches cannot be worked out."]
         assert len(summary) == 1 and "Treat the search of every part as cut short" in summary[0]
 
 

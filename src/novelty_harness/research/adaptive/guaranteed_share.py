@@ -15,10 +15,11 @@ from novelty_harness.domain.base import ContractModel
 from novelty_harness.domain.enums import EvidenceFamily
 from novelty_harness.domain.idea import NonBlankText
 from novelty_harness.domain.ids import QueryId
-from novelty_harness.ports.retrieval_audit import BudgetExhausted, RetrievalRequestEvent
+from novelty_harness.ports.retrieval_audit import RetrievalRequestEvent
 from novelty_harness.research.adaptive.models import ResearchAction
 from novelty_harness.research.adaptive.scheduling import round_robin_actions
 from novelty_harness.research.models import ResearchPlan, SearchIntent
+from novelty_harness.research.query_taxonomy import QueryFamily
 from novelty_harness.research.retrieval.executor import strategy_for
 from novelty_harness.research.retrieval.models import RetrievalBatch
 from novelty_harness.runtime.budgets.controller import BudgetUsage
@@ -36,10 +37,6 @@ RECORD_PATH: Final = "phase4/guaranteed_share.json"
 SearchKind = Literal["WORDS"]  # a search by meaning can later be a kind of its own
 SearchState = Literal["ANSWERED", "EMPTY", "FAILED", "NOT_SENT"]
 NotSentReason = Literal["DOCUMENTS", "REQUESTS", "TIME", "NOT_ACCEPTED"]
-
-
-class KeptBackUsed(BudgetExhausted):
-    """A retry or second source was refused to keep the other guaranteed searches safe."""
 
 
 class KindShare(ContractModel):
@@ -79,6 +76,9 @@ class SealedShare(ContractModel):
     # More pages, searches by meaning and citations, of the whole run. Nothing else sealed
     # tells how many were queued, so their counts are sealed here.
     later_steps: Tally
+    # Guaranteed queries no source could take as a request: nothing else sealed tells them
+    # from those a limit stopped.
+    not_accepted: tuple[QueryId, ...] = ()
 
 
 class GuaranteedSearch(ContractModel):
@@ -175,7 +175,7 @@ def planned_shares(plan: ResearchPlan, rule: ShareRule) -> tuple[PlannedShare, .
     ranked = [
         a.query_id
         for a in round_robin_actions(
-            plan, [_probe(q) for q in searchable if q.combination_id is None]
+            plan, [_probe(q) for q in searchable if q.query_family != QueryFamily.COMBINATION]
         )
     ]
     part_of = {q.query_id: q.mcu_id for q in searchable}
@@ -183,7 +183,15 @@ def planned_shares(plan: ResearchPlan, rule: ShareRule) -> tuple[PlannedShare, .
         (part, False, tuple(i for i in ranked if i is not None and part_of[i] == part))
         for part in plan.mcu_ids
     ] + [
-        (c, True, tuple(q.query_id for q in searchable if q.combination_id == c))
+        (
+            c,
+            True,
+            tuple(
+                q.query_id
+                for q in searchable
+                if q.query_family == QueryFamily.COMBINATION and q.combination_id == c
+            ),
+        )
         for c in plan.combination_ids
     ]
     return tuple(
@@ -269,7 +277,11 @@ def share_record(
                 query_id=i,
                 sent=i in sent,
                 state=state(i),
-                not_sent_reason=reason if state(i) == "NOT_SENT" else None,
+                not_sent_reason=None
+                if state(i) != "NOT_SENT"
+                else "NOT_ACCEPTED"
+                if i in share.not_accepted
+                else reason,
             )
             for i in planned.guaranteed
         )
@@ -306,7 +318,4 @@ def _reason(usage: BudgetUsage, limits: BudgetLimits) -> NotSentReason:
         return "DOCUMENTS"
     if calls is not None and usage.provider_calls >= calls:
         return "REQUESTS"
-    seconds = limits.max_elapsed_seconds
-    if seconds is not None and usage.elapsed_seconds >= seconds:
-        return "TIME"
-    return "NOT_ACCEPTED"  # the source could not take it as a request
+    return "TIME"  # also a wait that would have passed the deadline

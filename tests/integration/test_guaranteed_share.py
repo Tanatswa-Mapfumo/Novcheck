@@ -11,6 +11,7 @@ from novelty_harness.adjudication import gates
 from novelty_harness.application.research_phase4 import Phase4ResearchComponents
 from novelty_harness.domain.enums import EvidenceFamily
 from novelty_harness.providers.crossref_pagination import CrossrefRetrievalProvider
+from novelty_harness.providers.errors import FailureCategory, provider_error
 from novelty_harness.providers.http import HTTPRuntime, RetryPolicy
 from novelty_harness.providers.openalex_semantic import OpenAlexRetrievalProvider
 from novelty_harness.providers.registry import ProviderRegistry
@@ -34,6 +35,7 @@ from novelty_harness.research.models import (
     SearchPlanReview,
 )
 from novelty_harness.research.query_taxonomy import QueryFamily as Q
+from novelty_harness.research.retrieval.models import RetrievalStrategy
 from novelty_harness.runtime.artifacts.writer import RunArtifactWriter
 from novelty_harness.runtime.tracing.sinks import InMemoryTraceSink
 from tests.fixtures.phase1 import make_fixture
@@ -434,3 +436,116 @@ def test_queries_no_source_serves_are_no_part_of_the_share() -> None:
     rule = share_rule(2, "openalex", {EvidenceFamily.PATENT: ("x",), EvidenceFamily.PRODUCT: ()})
     assert rule.searched_families == (EvidenceFamily.PATENT,)
     assert planned_shares(plan, rule)[0].guaranteed == ()
+
+
+async def test_a_part_without_a_result_keeps_its_place_among_the_documents(tmp_path) -> None:
+    """Five empty answers, four requests kept back: the fifth part is served after the share,
+    although the other searches could have taken every document."""
+    empty = [("openalex", f"qry_p{n}_{i}") for n in range(1, 6) for i in range(2)]
+    result, record, sent = await search(tmp_path, make_plan([2] * 8), empty=empty)
+    assert {c.mcu_id for b in result.batches for c in b.candidates} == set(record_ids(record))
+    assert asked(sent)[20] == ("crossref", "qry_p5_0")
+    # Its second empty search has nothing left to repair: one answer was missing, not two.
+    assert ("crossref", "qry_p5_1") not in asked(sent)
+    assert not any(t.nothing_found for t in record.targets)
+
+
+def record_ids(record):
+    return [t.target_id for t in record.targets]
+
+
+async def test_a_refused_retry_is_no_budget_stop_in_the_request_events(tmp_path) -> None:
+    lost = [("openalex", f"qry_p{n}_0") for n in (1, 3, 5)]
+    result, _, _ = await search(tmp_path, make_plan([2] * 5), down=lost)
+    (event,) = [e for e in result.request_events if e.compiled_query.query_id == "qry_p5_0"][:1]
+    assert event.failure_code == "SERVER_FAILURE" and len(event.attempts) == 1
+    state = next(s for s in result.branch_states if s.mcu_id == "mcu_p5")
+    assert "openalex:SERVER_FAILURE" in state.access_failures
+
+
+async def test_a_later_step_lost_at_the_last_request_counts_as_failed(tmp_path) -> None:
+    for requests in (11, 12):
+        _, record, sent = await search(
+            tmp_path / str(requests),
+            make_plan([2] * 5),
+            requests=requests,
+            documents=500,
+            down=[("openalex", "meaning")],
+        )
+        assert {q for _, q in asked(sent)[10:]} == {"meaning"}
+        assert (record.later_steps.sent, record.later_steps.failed) == (1, 1)
+
+
+async def test_a_query_no_source_takes_is_not_blamed_on_a_limit(tmp_path, monkeypatch) -> None:
+    for cls in (OpenAlexRetrievalProvider, CrossrefRetrievalProvider):
+        real = cls.text_retrieve
+
+        async def refuse(self, *, intent, real=real, **options):
+            if intent.query_id == "qry_p3_1":
+                raise provider_error(
+                    self.name, FailureCategory.CAPABILITY_MISMATCH, "cannot", intent.query_id
+                )
+            return await real(self, intent=intent, **options)
+
+        monkeypatch.setattr(cls, "text_retrieve", refuse)
+    _, record, _ = await search(tmp_path, make_plan([2] * 5))  # all 36 documents get used
+    row = by_id(record)["mcu_p3"].guaranteed[1]
+    assert (row.state, row.not_sent_reason) == ("NOT_SENT", "NOT_ACCEPTED")
+
+
+async def test_an_ordinary_query_naming_a_combination_stays_with_its_part(tmp_path) -> None:
+    plan = make_plan([3], [("combo_a", 1)])
+    intents = tuple(
+        q.model_copy(update={"combination_id": "combo_a"}) if q.query_id == "qry_p1_0" else q
+        for q in plan.intents
+    )
+    shares = planned_shares(
+        plan.model_copy(update={"intents": intents}),
+        share_rule(2, "openalex", {EvidenceFamily.SCHOLARLY: ("openalex",)}),
+    )
+    assert [s.guaranteed for s in shares] == [("qry_p1_0", "qry_p1_1"), ("qry_combo_a_0",)]
+
+
+async def test_what_counts_as_the_answer_of_a_search(tmp_path) -> None:
+    plan = make_plan([2])
+    result, _, _ = await search(tmp_path, plan)
+    query = "qry_p1_0"
+    own = next(b for b in result.batches if b.compiled_queries[0].query_id == query)
+    rest = [b for b in result.batches if b.compiled_queries[0].query_id != query]
+    events = [e for e in result.request_events if e.compiled_query.query_id == query]
+    others = [e for e in result.request_events if e.compiled_query.query_id != query]
+
+    def state(*batches, events=tuple(events)) -> str:
+        record = share_record(
+            share=result.guaranteed_share,
+            plan=plan,
+            batches=[*rest, *batches],
+            request_events=[*others, *events],
+            usage=result.budget_usage,
+            limits=REFERENCE_LIMITS,
+        )
+        return record.targets[0].guaranteed[0].state
+
+    empty = own.model_copy(update={"candidates": ()})
+    partial = own.model_copy(update={"complete": False})
+    elsewhere = {"provider_name": "crossref"}
+    assert (state(own), state(empty), state(partial), state()) == (
+        *("ANSWERED", "EMPTY", "FAILED", "FAILED"),
+    )
+    # Only the first answer of a source counts; what follows is a further page.
+    assert state(empty, own) == "EMPTY" and state(partial, own) == "FAILED"
+    # One good answer of any source is enough, whatever the other one said.
+    assert state(own, empty.model_copy(update=elsewhere)) == "ANSWERED"
+    assert state(empty, own.model_copy(update=elsewhere)) == "ANSWERED"
+    assert state(partial, own.model_copy(update=elsewhere)) == "ANSWERED"
+    # A search by meaning made from the same query is a later step.
+    meaning = own.model_copy(update={"strategy": RetrievalStrategy.SEMANTIC})
+    compiled = events[0].compiled_query
+    sent = events[0].model_copy(
+        update={
+            "compiled_query": compiled.model_copy(
+                update={"params": {**compiled.params, "search.semantic": "x"}}
+            )
+        }
+    )
+    assert state(meaning) == "FAILED" and state(meaning, events=(sent,)) == "NOT_SENT"

@@ -13,12 +13,12 @@ A plan holds many more searches than a run can send. In run 15, 6 of 53 planned 
 
 With `guaranteed_searches: k`:
 
-1. **The share.** Every part gets k searches and every combination one. A part's are the first k in the order of today's round-robin schedule, a combination's is its first planned query. The share is stated by kinds of search. Today there is one kind, by words; a search by meaning can become a second.
+1. **The share.** Every part gets k searches and every combination one. A part's are the first k in the order of today's round-robin schedule, a combination's is its first planned query. An ordinary query that names a combination stays with its part. The share is stated by kinds of search. Today there is one kind, by words; a search by meaning can become a second.
 2. **The order.** Turn 1 holds the first search of every part, turn 2 the second, and so on. Then come the combinations, then the extras as today, then the later steps.
 3. **Four requests are kept back** while the share runs. Only they pay for a retry or for the second source. A guaranteed search gets one retry, then the other source. The other source is asked when the search failed, and when it came back empty and its target has no result yet.
 4. **An outage.** After two searches in a row that failed because of the first source (ADR-155, point 3), the rest of the share goes to the other source first.
 5. **Right after the share**, before any extra, the other source is asked for what is still missing: a search without an answer, a target without a result, a part with titles alone (ADR-156).
-6. **Documents.** A guaranteed search takes its even share of the documents left. The page floor of ADR-068 does not apply to it. A search that failed so far keeps its place among them.
+6. **Documents.** A guaranteed search takes its even share of the documents left. The page floor of ADR-068 does not apply to it. A search that failed so far, and a target asked and still without a result, keep a place among them for point 5.
 7. **If the share and the four requests do not fit the limits,** the run goes on and the record says so.
 
 ## The record
@@ -29,7 +29,7 @@ With `guaranteed_searches: k`:
 - **Nothing found**: the answers that came were all empty.
 - A search answered on its retry or by the other source is answered.
 
-**Sealed** in the research result, as `guaranteed_share`: k by kinds, the order rule, the requests kept back, the first source, the families that had a source, and three counts of later steps (sent, failed, not run). These three cannot be worked out from anything else, so they are sealed too. Everything in the record follows from the sealed plan, result and limits by one function, `share_record`.
+**Sealed** in the research result, as `guaranteed_share`: k by kinds, the order rule, the requests kept back, the first source, the families that had a source, three counts of later steps (sent, failed, not run), and the guaranteed queries no source could take as a request (normally none). The last two cannot be worked out from anything else, so they are sealed too. A reader of the sealed result alone needs one more thing: the plan names a combination by its own id, the findings by the id of its comparison. Everything in the record follows from the sealed plan, result and limits by one function, `share_record`.
 
 **The report prints only what it works out again** from the Phase 7 context. The file is compared, never printed. If it is missing or differs, the report says so; if nothing can be worked out, it says to treat every part as cut short.
 
@@ -43,6 +43,7 @@ With `guaranteed_searches: k`:
 - **Complete is not good.** The record says that the small share was run. On the three test ideas the first 3 results of every query of both rounds held 1 of 19 known works. No verdict may rest on it before the three conditions in the design note hold.
 - **k is a guess** until the free measures of 2 January 2027. `docs/evaluation/first-k-searches.md` on `claude/v12-search-measures-k` holds the rule that picks it.
 - **One retry instead of two** during the share. A source that fails twice and would answer the third time is replaced.
+- **More parts can end with nothing than today when many searches come back empty or fail.** Today's schedule asks the other source for every empty first answer at once, without a limit of four. In 500 random runs with badly answering sources, 24 requests and 36 documents, the parts that ended with nothing were, with and without the share: 322 and 300 in the 437 runs where the share fits, 130 and 90 in the 63 where it does not. The record names every such part.
 - **With more than two searches lost** during the share the four requests are used up. The rest waits until the share is done, and then depends on what is left.
 - A research request of Phase 7 would write its own record over the first. Live runs have none today. If one is added, it must keep the first.
 
@@ -53,3 +54,9 @@ With `guaranteed_searches: k`:
 - `tests/unit/reporting/test_reader_search_share.py`: the exact sentences; no byte without the setting; a file alone is never believed.
 - `tests/unit/web/test_share_note_in_a_run.py`: a share that cannot be worked out costs no run its report; without the setting nothing is looked up.
 - `tests/unit/web/test_guaranteed_searches_setting.py` and `test_kit_guaranteed_searches.py`: who may select it, the flag and the approval record.
+
+## Review
+
+Cloud review, round 1 (at 6bdbebb): CONFORMING WITH FINDINGS. Nothing changes without the setting (150 random plans, same requests, files and trace). With it, no guaranteed search was lost where the share fits (700 random runs). One material finding: a part with empty answers could end with nothing because the other searches took all documents; corrected by the place kept in point 6. Four moderate ones, corrected: a later step lost at the last request was not counted as failed; the reason of a query no source accepts was given as a limit; a refused retry was named a budget stop in the request event; the tests missed faults in what counts as an answer. Of six minors, five are corrected or stated here; the sixth is only that the JSON schema of the serialized research result now names the new field, which nothing in the code uses.
+
+Found by a recorded run down to its report, and missed by the review: the report knows a combination by another id than the plan, so it called every record with a combination unreadable. Corrected, with the ids compared in the recorded run.
