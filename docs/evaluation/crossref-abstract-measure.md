@@ -13,7 +13,7 @@ From each group: the works without an abstract at OpenAlex and with a DOI, each 
 
 ## Lookups
 
-One request to Crossref for each DOI, one a second, kept first. No repeat within a run. A failure is not saved, and a later run asks for it again. A 429 or three failures in a row stop the run. At most 220 requests over all runs, repeats included.
+One request to Crossref for each DOI, one a second, kept first. No repeat within a run. A failure is not saved, and a later run asks for it again. A 401, 403 or 429 stops the run, and so do three server or network failures in a row. At most 220 requests over all runs, repeats included.
 
 "With an abstract" means: the record has one, and without its markup it holds at least 100 letters or digits.
 
