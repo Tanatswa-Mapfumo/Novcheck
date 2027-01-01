@@ -3,13 +3,15 @@
 import os
 import re
 import stat
-from dataclasses import dataclass
+from collections.abc import Callable
 from pathlib import Path
 from typing import Final
 
 from pydantic import SecretStr
 
 KEY_FILE: Final = "openalex.env"  # beside the owner's protected file, never in it
+MAX_BYTES: Final = 4096
+REFUSED_FILE: Final = "openalex-key-refused.json"  # in the job, only if it happened
 KEY_NAME: Final = "OPENALEX_API_KEY"
 
 
@@ -17,14 +19,21 @@ class BadKeyFile(ValueError):
     """Its text is one of the fixed ones below, so it can be printed."""
 
 
-@dataclass(frozen=True)
 class OpenAlexKey:
-    """What a provider asks for a token; printing it shows no value."""
+    """What a provider asks for a token; printing it shows no value. Once refused it is
+    not sent again, and ``on_refused`` is told the kind of refusal, never the answer."""
 
-    value: SecretStr
+    def __init__(self, value: SecretStr) -> None:
+        self._value: SecretStr | None = value
+        self.on_refused: Callable[[str], None] = lambda category: None
 
-    def resolve(self) -> str:
-        return self.value.get_secret_value()
+    def resolve(self) -> str | None:
+        return self._value.get_secret_value() if self._value else None
+
+    def refuse(self, category: str) -> None:
+        if self._value is not None:
+            self._value = None
+            self.on_refused(category)
 
 
 def read_openalex_key(path: Path) -> OpenAlexKey | None:
@@ -45,13 +54,15 @@ def read_openalex_key(path: Path) -> OpenAlexKey | None:
             raise BadKeyFile(
                 "the OpenAlex key file must be your own plain file, readable by you alone"
             )
-        text = os.read(descriptor, 4096).decode("utf-8", errors="replace")
+        data = os.read(descriptor, MAX_BYTES + 1)
     finally:
         os.close(descriptor)
+    text = data.decode("utf-8", errors="replace") if len(data) <= MAX_BYTES else ""
     rows = [r for r in text.splitlines() if r.strip() and not r.lstrip().startswith("#")]
     name, _, value = (rows[0] if len(rows) == 1 else "").partition("=")
     value = value.strip().strip("\"'")
-    # A short value would be cut out of every answer as if it were the key.
-    if name.strip() != KEY_NAME or not re.fullmatch(r"[!-~]{12,200}", value):
+    # The key is cut out of every answer as text, so it may not be a number, a short word
+    # or something that is written differently in an address.
+    if name.strip() != KEY_NAME or not re.fullmatch(r"(?=.*[A-Za-z])[A-Za-z0-9_-]{12,200}", value):
         raise BadKeyFile(f"the OpenAlex key file must hold exactly one line, {KEY_NAME}=...")
     return OpenAlexKey(SecretStr(value))

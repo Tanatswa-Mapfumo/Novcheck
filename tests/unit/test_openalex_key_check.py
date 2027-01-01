@@ -37,10 +37,19 @@ def test_it_sends_one_request_and_prints_numbers_only(tmp_path, answer, accepted
     assert request.headers["authorization"] == f"Bearer {SECRET}"
 
 
+def test_a_key_of_small_letters_is_not_printed_as_a_name(tmp_path) -> None:
+    path = tmp_path / "openalex.env"
+    path.write_text("OPENALEX_API_KEY=madeupkeyletters\n")
+    path.chmod(0o600)
+    answer = httpx.Response(200, json={"madeupkeyletters": 5, "daily": 1})
+    with httpx.Client(transport=httpx.MockTransport(lambda _: answer)) as client:
+        assert script.check(path, client) == (True, "status 200\ndaily: 1")
+
+
 def test_a_missing_or_open_file_sends_nothing(tmp_path, capsys) -> None:
     assert script.main([str(tmp_path / "openalex.env")]) == 1
     (tmp_path / "openalex.env").write_text(f"OPENALEX_API_KEY={SECRET}\n")
     (tmp_path / "openalex.env").chmod(0o644)
     assert script.main([str(tmp_path / "openalex.env")]) == 1
     printed = capsys.readouterr().out
-    assert printed.count("NOT accepted") == 2 and SECRET not in printed
+    assert printed.count("REFUSED or no answer") == 2 and SECRET not in printed
