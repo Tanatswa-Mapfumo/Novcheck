@@ -284,7 +284,7 @@ def _item(target: str, source: str, states: dict[str, str], *, complete=True, **
             passages=(
                 NS(
                     passage_id=f"psg_{source}",
-                    text="x",
+                    text=over.get("passage_text", f"text of {source}"),
                     access_state=NS(value="ABSTRACT_ONLY"),
                     attestation=over.get("attestation", NS()),
                 ),
@@ -731,3 +731,84 @@ def test_ruling_13_the_decision_records_each_floor_work(fake_joins) -> None:
     record = element_decision(packet, "t").floor
     assert [w.source_ids for w in record] == [("s1", "s2"), ("s3",)]
     assert record[0].work == "root:s1"
+
+
+# --- ruling 14 (same text, one work) and ruling 15 (a) (families never searched) ---------
+
+
+def test_ruling_14_the_same_compared_text_is_one_work(fake_joins) -> None:
+    same = [_item("t", s, MISS, passage_text="One  abstract,\ncopied.") for s in ("s1", "s2")]
+    items = [*same, _item("t", "s3", MISS)]
+    decision = element_decision(_packet(*items), "t")
+    assert (decision.kind, decision.floor_works) == ("BELOW_FLOOR", 2)
+    assert [w.source_ids for w in decision.floor] == [("s1", "s2"), ("s3",)]
+    # White space only: a different word is a different text.
+    other = [*same[:1], _item("t", "s2", MISS, passage_text="One abstract, copied!"), items[2]]
+    assert element_decision(_packet(*other), "t").floor_works == 3
+
+
+def _manifest(failures=(), cells=()):
+    return NS(
+        manifest=NS(
+            access_failures=failures,
+            coverage_cells=tuple(
+                NS(mcu_id=m, evidence_family=NS(value=f), state=NS(value=st)) for m, f, st in cells
+            ),
+        ),
+        target_profiles=(NS(target_id="c", target_kind="COMBINATION", combination_members=("a",)),),
+    )
+
+
+def test_ruling_15a_only_families_with_no_provider_are_set_aside() -> None:
+    blocked = [("a", "PATENT", "BLOCKED_NO_PROVIDER"), ("c", "GENERAL_WEB", "BLOCKED_NO_PROVIDER")]
+    packet = _manifest(
+        ("BLOCKED_NO_PROVIDER",), (*blocked, ("x", "PRODUCT", "BLOCKED_NO_PROVIDER"))
+    )
+    assert element_test.unsearched_only(packet, "c") == ("GENERAL_WEB", "PATENT")
+    assert element_test.unsearched_only(_manifest(), "c") == ()
+    failed = _manifest(cells=(*blocked, ("a", "SCHOLARLY", "PROVIDER_FAILURE")))
+    assert element_test.unsearched_only(failed, "c") is None
+    for failure in (
+        "PROVIDER_FAILURE",
+        "OpenAlex returned 503",
+        "Material multilingual hook unavailable",
+    ):
+        assert element_test.unsearched_only(_manifest((failure,), blocked), "c") is None
+
+
+def test_ruling_15a_new_carries_the_families_never_searched(packet, monkeypatch) -> None:
+    _as_not_found(monkeypatch)
+    real = gates.evaluate_gate_b
+
+    def blocked(p, t):
+        found = real(p, t)
+        return found.model_copy(
+            update={"limiting_factors": (*found.limiting_factors, "provider_or_access_blocked")}
+        )
+
+    monkeypatch.setattr(sys.modules[__name__], "evaluate_gate_b", blocked)
+    monkeypatch.setattr(policy, "unsearched_only", lambda p, t: ("PATENT", "PRODUCT"))
+    _, finding = _run(packet, CONTROL, _scope(packet, RULES))
+    assert finding.verdict == VerdictState.POTENTIALLY_NOVEL
+    marks = [m for m in finding.limiting_factors if m.startswith(element_test.UNSEARCHED_PREFIX)]
+    assert marks == ["element_test_not_searched_patent", "element_test_not_searched_product"]
+    monkeypatch.setattr(policy, "unsearched_only", lambda p, t: None)
+    _, finding = _run(packet, CONTROL, _scope(packet, RULES))
+    assert finding.verdict == VerdictState.UNASSESSABLE
+
+
+def test_ruling_14_joins_source_by_source_and_never_on_empty_text(fake_joins) -> None:
+    # s1 and s2 are one work by lineage with different texts; s3 repeats s1's text.
+    items = [
+        _item("t", "s1", MISS, passage_text="First text."),
+        _item("t", "s2", MISS, passage_text="Second text."),
+        _item("t", "s3", MISS, passage_text="First  text."),
+        _item("t", "s4", MISS),
+    ]
+    packet = _packet(*items)
+    packet.phase6_view = _lineage((("s1", "s2"), ("s1",)))
+    decision = element_decision(packet, "t")
+    assert decision.floor_works == 2
+    assert [w.source_ids for w in decision.floor] == [("s1", "s2", "s3"), ("s4",)]
+    blank = [_item("t", s, MISS, passage_text="  ") for s in ("s1", "s2", "s3")]
+    assert element_decision(_packet(*blank), "t").floor_works == 3

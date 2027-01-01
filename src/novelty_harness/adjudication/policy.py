@@ -13,8 +13,10 @@ from novelty_harness.adjudication.element_test import (
     ELEMENT_EXISTS_LIMIT,
     ELEMENT_MARKS,
     ELEMENT_NOT_FOUND_LIMIT,
+    UNSEARCHED_PREFIX,
     element_decision,
     rule_selected,
+    unsearched_only,
 )
 from novelty_harness.adjudication.frozen import LanguagePermissionClass, TargetFinding
 from novelty_harness.adjudication.gates import (
@@ -202,6 +204,7 @@ class VerdictPermissionPolicy:
             # gates and the debate would give is recorded beside it when it differs. The
             # policy reads the sealed rules itself (m1): a mark without them is ignored.
             element = element_decision(packet, target_id)
+            unsearched = unsearched_only(packet, target_id)
             gates_verdict = verdict
             element_exists = (
                 marks == [ELEMENT_EXISTS_LIMIT]
@@ -218,8 +221,13 @@ class VerdictPermissionPolicy:
                 and element.kind == "NOT_FOUND"  # floor included, checked again
                 and input_ready
                 and bounded_permission
-                and not {"budget_stopped", "provider_or_access_blocked"}
-                & set(gate_b.limiting_factors)
+                and "budget_stopped" not in gate_b.limiting_factors
+                # Ruling 15 (a): a family with no registered provider does not block;
+                # any other provider or access limit still does.
+                and (
+                    "provider_or_access_blocked" not in gate_b.limiting_factors
+                    or unsearched is not None
+                )
                 and G1_LIMIT not in gate_a.limiting_factors
                 and STATED_UNKNOWN_LIMIT not in gate_a.limiting_factors
                 and not existence_only
@@ -234,6 +242,11 @@ class VerdictPermissionPolicy:
                 language = (LanguagePermissionClass.SCOPED_POTENTIAL,)
                 decisive = ()
                 supporting = element.classification_ids
+                # Ruling 15 (a): the families never searched stand beside the verdict.
+                limitations = (
+                    *limitations,
+                    *(UNSEARCHED_PREFIX + f.lower() for f in unsearched or ()),
+                )
             else:
                 verdict = VerdictState.UNASSESSABLE
                 language = (LanguagePermissionClass.ABSTENTION,)

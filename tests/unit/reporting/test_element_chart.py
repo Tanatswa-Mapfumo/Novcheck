@@ -6,6 +6,7 @@ from typing import Any
 
 import pytest
 
+from novelty_harness.domain.enums import VerdictState
 from novelty_harness.reporting import reader
 from novelty_harness.reporting.element_chart import (
     UNNAMED,
@@ -675,7 +676,10 @@ def _repository(rules, items=None):
     )
 
 
-REPORT = NS(scope=NS(assessment_id="asm", assessment_context_id="ctx", phase6_snapshot_id="s"))
+REPORT = NS(
+    scope=NS(assessment_id="asm", assessment_context_id="ctx", phase6_snapshot_id="s"),
+    ir=NS(target_findings=()),
+)
 
 
 def test_chart_selected_only_by_the_sealed_element_rule(same_proposition):
@@ -785,10 +789,13 @@ def test_n4_a_run_selecting_the_rule_fails_without_its_sealed_rules(same_proposi
 
     script = inspect.getsource(job_continuation)
     assert (
-        "element_chart_for_report(repository, report, required=True)\n"
-        '            if "element-test-v1" in (job.settings.get("verdict_rules") or ())\n'
-        "            else None"
+        "element_chart_for_report(repository, report, required=True) if element_rule else None"
     ) in script
+    assert 'element_rule = "element-test-v1" in (job.settings.get("verdict_rules") or ())' in (
+        script
+    )
+    # c1: a frozen element mark without the rule in the settings is refused, not dropped.
+    assert "the frozen findings carry the element rule's marks" in script
     assert script.count("element_chart_for_report(") == 1
     assert 'run_settings["verdict_rules"] = list(settings.verdict_rule_names)' in source
 
@@ -806,3 +813,75 @@ def test_the_reader_rebuilt_twice_from_one_store_is_byte_identical(same_proposit
     renders = [reader.render_reader_report(report_shape, element_chart=n) for n in (first, second)]
     assert renders[0].summary.encode() == renders[1].summary.encode()
     assert renders[0].evidence.encode() == renders[1].evidence.encode()
+
+
+# --- commit B: framing words, link anchors, ruling 15 (a) scope -------------------------
+
+
+def test_a_framing_block_is_named():
+    shows_all = _one(_item("mcu_a", "src_1", ALL))
+    line = rule_lines(
+        shows_all, _finding("element_test_undecided"), 3, _decision("EXISTS"), framing=True
+    )[0]
+    assert "only restates the idea's own framing" in line
+    assert "the other checks" not in line
+
+
+def test_colliding_names_get_their_anchor():
+    from novelty_harness.reporting.element_chart import anchored_names
+
+    names = {"a": "Control", "b": "Control", "c": "Other", "f": "Control"}
+    anchors = {"a": "E1", "b": "E2", "c": "E3"}
+    assert anchored_names(names, anchors) == {
+        "a": "Control [E1]",
+        "b": "Control [E2]",
+        "c": "Other",
+        "f": "Control",
+    }
+
+
+def test_ruling_15a_the_scope_goes_with_potentially_new(report_shape):
+    from novelty_harness.reporting.element_chart import rule_scope
+
+    new = _finding(
+        "element_test_not_found_floor_met",
+        "element_test_not_searched_patent",
+        "element_test_not_searched_general_web",
+        verdict="POTENTIALLY_NOVEL",
+    )
+    assert rule_scope(new) == "among the sources compared; patents, the web were not searched"
+    assert rule_scope(_finding("element_test_not_found_floor_met")) is None
+    bare = _finding("element_test_not_found_floor_met", verdict="POTENTIALLY_NOVEL")
+    assert rule_scope(bare) == "among the sources compared"
+    line = rule_lines(_rule_chart(), new, 3)[0]
+    assert "Potentially new among the sources compared; patents, the web were not searched." in (
+        line
+    )
+    first = report_shape.ir.target_findings[0]
+    marked = first.model_copy(
+        update={
+            "verdict": VerdictState.POTENTIALLY_NOVEL,
+            "limiting_factors": (
+                *first.limiting_factors,
+                "element_test_not_found_floor_met",
+                "element_test_not_searched_patent",
+            ),
+        }
+    )
+    ir = report_shape.ir.model_copy(
+        update={"target_findings": (marked, *report_shape.ir.target_findings[1:])}
+    )
+    shaped = report_shape.model_copy(update={"ir": ir})
+    summary = reader.render_reader_report(shaped).summary
+    scoped = [line for line in summary.splitlines() if "[E1]" in line and "ossibly new" in line]
+    assert scoped and all("patents was not searched" in line for line in scoped)
+    # The reader refuses a line that prints the verdict without its scope.
+    import novelty_harness.reporting.reader as module
+
+    real = module._scoped
+    try:
+        module._scoped = lambda f: ""
+        with pytest.raises(ValueError, match="lacks its scope"):
+            reader.render_reader_report(shaped)
+    finally:
+        module._scoped = real

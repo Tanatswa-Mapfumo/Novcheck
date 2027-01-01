@@ -15,6 +15,7 @@ from novelty_harness.adjudication.element_test import (
     ELEMENT_EXISTS_LIMIT,
     ELEMENT_NOT_FOUND_LIMIT,
     ELEMENT_UNDECIDED_LIMIT,
+    UNSEARCHED_PREFIX,
     ElementDecision,
     element_decision,
     held_by_ruling_10,
@@ -64,6 +65,7 @@ __all__ = [
     "names_from_graph",
     "names_from_view",
     "rule_lines",
+    "rule_scope",
     "sentences",
     "summary_lines",
 ]
@@ -250,6 +252,41 @@ _KIND_NAMES = {
     "STANDARD": "standards",
     "WEB": "web pages",
 }
+_FAMILY_NAMES = {
+    "scholarly": "scholarly papers",
+    "patent": "patents",
+    "software": "software",
+    "product": "products",
+    "general_web": "the web",
+    "standards": "standards",
+    "regulatory_government": "regulatory and government documents",
+    "grey_literature": "grey literature",
+    "historical_archival": "historical archives",
+}
+
+
+def rule_scope(finding: Any) -> str | None:
+    """Ruling 15 (a): the scope a "potentially new" under the element rule always carries,
+    or None when the finding is not one. Families are named from the finding's marks."""
+    factors = tuple(finding.limiting_factors)
+    verdict = str(getattr(finding.verdict, "value", finding.verdict))
+    if verdict != "POTENTIALLY_NOVEL" or ELEMENT_NOT_FOUND_LIMIT not in factors:
+        return None
+    families = [
+        _FAMILY_NAMES.get(m[len(UNSEARCHED_PREFIX) :], inert(m[len(UNSEARCHED_PREFIX) :]))
+        for m in factors
+        if m.startswith(UNSEARCHED_PREFIX)
+    ]
+    if not families:
+        return "among the sources compared"
+    return (
+        "among the sources compared; "
+        + ", ".join(families)
+        + (" was" if len(families) == 1 else " were")
+        + " not searched"
+    )
+
+
 _RULE_MARKS = {
     ELEMENT_EXISTS_LIMIT: "EXISTS",
     ELEMENT_NOT_FOUND_LIMIT: "NOT_FOUND",
@@ -281,9 +318,26 @@ class RuleChartNotice(ElementChartNotice):
     from the sealed view at 0 calls, so the reader can give its counts and reasons."""
 
     decisions: tuple[tuple[str, ElementDecision], ...] = ()
+    framing: tuple[str, ...] = ()  # targets that only restate the idea's framing
 
     def decision(self, target_id: str) -> ElementDecision | None:
         return next((d for t, d in self.decisions if t == target_id), None)
+
+    def restates_framing(self, target_id: str) -> bool:
+        return target_id in self.framing
+
+
+def anchored_names(names: dict[str, str], anchors: dict[str, str]) -> dict[str, str]:
+    """A part or combination whose recorded name another one shares is named with its
+    report anchor too ("Name [E2]"), so a link's two ends can be told apart."""
+    shared: dict[str, int] = {}
+    for target_id in anchors:
+        if target_id in names:
+            shared[names[target_id]] = shared.get(names[target_id], 0) + 1
+    return {
+        key: f"{value} [{anchors[key]}]" if key in anchors and shared.get(value, 0) > 1 else value
+        for key, value in names.items()
+    }
 
 
 def _count(n: int, word: str) -> str:
@@ -291,7 +345,11 @@ def _count(n: int, word: str) -> str:
 
 
 def rule_lines(
-    chart: TargetChart, finding: Any, floor: int, decision: ElementDecision | None = None
+    chart: TargetChart,
+    finding: Any,
+    floor: int,
+    decision: ElementDecision | None = None,
+    framing: bool = False,
 ) -> list[str]:
     """ADR-144 (element-test-v1): what the rule decided for this target, in words,
     from the finding's recorded mark, verdict and decisive ids. ``decision`` (the rule's
@@ -325,6 +383,7 @@ def rule_lines(
         if decision is not None
         else f"the {sources} compared"
     )
+    scope = rule_scope(finding)
     if kind == "EXISTS" and verdict == "NOT_NOVEL_AT_CLAIMED_LEVEL":
         col = next((c for c in chart.columns if decisive & set(c.classification_ids)), None)
         title = inert(col.title) if col is not None else "one compared source"
@@ -332,7 +391,7 @@ def rule_lines(
     elif kind == "NOT_FOUND" and verdict == "POTENTIALLY_NOVEL":
         line = (
             (
-                f"Not found in {compared}: each has "
+                f"Potentially new {scope}. " * bool(scope) + f"Not found in {compared}: each has "
                 "complete context in the text compared, is related to this part with a "
                 "named gap, shows at least one of its stated mechanisms, features or links, "
                 f"and does not show at least one.{left_out} {_kinds(chart)}"
@@ -340,10 +399,18 @@ def rule_lines(
             if decision is not None
             # No decision to read counts from: the neutral words, claiming no relatedness.
             else (
-                f"Not found in the {sources} compared (not necessarily independent): each "
+                f"Potentially new {scope}. "
+                * bool(scope)
+                + f"Not found in the {sources} compared (not necessarily independent): each "
                 "has complete context in the text compared and does not show at least one "
                 f"stated mechanism, feature or link. {_kinds(chart)}"
             )
+        )
+    elif blocked_exists and framing:
+        line = (
+            "One compared source shows every stated element, but this part only restates "
+            "the idea's own framing (its problem, constraint, benefit or context), so the "
+            "element rule does not call it already existing; it stays undecided."
         )
     elif (
         kind in {"EXISTS", "NOT_FOUND"}
@@ -485,7 +552,9 @@ def element_chart_for_report(
         phase6_view=view,
         manifest=context.manifest,
     )
-    names = names_from_view(view, context.manifest.mcu_graph)
+    # The reader's anchors (E1, E2, ...) in the report's own order of findings.
+    anchors = {str(f.target_id): f"E{i}" for i, f in enumerate(report.ir.target_findings, 1)}
+    names = anchored_names(names_from_view(view, context.manifest.mcu_graph), anchors)
     kinds = {
         str(t.target_id): "COMBINATION" if str(t.target_kind) == "COMBINATION" else "PART"
         for t in view.targets
@@ -498,7 +567,10 @@ def element_chart_for_report(
     ]
     if not charts:
         return None
+    from novelty_harness.adjudication.gates import restates_framing
+
     return RuleChartNotice(
         tuple(charts),
         tuple((c.target_id, element_decision(sealed, c.target_id)) for c in charts),
+        tuple(c.target_id for c in charts if restates_framing(sealed, c.target_id)),  # type: ignore[arg-type]
     )

@@ -897,6 +897,18 @@ async def compile_and_export(
         fallback_version=FALLBACK_VERSION,
     )
     result.report_id = report.report_id
+    element_rule = "element-test-v1" in (job.settings.get("verdict_rules") or ())
+    if not element_rule and any(
+        m.startswith("element_test_") for f in report.ir.target_findings for m in f.limiting_factors
+    ):
+        # ADR-144 (the Mac's c1): a frozen finding carries the rule's mark, but the job's
+        # run settings do not name the rule (missing, unreadable or older): refuse rather
+        # than drop the chart and the rule's lines in silence. No context is loaded and
+        # nothing is exported.
+        raise ContinuationRefused(
+            "the frozen findings carry the element rule's marks, but the job's run "
+            "settings do not name it"
+        )
     permission = job.settings.get("search_review_failure_permission")
     failure = (
         assessment.bound_review_failure(
@@ -945,9 +957,7 @@ async def compile_and_export(
         # and then it must be sealed too; a job without the rule never loads the
         # Phase 7 context here.
         element_chart=(
-            element_chart_for_report(repository, report, required=True)
-            if "element-test-v1" in (job.settings.get("verdict_rules") or ())
-            else None
+            element_chart_for_report(repository, report, required=True) if element_rule else None
         ),
     )
     outputs |= {"summary.md": summary_path, "evidence.md": evidence_path}

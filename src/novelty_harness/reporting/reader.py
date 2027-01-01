@@ -35,6 +35,7 @@ from novelty_harness.reporting.element_chart import (
     ElementChartNotice,
     evidence_lines,
     rule_lines,
+    rule_scope,
     summary_lines,
 )
 from novelty_harness.reporting.ir import CompiledAssessmentReport
@@ -1102,7 +1103,9 @@ def _element_chart_summary(view: _View, chart: ElementChartNotice | None) -> lis
             # ADR-144: under the element rule, the decision it made, from the finding.
             decide = getattr(chart, "decision", None)
             decision = decide(part.finding.target_id) if decide is not None else None
-            body += lines[:1] + rule_lines(found, part.finding, RULE_FLOOR, decision)
+            framed = getattr(chart, "restates_framing", None)
+            framing = bool(framed(part.finding.target_id)) if framed is not None else False
+            body += lines[:1] + rule_lines(found, part.finding, RULE_FLOOR, decision, framing)
             body += lines[1:]
     if not body:
         return []
@@ -1154,13 +1157,14 @@ def _summary(
         "",
         "## The answer",
         "",
-        f"**{VERDICT_SHORT[overall]}.** {VERDICT_SENTENCE[overall].format(as_of=view.as_of)}",
+        f"**{VERDICT_SHORT[overall]}{_overall_scope(view, overall)}.** "
+        f"{VERDICT_SENTENCE[overall].format(as_of=view.as_of)}",
         "",
     ]
     for part in view.parts:
         f = part.finding
         lines.append(
-            f"- {_quote(f.claim_scope)}: {VERDICT_SHORT[f.verdict].lower()}. "
+            f"- {_quote(f.claim_scope)}: {VERDICT_SHORT[f.verdict].lower()}{_scoped(f)}. "
             f"{VERDICT_SENTENCE[f.verdict].format(as_of=view.as_of)} [{part.anchor}]"
         )
     lines += [
@@ -1183,7 +1187,7 @@ def _summary(
         )
         lines.append(
             f"| {_cell(f.claim_scope.strip().rstrip('.'))}{kind} | "
-            f"{VERDICT_SHORT[f.verdict]} | {closest} | "
+            f"{VERDICT_SHORT[f.verdict]}{_scoped(f)} | {closest} | "
             f"{_main_reason(view, part)} [{part.anchor}] |"
         )
     lines += _direct_match_lines(view)
@@ -1306,7 +1310,7 @@ def _questions(view: _View, sources_per_unit: int | None = None) -> list[str]:
     undecided = [p for p in view.parts if p.finding.verdict == VerdictState.UNASSESSABLE]
     body = [
         f"- {_quote(p.finding.claim_scope)}: "
-        f"{VERDICT_SHORT[p.finding.verdict].lower()}. [{p.anchor}]"
+        f"{VERDICT_SHORT[p.finding.verdict].lower()}{_scoped(p.finding)}. [{p.anchor}]"
         for p in candidates
     ]
     if not candidates:
@@ -1502,7 +1506,8 @@ def _evidence(view: _View, element_chart: ElementChartNotice | None = None) -> s
         "## E. Findings by part",
         "",
         f"Overall: {ir.overall_finding.verdict.value} "
-        f"({VERDICT_SHORT[ir.overall_finding.verdict]}).",
+        f"({VERDICT_SHORT[ir.overall_finding.verdict]}"
+        f"{_overall_scope(view, ir.overall_finding.verdict)}).",
         "",
     ]
     for part in view.parts:
@@ -1513,7 +1518,7 @@ def _evidence(view: _View, element_chart: ElementChartNotice | None = None) -> s
             f"- Target: {_text(f.target_id)} ({_text(str(f.target_kind))}"
             + (", whole configuration" if f.whole_configuration else "")
             + ")",
-            f"- Verdict: {f.verdict.value} ({VERDICT_SHORT[f.verdict]})",
+            f"- Verdict: {f.verdict.value} ({VERDICT_SHORT[f.verdict]}{_scoped(f)})",
             "- Permitted language: " + ", ".join(c.value for c in f.language_permission),
             "- Gates: "
             + ", ".join(_text(g) for g in (f.gate_a_id, f.gate_b_id, f.gate_c_id, f.gate_d_id)),
@@ -1648,6 +1653,44 @@ def _evidence(view: _View, element_chart: ElementChartNotice | None = None) -> s
     return "\n".join(out)
 
 
+def _scoped(finding: TargetFinding) -> str:
+    """Ruling 15 (a): a "potentially new" under the element rule never stands bare."""
+    scope = rule_scope(finding)
+    return f" ({scope})" if scope else ""
+
+
+def _overall_scope(view: "_View", overall: VerdictState) -> str:
+    scopes = {s for p in view.parts if (s := rule_scope(p.finding))}
+    if overall != VerdictState.POTENTIALLY_NOVEL or not scopes:
+        return ""
+    return f" ({next(iter(scopes))})" if len(scopes) == 1 else " (each part names its sources)"
+
+
+def _check_rule_scope(view: "_View", summary: str, evidence: str) -> None:
+    """Ruling 15 (a): refuse a reader report that prints a part's "potentially new" under
+    the element rule without the scope that goes with it. Each place the verdict word is
+    rendered must carry the scope, matched on the rendered words themselves (never on the
+    idea's own text)."""
+    short = VERDICT_SHORT[VerdictState.POTENTIALLY_NOVEL]
+    needed: dict[str, int] = {}
+    for part in view.parts:
+        scope = rule_scope(part.finding)
+        if scope is None:
+            continue
+        for text, where in (
+            (summary, f": {short.lower()} ({scope}). "),  # the answer list
+            (summary, f"| {short} ({scope}) |"),  # the table
+            (summary, f"{short.lower()} ({scope}). [{part.anchor}]"),  # the part's section
+            (evidence, f"- Verdict: {VerdictState.POTENTIALLY_NOVEL.value} ({short} ({scope}))"),
+        ):
+            key = ("S" if text is summary else "E") + where
+            needed[key] = needed.get(key, 0) + 1
+    for key, count in needed.items():
+        text = summary if key[0] == "S" else evidence
+        if text.count(key[1:]) < count:
+            raise ValueError("a potentially new part under the element rule lacks its scope")
+
+
 def render_reader_report(
     report: CompiledAssessmentReport,
     *,
@@ -1669,6 +1712,7 @@ def render_reader_report(
     view = _View(report, review_failure, reused_first_passes, direct_matches)
     summary = _summary(view, idea_text, sources_per_unit, background, element_chart)
     evidence = _evidence(view, element_chart)
+    _check_rule_scope(view, summary, evidence)
     return ReaderRenditions(
         report_id=report.report_id,
         summary=summary,

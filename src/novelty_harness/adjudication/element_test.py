@@ -62,6 +62,9 @@ ELEMENT_MARKS = (
 )
 # The policy's record that the debate's verdict differs from the chart's (not applied).
 DEBATE_DIFFERS_PREFIX = "element_test_debate_would_say_"
+# Ruling 15 (a): one mark per source family not searched (no registered provider) beside a
+# "potentially new" under the rule; the reader never prints that verdict without them.
+UNSEARCHED_PREFIX = "element_test_not_searched_"
 
 DecisionKind = Literal["EXISTS", "NOT_FOUND", "BELOW_FLOOR", "UNDECIDED"]
 
@@ -383,10 +386,36 @@ def floor_record(packet: AdjudicationCasePacket | Any, chart: TargetChart) -> tu
     keys = work_keys(packet)
     items = _target_items(packet, chart.target_id)
     rows = [r for r in chart.material_rows() if r.kind in GAP_KINDS]
-    by_work: dict[str, list[int]] = {}
-    for i in _floor_columns(packet, chart):
+    columns = list(_floor_columns(packet, chart))
+    # Ruling 14: a source whose compared text is the same, after white space is
+    # normalised, as another's is the same work (identical text cannot be several pieces
+    # of evidence). Joined source by source, then with the lineage keys (union-find);
+    # an empty text joins nothing.
+    parent: dict[str, str] = {}
+
+    def find(key: str) -> str:
+        while parent.setdefault(key, key) != key:
+            key = parent[key]
+        return key
+
+    def join(a: str, b: str) -> None:
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[max(ra, rb)] = min(ra, rb)
+
+    for i in columns:
         sid = chart.columns[i].source_id
-        by_work.setdefault(keys.get(sid, "source:" + sid), []).append(i)
+        key = keys.get(sid, "source:" + sid)
+        join(f"col:{i}", key)
+        text = _compared_text(items, [chart.columns[i]])
+        if text:
+            join(f"col:{i}", "text:" + text)
+    by_work: dict[str, list[int]] = {}
+    for i in columns:
+        members = sorted(
+            k for k in parent if find(k) == find(f"col:{i}") and not k.startswith(("col:", "text:"))
+        )
+        by_work.setdefault(members[0] if members else f"col:{i}", []).append(i)
     out: list[FloorWork] = []
     for work, cols in sorted(by_work.items()):
         out.append(
@@ -419,6 +448,45 @@ def floor_record(packet: AdjudicationCasePacket | Any, chart: TargetChart) -> tu
             )
         )
     return tuple(out)
+
+
+def _compared_text(items: list[CommittedComparisonView], cols: list[Column]) -> str:
+    """The text a work was compared on: every passage of its comparisons, white space
+    normalised, in a fixed order."""
+    return "\n".join(
+        sorted(
+            {
+                " ".join(str(p.text).split())
+                for col in cols
+                for x in _column_items(items, col)
+                for p in x.comparison.comparison.chain.bundle.passages
+            }
+        )
+    )
+
+
+def unsearched_only(packet: AdjudicationCasePacket | Any, target_id: str) -> tuple[str, ...] | None:
+    """Ruling 15 (a): the source families left unsearched for the target and its members
+    because no provider is registered for them, when that is the only provider or access
+    limit on it; None when anything else (a provider failure, an access failure, another
+    recorded access limit) limits it."""
+    manifest = packet.manifest
+    profile = _profile(packet, target_id)
+    scope = {target_id} | {str(m) for m in getattr(profile, "combination_members", ())}
+    if any(str(f) != "BLOCKED_NO_PROVIDER" for f in manifest.access_failures):
+        return None
+    cells = [c for c in manifest.coverage_cells if str(c.mcu_id) in scope]
+    if any(_value(c.state) == "PROVIDER_FAILURE" for c in cells):
+        return None
+    return tuple(
+        sorted(
+            {_value(c.evidence_family) for c in cells if _value(c.state) == "BLOCKED_NO_PROVIDER"}
+        )
+    )
+
+
+def _value(x: Any) -> str:
+    return str(getattr(x, "value", x))
 
 
 def floor_works(packet: AdjudicationCasePacket | Any, chart: TargetChart) -> int:
