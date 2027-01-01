@@ -42,6 +42,7 @@ It acts only in a v4 part-scope decomposition (`decomposition-a-v4` / `b-v4`). A
 - A v4 scope re-ask can no longer lose a question or an input quote silently. The cost is a possible extra re-ask, within the same three attempts.
 - **Liveness.** An answer that keeps everything is accepted at once (tested). Every required item can be met by copying it into any candidate, so no dead end exists in the rule's own terms. It can still combine with ADR-114's requirements in one answer, as ADR-140 does.
 - **Limit.** Identity is exact text. A question reworded is a loss, which is the strict side, as in ADR-140.
+- **Risk, K1 (the Mac's read, 1 Jan):** the held set is the union over every held proposal. A question that a second held proposal reworded must then be kept in both wordings, and a one-character difference costs an attempt out of the same three. This is accepted as the strict side and is measured in a later batch with the rule selected.
 
 **Batch scorer.** The frozen ADR-140 batch scorer (a61b9462) does not count PART_SCOPE_QUESTIONS_QUOTES among its retention kinds. That is ruled by the build thread on 1 Jan: ADR-142 is not in that batch, and the scorer's hash must not move. A later batch run with ADR-142 selected needs a scorer version that counts it, frozen before that batch.
 
@@ -56,6 +57,15 @@ Cloud adversarial review (1 Jan 2027, at 109ea46c): CONFORMING WITH FINDINGS, no
 - m6: framing is matched by position, not by id.
 - m7: a comment.
 - m8: more tests.
+
+## Mac's read
+
+At b653ccf3: CONFORMING WITH FINDINGS, one minor.
+- Off is byte-identical: the kit's dry run is the same at d6d6f61c and at b653ccf3.
+- On, the rule only adds refusals.
+- No dead end was found.
+- 337 tests: 325 passed and 12 skipped.
+- K1 is recorded under Consequences. It needs no code change.
 
 ## Tests
 
