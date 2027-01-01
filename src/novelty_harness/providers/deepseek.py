@@ -291,15 +291,44 @@ def _stream_completion(data: bytes, secret: str) -> dict[str, object]:
 TRANSPORT_RETRY_WAIT_SECONDS = 20.0
 
 # ADR-145 (call-time-limit-v1): the wall-clock limit on one dispatch of a Phase 1 to 6
-# task (1.5 times the slowest recorded success, 395 s). Phase 7 tasks ("phase7_...")
-# are measured, not limited, until their own figure is set.
+# task (1.5 times the slowest recorded success, 395 s). Phase 7 ("phase7_...") and
+# Phase 8 ("phase8-...") tasks are measured, not limited, until their own figure is set.
 CALL_TIME_LIMIT_SECONDS = 600.0
 CALL_TIME_LIMIT = "DEEPSEEK_CALL_TIME_LIMIT"
+
+# The Phase 1 to 6 tasks the limit applies to, by name. Any other task is timed only
+# (the side that never ends a run), and a test lists every task the code sends, so a
+# new task forces a decision.
+CALL_TIME_LIMITED_TASKS = frozenset(
+    {
+        "normalize_idea",
+        "assess_sufficiency",
+        "decompose_a",
+        "decompose_b",
+        "align_mcus",
+        "criticize_mcus",
+        "review_mcu_structure",
+        "plan_mcu_reconciliation",
+        "assess_families",
+        "plan_research",
+        "criticize_search",
+        "revise_search",
+        "map_evidence",
+        "verify_support",
+    }
+)
+CALL_TIME_TIMED_ONLY_PREFIXES = ("phase7_", "phase8-")
 
 
 def call_time_limited(task: str) -> bool:
     """ADR-145: whether a task's dispatches are limited (Phases 1 to 6 only)."""
-    return not task.startswith("phase7_")
+    return task in CALL_TIME_LIMITED_TASKS
+
+
+def call_time_limit_ready() -> bool:
+    """ADR-145: whether the installed httpx has the decoder the timed path uses (a
+    private method, so the kit's dry run and the provider's constructor both check it)."""
+    return callable(getattr(httpx.Response, "_get_content_decoder", None))
 
 
 class _CallTimeLimit(Exception):
@@ -378,6 +407,10 @@ class DeepSeekProvider:
         # ends as DEEPSEEK_CALL_TIME_LIMIT. None: the request path is as before.
         if call_time_limit_seconds is not None and call_time_limit_seconds <= 0:
             raise ValueError("call time limit must be positive")
+        if call_time_limit_seconds is not None and not call_time_limit_ready():
+            # The timed path decodes with httpx's own decoder (a private method): a
+            # version without it must fail here, before any paid call, not mid-run.
+            raise RuntimeError("call-time-limit-v1 needs httpx.Response._get_content_decoder")
         self._time_limit = call_time_limit_seconds
         self._clock = clock or time.monotonic
 

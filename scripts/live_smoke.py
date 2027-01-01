@@ -919,6 +919,16 @@ def preflight(
                 "answer recovery rules: " + ", ".join(sorted(set(recovery))),
             )
         )
+        if "call-time-limit-v1" in recovery:  # ADR-145: checked before any paid call
+            from novelty_harness.providers.deepseek import call_time_limit_ready
+
+            checks.append(
+                Check(
+                    "call_time_limit_decoder",
+                    call_time_limit_ready(),
+                    "httpx provides the content decoder the timed call path uses",
+                )
+            )
     if rules:  # ADR-125 onward; no check line by default, so the preflight is unchanged
         checks.append(
             Check(
