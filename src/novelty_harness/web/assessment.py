@@ -29,6 +29,7 @@ from novelty_harness.adjudication.disagreement_scope import (
     SET_ASIDE_FEATURES,
     SETTLED_SEPARATE,
     STRUCTURAL_SCOPE_V2,
+    TYPED_DECOMPOSITION,
     TYPED_PARTS,
 )
 from novelty_harness.adjudication.judge_no_decision import JUDGE_NO_DECISION_KEY, RECORD_NOTE
@@ -447,6 +448,24 @@ class LiveUsageJournal:
         fd = os.open(self.path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, "a") as stream:
             stream.write(json.dumps(observation_record(observation)) + "\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+
+
+class RepeatedKeysJournal:
+    """ADR-139: one line per answer read once despite repeated identical top-level keys.
+
+    Request hash and key names only, never answer text (0o600, append).
+    """
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+    def __call__(self, request_hash: str, keys: tuple[str, ...]) -> None:
+        record = {"schema_version": 1, "request_hash": request_hash, "keys": list(keys)}
+        fd = os.open(self.path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "a") as stream:
+            stream.write(json.dumps(record) + "\n")
             stream.flush()
             os.fsync(stream.fileno())
 
@@ -987,8 +1006,11 @@ async def _run_with_clients(
             "stop_after_freeze": True,
             "stop_after_freeze_source": "live-smoke per-run owner approval (ADR-105)",
         }
+    if settings.answer_recovery_names:  # ADR-139: never omitted when selected
+        run_settings["answer_recovery"] = list(settings.answer_recovery_names)
     if run_settings:
         (data_dir / "run-settings.json").write_text(json.dumps(run_settings) + "\n")
+    repeats_read_once = "duplicate-keys-identical-v1" in settings.answer_recovery_names
     provider = DeepSeekProvider(
         model_client,
         api_key=settings.api_key.get_secret_value(),
@@ -1002,6 +1024,11 @@ async def _run_with_clients(
         else None,
         # ADR-085: one resend after a transport failure, reference profile only.
         transport_retry_wait_seconds=TRANSPORT_RETRY_WAIT_SECONDS if reference_profile else None,
+        # ADR-139 (opt-in): identical repeated top-level keys read once, journalled.
+        identical_top_level_repeats=repeats_read_once,
+        on_repeated_keys=RepeatedKeysJournal(data_dir / "model-repeated-keys.jsonl")
+        if repeats_read_once
+        else None,
     )
     runners: list[SemanticRunner] = []
     audited_provider = _AuditedModelProvider(
@@ -1058,6 +1085,10 @@ async def _run_with_clients(
             recovery_dir=data_dir,
             # ADR-056: the sufficiency re-proposal guard, reference profile only.
             step_guards=reference_profile,
+            # ADR-139 (opt-in): one retry of an unreadable decomposition answer.
+            decomposition_unreadable_retry=(
+                "decomposition-unreadable-retry-v1" in settings.answer_recovery_names
+            ),
         )
         runners.append(understanding_runner)
         prepared = await PreparedUnderstanding.prepare(
@@ -1115,6 +1146,12 @@ async def _run_with_clients(
                 if reference_profile
                 and settings.decomposition_scope == "part-scope-v3"
                 and TYPED_PARTS in settings.verdict_rule_names
+                else None,
+                # ADR-140 (research rule typed-decomposition-v1 only).
+                on_typed_decomposition=understanding_runner.record_typed_decomposition
+                if reference_profile
+                and settings.decomposition_scope == "part-scope-v3"
+                and TYPED_DECOMPOSITION in settings.verdict_rule_names
                 else None,
             ),
             failure_dir=data_dir / "preparation",

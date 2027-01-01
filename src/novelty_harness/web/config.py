@@ -29,6 +29,11 @@ LIVE_SMOKE_MAX_PROBE_FULL_RUN_CALLS = 100
 LIVE_SMOKE_MAX_SEARCH_PAGE_FLOOR = 3
 
 
+# ADR-139 (Proposed): one retry of an unreadable decomposition answer; an answer whose
+# only fault is a top-level key repeated with identical copies is read once.
+ANSWER_RECOVERY_RULES = ("decomposition-unreadable-retry-v1", "duplicate-keys-identical-v1")
+
+
 class AlphaSettings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="NOVCHECK_ALPHA_", extra="forbid", frozen=True)
 
@@ -110,10 +115,26 @@ class AlphaSettings(BaseSettings):
     # DOIs, OpenAlex ids or URLs). Marked reference-profile live smoke runs only.
     source_guard: Literal["off", "source-guard-v1"] = "off"
     excluded_sources: str = ""
+    # ADR-139 (Proposed): answer recovery rules, comma-separated, each named by the
+    # approval record; reference profile only. Empty (the default) changes nothing.
+    answer_recovery: str = ""
 
     @property
     def verdict_rule_names(self) -> tuple[str, ...]:
         return tuple(sorted({r.strip() for r in self.verdict_rules.split(",") if r.strip()}))
+
+    @property
+    def answer_recovery_names(self) -> tuple[str, ...]:
+        return tuple(sorted({r.strip() for r in self.answer_recovery.split(",") if r.strip()}))
+
+    @model_validator(mode="after")
+    def bound_answer_recovery(self) -> "AlphaSettings":
+        if self.answer_recovery_names and (
+            not set(self.answer_recovery_names) <= set(ANSWER_RECOVERY_RULES)
+            or self.execution_profile != "private-alpha-reference-batch-v1"
+        ):
+            raise ValueError("answer recovery rules need the reference profile and known names")
+        return self
 
     @model_validator(mode="after")
     def bound_decomposition_scope(self) -> "AlphaSettings":
@@ -327,6 +348,7 @@ _OVERLAY_FIELDS = frozenset(
         "decomposition_scope",
         "disagreement_scope",
         "verdict_rules",
+        "answer_recovery",
         "probe_full_run_calls",
         "source_guard",
         "excluded_sources",

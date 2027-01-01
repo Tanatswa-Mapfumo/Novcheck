@@ -165,6 +165,7 @@ def apply_structural_scope(
     *,
     carry_features: bool = False,
     keep_shared_steps: bool = False,
+    steps: bool = True,
 ) -> tuple[MCUDecomposition, MCUDecomposition, tuple[StructuralSetAside, ...]]:
     """S1 and S2 as described above. With ``keep_shared_steps`` (structural-scope-v2,
     ADR-119 amendment): whenever the outcome sets aside, as steps in both readings, a
@@ -172,12 +173,15 @@ def apply_structural_scope(
     sentence, the A candidate is kept, out of S1 and S2,
     as a part and the whole scope is applied again. Kept candidates only grow, so this
     ends; at the end no such pair has left both readings (review F1: the check is on
-    the outcome, so a chain through a newly kept combination is caught too)."""
+    the outcome, so a chain through a newly kept combination is caught too).
+    ``steps=False`` (ADR-140, typed-decomposition-v1 only): S1 is not applied, S2 is
+    (the typed answer decides steps at source; a part restating the other reading's
+    whole configuration is still set aside as before)."""
     if not keep_shared_steps:
-        return _apply(left, right, carry_features, frozenset())
+        return _apply(left, right, carry_features, frozenset(), steps)
     guarded: frozenset[str] = frozenset()
     while True:
-        result = _apply(left, right, carry_features, guarded)
+        result = _apply(left, right, carry_features, guarded, steps)
         b_by_id = {c.mcu.mcu_id: c for c in right.candidates}
         dropped = {
             name: [
@@ -207,9 +211,10 @@ def _apply(
     right: MCUDecomposition,
     carry_features: bool,
     guarded: frozenset[str],
+    with_steps: bool = True,
 ) -> tuple[MCUDecomposition, MCUDecomposition, tuple[StructuralSetAside, ...]]:
     readings: dict[Reading, MCUDecomposition] = {"A": left, "B": right}
-    steps = {name: _steps(d) for name, d in readings.items()}
+    steps = {name: _steps(d) if with_steps else {} for name, d in readings.items()}
     if guarded:  # ADR-119 amendment, structural-scope-v2
         steps["A"] = {k: ids - guarded for k, ids in steps["A"].items() if ids - guarded}
     # Combinations that keep two or more members after their steps leave.

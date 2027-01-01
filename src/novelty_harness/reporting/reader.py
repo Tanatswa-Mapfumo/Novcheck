@@ -731,6 +731,85 @@ def _carried_lines(notice: BackgroundNotice | None) -> list[str]:
 _TYPED_WORDS = {"constraint": "a constraint", "benefit": "a claimed benefit", "context": "context"}
 
 
+_KIND_WORDS = {
+    "COMPONENT": "component",
+    "FUNCTION": "function",
+    "METHOD_STEP": "method step",
+    "CONTENT": "content or material",
+    "SERVICE_ELEMENT": "service element",
+}
+
+
+def _typed_split_lines(notice: BackgroundNotice | None) -> list[str]:
+    """ADR-140 (research rule typed-decomposition-v1 only): the idea's kind as each
+    reading stated it, sub-parts with their depth, behaviours and attached steps."""
+    if notice is None or notice.typed_split is None:
+        return []
+    lines = [
+        "",
+        "## How each reading split your idea",
+        "",
+        "Each reading stated what kind of idea this is and gave every part a kind. A step "
+        "the reading itself tied to listed components was attached to your idea as a "
+        "whole, not judged as a part; a step tied to none stayed a part. A behaviour "
+        "(how a part acts or must not act toward other parts) was attached the same way, "
+        "to your idea as a whole: a source showing your idea has to show it, while the "
+        "part is judged on its own statement and features. Parts beyond the limit of 8 "
+        "are sub-parts of the part named on their line: these sub-parts are judged "
+        "together with their parent as one group, so the group is harder to find as "
+        "existing; each gets its own test once the element test is built. Combinations "
+        "across two parents were not judged.",
+        "",
+    ]
+    if notice.typed_split_unreadable:
+        return [*lines, "- The record of how the idea was split could not be read."]
+    kinds = {kind for _, kind, _ in notice.typed_split}
+    if len(kinds) > 1:
+        lines.append(
+            "- The two readings stated different kinds of idea ("
+            + ", ".join(f"reading {r}: {k.lower()}" for r, k, _ in notice.typed_split)
+            + "); each reading's own split was used."
+        )
+    for reading, kind, rows in notice.typed_split:
+        lines.append(f"- Reading {reading} read it as a {kind.lower()} idea.")
+        for item, part_kind, depth, parent, behaviours, steps in rows:
+            if part_kind == "ATTACHED_STEP":
+                lines.append(
+                    f"  - {_text(item)} (a step this reading tied to the components that "
+                    f"carry it): attached to {_text(parent)}, not judged as a part of its "
+                    "own; its sentence and features are features a source has to show."
+                )
+            elif depth == 1 and parent:
+                lines.append(
+                    f"  - {_text(item)} ({_KIND_WORDS.get(part_kind, 'part')}): given as a "
+                    f"sub-part of {_text(parent)}; judged as a part of its own, since the "
+                    "reading has 8 parts or fewer in all."
+                )
+            elif part_kind in ("COMBINATION", "WHOLE_IDEA") and depth == 2:
+                lines.append(
+                    f"  - {_text(item)} (a combination): read together with "
+                    f"{_text(parent)}, where its quotes went."
+                )
+            elif depth == 2:
+                lines.append(
+                    f"  - {_text(item)} ({_KIND_WORDS.get(part_kind, 'part')}): a sub-part of "
+                    f"{_text(parent)}, depth 2."
+                )
+            elif part_kind == "WHOLE_IDEA" and (steps or behaviours):
+                lines.append(
+                    f"  - {_text(item)} (your idea as a whole): {steps} feature(s) from "
+                    f"operating steps and {behaviours} behaviour(s) attached, each a "
+                    "feature a source has to show."
+                )
+            elif behaviours:
+                lines.append(
+                    f"  - {_text(item)} ({_KIND_WORDS.get(part_kind, 'part')}): {behaviours} "
+                    "behaviour(s), attached to your idea as a whole (or kept on this part "
+                    "when it is the only one), each a feature a source has to show."
+                )
+    return lines
+
+
 def _typed_lines(notice: BackgroundNotice | None) -> list[str]:
     """ADR-130 (research rule typed-parts-v1 only): constraints, benefits and context
     kept as attributes of parts, never judged alone."""
@@ -1071,6 +1150,7 @@ def _summary(
     lines += _direct_match_lines(view)
     lines += _background_lines(background)
     lines += _structural_lines(background)
+    lines += _typed_split_lines(background)
     lines += _carried_lines(background)
     lines += _typed_lines(background)
     lines += _wording_lines(background)

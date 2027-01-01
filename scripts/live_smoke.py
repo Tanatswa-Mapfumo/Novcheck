@@ -157,6 +157,7 @@ VERDICT_RULES = (
     "stated-unknown-limits-v1",
     "stated-unknown-limits-v2",
     "structural-scope-v2",
+    "typed-decomposition-v1",
     "typed-parts-v1",
 )
 GENERAL_NOTE_RULES = ("general-note-new-only-v1", "general-note-new-only-v2")  # one at most
@@ -181,6 +182,10 @@ def _rules_conflict(rules: tuple[str, ...] | list[str]) -> bool:
 
 
 VERDICT_RULES_KEY = "NOVCHECK_ALPHA_VERDICT_RULES"
+# ADR-139 (Proposed): answer recovery rules. None by default; each one must be named by
+# the approval record under answer_recovery.
+ANSWER_RECOVERY_RULES = ("decomposition-unreadable-retry-v1", "duplicate-keys-identical-v1")
+ANSWER_RECOVERY_KEY = "NOVCHECK_ALPHA_ANSWER_RECOVERY"
 # ADR-062: the owner's per-run permission to record a failed search-plan review and
 # continue. Absent (the default): a BLOCKED review stops the run as before.
 SEARCH_REVIEW_PERMISSION_KEY = "NOVCHECK_ALPHA_SEARCH_REVIEW_FAILURE_PERMISSION"
@@ -273,6 +278,7 @@ def overrides(
     model: str = MODEL,
     source_guard: str | None = None,
     excluded_sources: tuple[str, ...] = (),
+    answer_recovery: tuple[str, ...] = (),
 ) -> dict[str, str]:
     validate_run_bounds(cap, deadline)
     if model not in MODEL_PRICES:
@@ -345,6 +351,10 @@ def overrides(
     if source_guard is not None:  # ADR-137; absent by default
         values["NOVCHECK_ALPHA_SOURCE_GUARD"] = source_guard
         values["NOVCHECK_ALPHA_EXCLUDED_SOURCES"] = ",".join(excluded_sources)
+    if answer_recovery:  # ADR-139
+        if not set(answer_recovery) <= set(ANSWER_RECOVERY_RULES):
+            raise ValueError(f"answer recovery rules must be in {ANSWER_RECOVERY_RULES}")
+        values[ANSWER_RECOVERY_KEY] = ",".join(sorted(set(answer_recovery)))
     return values
 
 
@@ -453,6 +463,7 @@ def validate_approval(
     model: str = MODEL,
     source_guard: str | None = None,
     excluded_sources: tuple[str, ...] = (),
+    answer_recovery: tuple[str, ...] = (),
 ) -> list[str]:
     """Return every mismatch between the owner approval record and this run."""
     expected: dict[str, Any] = {
@@ -562,6 +573,12 @@ def validate_approval(
     if found_rules != sorted(set(verdict_rules)):
         problems.append(
             f"verdict_rules: expected {sorted(set(verdict_rules))!r}, found {found_rules!r}"
+        )
+    # ADR-139: absent means none; each rule must be named, in sorted order.
+    found_recovery = record.get("answer_recovery", [])
+    if found_recovery != sorted(set(answer_recovery)):
+        problems.append(
+            f"answer_recovery: expected {sorted(set(answer_recovery))!r}, found {found_recovery!r}"
         )
     found_full = record.get("probe_full_run_cap")  # with the probe: named exactly
     if found_full != probe_full_run_cap or (found_full is not None and type(found_full) is not int):
@@ -888,6 +905,15 @@ def preflight(
                 + (", ".join(sorted(set(rules) & set(STATED_UNKNOWN_RULES))) or "none (refused)"),
             )
         )
+    recovery = tuple(getattr(args, "answer_recovery", None) or ())
+    if recovery:  # ADR-139; no check line by default, so the preflight is unchanged
+        checks.append(
+            Check(
+                "answer_recovery",
+                set(recovery) <= set(ANSWER_RECOVERY_RULES),
+                "answer recovery rules: " + ", ".join(sorted(set(recovery))),
+            )
+        )
     if rules:  # ADR-125 onward; no check line by default, so the preflight is unchanged
         checks.append(
             Check(
@@ -935,6 +961,7 @@ def preflight(
             model=getattr(args, "model", MODEL),
             source_guard=getattr(args, "source_guard", None),
             excluded_sources=getattr(args, "excluded_source_ids", ()),
+            answer_recovery=recovery if set(recovery) <= set(ANSWER_RECOVERY_RULES) else (),
         ).items()
     }
     checks.append(
@@ -1092,6 +1119,7 @@ def preflight(
                 model=getattr(args, "model", MODEL),
                 source_guard=getattr(args, "source_guard", None),
                 excluded_sources=getattr(args, "excluded_source_ids", ()),
+                answer_recovery=tuple(getattr(args, "answer_recovery", None) or ()),
             )
             consumed = consumed_approvals(args.evidence_root)
             digest = hashlib.sha256(args.approval_record.read_bytes()).hexdigest()
@@ -1224,8 +1252,9 @@ def summarize_job(job: Path) -> dict[str, Any]:
             "decomposition_scope",
             "disagreement_scope",
             "verdict_rules",
+            "answer_recovery",
         ):
-            if key in recorded:  # ADR-113, ADR-114, ADR-121, ADR-125
+            if key in recorded:  # ADR-113, ADR-114, ADR-121, ADR-125, ADR-139
                 summary[key] = recorded[key]
     finish = job / "finish-check-v1.json"
     if finish.is_file() and not finish.is_symlink():  # ADR-113: passed or refused
@@ -1326,6 +1355,7 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
         model=getattr(args, "model", MODEL),
         source_guard=getattr(args, "source_guard", None),
         excluded_sources=getattr(args, "excluded_source_ids", ()),
+        answer_recovery=tuple(getattr(args, "answer_recovery", None) or ()),
     )
     write_smoke_overlay(args.config, derived, values)
     settings = read_private_settings(derived)
@@ -1360,6 +1390,8 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
     }
     if settings.verdict_rule_names:  # ADR-125 onward; absent by default
         effective["verdict_rules"] = list(settings.verdict_rule_names)
+    if settings.answer_recovery_names:  # ADR-139; absent by default
+        effective["answer_recovery"] = list(settings.answer_recovery_names)
     print("effective settings: " + json.dumps(effective))
     wanted = (
         PROFILE,
@@ -1557,6 +1589,11 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     # ADR-125 onward (Proposed): a research verdict rule (repeatable); needs scoped-v1, and
     # the approval record must name every one under verdict_rules.
     parser.add_argument("--verdict-rule", action="append", choices=VERDICT_RULES, default=None)
+    # ADR-139 (Proposed): an answer recovery rule (repeatable); the approval record must
+    # name every one under answer_recovery.
+    parser.add_argument(
+        "--answer-recovery", action="append", choices=ANSWER_RECOVERY_RULES, default=None
+    )
     # ADR-062: optional owner permission identity to record a failed search-plan review
     # and continue; the approval record must name the same value under
     # search_review_failure_permission. Absent: a BLOCKED review stops the run.

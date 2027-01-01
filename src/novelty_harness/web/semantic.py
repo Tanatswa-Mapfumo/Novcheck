@@ -57,6 +57,7 @@ from novelty_harness.mcu.part_scope import (
     combination_snapshot,
     framing_faults,
     retention_faults,
+    scope_flags,
     scope_outcomes,
     summary_faults,
     validate_part_scope,
@@ -78,12 +79,38 @@ from novelty_harness.mcu.reference_prompts import (
     REFERENCE_A_VERSION,
     REFERENCE_B_VERSION,
 )
-from novelty_harness.ports.llm import LLMProvider
+from novelty_harness.mcu.typed_decomposition import (
+    CARRIER_MISPLACED,
+    CARRIER_UNKNOWN,
+    FOLD_REFUSED,
+    ONE_PARENT_NO_WHOLE,
+    ONE_PARENT_TOO_MANY,
+    QUOTE_NOT_IN_INPUT,
+    RESERVED_FEATURE_ID,
+    TOO_MANY_TOP_LEVEL,
+    TYPED_A_VERSION,
+    TYPED_B_VERSION,
+    TYPED_MESSAGES,
+    TYPED_NOT_KEPT,
+    WHOLE_IDEA_COUNT,
+    HeldAnswer,
+    TypedDecomposition,
+    idea_kind_note,
+    parent_findings,
+    plain,
+    retention_view,
+    typed_kept_faults,
+    ungrounded_ids,
+    validate_typed,
+)
+from novelty_harness.ports.llm import LLMProvider, UnreadableAnswer, UnreadableAnswerSource
 from novelty_harness.ports.models import ContextBlock, LLMCallConfig, StructuredResult
 from novelty_harness.runtime.semantic.fault_text import describe as describe_faults
 from novelty_harness.runtime.semantic.reask import (
     STEP_POLICY,
     STEP_VERDICT_CATEGORY,
+    UNREADABLE_CATEGORY,
+    UNREADABLE_NOTE,
     FactsUnreadable,
     StepVerdictChanged,
 )
@@ -258,6 +285,75 @@ class _ScopeRejection(ValueError):
     """ADR-114: the one named part-scope rejection, never a grounding waiver."""
 
 
+class _TypedRejection(ValueError):
+    """ADR-140: a named typed-answer rejection (decomposition v5 only)."""
+
+
+_TYPED_DEFAULT_NOTE = (
+    "Keep every part and every sentence; change only what the rule named here needs."
+)
+# ADR-140: each typed check's re-ask note (category, note).
+_TYPED_NOTES: dict[str, tuple[str, str]] = {
+    message: (
+        "TYPED_" + message.removeprefix("typed: ").upper().replace(" ", "_")[:48],
+        message.removeprefix("typed: ").capitalize()
+        + ". "
+        + {
+            QUOTE_NOT_IN_INPUT: "Copy each behaviour and operation sentence exactly.",
+            CARRIER_UNKNOWN: "List in carried_by only ids of COMPONENT candidates of this "
+            "answer, or leave it empty for a step no listed component carries.",
+            CARRIER_MISPLACED: "Give carried_by only on a top-level METHOD_STEP; leave it "
+            "empty everywhere else: drop the tie and keep the candidate's kind (a part is "
+            "never made a step to keep a tie).",
+            TOO_MANY_TOP_LEVEL: "Give the further parts a parent_id naming the top-level "
+            "part they belong to; never merge or drop a part, and keep every combination.",
+            WHOLE_IDEA_COUNT: "Keep every part, step and sentence as they are; give exactly "
+            "one combination with whole_idea true holding every top-level part (a step tied "
+            "to the only component is a part here, so the two need it).",
+            TYPED_NOT_KEPT: "Keep everything of your earlier answer that the refusal did not "
+            "name: every candidate under its own mcu_id, every behaviour and operation "
+            "sentence word for word (as a behaviour or an operation sentence), every "
+            "candidate's quotes, every open question and global unknown; never make a "
+            "candidate a METHOD_STEP or give it carried_by; give a parent_id or change one "
+            "only to meet the limit of 8 top-level parts, or to mend a parent that names no "
+            "top-level part.",
+            ONE_PARENT_NO_WHOLE: "Keep every part, sub-part and sentence as they are; add "
+            "the whole-idea combination (whole_idea true) holding every part.",
+            ONE_PARENT_TOO_MANY: "Give up to 8 top-level parts and the whole-idea "
+            "combination holding them; parts beyond 8 keep a parent_id naming one of them. "
+            "Never merge or drop a part, and keep every combination.",
+            RESERVED_FEATURE_ID: "Rename those features; keep their concepts.",
+            FOLD_REFUSED: "Keep every part and sentence; check that feature ids are unique "
+            "within each part and that links name features of their own part.",
+        }.get(message, _TYPED_DEFAULT_NOTE),
+    )
+    for message in TYPED_MESSAGES
+}
+_DECOMPOSITION_MODELS = (MCUDecomposition, TypedDecomposition)
+
+
+def _typed_version(task: str) -> str:
+    return TYPED_A_VERSION if task == "decompose_a" else TYPED_B_VERSION
+
+
+def _for_retention(data: JsonValue, prompt_version: str | None) -> MCUDecomposition:
+    """ADR-140: a typed answer as retention reads it (``retention_view``); others as
+    ``_as_decomposition``."""
+    if prompt_version in {TYPED_A_VERSION, TYPED_B_VERSION}:
+        text = canonical_json(data)
+        return retention_view(TypedDecomposition.model_validate_json(text, strict=True))
+    return _as_decomposition(data, prompt_version)
+
+
+def _as_decomposition(data: JsonValue, prompt_version: str | None) -> MCUDecomposition:
+    """ADR-140: an answer read as the v4 contract (a typed answer without its typed
+    fields, positions unchanged); other versions exactly as before."""
+    text = canonical_json(data)
+    if prompt_version in {TYPED_A_VERSION, TYPED_B_VERSION}:
+        return plain(TypedDecomposition.model_validate_json(text, strict=True))
+    return MCUDecomposition.model_validate_json(text, strict=True)
+
+
 class _SufficiencyRejection(ValueError):
     """Only the native duplicate-attribution rejection, never a ceiling decision."""
 
@@ -352,7 +448,10 @@ def _native_detail(
             if len(ideas) != 1:
                 return ""
             idea = CanonicalIdeaRepresentation.model_validate_json(ideas[0])
-            result = MCUDecomposition.model_validate_json(canonical_json(data), strict=True)
+            version = data.get("prompt_version") if isinstance(data, dict) else None
+            result = _as_decomposition(data, version if isinstance(version, str) else None)
+            if message in TYPED_MESSAGES:
+                return ""  # ADR-140: the note names the rule; positions are not listed
             if message == FRAMING_MESSAGE:  # ADR-114: summary faults ride along (m1)
                 return describe_faults(
                     framing_faults(result, idea) + summary_faults(result, idea),
@@ -364,6 +463,8 @@ def _native_detail(
             if message in DECOMPOSITION_RULE_ORDER and result.prompt_version in {
                 PART_SCOPE_A_VERSION,
                 PART_SCOPE_B_VERSION,
+                TYPED_A_VERSION,
+                TYPED_B_VERSION,
             }:  # ADR-116: one re-ask names the items of every rule, not only the first
                 items, rule = all_decomposition_faults(result, idea.original_input)
                 return describe_faults(items, rule, limit=None)
@@ -390,10 +491,28 @@ def _native_detail(
     return ""
 
 
+_UNREADABLE_RETRY_TASKS = frozenset({"decompose_a", "decompose_b"})  # ADR-139
+
+
 class _Capture:
     def __init__(self, provider: LLMProvider) -> None:
         self.provider = provider
         self.result: StructuredResult | None = None
+        # ADR-139: pass the provider's kept unreadable answers on (opt-in only, so
+        # without the rule no kept answer is read and nothing changes).
+        self.forward_unreadable = False
+        self.task: str | None = None  # the step of the call last sent (Mac review m1)
+
+    def unreadable_answer(self, request_hash: str) -> UnreadableAnswer | None:
+        # Mac review m1: only the two decomposition steps' kept answers are passed on;
+        # every other step's stays with the provider, unread, exactly as without the rule.
+        if (
+            not self.forward_unreadable
+            or self.task not in _UNREADABLE_RETRY_TASKS
+            or not isinstance(self.provider, UnreadableAnswerSource)
+        ):
+            return None
+        return self.provider.unreadable_answer(request_hash)
 
     @property
     def name(self) -> str:
@@ -408,6 +527,7 @@ class _Capture:
         config: LLMCallConfig,
     ) -> StructuredResult:
         self.result = None
+        self.task = task
         result = await self.provider.generate_structured(
             task=task, schema=schema, context=context, config=config
         )
@@ -501,6 +621,36 @@ def _check_native_grounding(
                 if type(error) is ValueError and str(error) in _SCOPE_NOTES:
                     raise _ScopeRejection(str(error)) from error
                 raise
+    elif task in {"decompose_a", "decompose_b"} and type(model) is TypedDecomposition:
+        # ADR-140: the typed answer is checked as v4 (grounding, graph, part scope) on its
+        # candidates as answered, then by the typed checks.
+        strategy = "INDEPENDENCE_FOCUSED" if task == "decompose_a" else "RELATIONSHIP_FOCUSED"
+        if model.prompt_version != _typed_version(task) or model.strategy != strategy:
+            return
+        originals = [block.text for block in context if block.label == "canonical_idea"]
+        if len(originals) != 1:
+            raise ValueError("decomposition requires one authoritative CIR")
+        idea = CanonicalIdeaRepresentation.model_validate_json(originals[0])
+        flat = plain(model)
+        try:
+            refuse_answered_combination_features(flat.combinations)  # ADR-128
+            validate_decomposition(flat, idea.original_input)
+        except ValueError as error:
+            if type(error) is ValueError and str(error) in _GRAPH_NOTES:
+                raise _GraphRejection(str(error)) from error
+            raise
+        try:
+            validate_part_scope(flat, idea)
+        except ValueError as error:
+            if type(error) is ValueError and str(error) in _SCOPE_NOTES:
+                raise _ScopeRejection(str(error)) from error
+            raise
+        try:
+            validate_typed(model, idea.original_input)
+        except ValueError as error:
+            if type(error) is ValueError and str(error) in _TYPED_NOTES:
+                raise _TypedRejection(str(error)) from error
+            raise
     elif task == "assess_sufficiency" and type(model) is SufficiencyReasoning:
         expected = (
             SUFFICIENCY_V2_VERSION
@@ -579,8 +729,13 @@ class AlphaSemanticRunner(SemanticRunner):
         *,
         recovery_dir: Path,
         step_guards: bool = False,
+        decomposition_unreadable_retry: bool = False,
     ) -> None:
         self.capture = _Capture(provider)
+        # ADR-139 (Proposed, opt-in): one retry of an unreadable decomposition answer
+        # (cut off, or not one JSON object), within the loop's three attempts.
+        self.decomposition_unreadable_retry = decomposition_unreadable_retry
+        self.capture.forward_unreadable = decomposition_unreadable_retry
         super().__init__(self.capture, config)
         self.recovery_dir = recovery_dir
         # ADR-056 (reference profile only): a sufficiency re-proposal may not change
@@ -600,6 +755,62 @@ class AlphaSemanticRunner(SemanticRunner):
         # ADR-130 (typed-parts-v1 only): constraints, benefits and context kept as
         # attributes. None until recorded, so other runs write no key.
         self.typed_attributes: list[dict[str, object]] | None = None
+        self.typed_decompositions: dict[str, dict[str, object]] | None = None  # ADR-140
+        self.typed_retention_exempt: dict[str, list[str]] = {}  # ADR-140
+
+    def record_typed_decomposition(self, task: str, record: dict[str, object]) -> None:
+        """ADR-140: what the fold did with one reading's typed answer."""
+        if self.typed_decompositions is None:
+            self.typed_decompositions = {}
+        self.typed_decompositions[task] = record
+        self._write_part_scope()
+
+    @staticmethod
+    def _typed_hold(
+        data: dict[str, JsonValue], error: Exception, context: Sequence[ContextBlock]
+    ) -> HeldAnswer | None:
+        """ADR-140: a rejected v5 answer as held for the next one; None if unreadable."""
+        try:
+            answer = TypedDecomposition.model_validate_json(canonical_json(data), strict=True)
+        except ValueError:
+            return None  # unreadable: nothing of it can be held
+        # Every check's findings on it, whatever refused it first (build thread ruling of
+        # 30 Dec): a candidate's permissions come from its own baseline only
+        # (typed_kept_faults). A finding that cannot be computed grants nothing.
+        idea = _context_idea(context)
+        try:
+            named = frozenset(f.mcu_id for f in scope_flags(plain(answer), idea))
+        except ValueError:
+            named = frozenset[str]()
+        nesting, bad_parent = parent_findings(answer)
+        return HeldAnswer(
+            answer,
+            str(error),
+            named,
+            ungrounded_ids(answer, idea.original_input),
+            nesting,
+            bad_parent,
+        )
+
+    def _check_typed_kept(
+        self,
+        task: str,
+        held: Sequence[HeldAnswer],
+        answer: TypedDecomposition,
+        context: Sequence[ContextBlock],
+    ) -> None:
+        """ADR-140: refuse an answer that lost something of a rejected v5 answer."""
+        kept = typed_kept_faults(held, answer, _context_idea(context).original_input)
+        if any(kind != "EXEMPT" for kind, _ in kept):
+            raise _TypedRejection(TYPED_NOT_KEPT)
+        self._record_typed_exempt(task, [item for kind, item in kept if kind == "EXEMPT"])
+
+    def _record_typed_exempt(self, task: str, items: list[str]) -> None:
+        """ADR-140: sentences of a rejected v5 answer that were not in the input (what
+        QUOTE_NOT_IN_INPUT names) and were left out of the accepted one (ids only)."""
+        if items:
+            self.typed_retention_exempt[task] = sorted(set(items))
+            self._write_part_scope()
 
     def record_typed_attributes(self, rows: list[dict[str, object]]) -> None:
         self.typed_attributes = list(rows)
@@ -630,6 +841,11 @@ class AlphaSemanticRunner(SemanticRunner):
             record["structural_set_asides"] = self.structural_set_asides
         if self.typed_attributes is not None:
             record["typed_attributes"] = self.typed_attributes
+        if self.typed_retention_exempt:  # ADR-140: only when a sentence was let go
+            record["typed_retention_exempt"] = self.typed_retention_exempt
+        if self.typed_decompositions is not None:  # ADR-140
+            record["typed_decompositions"] = self.typed_decompositions
+            record["typed_idea_kinds"] = idea_kind_note(self.typed_decompositions)
         self.recovery_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         path = self.recovery_dir / "part-scope-v1.json"
         temporary = path.with_name(path.name + ".tmp")
@@ -742,9 +958,14 @@ class AlphaSemanticRunner(SemanticRunner):
         identity = ""
         contract = ""
         # ADR-114: candidates named by a part-scope re-ask, for the retention rule.
-        scoped_run = spec.output_model is MCUDecomposition and (
+        scoped_run = spec.output_model in _DECOMPOSITION_MODELS and (
             (spec.task_name, spec.prompt_version)
-            in {("decompose_a", PART_SCOPE_A_VERSION), ("decompose_b", PART_SCOPE_B_VERSION)}
+            in {
+                ("decompose_a", PART_SCOPE_A_VERSION),
+                ("decompose_b", PART_SCOPE_B_VERSION),
+                ("decompose_a", TYPED_A_VERSION),  # ADR-140
+                ("decompose_b", TYPED_B_VERSION),
+            }
         )
         if scoped_run:
             try:
@@ -763,6 +984,8 @@ class AlphaSemanticRunner(SemanticRunner):
         named_proposals: list[str] = []  # the answers the flags' positions refer to
         named_blocks: tuple[ContextBlock, ...] = ()
         last_named: MCUDecomposition | None = None
+        # ADR-140: every rejected v5 answer, with the message that refused it.
+        typed_held: list[HeldAnswer] = []
         if spec.output_model is NormalizationDraft and spec.task_name == "normalize_idea":
             contract = (
                 "\nNative validation contract: "
@@ -773,7 +996,7 @@ class AlphaSemanticRunner(SemanticRunner):
                 "\nNative validation contract: "
                 + _SUFFICIENCY_NOTES["duplicate sufficiency attribution"][1]
             )
-        if spec.output_model is MCUDecomposition and spec.task_name in {
+        if spec.output_model in _DECOMPOSITION_MODELS and spec.task_name in {
             "decompose_a",
             "decompose_b",
         }:
@@ -790,6 +1013,9 @@ class AlphaSemanticRunner(SemanticRunner):
             )
             if spec.prompt_version in {reference, scoped}:
                 version = spec.prompt_version
+            typed = spec.output_model is TypedDecomposition  # ADR-140
+            if typed:
+                version = _typed_version(spec.task_name)
             strategy = (
                 "INDEPENDENCE_FOCUSED"
                 if spec.task_name == "decompose_a"
@@ -810,8 +1036,10 @@ class AlphaSemanticRunner(SemanticRunner):
                 )
             ]
             native_notes.extend(note for _, note in _GRAPH_NOTES.values())
-            if version == scoped:  # ADR-114; earlier versions keep identical bytes
+            if version == scoped or typed:  # ADR-114; earlier versions keep identical bytes
                 native_notes.extend(note for _, note in _SCOPE_NOTES.values())
+            if typed:  # ADR-140
+                native_notes.extend(note for _, note in _TYPED_NOTES.values())
             contract = "\nNative validation contract: " + " ".join(native_notes)
         elif spec.output_model is ReconciliationProposal and spec.task_name == "criticize_mcus":
             native_notes = [
@@ -835,6 +1063,7 @@ class AlphaSemanticRunner(SemanticRunner):
         guard_review = self.step_guards and spec.task_name == "review_mcu_structure"
         review_pinned: dict[str, tuple[bool | None, str]] = {}
         last_attempt = 3
+        unreadable_retried = False  # ADR-139: at most one per step
         for attempt in range(1, 4):
             offset = len(self.audits)
             blocks = (*context, *named_blocks, *((rejected,) if rejected is not None else ()))
@@ -869,19 +1098,33 @@ class AlphaSemanticRunner(SemanticRunner):
                     prompt_version=spec.prompt_version,
                     step_guards=self.step_guards,
                 )
-                if scoped_run and isinstance(result, MCUDecomposition):
+                if scoped_run and isinstance(result, _DECOMPOSITION_MODELS):
+                    # ADR-140: a typed answer is held as v4 holds it (no exemptions; no
+                    # typed re-ask asks a part to move).
+                    flat = plain(result) if isinstance(result, TypedDecomposition) else result
                     if flagged:
                         try:
-                            validate_retention(flagged, result, flagged_combinations)
+                            validate_retention(
+                                flagged,
+                                retention_view(result)
+                                if isinstance(result, TypedDecomposition)
+                                else flat,
+                                flagged_combinations,
+                            )
                         except ValueError as error:
                             raise _ScopeRejection(str(error)) from error
-                    self._record_part_scope(spec.task_name, scope_outcomes(flagged, result))
+                    if isinstance(result, TypedDecomposition) and typed_held:
+                        # ADR-140 (the Mac's five points, ruled 30 Dec), after ADR-114's
+                        # candidate retention, so a lost part is named as such.
+                        self._check_typed_kept(spec.task_name, typed_held, result, context)
+                    self._record_part_scope(spec.task_name, scope_outcomes(flagged, flat))
                 return result
             except (
                 SemanticOutputValidationError,
                 GroundingError,
                 _GraphRejection,
                 _ScopeRejection,
+                _TypedRejection,
                 _SufficiencyRejection,
                 _CriticRejection,
                 _AlignmentRejection,
@@ -891,6 +1134,47 @@ class AlphaSemanticRunner(SemanticRunner):
                     raise RuntimeError("native recovery invocation/audit binding failed") from error
                 audit = audits[0]
                 if audit.validation_state == "PROVIDER_FAILURE":
+                    kept = (
+                        error.unreadable
+                        if isinstance(error, SemanticOutputValidationError)
+                        else None
+                    )
+                    if (
+                        self.decomposition_unreadable_retry
+                        # The Mac's review S1: the typed answer (ADR-140) too.
+                        and spec.output_model in _DECOMPOSITION_MODELS
+                        and spec.task_name in {"decompose_a", "decompose_b"}
+                        and kept is not None
+                        and kept.kind in {"OUTPUT_LIMIT", "UNPARSABLE"}
+                        and not unreadable_retried
+                        and attempt < last_attempt
+                    ):
+                        # ADR-139: the answer is not shown; the earlier rejection (if
+                        # any) and its rejected proposal stay, so retention still holds.
+                        unreadable_retried = True
+                        self._append_recovery_row(
+                            {
+                                "policy": POLICY,
+                                "task": spec.task_name,
+                                "attempt": attempt,
+                                "max_attempts": last_attempt,
+                                "will_retry": True,
+                                "error_type": type(error).__name__,
+                                "native_category": UNREADABLE_CATEGORY,
+                                "unreadable_kind": kept.kind,
+                                "schema_issues": [],
+                                "semantic_request_hash": audit.request_hash,
+                                "provider_request_hash": audit.call.request_hash,
+                                "response_hash": audit.response_hash,
+                            }
+                        )
+                        feedback = (
+                            feedback
+                            + f"\nRecovery policy {POLICY}: the preceding answer could not "
+                            "be read; it is not shown. This is the only retry of an unreadable "
+                            f"answer. Rejection category {UNREADABLE_CATEGORY}: {UNREADABLE_NOTE}"
+                        )
+                        continue
                     raise
                 issues = (
                     _safe_schema_issues(error, spec.output_model)
@@ -902,6 +1186,8 @@ class AlphaSemanticRunner(SemanticRunner):
                     if isinstance(error, _GraphRejection)
                     else _SCOPE_NOTES
                     if isinstance(error, _ScopeRejection)
+                    else _TYPED_NOTES
+                    if isinstance(error, _TypedRejection)
                     else _SUFFICIENCY_NOTES
                     if isinstance(error, _SufficiencyRejection)
                     else _CRITIC_NOTES
@@ -914,12 +1200,26 @@ class AlphaSemanticRunner(SemanticRunner):
                     else _GROUNDING_NOTES
                 )
                 scope_detail: str | None = None
-                if scoped_run and isinstance(error, _ScopeRejection):
+                # ADR-140 (confirmation of the Mac-review delta): a typed rejection is
+                # held as a scope rejection is, so the next answer keeps every candidate
+                # of the rejected one (ADR-114 retention; it never ran after a typed
+                # re-ask before). Without the typed rule no _TypedRejection exists.
+                if scoped_run and spec.prompt_version in {TYPED_A_VERSION, TYPED_B_VERSION}:
+                    # ADR-140 (the Mac's five points): every rejected v5 answer that can be
+                    # read is held, whatever raised the rejection.
+                    held = self._typed_hold(self.capture.result.data, error, context)
+                    if held is not None:
+                        typed_held.append(held)
+                if scoped_run and isinstance(error, (_ScopeRejection, _TypedRejection)):
                     try:
                         text = canonical_json(self.capture.result.data)
-                        named = MCUDecomposition.model_validate_json(text, strict=True)
+                        named = _as_decomposition(self.capture.result.data, spec.prompt_version)
                         if str(error) == RETENTION_MESSAGE:
-                            faults = retention_faults(flagged, named, flagged_combinations)
+                            faults = retention_faults(
+                                flagged,
+                                _for_retention(self.capture.result.data, spec.prompt_version),
+                                flagged_combinations,
+                            )
                             scope_detail = describe_faults(faults, DECOMPOSITION_RULE, limit=None)
                             # Show the earlier answers those positions refer to.
                             used = sorted({f.answer for f in flagged})
@@ -946,6 +1246,11 @@ class AlphaSemanticRunner(SemanticRunner):
                                     if f.rule != "unnamed" and (f.rule, f.statement) not in known
                                 )
                             else:
+                                # ADR-140 (liveness, 30 Dec): a combination is held as
+                                # answered (as v4 holds it) and checked on the view that
+                                # reads a named parent with its sub-parts, so nesting a
+                                # member is no loss and lifting a sub-part out of a named
+                                # parent (ONE_PARENT_TOO_MANY) is no dead end.
                                 flagged_combinations.extend(
                                     combination_snapshot(named, idea, answer=number)
                                 )
@@ -1004,9 +1309,7 @@ class AlphaSemanticRunner(SemanticRunner):
                         # answer when it can be read (v4 review m3).
                         last = last_named
                         try:
-                            last = MCUDecomposition.model_validate_json(
-                                canonical_json(self.capture.result.data), strict=True
-                            )
+                            last = _as_decomposition(self.capture.result.data, spec.prompt_version)
                         except ValueError:
                             pass
                         if last is not None:

@@ -68,6 +68,87 @@ def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return result
 
 
+# ADR-139 (Proposed, opt-in): an answer whose only fault is a repeated top-level key
+# with identical copies is read once; any other duplicate stays unparsable.
+DUPLICATE_KEYS_IDENTICAL = "duplicate-keys-identical-v1"
+
+
+class _RepeatedKeys(list[tuple[str, object]]):
+    """An object's members in order, kept because a key repeats (ADR-139)."""
+
+
+def _pairs_noting_repeats(pairs: list[tuple[str, object]]) -> object:
+    keys = [key for key, _ in pairs]
+    if len(set(keys)) != len(keys):
+        return _RepeatedKeys(pairs)
+    return dict(pairs)
+
+
+def _nested_repeat(value: object) -> bool:
+    if isinstance(value, _RepeatedKeys):
+        return True
+    if isinstance(value, dict):
+        return any(_nested_repeat(item) for item in cast(dict[str, object], value).values())
+    if isinstance(value, list):
+        return any(_nested_repeat(item) for item in cast(list[object], value))
+    return False
+
+
+def parse_answer_object(
+    text: str, *, identical_top_level_repeats: bool = False
+) -> tuple[object, tuple[str, ...]]:
+    """Parse a model answer; a repeated key is refused unless ADR-139 allows it.
+
+    With ``identical_top_level_repeats`` a key repeated at the TOP level is read once
+    when every copy is the same JSON value (compared as canonical JSON); a repeat with a
+    differing copy, or a repeat inside any nested object, is still refused. Returns the
+    parsed value and the repeated keys that were read once (sorted; empty if none).
+    """
+    if not identical_top_level_repeats:
+        return json.loads(text, object_pairs_hook=_unique_object), ()
+    parsed = json.loads(
+        text, object_pairs_hook=_pairs_noting_repeats, parse_constant=_refuse_constant
+    )
+    if _non_finite(parsed):  # cloud review m1: stays UNPARSABLE, never read once
+        raise ValueError("non-finite JSON number")
+    if not isinstance(parsed, _RepeatedKeys):
+        if _nested_repeat(parsed):
+            raise ValueError("duplicate JSON field")
+        return parsed, ()
+    result: dict[str, object] = {}
+    repeated: set[str] = set()
+    for key, value in parsed:
+        if _nested_repeat(value):
+            raise ValueError("duplicate JSON field")
+        if key in result:
+            if _canonical(result[key]) != _canonical(value):
+                raise ValueError("duplicate JSON field")
+            repeated.add(key)
+            continue
+        result[key] = value
+    return result, tuple(sorted(repeated))
+
+
+def _refuse_constant(name: str) -> object:
+    raise ValueError(f"non-finite JSON constant {name}")
+
+
+def _non_finite(value: object) -> bool:
+    if isinstance(value, float):
+        return value != value or value in (float("inf"), float("-inf"))
+    if isinstance(value, _RepeatedKeys):
+        return any(_non_finite(item) for _, item in value)
+    if isinstance(value, dict):
+        return any(_non_finite(item) for item in cast(dict[str, object], value).values())
+    if isinstance(value, list):
+        return any(_non_finite(item) for item in cast(list[object], value))
+    return False
+
+
+def _canonical(value: object) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
 def _tokens(value: object) -> int | None:
     return value if type(value) is int and value >= 0 else None
 
@@ -213,6 +294,8 @@ class DeepSeekProvider:
         on_unreadable: Callable[[UnreadableAnswer], None] | None = None,
         transport_retry_wait_seconds: float | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        identical_top_level_repeats: bool = False,
+        on_repeated_keys: Callable[[str, tuple[str, ...]], None] | None = None,
     ) -> None:
         if not api_key.strip() or "\n" in api_key or "\r" in api_key:
             raise ValueError("DEEPSEEK_API_KEY is required and must be a single line")
@@ -233,6 +316,10 @@ class DeepSeekProvider:
         # could not be read is published and kept for this run, never if it contains
         # the credential. Without the observer nothing is kept (unchanged behaviour).
         self._on_unreadable = on_unreadable
+        # ADR-139 (opt-in): read an answer once when its only fault is a top-level key
+        # repeated with identical copies. False (default) refuses every repeat.
+        self._identical_repeats = identical_top_level_repeats
+        self._on_repeated_keys = on_repeated_keys  # (request hash, keys read once)
         self._unreadable: dict[str, UnreadableAnswer] = {}
         # ADR-085 (opt-in, reference profile): one resend of the identical payload
         # after a fixed wait, only for a transport failure (timeout, connection error,
@@ -542,7 +629,9 @@ class DeepSeekProvider:
             unparsable = True  # until the finished text parses as one JSON object
             if not isinstance(text, str) or not text.strip():
                 raise ValueError("missing completion text")
-            parsed: object = json.loads(text, object_pairs_hook=_unique_object)
+            parsed, repeated = parse_answer_object(
+                text, identical_top_level_repeats=self._identical_repeats
+            )
             if _contains_credential(parsed, self._key):
                 actual_model, input_tokens, output_tokens = None, None, None
                 cache_hit_tokens, cache_miss_tokens = None, None
@@ -563,6 +652,11 @@ class DeepSeekProvider:
                     status=TraceStatus.SUCCESS,
                 ),
             )
+            if repeated and self._on_repeated_keys is not None:
+                try:  # ADR-139: key names only, after the answer is checked (review m1)
+                    self._on_repeated_keys(request_hash, repeated)
+                except OSError:
+                    pass  # the journal is a record, never a reason to fail the call
         except _CredentialReflection:
             return result(failure="DEEPSEEK_CREDENTIAL_REFLECTION")
         except (ValueError, TypeError, KeyError, UnicodeError):
