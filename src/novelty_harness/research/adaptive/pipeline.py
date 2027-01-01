@@ -256,7 +256,7 @@ async def run_adaptive_research(
         else share_rule(guaranteed_searches, first_source, names)  # ADR-159
     )
     later = Tally()
-    not_accepted: dict[str, None] = {}
+    refused: dict[str, set[str]] = {}  # query: the sources that could not take it
     preflight = evaluate_coverage(plan, coverage_policy, names, review_failure=review_failure)
     providers: dict[str, NativeRetrievalProvider] = {}
     capabilities: dict[str, RetrievalCapabilities] = {}
@@ -772,10 +772,9 @@ async def run_adaptive_research(
                     if action_key(action) in other_sources and usage.provider_calls > requests:
                         not_sent -= 1
                     if usage.provider_calls > requests:
-                        not_accepted.pop(action.query_id, None)
                         sent.add(action.query_id)
-                    elif action_key(action) in failed and action.query_id not in sent:
-                        not_accepted[action.query_id] = None
+                    elif action_key(action) in failed:
+                        refused.setdefault(action.query_id, set()).add(action.provider_name or "")
                     outcome = outcomes.get((action.query_id, action.provider_name or ""))
                     if outcome is not None and outcome.complete:
                         unanswered.discard(action.query_id)
@@ -829,7 +828,12 @@ async def run_adaptive_research(
                 # What the four requests could not repair comes before any extra.
                 repair = sorted(
                     (a for a in held if a.query_id in target_of and missing(a)),
-                    key=lambda a: a.query_id not in unanswered,
+                    # A part without any result first, then a search without an answer.
+                    key=lambda a: (
+                        target_of[a.query_id or ""] in with_result
+                        or target_of[a.query_id or ""] not in plan.mcu_ids,
+                        a.query_id not in unanswered,
+                    ),
                 )
                 while repair:
                     if missing(action := repair[0]):
@@ -987,7 +991,10 @@ async def run_adaptive_research(
         if rule is not None:  # ADR-159
             waiting_steps = sum(len(queue) for queue in queues.values())
             later = later.model_copy(update={"not_run": later.not_run + waiting_steps})
-            sealed = SealedShare(rule=rule, later_steps=later, not_accepted=tuple(not_accepted))
+            nobody_took = tuple(
+                i for i, by in refused.items() if by >= set(names[intents[i].evidence_family])
+            )
+            sealed = SealedShare(rule=rule, later_steps=later, not_accepted=nobody_took)
         result = ResearchResult(
             batches=tuple(batches),
             fused_candidates=tuple(fused_all),

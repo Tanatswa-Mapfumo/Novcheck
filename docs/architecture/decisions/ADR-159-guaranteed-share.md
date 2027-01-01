@@ -17,7 +17,7 @@ With `guaranteed_searches: k`:
 2. **The order.** Turn 1 holds the first search of every part, turn 2 the second, and so on. Then come the combinations, then the extras as today, then the later steps.
 3. **Four requests are kept back** while the share runs. Only they pay for a retry or for the second source. A guaranteed search gets one retry, then the other source. The other source is asked when the search failed, and when it came back empty and its target has no result yet.
 4. **An outage.** After two searches in a row that failed because of the first source (ADR-155, point 3), the rest of the share goes to the other source first.
-5. **Right after the share**, before any extra, the other source is asked for what is still missing: a search without an answer, a target without a result, a part with titles alone (ADR-156).
+5. **Right after the share**, before any extra, the other source is asked for what is still missing: a part without a result, then a search without an answer, then a combination without a result or a part with titles alone (ADR-156).
 6. **Documents.** A guaranteed search takes its even share of the documents left. The page floor of ADR-068 does not apply to it. A search that failed so far, and a target asked and still without a result, keep a place among them for point 5.
 7. **If the share and the four requests do not fit the limits,** the run goes on and the record says so.
 
@@ -43,7 +43,7 @@ With `guaranteed_searches: k`:
 - **Complete is not good.** The record says that the small share was run. On the three test ideas the first 3 results of every query of both rounds held 1 of 19 known works. No verdict may rest on it before the three conditions in the design note hold.
 - **k is a guess** until the free measures of 2 January 2027. `docs/evaluation/first-k-searches.md` on `claude/v12-search-measures-k` holds the rule that picks it.
 - **One retry instead of two** during the share. A source that fails twice and would answer the third time is replaced.
-- **More parts can end with nothing than today when many searches come back empty or fail.** Today's schedule asks the other source for every empty first answer at once, without a limit of four. In 500 random runs with badly answering sources, 24 requests and 36 documents, the parts that ended with nothing were, with and without the share: 322 and 300 in the 437 runs where the share fits, 130 and 90 in the 63 where it does not. The record names every such part.
+- **More parts can end with nothing than today when many searches come back empty or fail.** Today's schedule asks the other source for every empty first answer at once, without a limit of four. In 500 random runs with badly answering sources, 24 requests and 36 documents, the parts that ended with nothing were, with and without the share: 314 and 300 in the 437 runs where the share fits, 130 and 90 in the 63 where it does not. The record names every such part.
 - **With more than two searches lost** during the share the four requests are used up. The rest waits until the share is done, and then depends on what is left.
 - A research request of Phase 7 would write its own record over the first. Live runs have none today. If one is added, it must keep the first.
 
@@ -60,3 +60,5 @@ With `guaranteed_searches: k`:
 Cloud review, round 1 (at 6bdbebb): CONFORMING WITH FINDINGS. Nothing changes without the setting (150 random plans, same requests, files and trace). With it, no guaranteed search was lost where the share fits (700 random runs). One material finding: a part with empty answers could end with nothing because the other searches took all documents; corrected by the place kept in point 6. Four moderate ones, corrected: a later step lost at the last request was not counted as failed; the reason of a query no source accepts was given as a limit; a refused retry was named a budget stop in the request event; the tests missed faults in what counts as an answer. Of six minors, five are corrected or stated here; the sixth is only that the JSON schema of the serialized research result now names the new field, which nothing in the code uses.
 
 Found by a recorded run down to its report, and missed by the review: the report knows a combination by another id than the plan, so it called every record with a combination unreadable. Corrected, with the ids compared in the recorded run.
+
+Round 2 (at e6fd8d13): CONFORMING, four minor findings. Taken in: a part without any result is repaired before all else, which brought the 322 parts of the random runs to 314; a query counts as not accepted only when every source for it refused. Not tested: that an incomplete answer of a later step counts as failed.

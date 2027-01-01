@@ -549,3 +549,39 @@ async def test_what_counts_as_the_answer_of_a_search(tmp_path) -> None:
         }
     )
     assert state(meaning) == "FAILED" and state(meaning, events=(sent,)) == "NOT_SENT"
+
+
+async def test_a_part_without_a_result_is_repaired_before_titles_alone(tmp_path) -> None:
+    """One request is left after the share: it goes to the part that has nothing."""
+    empty = [("openalex", f"qry_p{n}_{i}") for n in range(2, 7) for i in range(2)]
+    result, record, sent = await search(
+        tmp_path,
+        make_plan([2] * 8),
+        requests=21,
+        needs_text=True,
+        empty=empty,
+        titles_only=[("openalex", "qry_p1_0"), ("openalex", "qry_p1_1")],
+    )
+    assert record.fits and asked(sent)[20] == ("crossref", "qry_p6_0")
+    assert {c.mcu_id for b in result.batches for c in b.candidates} == set(record_ids(record))
+
+
+async def test_a_refusal_of_one_source_alone_is_not_the_reason(tmp_path, monkeypatch) -> None:
+    """The other source was never asked, because the requests were used up."""
+    real = OpenAlexRetrievalProvider.text_retrieve
+
+    async def refuse(self, *, intent, **options):
+        if intent.query_id == "qry_p8_1":
+            raise provider_error(
+                self.name, FailureCategory.CAPABILITY_MISMATCH, "cannot", intent.query_id
+            )
+        return await real(self, intent=intent, **options)
+
+    monkeypatch.setattr(OpenAlexRetrievalProvider, "text_retrieve", refuse)
+    for requests, state in ((15, ("NOT_SENT", "REQUESTS")), (24, ("ANSWERED", None))):
+        result, record, _ = await search(
+            tmp_path / str(requests), make_plan([2] * 8), requests=requests, documents=500
+        )
+        last = record.targets[7].guaranteed[1]
+        assert (last.state, last.not_sent_reason) == state
+        assert result.guaranteed_share.not_accepted == ()
