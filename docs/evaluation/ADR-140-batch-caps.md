@@ -2,7 +2,7 @@
 
 This file corrects one line of `docs/evaluation/ADR-140-marks.md`, the "Caps" line under the run settings. The marks file and the scorer stay as frozen at bd4fefee. No pass mark changes.
 
-This version replaces every figure in the first version of this file: the 1.00 USD spend stop, the 5.00 USD ceiling, 90 calls and the 640 ceiling. Those figures were replaced for two reasons:
+This version replaces every figure in the first version of this file: the 1.00 USD spend stop, the 5.00 USD ceiling, 90 calls and the 640 ceiling. It also replaces the 3600 s deadline of the marks file. Those figures were replaced for two reasons:
 
 - 9 samples at a 15-call stop can use 135 calls, more than 90 and more than the 94 left under 640. The last samples might then not be able to start.
 - A stop of 1.00 can halt a sample that has re-asks, and those samples are exactly the ones the marks measure.
@@ -50,9 +50,33 @@ The ceiling is 6.00 USD, as on the owner's card. About 3 USD is expected.
 - the samples not yet run are reported as NOT RUN, not as failed;
 - nothing starts again without the owner's own yes.
 
+## The deadline: 5400 s a sample
+
+The deadline is **5400 s** in both the flag (`--deadline-seconds`) and the record (`deadline_seconds`). That is the kit's default and its maximum (`MAX_DEADLINE_SECONDS`).
+
+3600 s can cut a sample for a reason that has nothing to do with its answer. Times from start to stop:
+
+| run | seconds |
+|---|---|
+| 29 Dec samples | 834, 3066, 2004, 781 and 901 |
+| run 17 | 1853 |
+| run 18 | 1325 |
+
+- The sample that took 3066 s used 85% of 3600 s with 10 calls. One DEEPSEEK_TIMEOUT attempt alone took 2105 s, because the 180 s timeout limits each read, not the whole call.
+- Another sample's first attempt took 1646 s.
+- A normal call takes 20 to 230 s.
+
+So one timeout plus about 13 calls, or two timeouts, would pass 3600 s.
+
+### When a sample may start
+
+The kit refuses a start unless the whole window is off-peak. The window is the deadline plus the supervisor's 600 s grace, 6000 s in all. Peak hours are Monday to Friday, 01:00-04:00 and 06:00-10:00 UTC.
+
+- The batch starts at or after **10:00 UTC on Friday 1 January 2027**. After that there is no peak until Monday 01:00 UTC.
+- The last start the kit accepts before Monday is Sunday at 23:18 UTC.
+
 ## Unchanged
 
-- 3600 s a sample.
 - Normal price only.
 - One submission for each sample record.
 - The marks file (b92cef00…) and the scorer (a61b9462…).
