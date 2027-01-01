@@ -34,16 +34,23 @@ KEPT_NOTE = (
     "or a global unknown; each quote from the input must stay a source quote of some "
     "candidate or combination, except the quotes of a candidate set aside as background."
 )
+# ADR-142 review m2: the detail's own fix line (the grounding rule's text does not apply).
+KEPT_RULE = (
+    " Fix only these items: copy each listed question, exactly as it was, into some "
+    "candidate's unresolved_questions or into global_unknowns, and each listed quote, "
+    "exactly as it was, into some candidate's or combination's source_support."
+)
 
 
 @dataclass(frozen=True)
 class HeldProposal:
     """One rejected answer as held: its number among the held proposals (1-based), the
-    answer, and the candidates named as framing in it."""
+    answer, and the positions of the candidates named as framing in it (by position,
+    so a repeated id cannot lend one candidate's naming to another: review m6)."""
 
     number: int
     answer: MCUDecomposition
-    framing_ids: frozenset[str]
+    framing_positions: frozenset[int]
 
 
 def kept_faults(
@@ -65,11 +72,9 @@ def kept_faults(
                     + ", ".join(str(j) for j in lost_q)
                     + " are no question or unknown of this answer"
                 )
-            if c.mcu.mcu_id in proposal.framing_ids:
+            if i in proposal.framing_positions:
                 continue
-            lost = [
-                j for j, q in enumerate(c.source_support) if q in original and q not in quotes
-            ]
+            lost = [j for j, q in enumerate(c.source_support) if q in original and q not in quotes]
             if lost:
                 found.append(
                     f"candidates[{i}] {where}: source_support "
@@ -77,9 +82,7 @@ def kept_faults(
                     + " are no quote of this answer"
                 )
         for i, k in enumerate(proposal.answer.combinations):
-            lost = [
-                j for j, q in enumerate(k.source_support) if q in original and q not in quotes
-            ]
+            lost = [j for j, q in enumerate(k.source_support) if q in original and q not in quotes]
             if lost:
                 found.append(
                     f"combinations[{i}] {where}: source_support "
