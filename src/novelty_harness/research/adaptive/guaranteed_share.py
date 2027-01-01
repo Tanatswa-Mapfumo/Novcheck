@@ -19,6 +19,7 @@ from novelty_harness.ports.retrieval_audit import RetrievalRequestEvent
 from novelty_harness.research.adaptive.models import ResearchAction
 from novelty_harness.research.adaptive.scheduling import round_robin_actions
 from novelty_harness.research.models import ResearchPlan, SearchIntent
+from novelty_harness.research.provider_queries import CompiledProviderQuery
 from novelty_harness.research.query_taxonomy import QueryFamily
 from novelty_harness.research.retrieval.executor import strategy_for
 from novelty_harness.research.retrieval.models import RetrievalBatch
@@ -34,6 +35,8 @@ SHARE_ORDER: Final = (
 )
 RECORD_PATH: Final = "phase4/guaranteed_share.json"
 
+PAGE_SIZE_KEYS: Final = ("per_page", "rows", "limit")  # of the sources that have a page size
+
 SearchKind = Literal["WORDS"]  # a search by meaning can later be a kind of its own
 SearchState = Literal["ANSWERED", "EMPTY", "FAILED", "NOT_SENT"]
 NotSentReason = Literal["DOCUMENTS", "REQUESTS", "TIME", "NOT_ACCEPTED"]
@@ -46,10 +49,11 @@ class KindShare(ContractModel):
 
 
 class ShareRule(ContractModel):
-    """What fixes the share before the first request."""
+    """What fixes the share before the first request. The judges see it, so its name says
+    nothing that could read as an assurance."""
 
     model_config = ConfigDict(frozen=True)
-    contract_kind: Literal["guaranteed-share-v1"] = "guaranteed-share-v1"
+    contract_kind: Literal["equal-share-v1"] = "equal-share-v1"
     part: tuple[KindShare, ...]
     combination: tuple[KindShare, ...]
     order: NonBlankText = SHARE_ORDER
@@ -88,6 +92,10 @@ class GuaranteedSearch(ContractModel):
     sent: bool
     state: SearchState
     not_sent_reason: NotSentReason | None = None
+    # The depth of its best answer, or of its tries: how many results were asked for (None
+    # when the request does not say) and how many the run took over, after the source guard.
+    results_asked: int | None = Field(default=None, ge=1)
+    results_kept: int = Field(default=0, ge=0)
 
     @model_validator(mode="after")
     def consistent(self) -> Self:
@@ -95,6 +103,10 @@ class GuaranteedSearch(ContractModel):
             self.state == "NOT_SENT"
         ):
             raise ValueError("a search that was not sent, and only that, has a reason")
+        if (self.state == "ANSWERED" and not self.results_kept) or (
+            self.state in {"EMPTY", "NOT_SENT"} and self.results_kept
+        ):
+            raise ValueError("a search's results do not agree with its state")
         return self
 
 
@@ -117,7 +129,7 @@ class TargetShare(ContractModel):
 
 class ShareRecord(ContractModel):
     model_config = ConfigDict(frozen=True)
-    contract_kind: Literal["guaranteed-share-record-v1"] = "guaranteed-share-record-v1"
+    contract_kind: Literal["equal-share-record-v1"] = "equal-share-record-v1"
     rule: ShareRule
     # Whether the share and the requests kept back fit the run's limits. Where they do not,
     # the run goes on, but no target's share counts as safe.
@@ -142,6 +154,20 @@ def share_state(searches: Sequence[GuaranteedSearch], needed: int) -> tuple[bool
         len(searches) < needed or bool(states & {"FAILED", "NOT_SENT"}),
         "EMPTY" in states and "ANSWERED" not in states,
     )
+
+
+class Answer(NamedTuple):
+    """One answer to a query's own search; the best of several is the largest."""
+
+    complete: bool
+    kept: int
+    asked: int  # 0 when the request does not say
+
+
+def results_asked(compiled: CompiledProviderQuery) -> int:
+    """How many results a request asked its source for, 0 when it does not say."""
+    sizes = [v for k in PAGE_SIZE_KEYS if type(v := compiled.params.get(k)) is int and v > 0]
+    return min(sizes, default=0)
 
 
 class PlannedShare(NamedTuple):
@@ -242,13 +268,12 @@ def share_record(
     """What became of every target's share, from sealed things alone."""
     rule = share.rule
     intents = {q.query_id: q for q in plan.intents}
-    sent: set[str] = {
-        e.compiled_query.query_id
-        for e in request_events
-        if e.attempts and "search.semantic" not in e.compiled_query.params
-    }
-    # A complete answer of a query's own search: True once one of them kept a result.
-    answers: dict[str, bool] = {}
+    sent: dict[str, list[int]] = {}  # with what each request asked for
+    for event in request_events:
+        compiled = event.compiled_query
+        if event.attempts and "search.semantic" not in compiled.params:
+            sent.setdefault(compiled.query_id, []).append(results_asked(compiled))
+    answers: dict[str, list[Answer]] = {}  # to a query's own search
     first: set[tuple[str, str]] = set()  # later ones are further pages
     for batch in batches:
         for compiled in batch.compiled_queries:
@@ -259,16 +284,24 @@ def share_record(
                 and (batch.provider_name, query.query_id) not in first
             ):
                 first.add((batch.provider_name, query.query_id))
-                if not batch.complete:
-                    continue
-                kept = bool(batch.candidates)
-                answers[query.query_id] = answers.get(query.query_id, False) or kept
+                answers.setdefault(query.query_id, []).append(
+                    Answer(batch.complete, len(batch.candidates), results_asked(compiled))
+                )
     reason = _reason(usage, limits)
 
     def state(query_id: str) -> SearchState:
-        if query_id in answers:
-            return "ANSWERED" if answers[query_id] else "EMPTY"
+        best = max(answers.get(query_id, ()), default=None)
+        if best is not None and best.complete:
+            return "ANSWERED" if best.kept else "EMPTY"
         return "FAILED" if query_id in sent else "NOT_SENT"
+
+    def depth(query_id: str) -> tuple[int | None, int]:
+        """(results asked for, results kept) of the best answer; of a search without one,
+        the smallest request."""
+        best = max(answers.get(query_id, ()), default=None)
+        if best is not None:
+            return best.asked or None, best.kept
+        return min(sent.get(query_id, ()), default=0) or None, 0
 
     def target(planned: PlannedShare) -> TargetShare:
         searches = tuple(
@@ -282,6 +315,8 @@ def share_record(
                 else "NOT_ACCEPTED"
                 if i in share.not_accepted
                 else reason,
+                results_asked=depth(i)[0],
+                results_kept=depth(i)[1],
             )
             for i in planned.guaranteed
         )

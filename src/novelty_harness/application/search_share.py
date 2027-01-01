@@ -18,6 +18,7 @@ from novelty_harness.reporting.search_share_notice import (
     SearchShareNotice,
     ShareCounts,
     ShareRow,
+    ShareSearch,
 )
 from novelty_harness.research.adaptive.guaranteed_share import (
     RECORD_PATH,
@@ -57,7 +58,7 @@ def search_share_notice(
             plan is None
             or result is None
             or limits is None
-            or (share := result.guaranteed_share) is None
+            or (share := result.equal_share) is None
         ):
             raise ValueError("the sealed result names no guaranteed share")
         record = share_record(
@@ -95,7 +96,10 @@ def reader_notice(
                 target_id=named.get(t.target_id, t.target_id),
                 combination=t.target_kind == "COMBINATION",
                 required=t.required,
-                searches=tuple((s.state, s.not_sent_reason or "") for s in t.guaranteed),
+                searches=tuple(
+                    ShareSearch(s.state, s.not_sent_reason or "", s.results_asked, s.results_kept)
+                    for s in t.guaranteed
+                ),
                 extras=_counts(t.extras),
                 cut_short=t.cut_short,
                 nothing_found=t.nothing_found,

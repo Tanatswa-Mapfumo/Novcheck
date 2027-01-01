@@ -1380,7 +1380,7 @@ def _share_lines(view: _View, notice: SearchShareNotice) -> list[str]:
             "search of every part as cut short. [C]"
         ]
     searches = [s for t in rows for s in t.searches]
-    answered = sum(state in {"ANSWERED", "EMPTY"} for state, _ in searches)
+    answered = sum(s.state in {"ANSWERED", "EMPTY"} for s in searches)
     lines = [
         f"- {notice.part_searches} searches were guaranteed for each part"
         + (
@@ -1391,6 +1391,22 @@ def _share_lines(view: _View, notice: SearchShareNotice) -> list[str]:
         + f". {answered} of {_count(sum(t.required for t in rows), 'search', 'searches')} "
         "were run and answered. [C]"
     ]
+    fewest: dict[int, list[str]] = {}
+    for row in rows:
+        allowed = [s.asked or 0 for s in row.searches if s.state != "NOT_SENT"]
+        if allowed:
+            name = _quote(view.scope_label(row.target_id))
+            fewest.setdefault(min(allowed), []).append(name)
+    if fewest:
+        lines.append(
+            "- An answered search is not a full search: each reads only the first results. The "
+            "fewest results that one of these searches was allowed: "
+            + "; ".join(
+                f"{number or 'not known'} for {', '.join(fewest[number])}"
+                for number in sorted(fewest)
+            )
+            + ". [C]"
+        )
     if not notice.fits:
         lines.append(
             "- The limits of this run were too small for these searches and a reserve for "
@@ -1452,8 +1468,13 @@ def _share_table(view: _View, notice: SearchShareNotice) -> list[str]:
     ]
     for row in rows:
         cells = [
-            _SEARCH_STATE[state] + (f" ({_NOT_SENT[reason]})" if reason else "")
-            for state, reason in row.searches
+            _SEARCH_STATE[s.state]
+            + (
+                f" ({_NOT_SENT[s.reason]})"
+                if s.reason
+                else f" ({s.kept} kept of {s.asked or 'an unknown number'} allowed)"
+            )
+            for s in row.searches
         ]
         cells += ["not planned"] * (row.required - len(cells))
         out.append(

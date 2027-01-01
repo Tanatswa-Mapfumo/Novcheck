@@ -16,12 +16,19 @@ class ShareCounts:
 
 
 @dataclass(frozen=True)
+class ShareSearch:
+    state: str
+    reason: str = ""  # why it was not sent
+    asked: int | None = None  # results asked for, None when nothing tells
+    kept: int = 0
+
+
+@dataclass(frozen=True)
 class ShareRow:
     target_id: str
     combination: bool
     required: int
-    # One entry a guaranteed search: its state, and why it was not sent ("" when it was).
-    searches: tuple[tuple[str, str], ...]
+    searches: tuple[ShareSearch, ...]
     extras: ShareCounts
     cut_short: bool
     nothing_found: bool

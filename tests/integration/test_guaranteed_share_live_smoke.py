@@ -80,7 +80,7 @@ def test_the_counts_come_from_the_sealed_result_and_the_file_agrees(job) -> None
     assert "ADR-159" in settings["guaranteed_searches_source"]
     folder, found = notice(job)
     assert found is not None and found.confirmed
-    kinds = [(t.combination, [state for state, _ in t.searches]) for t in found.rows]
+    kinds = [(t.combination, [s.state for s in t.searches]) for t in found.rows]
     # The ids are the report's own, also a combination's.
     frozen = json.loads((folder / "phase7" / "frozen-export.json").read_text())["frozen"]
     assert {t.target_id for t in found.rows} == {f["target_id"] for f in frozen["target_findings"]}

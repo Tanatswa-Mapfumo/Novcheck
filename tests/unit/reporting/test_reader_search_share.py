@@ -31,18 +31,20 @@ def report_shape(report_case, ir_case):
     return compiled_shape(build_ir(report_case, ir_case), ir_case)
 
 
-def search(number, state):
+def search(number, state, asked=4):
     return GuaranteedSearch(
         kind="WORDS",
         query_id=f"qry_{number}",
         sent=state != "NOT_SENT",
         state=state,
         not_sent_reason="DOCUMENTS" if state == "NOT_SENT" else None,
+        results_asked=None if state == "NOT_SENT" else asked,
+        results_kept=3 if state == "ANSWERED" else 0,
     )
 
 
-def target(name, *states, combination=False, extras=(1, 0, 3)):
-    searches = tuple(search(i, s) for i, s in enumerate(states))
+def target(name, *states, combination=False, extras=(1, 0, 3), asked=(4, 4)):
+    searches = tuple(search(i, s, n) for i, (s, n) in enumerate(zip(states, asked, strict=False)))
     needed = 1 if combination else 2
     cut_short, nothing_found = share_state(searches, needed)
     return TargetShare(
@@ -80,20 +82,30 @@ def test_without_the_setting_no_byte_changes(report_shape) -> None:
 
 def test_the_exact_sentences(report_shape) -> None:
     ids = [f.target_id for f in report_shape.ir.target_findings]
-    rows = [target(i, "ANSWERED", "ANSWERED") for i in ids]
-    rows.append(target("combox", "EMPTY", combination=True, extras=(0, 0, 0)))
+    rows = [target(i, "ANSWERED", "ANSWERED", asked=(4, 3)) for i in ids]
+    rows.append(target("combox", "EMPTY", combination=True, extras=(0, 0, 0), asked=(1,)))
     summary, evidence = told(report_shape, reader_notice(record(*rows), {}, confirmed=True))
     total = 2 * len(ids) + 1
+    (line,) = [x for x in summary if "fewest results" in x]
+    labels = line.partition("; 3 for ")[2].removesuffix(". [C]")
+    assert labels.count('"') == 2 * len(ids)  # every part once, by its own wording
     assert summary == [
         "- 2 searches were guaranteed for each part and 1 for each combination. "
         f"{total} of {total} searches were run and answered. [C]",
+        "- An answered search is not a full search: each reads only the first results. The "
+        'fewest results that one of these searches was allowed: 1 for "combox"; 3 for '
+        f"{labels}. [C]",
         "- The guaranteed searches that were answered found nothing, which can also be due to "
         'their wording, for: "combox". [C]',
         f"- Beyond these, {3 * len(ids)} planned searches and 9 later steps (more results, "
         "citations, searches by meaning) were not run. [C]",
         "- Of those that were run, 0 planned searches and 1 later step failed. [C]",
     ]
-    assert "| combox | answered, nothing found | 0 answered, 0 failed, 0 not run |" in evidence
+    assert any(
+        "| answered (3 kept of 4 allowed); answered (3 kept of 3 allowed) |" in x for x in evidence
+    )
+    nothing = "answered, nothing found (0 kept of 1 allowed)"
+    assert f"| combox | {nothing} | 0 answered, 0 failed, 0 not run |" in evidence
     assert "Later steps of the whole run: 0 answered, 1 failed, 9 not run." in evidence
 
 
@@ -113,8 +125,18 @@ def test_what_went_wrong_is_named(report_shape) -> None:
     (line,) = [x for x in summary if "incomplete for" in x]
     assert '"combox"' in line and line.count('"') == 4
     assert "missing or says something else" in summary[-1]
-    assert any("| failed; not run (no documents left) |" in x for x in evidence)
+    assert any(
+        "| failed (0 kept of 4 allowed); not run (no documents left) |" in x for x in evidence
+    )
     assert any("| combox | not planned |" in x for x in evidence)
+
+
+def test_a_depth_nothing_tells_is_called_unknown(report_shape) -> None:
+    ids = [f.target_id for f in report_shape.ir.target_findings]
+    rows = [target(i, "ANSWERED", "ANSWERED", asked=(None, 5)) for i in ids]
+    summary, evidence = told(report_shape, reader_notice(record(*rows), {}, confirmed=True))
+    assert any("was allowed: not known for " in x for x in summary)
+    assert any("answered (3 kept of an unknown number allowed)" in x for x in evidence)
 
 
 def test_a_lost_record_or_one_of_other_parts_is_never_left_unsaid(report_shape) -> None:
@@ -135,7 +157,7 @@ class Broken:
 class Unshared:
     def load_phase7_context(self, *_args, **_kwargs):
         manifest = SimpleNamespace(
-            research_plan=1, budget_limits=1, research_result=SimpleNamespace(guaranteed_share=None)
+            research_plan=1, budget_limits=1, research_result=SimpleNamespace(equal_share=None)
         )
         return SimpleNamespace(manifest=manifest)
 

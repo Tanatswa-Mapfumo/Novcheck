@@ -122,15 +122,15 @@ class ResearchResult(ContractModel):
     limitations: tuple[str, ...]
     # ADR-159: every target's guaranteed share of searches; left out of the serialized
     # result when the run had none (default runs byte-identical).
-    guaranteed_share: SkipJsonSchema[SealedShare | None] = None
+    equal_share: SkipJsonSchema[SealedShare | None] = None
 
     @model_serializer(mode="wrap")
     def _omit_no_share(
         self, handler: SerializerFunctionWrapHandler, info: SerializationInfo
     ) -> dict[str, object]:
         data = handler(self)
-        if self.guaranteed_share is None:
-            data.pop("guaranteed_share", None)
+        if self.equal_share is None:
+            data.pop("equal_share", None)
         return data
 
 
@@ -1028,7 +1028,7 @@ async def run_adaptive_research(
                     else (first_source_limitation(first_source, not_sent, first_source_needs_text),)
                 ),
             ),
-            guaranteed_share=sealed,
+            equal_share=sealed,
         )
         share: ShareRecord | None = None
         if sealed is not None:  # ADR-159

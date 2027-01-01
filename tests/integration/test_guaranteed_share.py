@@ -213,7 +213,7 @@ async def search(
     # A later reader gets the same record from what the run sealed, after a round trip.
     sealed = ResearchResult.model_validate_json(result.model_dump_json())
     again = share_record(
-        share=sealed.guaranteed_share,
+        share=sealed.equal_share,
         plan=ResearchPlan.model_validate_json(plan.model_dump_json()),
         batches=sealed.batches,
         request_events=sealed.request_events,
@@ -221,6 +221,11 @@ async def search(
         limits=limits,
     )
     assert again == record
+    for s in (s for t in record.targets for s in t.guaranteed):
+        sizes = [size for _, query, size in sent if query == s.query_id]
+        assert s.results_asked in sizes if sizes else s.results_asked is None
+        assert s.results_kept <= (s.results_asked or 0)
+    assert "guarant" not in json.dumps(result.model_dump(mode="json")["equal_share"])
     assert result.budget_usage.provider_calls == len(sent) <= requests
     return result, record, sent
 
@@ -409,12 +414,36 @@ async def test_titles_alone_are_repaired_after_the_share(tmp_path) -> None:
 async def test_without_the_setting_nothing_is_written_or_sealed(tmp_path) -> None:
     plan = make_plan([3] * 3)
     off, _, _ = await search(tmp_path / "off", plan, k=None)
-    assert "guaranteed_share" not in off.model_dump()
-    assert "guaranteed_share" not in json.loads(off.model_dump_json())
+    assert "equal_share" not in off.model_dump()
+    assert "equal_share" not in json.loads(off.model_dump_json())
     on, record, _ = await search(tmp_path / "on", plan, k=3)
-    (kinds,) = json.loads(on.model_dump_json())["guaranteed_share"]["rule"]["part"]
+    (kinds,) = json.loads(on.model_dump_json())["equal_share"]["rule"]["part"]
     assert (kinds["kind"], kinds["searches"]) == ("WORDS", 3)
     assert all(t.required == 3 and not t.cut_short for t in record.targets)
+
+
+async def test_a_search_that_could_read_one_result_says_so(tmp_path) -> None:
+    _, record, sent = await search(tmp_path, make_plan([2] * 8), documents=17)
+    assert record.fits and all(not t.cut_short for t in record.targets)
+    allowed = [s.results_asked for t in record.targets for s in t.guaranteed]
+    assert sorted(allowed) == sorted(size for _, query, size in sent if query != "meaning")
+    assert min(allowed) == 1
+    assert all(s.results_kept == s.results_asked for t in record.targets for s in t.guaranteed)
+
+
+async def test_the_depth_is_that_of_the_answer_not_of_a_failed_or_empty_try(tmp_path) -> None:
+    _, record, sent = await search(
+        tmp_path,
+        make_plan([2] * 3),
+        empty=[("openalex", "qry_p1_0"), ("openalex", "qry_p1_1")],
+        down=[("openalex", "qry_p2_0"), ("crossref", "qry_p2_0")],
+    )
+    of = {s.query_id: s for t in record.targets for s in t.guaranteed}
+    size = {(source, query): n for source, query, n in sent}
+    assert of["qry_p1_0"].state == "ANSWERED"
+    assert of["qry_p1_0"].results_asked == size["crossref", "qry_p1_0"]
+    assert of["qry_p2_0"].state == "FAILED" and of["qry_p2_0"].results_kept == 0
+    assert of["qry_p2_0"].results_asked == min(n for _, query, n in sent if query == "qry_p2_0")
 
 
 async def test_two_runs_are_the_same(tmp_path) -> None:
@@ -517,7 +546,7 @@ async def test_what_counts_as_the_answer_of_a_search(tmp_path) -> None:
 
     def state(*batches, events=tuple(events)) -> str:
         record = share_record(
-            share=result.guaranteed_share,
+            share=result.equal_share,
             plan=plan,
             batches=[*rest, *batches],
             request_events=[*others, *events],
@@ -584,4 +613,4 @@ async def test_a_refusal_of_one_source_alone_is_not_the_reason(tmp_path, monkeyp
         )
         last = record.targets[7].guaranteed[1]
         assert (last.state, last.not_sent_reason) == state
-        assert result.guaranteed_share.not_accepted == ()
+        assert result.equal_share.not_accepted == ()

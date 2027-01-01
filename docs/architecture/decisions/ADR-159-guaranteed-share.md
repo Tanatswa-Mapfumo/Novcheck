@@ -23,17 +23,19 @@ With `guaranteed_searches: k`:
 
 ## The record
 
-`phase4/guaranteed_share.json` holds for every part and combination: each guaranteed search with its state (answered, empty, failed, not sent and why), whether the target is cut short, whether nothing was found, and the counts of its extras.
+`phase4/guaranteed_share.json` holds for every part and combination: each guaranteed search with its state (answered, empty, failed, not sent and why) and its depth (how many results were asked for, how many were kept after the source guard), whether the target is cut short, whether nothing was found, and the counts of its extras.
 
 - **Cut short**: fewer guaranteed searches than the rule asks, or one of them failed or was not sent. A combination for which the planner wrote no query is cut short.
 - **Nothing found**: the answers that came were all empty.
 - A search answered on its retry or by the other source is answered.
 
-**Sealed** in the research result, as `guaranteed_share`: k by kinds, the order rule, the requests kept back, the first source, the families that had a source, three counts of later steps (sent, failed, not run), and the guaranteed queries no source could take as a request (normally none). The last two cannot be worked out from anything else, so they are sealed too. A reader of the sealed result alone needs one more thing: the plan names a combination by its own id, the findings by the id of its comparison. Everything in the record follows from the sealed plan, result and limits by one function, `share_record`.
+**Sealed** in the research result, as `equal_share` (`equal-share-v1`; the judges see it, and "guaranteed" could read as an assurance): k by kinds, the order rule, the requests kept back, the first source, the families that had a source, three counts of later steps (sent, failed, not run), and the guaranteed queries no source could take as a request (normally none). The last two cannot be worked out from anything else, so they are sealed too. A reader of the sealed result alone needs one more thing: the plan names a combination by its own id, the findings by the id of its comparison. Everything in the record follows from the sealed plan, result and limits by one function, `share_record`.
 
 **The report prints only what it works out again** from the Phase 7 context. The file is compared, never printed. If it is missing or differs, the report says so; if nothing can be worked out, it says to treat every part as cut short.
 
-**No verdict code reads the record.** Gate B keeps its run-wide mark.
+**The report names the depth.** Beside "N of M searches were run and answered" it says, for every part and combination, the fewest results that one of its guaranteed searches was allowed, and that an answered search is not a full search. Appendix C gives both numbers for every search.
+
+**No verdict code reads the record.** Gate B keeps its run-wide mark. A later change that lets a verdict read it (step B of the design note) needs a condition on depth as well as on the count: with 36 documents and sixteen guaranteed searches a search can be allowed two results, with more targets one, and it still counts as answered.
 
 **What the judges see more than before** when the setting is on: the sealed field above, a few hundred characters, in the line of other research result fields. Not the record. The report's uncertainty entries show the whole research result and so this field too.
 
@@ -64,3 +66,5 @@ Found by a recorded run down to its report, and missed by the review: the report
 Round 2 (at e6fd8d13): CONFORMING, four minor findings. Taken in: a part without any result is repaired before all else, which brought the 322 parts of the random runs to 314; a query counts as not accepted only when every source for it refused. Not tested: that an incomplete answer of a later step counts as failed.
 
 Found after round 3 by comparing the messages of the known failing architecture tests with those of the base: the reporting package imported the search code, hidden behind a violation that is older than this work. The report now gets plain data (`reporting/search_share_notice.py`), worked out in `application/search_share.py`. The sentences did not change.
+
+The second reader's read (at 36a2dd82): CONFORMING WITH FINDINGS, nothing blocking. Taken in: the depth of every search, in the record and the report (F1); the neutral name of the sealed field (F4).
