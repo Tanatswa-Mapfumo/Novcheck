@@ -28,10 +28,15 @@ A_WHOLE = "The purifier cleans water at home."
 B_WHOLE = "The purifier never runs dry."
 
 
-def _readings(b_statement: str = B_WHOLE, extra: list[dict[str, Any]] | None = None):
+def _readings(
+    b_statement: str = B_WHOLE,
+    extra: list[dict[str, Any]] | None = None,
+    before: list[dict[str, Any]] | None = None,
+):
     a = _shape("AS_ANSWERED", "INDEPENDENCE_FOCUSED")
     b = _shape("AS_ANSWERED", "RELATIONSHIP_FOCUSED")
     b["combinations"] = [
+        *(before or []),
         combo("comb_whole_b", ["mcu_pump", "mcu_filter"], [b_statement], whole=True),
         *(extra or []),
     ]
@@ -72,7 +77,7 @@ def _built(a, b, rule: bool, pair: bool = False):
             r["output_group_ids"] = group_of[owner]
         used.update(r["output_group_ids"])
     plan["groups"] = [g for g in plan["groups"] if g["group_id"] in used]
-    ids = (whole_idea_ids(a), whole_idea_ids(b)) if rule else None
+    ids = (whole_idea_ids(fold(a)[1]), whole_idea_ids(fold(b)[1])) if rule else None
     built = construct_reconciliation(
         cir, inventory, ReconciliationPlanV1.model_validate(plan), whole_idea=ids
     )
@@ -104,7 +109,7 @@ def test_off_is_byte_identical_to_no_rule_and_to_a_rule_with_nothing_to_fold():
     a, b = _readings()
     readings = [fold(m)[0] for m in (a, b)]
     # a reading with no named whole-idea combination: nothing folds
-    assert whole_idea_fold(*readings, (frozenset(), whole_idea_ids(b))) is None
+    assert whole_idea_fold(*readings, (frozenset(), whole_idea_ids(fold(b)[1]))) is None
     assert whole_idea_fold(*readings, None) is None
 
 
@@ -112,10 +117,10 @@ def test_two_named_whole_idea_combinations_in_one_reading_fold_nothing():
     a, b = _readings()
     readings = [fold(m)[0] for m in (a, b)]
     # an id the reading does not hold is not counted
-    loose = (whole_idea_ids(a), frozenset({"comb_whole_b", "comb_absent"}))
+    loose = (whole_idea_ids(fold(a)[1]), frozenset({"comb_whole_b", "comb_absent"}))
     assert whole_idea_fold(*readings, loose) == WholeIdeaFold("comb_whole", "comb_whole_b")
     readings[1] = _with_pair(readings[1])
-    two = (whole_idea_ids(a), frozenset({"comb_whole_b", "comb_pair"}))
+    two = (whole_idea_ids(fold(a)[1]), frozenset({"comb_whole_b", "comb_pair"}))
     assert whole_idea_fold(*readings, two) is None
 
 
@@ -176,3 +181,14 @@ def test_the_rule_needs_the_typed_decomposition_everywhere_it_is_named():
 
     with pytest.raises(ValueError, match="needs the typed decomposition"):
         UnderstandingComponents(None, whole_idea_fold=True)  # type: ignore[arg-type]
+
+
+def test_the_ids_are_those_that_stand_after_the_typed_fold():
+    """Separate review, finding 1: an ordinary combination on the same members listed
+    before the whole idea gives the standing combination its id; the fold still joins."""
+    pair = combo("comb_pair_b", ["mcu_pump", "mcu_filter"], [B_WHOLE])
+    a, b = _readings(before=[pair])
+    assert whole_idea_ids(fold(b)[1]) == frozenset({"comb_pair_b"})
+    built, _, _ = _built(a, b, rule=True)
+    (joined,) = built.combinations
+    assert joined.source_support == (A_WHOLE, B_WHOLE)

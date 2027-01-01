@@ -33,7 +33,7 @@ from novelty_harness.mcu.reference_models import ReconciliationConstructionV1
 from novelty_harness.mcu.structural_scope import apply_structural_scope
 from novelty_harness.mcu.typed_decomposition import typed_record
 from novelty_harness.mcu.typed_parts import apply_typed_parts
-from novelty_harness.mcu.whole_idea_fold import whole_idea_ids
+from novelty_harness.mcu.whole_idea_fold import WholeIdeaIds, whole_idea_ids
 from novelty_harness.runtime.artifacts.writer import RunArtifactWriter
 from novelty_harness.runtime.semantic.structured import SemanticRunner
 from novelty_harness.runtime.tracing.hashing import canonical_hash
@@ -240,7 +240,7 @@ class UnderstandingComponents:
                 self.on_typed_decomposition(
                     "decompose_a", typed_record(reading_a.typed_answer, reading_a.typed_rows)
                 )
-                self.whole_idea_ids.append(whole_idea_ids(reading_a.typed_answer))
+                self.whole_idea_ids.append(whole_idea_ids(reading_a.typed_rows))
         else:
             self.decomposition_a = await decomposer_a(self.runner).decompose_result(
                 idea.model_copy(deep=True)
@@ -255,7 +255,7 @@ class UnderstandingComponents:
                 self.on_typed_decomposition(
                     "decompose_b", typed_record(reading_b.typed_answer, reading_b.typed_rows)
                 )
-                self.whole_idea_ids.append(whole_idea_ids(reading_b.typed_answer))
+                self.whole_idea_ids.append(whole_idea_ids(reading_b.typed_rows))
         else:
             self.decomposition_b = await decomposer_b(self.runner).decompose_result(
                 idea.model_copy(deep=True)
@@ -302,6 +302,13 @@ class UnderstandingComponents:
             def record_reference(name: str, value: ContractModel) -> None:
                 self._pending.append((name, value))
 
+            # ADR-147: the fold's argument is passed only when the rule is selected, so
+            # the call without it is exactly as before.
+            fold_kwargs: dict[str, WholeIdeaIds] = (
+                {"whole_idea": (self.whole_idea_ids[0], self.whole_idea_ids[1])}
+                if self.whole_idea_fold and len(self.whole_idea_ids) == 2
+                else {}
+            )
             reconciled = await reconcile_reference_decompositions(
                 idea,
                 left,
@@ -310,9 +317,7 @@ class UnderstandingComponents:
                 runner=self.runner,
                 on_artifact=record_reference,
                 combination_links_rule5=self.combination_links_rule5,
-                whole_idea=(self.whole_idea_ids[0], self.whole_idea_ids[1])
-                if self.whole_idea_fold and len(self.whole_idea_ids) == 2
-                else None,
+                **fold_kwargs,
             )
         else:
             reconciled = await reconcile_decompositions(

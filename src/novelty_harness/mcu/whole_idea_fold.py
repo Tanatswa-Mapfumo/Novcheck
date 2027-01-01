@@ -23,7 +23,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 
 from novelty_harness.mcu.models import CombinationCandidate, MCUDecomposition
-from novelty_harness.mcu.typed_decomposition import TypedDecomposition
+from novelty_harness.mcu.typed_decomposition import TypedRow
 
 WHOLE_IDEA_FOLD = "whole-idea-fold-v1"
 
@@ -46,9 +46,12 @@ class WholeIdeaFold:
 WholeIdeaIds = tuple[frozenset[str], frozenset[str]]
 
 
-def whole_idea_ids(answer: TypedDecomposition) -> frozenset[str]:
-    """The ids of a typed answer's whole-idea combinations (one in an accepted answer)."""
-    return frozenset(k.combination.combination_id for k in answer.combinations if k.whole_idea)
+def whole_idea_ids(rows: Iterable[TypedRow]) -> frozenset[str]:
+    """The ids of the whole-idea combinations that STAND in the folded reading (one in an
+    accepted answer). Read from the typed fold's rows, not from the answer: when the typed
+    fold joins the whole idea with an earlier combination on the same members, the one
+    that stands keeps the earlier combination's id (separate review, finding 1)."""
+    return frozenset(r.item_id for r in rows if r.kind == "WHOLE_IDEA" and r.depth == 1)
 
 
 def whole_idea_fold(

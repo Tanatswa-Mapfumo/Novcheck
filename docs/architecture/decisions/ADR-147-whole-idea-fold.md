@@ -21,6 +21,8 @@ With `whole-idea-fold-v1`, when each reading has exactly one whole-idea combinat
 
 Both source combinations lead to it in the combination lineage. The native check that no meaningful combination is lost (`validate_criticism`) accepts the joined combination for either source combination only when it holds that combination's members, links, features and quotes, and that combination's statement lies inside one of its quotes; so nothing of either reading is lost, and a fold that drops anything is refused. The structure review is checked the same way. A fold that would give an id equal to another combination's is an internal fault and is never re-asked.
 
+The whole-idea ids are those of the combinations that stand in each folded reading (the typed fold's rows of kind WHOLE_IDEA at depth 1), not the ids in the model's answer: when the typed fold joins the whole idea with an earlier combination on the same members, the one that stands keeps the earlier id (separate review, finding 1).
+
 Nothing is folded when the rule is not named, when either reading has no whole-idea combination or more than one, or for any other combination (a combination with the same members that is not a whole-idea combination stays separate). In those cases the code paths and calls are the same as without the rule.
 
 ## Measure (0 calls, on the typed batch's pack)
@@ -43,6 +45,8 @@ The rule alone does not bring the two longest samples under the limit of 8 (9 to
 ## Consequences
 
 - One target fewer for the same idea in most typed runs, and a single whole-idea verdict instead of two that can disagree.
+- Limit (separate review, finding 2): the rule changes the construction and the lost-combination check only. The disagreement step (`derive_reconciliation_result`) still compares the two readings' original combinations, so when both whole ideas cover the same members but give different links, a combination disagreement is still recorded and can still hold those members back. The rule does not hide a real difference between the readings; whether the disagreement step should see the joined combination is a separate decision.
+- Limit (finding 3): like `typed-decomposition-v1`, the rule's dependency is refused by the settings, the disagreement scope and the kit, not by the adjudication port's own pair checks; with a decomposition scope other than part-scope-v3 the rule is named but has no effect, as for the typed decomposition itself.
 - The joined combination carries the first reading's wording; the second reading's statement survives as a quote, not as a statement.
 - It touches the verdict path (the construction and the lost-combination check), so it needs both reviews and Tanatswa's card, and a paid batch before it is adopted.
 
