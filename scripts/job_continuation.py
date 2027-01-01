@@ -856,7 +856,37 @@ async def continue_job(
         repository.close()
 
 
+# ADR-135 (Proposed): --report-check-memo reuses pure report checks on identical input
+# inside this one report step. Off by default; the output bytes are the same either way.
+report_check_memo_on = False
+
+
 async def compile_and_export(
+    job: Job,
+    repository: Any,
+    assessment_id: Any,
+    adjudication_id: str,
+    workdir: Path,
+    sink: Any,
+    reused_notice: Any,
+    result: Continued,
+) -> None:
+    """The report step, with the ADR-135 check memo open when --report-check-memo is given."""
+    if not report_check_memo_on:
+        await _compile_and_export(
+            job, repository, assessment_id, adjudication_id, workdir, sink, reused_notice, result
+        )
+        return
+    from novelty_harness.reporting.check_memo import report_check_memo
+
+    with report_check_memo() as memo:
+        await _compile_and_export(
+            job, repository, assessment_id, adjudication_id, workdir, sink, reused_notice, result
+        )
+        print(f"report-check-memo-v1: {memo.hits} reused, {memo.misses} computed", flush=True)
+
+
+async def _compile_and_export(
     job: Job,
     repository: Any,
     assessment_id: Any,
@@ -1879,6 +1909,11 @@ def parse(argv: Sequence[str] | None) -> argparse.Namespace:
     )
     parser.add_argument("--report-from", type=Path, help="paid evidence directory (probe-NN)")
     parser.add_argument(
+        "--report-check-memo",
+        action="store_true",
+        help="ADR-135: the report step reuses pure checks on identical input (same bytes)",
+    )
+    parser.add_argument(
         "--report-from-live-smoke",
         type=Path,
         help="ADR-105: --report-only on a live smoke evidence folder (live-smoke-NN) whose "
@@ -1955,6 +1990,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             if args.reuse_first_passes is None
             else Reuse.load(args.reuse_first_passes, job)
         )
+        global report_check_memo_on
+        report_check_memo_on = False
+        if args.report_check_memo:
+            if not args.report_only:
+                print("REFUSED: --report-check-memo goes with --report-only")
+                return 2
+            report_check_memo_on = True
         if args.report_only:
             if args.reuse_first_passes is not None or args.reuse_session is not None:
                 print("REFUSED: --report-only reads the reuse from the paid summary")
