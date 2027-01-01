@@ -305,6 +305,7 @@ def _item(target: str, source: str, states: dict[str, str], *, complete=True, **
     version = f"ver_{source}"
     gaps = tuple(c for c, st in states.items() if st != "SUPPORTED")
     return NS(
+        found_for=over.get("found_for"),
         comparison=NS(
             comparison=NS(mcu_id=target, source_id=source, source_version_id=version, chain=chain),
             classification=NS(
@@ -355,7 +356,29 @@ def _packet(*items, profiles=()):
         for t in dict.fromkeys(str(i.comparison.comparison.mcu_id) for i in items)
         if t not in known
     )
-    return NS(comparisons=items, target_profiles=(*profiles, *extra))
+    # Ruling 16: every source was found by the part's own searches unless the test says
+    # otherwise (found_for=<another part>).
+    # As select_candidate_sources does, a member's find is the combination's own.
+    wanted = {p.target_id: {p.target_id, *p.combination_members} for p in (*profiles, *extra)}
+
+    def priority(i: Any) -> int:
+        found = getattr(i, "found_for", None)
+        target = str(i.comparison.comparison.mcu_id)
+        return int(found is not None and found not in wanted.get(target, {target}))
+
+    outcomes = tuple(
+        NS(
+            target_id=str(i.comparison.comparison.mcu_id),
+            source_id=str(i.comparison.comparison.source_id),
+            routing_priority=priority(i),
+        )
+        for i in items
+    )
+    return NS(
+        comparisons=items,
+        target_profiles=(*profiles, *extra),
+        phase6_view=NS(lineage=(), candidate_outcomes=outcomes),
+    )
 
 
 def test_decision_exists_needs_every_guard(fake_joins) -> None:
@@ -588,14 +611,16 @@ def test_ruling_12_the_floor_counts_distinct_works(fake_joins) -> None:
     packet = _packet(*items)
     assert element_decision(packet, "t").floor_works == 3
     # s1 and s2 are one work (a version or mirror joined by lineage, one root).
-    packet.phase6_view = _lineage((("s1", "s2"), ("s1",)), (("s3",), ("s3",)))
+    packet.phase6_view.lineage = _lineage((("s1", "s2"), ("s1",)), (("s3",), ("s3",))).lineage
     decision = element_decision(packet, "t")
     assert (decision.kind, decision.floor_works, decision.sources) == ("BELOW_FLOOR", 2, 3)
     # Clusters joined through a shared source count once, whatever their roots say.
-    packet.phase6_view = _lineage((("s1", "s2"), ("s1", "s2")), (("s2", "s3"), ("s3",)))
+    packet.phase6_view.lineage = _lineage(
+        (("s1", "s2"), ("s1", "s2")), (("s2", "s3"), ("s3",))
+    ).lineage
     assert element_decision(packet, "t").floor_works == 1
     # Singleton clusters are their own works.
-    packet.phase6_view = _lineage(*((((s,), (s,))) for s in ("s1", "s2", "s3")))
+    packet.phase6_view.lineage = _lineage(*((((s,), (s,))) for s in ("s1", "s2", "s3"))).lineage
     assert element_decision(packet, "t").kind == "NOT_FOUND"
     # A combination member's floor counts works too.
     comb = NS(target_id="mcu_comb_x", target_kind="COMBINATION", combination_members=("a",))
@@ -603,7 +628,7 @@ def test_ruling_12_the_floor_counts_distinct_works(fake_joins) -> None:
     a_items = [_item("a", s, MISS) for s in ("s1", "s2", "s3")]
     packet = _packet(*three, *a_items, profiles=(comb,))
     assert element_decision(packet, "mcu_comb_x").kind == "NOT_FOUND"
-    packet.phase6_view = _lineage((("s1", "s2"), ("s1",)))
+    packet.phase6_view.lineage = _lineage((("s1", "s2"), ("s1",))).lineage
     assert element_decision(packet, "mcu_comb_x").kind == "BELOW_FLOOR"
 
 
@@ -727,7 +752,7 @@ def test_ruling_13_the_decision_records_each_floor_work(fake_joins) -> None:
     assert [(w.source_ids, w.relations, w.shows, w.misses) for w in decision.floor] == [
         ((s,), ("COMPONENT_PRECEDENT_ONLY",), ("mech",), ("feat:0",)) for s in ("s1", "s2", "s3")
     ]
-    packet.phase6_view = _lineage((("s1", "s2"), ("s1",)))
+    packet.phase6_view.lineage = _lineage((("s1", "s2"), ("s1",))).lineage
     record = element_decision(packet, "t").floor
     assert [w.source_ids for w in record] == [("s1", "s2"), ("s3",)]
     assert record[0].work == "root:s1"
@@ -806,9 +831,52 @@ def test_ruling_14_joins_source_by_source_and_never_on_empty_text(fake_joins) ->
         _item("t", "s4", MISS),
     ]
     packet = _packet(*items)
-    packet.phase6_view = _lineage((("s1", "s2"), ("s1",)))
+    packet.phase6_view.lineage = _lineage((("s1", "s2"), ("s1",))).lineage
     decision = element_decision(packet, "t")
     assert decision.floor_works == 2
     assert [w.source_ids for w in decision.floor] == [("s1", "s2", "s3"), ("s4",)]
     blank = [_item("t", s, MISS, passage_text="  ") for s in ("s1", "s2", "s3")]
     assert element_decision(_packet(*blank), "t").floor_works == 3
+
+
+# --- ruling 16: the floor counts the part's own finds only ------------------------------
+
+
+def test_ruling_16_works_found_for_another_part_never_meet_the_floor(fake_joins) -> None:
+    others = [_item("t", s, MISS, found_for="u") for s in ("s1", "s2", "s3")]
+    decision = element_decision(_packet(*others), "t")
+    assert (decision.kind, decision.floor_works, len(decision.elsewhere)) == ("BELOW_FLOOR", 0, 3)
+    assert decision.unrelated == 0  # related, only found elsewhere
+    mixed = [_item("t", "s1", MISS), _item("t", "s2", MISS), _item("t", "s3", MISS, found_for="u")]
+    decision = element_decision(_packet(*mixed), "t")
+    assert (decision.kind, decision.floor_works, len(decision.elsewhere)) == ("BELOW_FLOOR", 2, 1)
+    assert [w.source_ids for w in decision.elsewhere] == [("s3",)]
+    own = [_item("t", s, MISS) for s in ("s1", "s2", "s3")]
+    assert element_decision(_packet(*own), "t").kind == "NOT_FOUND"
+
+
+def test_ruling_16_a_record_without_routing_is_not_own(fake_joins) -> None:
+    packet = _packet(*[_item("t", s, MISS) for s in ("s1", "s2", "s3")])
+    packet.phase6_view.candidate_outcomes = tuple(
+        NS(target_id=o.target_id, source_id=o.source_id, routing_priority=None)
+        for o in packet.phase6_view.candidate_outcomes
+    )
+    assert element_decision(packet, "t").floor_works == 0
+    # Exists is untouched: a source showing every element counts wherever it was found.
+    assert element_decision(_packet(_item("t", "s1", ALL, found_for="u")), "t").kind == "EXISTS"
+
+
+def test_ruling_16_a_combination_counts_its_members_finds(fake_joins) -> None:
+    comb = NS(target_id="mcu_comb_x", target_kind="COMBINATION", combination_members=("a", "b"))
+    items = [
+        _item("mcu_comb_x", s, MISS, found_for=m)
+        for s, m in (("s1", "a"), ("s2", "b"), ("s3", "a"))
+    ]
+    members = [_item(m, s, MISS) for m in ("a", "b") for s in ("s1", "s2", "s3")]
+    assert (
+        element_decision(_packet(*items, *members, profiles=(comb,)), "mcu_comb_x").kind
+        == "NOT_FOUND"
+    )
+    other = [*items[:2], _item("mcu_comb_x", "s3", MISS, found_for="z")]
+    decision = element_decision(_packet(*other, *members, profiles=(comb,)), "mcu_comb_x")
+    assert (decision.kind, decision.floor_works, len(decision.elsewhere)) == ("BELOW_FLOOR", 2, 1)

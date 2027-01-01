@@ -741,7 +741,10 @@ def test_rule_lines_count_distinct_related_works_and_the_unrelated():
     below = rule_lines(
         chart, _finding("element_test_not_found_below_floor"), 3, _decision("BELOW_FLOOR", "", 1, 1)
     )[0]
-    assert "Not found in the 1 distinct work compared that are related to it." in below
+    assert (
+        "Not found in the 1 distinct work compared that are related to it and found by its "
+        "own searches."
+    ) in (below)
     assert "1 further compared source was left out as unrelated" in below
     found = rule_lines(
         chart,
@@ -749,7 +752,10 @@ def test_rule_lines_count_distinct_related_works_and_the_unrelated():
         3,
         _decision("NOT_FOUND", "", 3, 2),
     )[0]
-    assert "Not found in the 3 distinct works compared that are related to it: each" in found
+    assert (
+        "Not found in the 3 distinct works compared that are related to it and found by its "
+        "own searches: each"
+    ) in found
     assert "2 further compared sources were left out as unrelated" in found
     # A decision whose mark is not the recorded one gives no counts.
     other = rule_lines(
@@ -885,3 +891,160 @@ def test_ruling_15a_the_scope_goes_with_potentially_new(report_shape):
             reader.render_reader_report(shaped)
     finally:
         module._scoped = real
+
+
+# --- the Mac's read of the rehearsal fixes: S1, S2 and ruling 15 (b) --------------------
+
+_MARKS = ("element_test_not_found_floor_met", "element_test_not_searched_patent")
+_SCOPE = "among the sources compared; patents was not searched"
+
+
+def test_s1_the_wording_record_names_the_families(report_case):
+    from novelty_harness.adjudication.frozen import LanguagePermissionClass
+    from novelty_harness.reporting.wording import safe_claim_wording
+
+    bundle = report_case.bundle
+    first = bundle.language_envelopes[0].model_copy(
+        update={
+            "verdict": VerdictState.POTENTIALLY_NOVEL,
+            "permitted_classes": (LanguagePermissionClass.SCOPED_POTENTIAL,),
+            "required_limitations": (*bundle.language_envelopes[0].required_limitations, *_MARKS),
+        }
+    )
+    changed = bundle.model_copy(
+        update={"language_envelopes": (first, *bundle.language_envelopes[1:])}
+    )
+    wording = safe_claim_wording(changed)
+    assert f"potentially novel within the accepted scope and qualifications ({_SCOPE})" in (
+        wording[0].wording_text
+    )
+    # Without the rule's marks the record is as before.
+    assert all("not searched" not in w.wording_text for w in safe_claim_wording(bundle))
+
+
+def _scoped_report(report_shape):
+    from novelty_harness.adjudication.frozen import LanguagePermissionClass
+
+    first = report_shape.ir.target_findings[0]
+    marked = first.model_copy(
+        update={
+            "verdict": VerdictState.POTENTIALLY_NOVEL,
+            "limiting_factors": (*first.limiting_factors, *_MARKS),
+        }
+    )
+    wordings = tuple(
+        w.model_copy(
+            update={
+                "language_class": LanguagePermissionClass.SCOPED_POTENTIAL,
+                "wording_text": f"Target {w.target.id} remains potentially novel ({_SCOPE}).",
+            }
+        )
+        if w.target.id == first.target_id
+        else w
+        for w in report_shape.ir.supported_and_qualified_wording
+    )
+    ir = report_shape.ir.model_copy(
+        update={
+            "target_findings": (marked, *report_shape.ir.target_findings[1:]),
+            "supported_and_qualified_wording": wordings,
+        }
+    )
+    return report_shape.model_copy(update={"ir": ir})
+
+
+def test_s2_every_place_without_the_scope_is_refused(report_shape):
+    import novelty_harness.reporting.reader as module
+
+    shaped = _scoped_report(report_shape)
+    out = reader.render_reader_report(shaped)
+    say = [line for line in out.summary.splitlines() if line.startswith("- Say:")]
+    assert any(f"as of {shaped.ir.as_of.isoformat()} ({_SCOPE});" in line for line in say)
+    view = module._View(shaped, None, None, None)
+    module._check_rule_scope(view, out.summary, out.evidence)  # as rendered: accepted
+    places = 0
+    for name in ("summary", "evidence"):
+        lines = getattr(out, name).splitlines()
+        for i, line in enumerate(lines):
+            if _SCOPE not in line:
+                continue
+            bare = line.replace(f" ({_SCOPE})", "").replace(_SCOPE, "")
+            texts = {"summary": out.summary, "evidence": out.evidence}
+            texts[name] = "\n".join([*lines[:i], bare, *lines[i + 1 :]])
+            with pytest.raises(ValueError, match="lacks its scope"):
+                module._check_rule_scope(view, texts["summary"], texts["evidence"])
+            places += 1
+    # The answer list, the table, section 4, the Say line, the evidence Verdict line and
+    # the wording record (the overall lines carry it only when the whole idea is new).
+    assert places == 6
+
+
+def test_ruling_15b_a_held_floor_gives_the_planned_searches():
+    chart = _rule_chart()
+    held = _finding("element_test_not_found_floor_met", "budget_stopped")
+    line = rule_lines(chart, held, 3, searches=(("Part", 2, 11),))[0]
+    assert "2 of 11 planned searches were run" in line
+    assert "the other checks" not in line
+    combo = rule_lines(chart, held, 3, searches=(("A", 4, 10), ("B", 1, 1)))[0]
+    assert (
+        "for its parts, A: 4 of 10 planned searches were run; B: 1 of 1 planned search was run"
+        in combo
+    )
+    # Every planned search run: the general words stay.
+    assert "the other checks" in rule_lines(chart, held, 3, searches=(("Part", 3, 3),))[0]
+
+
+def test_ruling_15b_planned_searches_from_the_record():
+    from novelty_harness.adjudication import element_test
+
+    packet = NS(
+        manifest=NS(
+            research_plan=NS(
+                intents=tuple(NS(query_id=f"q{i}", mcu_id="a" if i < 3 else "b") for i in range(5))
+            ),
+            research_result=NS(
+                request_events=tuple(NS(compiled_query=NS(query_id=q)) for q in ("q0", "q0", "q3"))
+            ),
+        ),
+        target_profiles=(
+            NS(target_id="c", target_kind="COMBINATION", combination_members=("a", "b")),
+        ),
+    )
+    assert element_test.planned_searches(packet, "c") == (("a", 1, 3), ("b", 1, 2))
+    packet.manifest.research_result = None
+    assert element_test.planned_searches(packet, "c") == ()
+
+
+def test_s2_checks_the_rule_line_and_never_passed_through_text(report_shape):
+    import novelty_harness.reporting.reader as module
+
+    shaped = _scoped_report(report_shape)
+    out = reader.render_reader_report(shaped)
+    view = module._View(shaped, None, None, None)
+    chart = "\n- **A part [E1]**: Across 3 compared sources.\n  - Element rule: {}\n"
+    good = out.summary + chart.format(f"Potentially new {_SCOPE}. Each of them ...")
+    module._check_rule_scope(view, good, out.evidence)
+    bad = out.summary + chart.format("Potentially new. Each of them ...")
+    with pytest.raises(ValueError, match="lacks its scope"):
+        module._check_rule_scope(view, bad, out.evidence)
+    # Text the renderer only passes through (a source title, element text, a reason)
+    # never refuses a valid report.
+    passed = (
+        out.summary
+        + chart.format(f"Potentially new {_SCOPE}.")
+        + "  - Closest compared source: A potentially novel device (abstract).\n"
+        + "  - mechanism: this may be new. \n"
+        + "\n## 9. What was not checked\n\n- A reason: possibly new elsewhere.\n"
+    )
+    module._check_rule_scope(
+        view, passed, out.evidence + "\n## U. Uncertainty\n\n- potentially novel\n"
+    )
+
+
+def test_ruling_16_the_reader_counts_works_found_for_other_parts():
+    from novelty_harness.adjudication.element_test import ElementDecision, FloorWork
+
+    other = FloorWork("source:s9", ("s9",), ("ANALOGOUS_PRECEDENT",), ("m",), ("f",))
+    decision = ElementDecision("BELOW_FLOOR", (), (), 3, "", 2, 0, (), (other,))
+    line = rule_lines(_rule_chart(), _finding("element_test_not_found_below_floor"), 3, decision)[0]
+    assert "1 further related work was found only by the searches for other parts" in line
+    assert "not counted toward the floor" in line

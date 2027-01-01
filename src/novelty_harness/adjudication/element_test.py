@@ -87,6 +87,9 @@ class ElementDecision:
     # Ruling 13's record: each floor work of the target, recomputed from the sealed packet
     # at 0 calls (it is not stored); nothing in the rule reads it.
     floor: tuple["FloorWork", ...] = ()
+    # Ruling 16: related works with a named gap that the target's own searches (or a
+    # member's) did not find; recorded and counted by the reader, never on the floor.
+    elsewhere: tuple["FloorWork", ...] = ()
 
     @property
     def mark(self) -> str:
@@ -380,13 +383,32 @@ class FloorWork:
     misses: tuple[str, ...]  # allow-list element ids not shown or contradicted
 
 
-def floor_record(packet: AdjudicationCasePacket | Any, chart: TargetChart) -> tuple[FloorWork, ...]:
+def own_finds(packet: AdjudicationCasePacket | Any, target_id: str) -> frozenset[str]:
+    """Ruling 16: the sources Phase 6 assessed for ``target_id`` that a search for the
+    target or one of its members found (a discovery path with that part's id). Read from
+    the sealed Phase 6 view's candidate ledger, whose routing priority 0 records exactly
+    that (``select_candidate_sources``'s "wanted" set); a record without it is not own."""
+    outcomes = getattr(getattr(packet, "phase6_view", None), "candidate_outcomes", ()) or ()
+    return frozenset(
+        str(o.source_id)
+        for o in outcomes
+        if str(o.target_id) == target_id and o.routing_priority == 0
+    )
+
+
+def floor_record(
+    packet: AdjudicationCasePacket | Any, chart: TargetChart, *, own: bool = True
+) -> tuple[FloorWork, ...]:
     """Each floor work of ``chart``: its sources, relations, and the mechanism, feature
-    and link elements it shows and misses, sorted by work."""
+    and link elements it shows and misses, sorted by work. With ``own=False``, the
+    related works found only by searches for other parts instead (ruling 16)."""
     keys = work_keys(packet)
     items = _target_items(packet, chart.target_id)
     rows = [r for r in chart.material_rows() if r.kind in GAP_KINDS]
-    columns = list(_floor_columns(packet, chart))
+    mine = own_finds(packet, chart.target_id)
+    columns = [
+        i for i in _floor_columns(packet, chart) if (chart.columns[i].source_id in mine) == own
+    ]
     # Ruling 14: a source whose compared text is the same, after white space is
     # normalised, as another's is the same work (identical text cannot be several pieces
     # of evidence). Joined source by source, then with the lineage keys (union-find);
@@ -485,6 +507,39 @@ def unsearched_only(packet: AdjudicationCasePacket | Any, target_id: str) -> tup
     )
 
 
+def planned_searches(
+    packet: AdjudicationCasePacket | Any, target_id: str
+) -> tuple[tuple[str, int, int], ...]:
+    """Ruling 15 (b), for the reader: (part id, planned searches run, planned searches)
+    for the part, or for each member of a combination, from the sealed research plan's
+    intents planned for that part alone and the research record's answered requests (a
+    query counts once, however many providers or pages it took). Empty when the run
+    recorded no plan or no research."""
+    manifest = packet.manifest
+    plan = getattr(manifest, "research_plan", None)
+    research = getattr(manifest, "research_result", None)
+    if plan is None or research is None:
+        return ()
+    profile = _profile(packet, target_id)
+    members = tuple(str(m) for m in getattr(profile, "combination_members", ())) or (target_id,)
+    # A query counts as run when at least one of its requests (to any provider) was
+    # answered; a query sent to two providers is one search.
+    sent = {
+        str(getattr(e.compiled_query, "query_id", ""))
+        for e in research.request_events
+        if e.compiled_query is not None and getattr(e, "failure_code", None) is None
+    }
+    out = []
+    for member in members:
+        planned = {
+            str(i.query_id)
+            for i in plan.intents
+            if str(i.mcu_id) == member and getattr(i, "combination_id", None) is None
+        }
+        out.append((member, len(planned & sent), len(planned)))
+    return tuple(out)
+
+
 def _value(x: Any) -> str:
     return str(getattr(x, "value", x))
 
@@ -554,14 +609,21 @@ def element_decision(packet: AdjudicationCasePacket, target_id: str) -> ElementD
     record = floor_record(packet, chart)
     works = len(record)
     unrelated = unrelated_sources(packet, chart)
+    elsewhere = floor_record(packet, chart, own=False)
     if chart.finding == Finding.ALL_IN_ONE:
         # m2: a source shows every element, but the rule's own guard (decisive, whole
         # verification supported, no named gap, Gate C's join) does not hold for it.
-        return ElementDecision("UNDECIDED", every, (), sources, "GUARD", works, unrelated, record)
+        return ElementDecision(
+            "UNDECIDED", every, (), sources, "GUARD", works, unrelated, record, elsewhere
+        )
     if chart.finding != Finding.NOT_SHOWN:
-        return ElementDecision("UNDECIDED", every, (), sources, "", works, unrelated, record)
+        return ElementDecision(
+            "UNDECIDED", every, (), sources, "", works, unrelated, record, elsewhere
+        )
     if held_by_ruling_10(chart):
-        return ElementDecision("UNDECIDED", every, (), sources, "HELD", works, unrelated, record)
+        return ElementDecision(
+            "UNDECIDED", every, (), sources, "HELD", works, unrelated, record, elsewhere
+        )
     profile = _profile(packet, target_id)
     members = (
         [rule_chart(packet, str(m)) for m in profile.combination_members]
@@ -569,7 +631,9 @@ def element_decision(packet: AdjudicationCasePacket, target_id: str) -> ElementD
         else []
     )
     if _open(packet, chart) or any(m is not None and _open(packet, m) for m in members):
-        return ElementDecision("UNDECIDED", every, (), sources, "OPEN", works, unrelated, record)
+        return ElementDecision(
+            "UNDECIDED", every, (), sources, "OPEN", works, unrelated, record, elsewhere
+        )
     floor_met = works >= FLOOR
     # Ruling 3: for a combination, each member part is itself not found in at least
     # FLOOR distinct works.
@@ -591,4 +655,5 @@ def element_decision(packet: AdjudicationCasePacket, target_id: str) -> ElementD
         works,
         unrelated,
         record,
+        elsewhere,
     )

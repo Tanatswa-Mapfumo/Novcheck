@@ -19,6 +19,7 @@ from novelty_harness.adjudication.element_test import (
     ElementDecision,
     element_decision,
     held_by_ruling_10,
+    planned_searches,
     rule_chart,
 )
 from novelty_harness.evidence.element_chart import (
@@ -319,6 +320,12 @@ class RuleChartNotice(ElementChartNotice):
 
     decisions: tuple[tuple[str, ElementDecision], ...] = ()
     framing: tuple[str, ...] = ()  # targets that only restate the idea's framing
+    # Ruling 15 (b): per target, (part name, planned searches run, planned searches) for
+    # the part or each member of a combination.
+    searches: tuple[tuple[str, tuple[tuple[str, int, int], ...]], ...] = ()
+
+    def searches_for(self, target_id: str) -> tuple[tuple[str, int, int], ...]:
+        return next((s for t, s in self.searches if t == target_id), ())
 
     def decision(self, target_id: str) -> ElementDecision | None:
         return next((d for t, d in self.decisions if t == target_id), None)
@@ -350,6 +357,7 @@ def rule_lines(
     floor: int,
     decision: ElementDecision | None = None,
     framing: bool = False,
+    searches: tuple[tuple[str, int, int], ...] = (),
 ) -> list[str]:
     """ADR-144 (element-test-v1): what the rule decided for this target, in words,
     from the finding's recorded mark, verdict and decisive ids. ``decision`` (the rule's
@@ -378,8 +386,18 @@ def rule_lines(
         )
     else:
         left_out = ""
+    if decision is not None and decision.elsewhere:
+        n = len(decision.elsewhere)
+        left_out += (
+            f" {_count(n, 'further related work')} "
+            + ("was" if n == 1 else "were")
+            + " found only by the searches for other parts and "
+            + ("is" if n == 1 else "are")
+            + " not counted toward the floor."
+        )
     compared = (
         f"the {_count(decision.floor_works, 'distinct work')} compared that are related to it"
+        " and found by its own searches"
         if decision is not None
         else f"the {sources} compared"
     )
@@ -411,6 +429,27 @@ def rule_lines(
             "One compared source shows every stated element, but this part only restates "
             "the idea's own framing (its problem, constraint, benefit or context), so the "
             "element rule does not call it already existing; it stays undecided."
+        )
+    elif (
+        kind == "NOT_FOUND"
+        and "budget_stopped" in factors
+        and searches
+        and any(run < planned for _, run, planned in searches)
+    ):
+        # Ruling 15 (b): a floor met but held by the search budget says, in numbers,
+        # how much of the planned search was run.
+        counts = "; ".join(
+            (f"{inert(name)}: " if len(searches) > 1 else "")
+            + f"{run} of {planned} planned {'search' if planned == 1 else 'searches'} "
+            + ("was" if planned == 1 else "were")
+            + " run"
+            for name, run, planned in searches
+        )
+        whose = "its parts" if len(searches) > 1 else "this part"
+        line = (
+            f"Not found in {compared}, but the run's search budget ended before its "
+            f"planned searches were all run (for {whose}, {counts}). The element rule "
+            "does not decide on a search cut short, so this part stays undecided."
         )
     elif (
         kind in {"EXISTS", "NOT_FOUND"}
@@ -573,4 +612,14 @@ def element_chart_for_report(
         tuple(charts),
         tuple((c.target_id, element_decision(sealed, c.target_id)) for c in charts),
         tuple(c.target_id for c in charts if restates_framing(sealed, c.target_id)),  # type: ignore[arg-type]
+        tuple(
+            (
+                c.target_id,
+                tuple(
+                    (names.get(m, m), run, planned)
+                    for m, run, planned in planned_searches(sealed, c.target_id)
+                ),
+            )
+            for c in charts
+        ),
     )

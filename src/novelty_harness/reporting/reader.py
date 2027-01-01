@@ -1105,7 +1105,11 @@ def _element_chart_summary(view: _View, chart: ElementChartNotice | None) -> lis
             decision = decide(part.finding.target_id) if decide is not None else None
             framed = getattr(chart, "restates_framing", None)
             framing = bool(framed(part.finding.target_id)) if framed is not None else False
-            body += lines[:1] + rule_lines(found, part.finding, RULE_FLOOR, decision, framing)
+            searched = getattr(chart, "searches_for", None)
+            searches = searched(part.finding.target_id) if searched is not None else ()
+            body += lines[:1] + rule_lines(
+                found, part.finding, RULE_FLOOR, decision, framing, searches
+            )
             body += lines[1:]
     if not body:
         return []
@@ -1387,6 +1391,12 @@ def _questions(view: _View, sources_per_unit: int | None = None) -> list[str]:
         phrase = PERMISSION_WORDING[wording.language_class].format(
             scope=_quote(wording.claim_scope), as_of=view.as_of
         )
+        ruled = next((p for p in view.parts if p.finding.target_id == wording.target.id), None)
+        scope = rule_scope(ruled.finding) if ruled is not None else None
+        if scope and wording.language_class == LanguagePermissionClass.SCOPED_POTENTIAL:
+            # ADR-144 ruling 15 (a): the sentence the reader is told to repeat names the
+            # families that were never searched.
+            phrase = phrase.replace(f" as of {view.as_of};", f" as of {view.as_of} ({scope});")
         say.append(f"- Say: {phrase} [W{number}]")
     if any(p.finding.verdict != VerdictState.STRONG_EVIDENCE_OF_NOVELTY for p in view.parts):
         say.append("- Avoid: saying the whole idea is new, or that nobody has done it.")
@@ -1666,29 +1676,81 @@ def _overall_scope(view: "_View", overall: VerdictState) -> str:
     return f" ({next(iter(scopes))})" if len(scopes) == 1 else " (each part names its sources)"
 
 
+_VERDICT_WORDS = re.compile(
+    r"possibly new|may be new|potentially new|potentially novel|POTENTIALLY_NOVEL", re.I
+)
+
+
 def _check_rule_scope(view: "_View", summary: str, evidence: str) -> None:
     """Ruling 15 (a): refuse a reader report that prints a part's "potentially new" under
-    the element rule without the scope that goes with it. Each place the verdict word is
-    rendered must carry the scope, matched on the rendered words themselves (never on the
-    idea's own text)."""
-    short = VERDICT_SHORT[VerdictState.POTENTIALLY_NOVEL]
-    needed: dict[str, int] = {}
-    for part in view.parts:
-        scope = rule_scope(part.finding)
-        if scope is None:
-            continue
-        for text, where in (
-            (summary, f": {short.lower()} ({scope}). "),  # the answer list
-            (summary, f"| {short} ({scope}) |"),  # the table
-            (summary, f"{short.lower()} ({scope}). [{part.anchor}]"),  # the part's section
-            (evidence, f"- Verdict: {VerdictState.POTENTIALLY_NOVEL.value} ({short} ({scope}))"),
-        ):
-            key = ("S" if text is summary else "E") + where
-            needed[key] = needed.get(key, 0) + 1
-    for key, count in needed.items():
-        text = summary if key[0] == "S" else evidence
-        if text.count(key[1:]) < count:
-            raise ValueError("a potentially new part under the element rule lacks its scope")
+    the element rule without the scope that goes with it.
+
+    The lines checked are the ones the renderer itself writes with a verdict: every line
+    carrying a part's anchor ([E#]) or wording number ([W#], "- W# ("), a part's evidence
+    "- Verdict:" line, the element rule's line under a part's chart entry, and the overall
+    lines. Such a line holding the verdict's words (the idea's own wording of its parts
+    set aside) must carry the scope of each ruled part it belongs to; an overall line
+    must carry a scope. Recorded text that the renderer only passes through (source
+    titles, element text, reasons) is not read on lines of its own."""
+    scoped = {p.finding.target_id: scope for p in view.parts if (scope := rule_scope(p.finding))}
+    if not scoped:
+        return
+    anchors = {p.anchor: p.finding.target_id for p in view.parts}
+    numbers = {
+        f"W{n}": w.target.id for n, w in enumerate(view.ir.supported_and_qualified_wording, 1)
+    }
+    user = sorted(
+        {
+            t
+            for p in view.parts
+            for t in (
+                _quote(p.finding.claim_scope),
+                _text(p.finding.claim_scope),
+                p.finding.claim_scope,
+            )
+            if t.strip()
+        },
+        key=len,
+        reverse=True,
+    )
+    general = (*scoped.values(), "each part names its sources")
+    for text in (summary, evidence):
+        block: str | None = None  # the "### X#." block a line is in
+        item: str | None = None  # the chart entry ("- **name** [E#]") a line is under
+        for line in text.splitlines():
+            heading = re.match(r"###\s+([A-Z]+\d+)\.", line)
+            if heading:
+                block = heading.group(1)
+            elif line.startswith("#"):
+                block = None
+            entry = re.match(r"- \*\*.*\[(E\d+)\]", line)
+            if entry:
+                item = entry.group(1)
+            elif not line.startswith("  "):
+                item = None
+            bare = line
+            for t in user:
+                bare = bare.replace(t, "")
+            if not _VERDICT_WORDS.search(bare):
+                continue
+            ids = {anchors[a] for a in re.findall(r"\[(E\d+)\]", line) if a in anchors}
+            ids |= {numbers[w] for w in re.findall(r"\[(W\d+)\]", line) if w in numbers}
+            own = re.match(r"- (W\d+) \(", line)
+            if own and own.group(1) in numbers:
+                ids.add(numbers[own.group(1)])
+            if line.startswith("- Verdict:") and block in anchors:
+                ids.add(anchors[block])
+            if line.startswith("  - Element rule:") and item in anchors:
+                ids.add(anchors[item])
+            overall = line.startswith(("**", "Overall:"))
+            if ids:
+                missing = any(scoped[i] not in line for i in ids if i in scoped)
+            elif overall:
+                missing = not any(g in line for g in general)
+            else:
+                continue
+            if missing:
+                raise ValueError("a potentially new part under the element rule lacks its scope")
 
 
 def render_reader_report(
