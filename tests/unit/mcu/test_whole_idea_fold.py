@@ -221,7 +221,7 @@ def test_option_b_unequal_mapped_members_are_not_folded():
     off, _, _ = _built(a, short, rule=False)
     on, _, _ = _built(a, short, rule=True)
     assert len(off.combinations) == 2
-    assert on.combinations == off.combinations  # unequal members: not folded
+    assert on.model_dump_json() == off.model_dump_json()  # unequal members: not folded
 
 
 def test_option_b_a_disagreement_on_the_folded_members_reaches_the_folded_target():
@@ -239,3 +239,42 @@ def test_option_b_a_disagreement_on_the_folded_members_reaches_the_folded_target
     assert combinations_named(text, [c.combination for c in built.combinations]) == (
         joined.combination.combination_id,
     )
+
+
+def test_option_b_differing_links_are_not_folded():
+    # Separate review of option (b), finding 1: under Rule 5 a link one reading gives and
+    # the other does not is not recorded, so such a fold would ask a source for a link
+    # one reading never gave. Equal members with differing links are not folded.
+    a = typed(
+        {
+            **_three_data("INDEPENDENCE_FOCUSED", "comb_whole", A_WHOLE),
+        }
+    )
+    b = _three("RELATIONSHIP_FOCUSED", "comb_whole_b", B_WHOLE)
+    off, _, _ = _built(a, b, rule=False)
+    on, _, _ = _built(a, b, rule=True)
+    assert len(off.combinations) == 2
+    assert on.model_dump_json() == off.model_dump_json()
+
+
+def _three_data(strategy: str, whole_id: str, statement: str):
+    data = _shape("AS_ANSWERED", strategy)
+    data["candidates"].append(
+        part(
+            "mcu_tank",
+            "Tank",
+            ["Step 1: the pump draws water from the tank."],
+            features=(("f_tank", "tank"),),
+        )
+    )
+    linked = combo(
+        whole_id,
+        ["mcu_pump", "mcu_filter", "mcu_tank"],
+        [statement, "A pump moves water through a filter."],
+        whole=True,
+    )
+    linked["combination"]["relationships"] = [
+        {"subject": "mcu_pump", "relation": "moves water through", "object": "mcu_filter"}
+    ]
+    data["combinations"] = [linked]
+    return data

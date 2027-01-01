@@ -319,6 +319,9 @@ def construct_reconciliation(
                 "split material or shared qualifier is not retained by its routed outputs"
             )
     fold = whole_idea_fold(inventory.left, inventory.right, whole_idea)  # ADR-147
+    # ADR-147 option (b): None when the two differ (review finding 2: validation
+    # below sees the fold actually made).
+    fold = _equal_or_none(inventory, resolutions, targets, fold)
     combinations, combination_lineage = _combinations(
         inventory, resolutions, targets, provenance, fold
     )
@@ -421,6 +424,52 @@ def construct_reconciliation(
     )
 
 
+def _equal_or_none(
+    inventory: MCUSourceInventoryV1,
+    resolutions: dict[str, ReferenceResolutionV1],
+    targets: dict[str, str],
+    fold: WholeIdeaFold | None,
+) -> WholeIdeaFold | None:
+    """ADR-147 option (b): ``fold`` when the two whole-idea combinations have equal
+    mapped members and links, else None."""
+    source_ids = {
+        (r.strategy, r.owner_id): r.ref_id for r in inventory.references if r.kind == "CANDIDATE"
+    }
+    if fold is not None:
+        # ADR-147 option (b), the build thread's ruling of 1 January (23:18), narrowed
+        # by its separate review: the two whole-idea combinations are folded only when
+        # their MAPPED member sets AND mapped links (direction and normalised relation)
+        # are equal. Then the folded target asks a source for exactly what each reading
+        # gave, never a union; otherwise nothing is folded and both stay as today
+        # (under Rule 5 a differing link is not always recorded, so a fold with
+        # differing links could ask for links one reading never gave, unrecorded).
+        def _to(strategy: str, member: str) -> tuple[str, ...]:
+            return tuple(
+                targets[g] for g in resolutions[source_ids[(strategy, member)]].output_group_ids
+            )
+
+        shapes = [
+            (
+                frozenset(
+                    t for m in ref.value.combination.member_ids for t in _to(ref.strategy, m)
+                ),
+                frozenset(
+                    (s, normalized(r.relation), o)
+                    for r in ref.value.combination.relationships
+                    for s in _to(ref.strategy, r.subject)
+                    for o in _to(ref.strategy, r.object)
+                ),
+            )
+            for ref in inventory.references
+            if ref.kind == "COMBINATION"
+            and isinstance(ref.value, CombinationCandidate)
+            and fold.folds(ref.strategy, ref.owner_id)
+        ]
+        if len(shapes) != 2 or shapes[0] != shapes[1]:
+            fold = None
+    return fold
+
+
 def _combinations(
     inventory: MCUSourceInventoryV1,
     resolutions: dict[str, ReferenceResolutionV1],
@@ -431,25 +480,6 @@ def _combinations(
     source_ids = {
         (r.strategy, r.owner_id): r.ref_id for r in inventory.references if r.kind == "CANDIDATE"
     }
-    if fold is not None:
-        # ADR-147 option (b), the build thread's ruling of 1 January (23:18): the two
-        # whole-idea combinations are folded only when their MAPPED member sets are
-        # equal. Then a link difference between them is recorded by reconciliation,
-        # keyed by that member set, and blocks the folded target; unequal members are
-        # never folded, so both stay as they are today.
-        sets = [
-            frozenset(
-                targets[g]
-                for member in ref.value.combination.member_ids
-                for g in resolutions[source_ids[(ref.strategy, member)]].output_group_ids
-            )
-            for ref in inventory.references
-            if ref.kind == "COMBINATION"
-            and isinstance(ref.value, CombinationCandidate)
-            and fold.folds(ref.strategy, ref.owner_id)
-        ]
-        if len(sets) != 2 or sets[0] != sets[1]:
-            fold = None
     result: dict[str, CombinationCandidate] = {}
     lineage: list[CombinationLineageV1] = []
     # ADR-147: the whole-idea combinations to join, where the first stood, and their refs.

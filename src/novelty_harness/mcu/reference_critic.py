@@ -42,7 +42,7 @@ from novelty_harness.mcu.reference_reask import (
 )
 from novelty_harness.mcu.reference_reconciliation import construct_reconciliation
 from novelty_harness.mcu.source_inventory import MCUSourceInventoryV1, build_source_inventory
-from novelty_harness.mcu.whole_idea_fold import WholeIdeaIds, whole_idea_fold
+from novelty_harness.mcu.whole_idea_fold import WholeIdeaFold, WholeIdeaIds, whole_idea_fold
 from novelty_harness.ports.models import ContextBlock
 from novelty_harness.runtime.semantic.fault_text import describe as describe_faults
 from novelty_harness.runtime.semantic.reask import FactsUnreadable, json_rows, json_text
@@ -396,9 +396,36 @@ def _validate_review(
         validate_criticism(proposal, idea, left, right)
     else:  # ADR-147
         validate_criticism(
-            proposal, idea, left, right, whole_idea=whole_idea_fold(left, right, whole_idea)
+            proposal,
+            idea,
+            left,
+            right,
+            whole_idea=_made_fold(left, right, construction, whole_idea),
         )
     return proposal
+
+
+def _made_fold(
+    left: MCUDecomposition,
+    right: MCUDecomposition,
+    construction: ReconciliationConstructionV1,
+    whole_idea: WholeIdeaIds,
+) -> WholeIdeaFold | None:
+    """ADR-147 (separate review of option (b), finding 2): the fold the construction
+    actually made, read from its combination lineage (both whole-idea source refs lead
+    to one combination), else None, so the review is never checked against a fold that
+    was declined."""
+    fold = whole_idea_fold(left, right, whole_idea)
+    if fold is None:
+        return None
+    owners = {r.ref_id: (r.strategy, r.owner_id) for r in construction.inventory.references}
+    lines = [
+        line
+        for line in construction.combination_lineage
+        if line.source_ref_id in owners and fold.folds(*owners[line.source_ref_id])
+    ]
+    made = len(lines) == 2 and len({line.combination_id for line in lines}) == 1
+    return fold if made else None
 
 
 async def reconcile_reference_decompositions(

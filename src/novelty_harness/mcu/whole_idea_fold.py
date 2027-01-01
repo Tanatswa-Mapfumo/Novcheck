@@ -13,8 +13,12 @@ native check that no meaningful combination is lost accepts it for either source
 combination only when it holds that combination's members, links, features and quotes,
 and its statement inside one of those quotes, so nothing of either reading is lost.
 
+Option (b) (build thread ruling of 1 January, 23:18, narrowed by its review): the
+two are folded only when their mapped member sets and mapped links are equal, so the
+folded combination asks a source for exactly what each reading gave.
+
 Without the rule, or when a reading has no whole-idea combination or more than one,
-nothing changes (byte-identical).
+or when the two differ in mapped members or links, nothing changes (byte-identical).
 """
 
 from __future__ import annotations
@@ -81,7 +85,7 @@ def holds(
     original's statement inside one of its quotes."""
     combination = folded.combination
     return (
-        set(members) <= set(combination.member_ids)
+        set(members) == set(combination.member_ids)  # option (b): equal members only
         and set(links) <= {(r.subject, r.relation, r.object) for r in combination.relationships}
         and set(original.combination.features) <= set(combination.features)
         and set(original.source_support) <= set(folded.source_support)

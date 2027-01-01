@@ -61,13 +61,17 @@ On the typed batch's pack (Rule 5 on), the two whole ideas map to the same membe
 
 Options weighed: recording an item on the folded target whenever the sources' members or links differ is safe, but would hold the whole-idea target in 4 of 5 folded samples, which is worse than today's two decided targets; folding only when members and links are equal is safe but gains nothing on the pack. The rule also rescues no frozen mark: D10 stays above 8 targets, and D02's finish-check refusal is not a mark. The members differ because the readings' parts were not aligned, so the cure is upstream, in the alignment (the next item, T2).
 
-## Option (b), unparked (build thread ruling, 1 January 2027, 23:18 UTC)
+## Option (b), unparked (build thread ruling, 1 January 2027, 23:18 UTC), narrowed by its review
 
-The two whole-idea combinations are folded only when their MAPPED member sets (each member mapped to its targets by the plan) are equal. Then no union of different members is ever asked of a source: the folded target holds the same members as either reading, and a link difference between the two readings is recorded by reconciliation as a combination disagreement keyed by that same member set, which the disagreement scope gives reach over exactly the folded combination, so the difference blocks the folded target. When the member sets differ, nothing is folded and both combinations stay, exactly as without the rule.
+This section supersedes the Decision's "every member and link of both", the Measure table above and the "one target fewer" line under Consequences.
 
-Measure at 0 calls on the pack (construction replayed from the saved plans; the off path equals the saved construction in 5 of 6, and 10's saved construction differs from the replay in both arms alike): only 08 (D05) folds, 7 targets to 6. 06 (D07) already had one whole-idea combination (7). 02 (8), 07 (9), 09 (11) and 10 (8) are not folded: their whole ideas map to different members. With T2's three true D02 pairs made, D02's whole-idea members become equal, so D02 would fold: 4 parts and 1 combination, 5 targets. Samples 02 and 10 stay at 8.
+As ruled, the two whole-idea combinations were first folded when their MAPPED member sets (each member mapped to its targets by the plan) were equal, on the ground that a link difference is then recorded as a combination disagreement keyed by that member set and blocks the folded target. The separate review (NOT CONFORMING) showed that under Rule 5 (`combination_links_rule5`, the pack's setting) a link one reading gives and the other does not, or the same direction worded differently, is NOT recorded, so the fold would ask a source for a link one reading never gave, with nothing recorded: the parked risk again.
 
-Tests: unequal mapped members are not folded (the same construction as the rule off); equal members fold; a disagreement text on the folded members names exactly the folded combination.
+Narrowed (at risk, pending the build thread): the two are folded only when their mapped member sets AND mapped links (direction and normalised relation) are equal; the folded combination then asks for exactly what each reading gave. Otherwise nothing is folded, byte-equal to the rule off. Validation is checked against the fold the construction actually made (the combination lineage), and a folded combination must hold exactly the members of each source combination.
+
+Measure at 0 calls on the pack (the off path equals the saved construction in 5 of 6; 10's saved construction differs from the replay in both arms alike): NOTHING folds. 08 (D05), the one sample with equal members, has links on one reading and none on the other. The other way the ruling's intent can be met is for the construction itself to record a combination disagreement on the folded members whenever the mapped links differ (not built).
+
+Tests: unequal mapped members are not folded and differing links are not folded (both byte-equal to the rule off); equal members and links fold; a disagreement text on the folded members names the folded combination (the reach only; the recording itself is reconciliation's, unchanged).
 
 ## Tests
 
