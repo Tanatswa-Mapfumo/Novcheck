@@ -190,6 +190,7 @@ class AlphaSettings(BaseSettings):
             # ADR-121: only with the v3 part rules and the finish check (stricter floor).
             raise ValueError("scoped disagreement rule needs part-scope-v3 and the finish check")
         from novelty_harness.adjudication.disagreement_scope import (
+            ALIGN_CONTAINED,
             CALL_CONFIRMED_V2,
             COMBINATION_STATEMENT,
             DIRECT_MATCH_THIN,
@@ -216,6 +217,10 @@ class AlphaSettings(BaseSettings):
             )
             or (  # ADR-132 needs the ADR-120 amendment
                 SETTLED_SEPARATE in self.verdict_rule_names
+                and CALL_CONFIRMED_V2 not in self.verdict_rule_names
+            )
+            or (  # ADR-149 needs the ADR-120 amendment
+                ALIGN_CONTAINED in self.verdict_rule_names
                 and CALL_CONFIRMED_V2 not in self.verdict_rule_names
             )
         ):

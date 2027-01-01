@@ -90,6 +90,7 @@ class UnderstandingComponents:
         combination_links_rule5: bool = False,
         links_to_combination: bool = False,
         separate_settled: bool = False,
+        contained_unmatched: bool = False,
         on_typed_attributes: Callable[[list[dict[str, object]]], None] | None = None,
         on_typed_decomposition: Callable[[str, dict[str, object]], None] | None = None,
     ) -> None:
@@ -146,6 +147,11 @@ class UnderstandingComponents:
         if separate_settled and alignment_rule != "call-confirmed-v2":
             raise ValueError("the settled-partner guard needs call-confirmed-v2 alignment")
         self.separate_settled = separate_settled
+        # ADR-149: unmatched parts whose quotes contain one another get one more
+        # alignment call (call-confirmed alignment only).
+        if contained_unmatched and alignment_rule not in ("call-confirmed-v1", "call-confirmed-v2"):
+            raise ValueError("the contained-quote check needs call-confirmed alignment")
+        self.contained_unmatched = contained_unmatched
         # ADR-130 (research rule typed-parts-v1): constraints, benefits and context
         # become attributes of parts after the structural scope, each written down.
         if on_typed_attributes is not None and not structural_scope:
@@ -285,6 +291,8 @@ class UnderstandingComponents:
             rule=self.alignment_rule,
             links_to_combination=self.links_to_combination,
             separate_settled=self.separate_settled,
+            # ADR-149: passed only when selected, so the call is otherwise unchanged.
+            **({"contained_unmatched": True} if self.contained_unmatched else {}),
         )
         self._pending.append(("mcu_alignment.json", aligned))
         if self.reconciliation_profile == "mcu-reference-plan-v1":

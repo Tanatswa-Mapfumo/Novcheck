@@ -123,6 +123,11 @@ DIRECT_MATCH_THIN = "direct-match-thin-description-v1"
 #   partner, is two separate parts sharing text: shown, never merged or counted. Needs
 #   call-confirmed-v2. Applied at alignment.
 SETTLED_SEPARATE = "settled-partner-separate-v1"
+# - align-contained-unmatched-v1 (ADR-149): a part of A and a part of B that no rule
+#   paired, whose quotes contain one another, are shown to one more alignment call; a
+#   pair it does not settle is dropped again. Needs call-confirmed-v2. Applied at
+#   alignment.
+ALIGN_CONTAINED = "align-contained-unmatched-v1"
 # - typed-decomposition-v1 (ADR-140): the two readings answer the typed decomposition
 #   (v5: idea kind, part kinds, steps attached to the whole-idea operation, behaviours
 #   carried as features, at most 8 top-level parts with sub-parts beyond). Folded into
@@ -130,6 +135,7 @@ SETTLED_SEPARATE = "settled-partner-separate-v1"
 TYPED_DECOMPOSITION = "typed-decomposition-v1"
 DIRECT_MATCH_THIN_LIMIT = "phase2_insufficient_direct_match_only"
 VERDICT_RULES = (
+    ALIGN_CONTAINED,
     CALL_CONFIRMED_V2,
     COMBINATION_STATEMENT,
     DIRECT_MATCH_THIN,
@@ -146,6 +152,7 @@ VERDICT_RULES = (
     TYPED_PARTS,
 )
 VerdictRule = Literal[
+    "align-contained-unmatched-v1",
     "call-confirmed-v2",
     "combination-statement-v1",
     "direct-match-thin-description-v1",
@@ -339,6 +346,8 @@ class DisagreementScope(ContractModel):
             raise ValueError("direct-match-thin-description-v1 needs typed-parts-v1")
         if SETTLED_SEPARATE in value and CALL_CONFIRMED_V2 not in value:
             raise ValueError("settled-partner-separate-v1 needs call-confirmed-v2")
+        if ALIGN_CONTAINED in value and CALL_CONFIRMED_V2 not in value:  # ADR-149
+            raise ValueError("align-contained-unmatched-v1 needs call-confirmed-v2")
         return value
 
     @model_serializer(mode="wrap")
