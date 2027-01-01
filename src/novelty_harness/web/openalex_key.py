@@ -26,16 +26,20 @@ class OpenAlexKey:
 
     def __init__(self, value: SecretStr) -> None:
         self._value: SecretStr | None = value
-        self.on_refused: Callable[[str], None] = lambda category: None
+        self.on_refused: Callable[[int, str], None] = lambda status, category: None
 
     def resolve(self) -> str | None:
         return self._value.get_secret_value() if self._value else None
 
-    def refuse(self, category: str) -> None:
+    def refuse(self, status: int, category: str) -> None:
         if self._value is not None:
             self._value = None
             with suppress(OSError):  # a note that cannot be written ends no run
-                self.on_refused(category)
+                self.on_refused(status, category)
+
+
+def linked_folder(path: Path) -> bool:
+    return any(p.is_symlink() for p in Path(os.path.abspath(path)).parents)
 
 
 def read_openalex_key(path: Path) -> OpenAlexKey | None:
@@ -47,6 +51,8 @@ def read_openalex_key(path: Path) -> OpenAlexKey | None:
     except OSError:
         raise BadKeyFile("the OpenAlex key file is not a plain file you can read") from None
     try:
+        if linked_folder(path):
+            raise BadKeyFile("the OpenAlex key file must not be reached through a link")
         info = os.fstat(descriptor)
         if (
             not stat.S_ISREG(info.st_mode)

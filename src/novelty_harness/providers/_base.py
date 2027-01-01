@@ -12,7 +12,7 @@ from novelty_harness.ports.models import (
 )
 from novelty_harness.ports.search_audit import ScreeningDiagnostics
 from novelty_harness.providers.errors import FailureCategory, ProviderError, provider_error
-from novelty_harness.providers.http import HTTPResult, HTTPRuntime
+from novelty_harness.providers.http import HTTPAttempt, HTTPResult, HTTPRuntime
 from novelty_harness.providers.registry import Credential, ProviderDescriptor, RefusableCredential
 from novelty_harness.research.models import SearchIntent
 from novelty_harness.research.provider_queries import ProviderQueryCompiler, compile_intent
@@ -115,18 +115,23 @@ class HTTPSearchAdapter(ABC):
 
         headers = self.headers()
         start = len(self.runtime.attempts)
+
+        def tried() -> list[HTTPAttempt]:
+            return [a for a in self.runtime.attempts[start:] if a.provider_name == self.name]
+
         try:
             return await request()
         except ProviderError as error:
             # The status, not the category: an unreadable limit header hides the category.
+            status = tried()[-1].status_code if tried() else None
             if (
                 "Authorization" not in headers
                 or not isinstance(self.credential, RefusableCredential)
-                or not {a.status_code for a in self.runtime.attempts[start:][-1:]} & {401, 403}
+                or status not in {401, 403}
             ):
                 raise
-            self.credential.refuse(error.failure.category.value)
-        earlier = self.runtime.attempts[start:]
+            self.credential.refuse(status, error.failure.category.value)
+        earlier = tried()
         headers = self.headers()
         result = await request()
         return replace(result, attempts=(*earlier, *result.attempts))

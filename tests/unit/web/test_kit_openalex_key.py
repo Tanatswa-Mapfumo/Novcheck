@@ -1,7 +1,10 @@
 """ADR-157 (Proposed): the kit and the optional OpenAlex key file. Offline."""
 
+import json
+
 import pytest
 
+from novelty_harness.web import config
 from scripts import live_smoke
 from tests.unit.web.test_live_smoke_kit import by_name, namespace
 
@@ -33,3 +36,28 @@ def test_a_paid_run_is_refused_before_anything_is_written(tmp_path, capsys, text
     printed = capsys.readouterr().out
     assert printed.startswith("REFUSED: the OpenAlex key file") and SECRET not in printed
     assert sorted(tmp_path.rglob("*")) == before
+
+
+def test_a_job_that_would_read_another_key_file_is_refused(tmp_path, monkeypatch, capsys) -> None:
+    path = tmp_path / "openalex.env"
+    path.write_text(f"OPENALEX_API_KEY={SECRET}\n")
+    path.chmod(0o600)
+    record = tmp_path / "approval.json"
+    record.write_text("{}")
+    read = config.read_private_settings
+    (tmp_path / "alpha.env").write_text(
+        "DEEPSEEK_API_KEY=recorded-only\nNOVCHECK_ALPHA_PASSWORD=recorded-owner-password\n"
+    )
+    (tmp_path / "alpha.env").chmod(0o600)
+    elsewhere = tmp_path / "other" / "data"
+    monkeypatch.setattr(
+        config,
+        "read_private_settings",
+        lambda path: read(path).model_copy(update={"data_dir": elsewhere}),
+    )
+    args = namespace(tmp_path, approval_record=record)
+    assert live_smoke.paid_run(args, [], {}) == 2
+    printed = capsys.readouterr().out
+    assert "another OpenAlex key file" in printed and SECRET not in printed
+    (refused,) = (tmp_path / "evidence").rglob("refused.json")
+    assert "another" in json.loads(refused.read_text())["reason"] and not elsewhere.exists()
