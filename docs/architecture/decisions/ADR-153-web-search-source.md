@@ -36,7 +36,7 @@ Frozen in the script before any search: ten kinds of product, four well-known na
 - **Why there:** a count told to a reader as "at least N" may miss some, but one that misses every second famous product would mislead.
 - **Cannot tell**, with the reason: an unanswered search could still change the answer; results came but none had page text; or the line is met but more than 4 names turned up in searches for other kinds; those names are shown. One page with text is enough for a no, so read the count of pages with text beside it.
 
-A yes does not show that small or new products are found. Famous ones are the easy case, so a no is the stronger answer. Run the first check before this one: it shows whether page text comes back at all.
+A yes does not show that small or new products are found. Nor does it prove that each name stood for the product: Snark, Lionel, Gerber, Rega, Meade, Oase and Juki are also common words or people's names, so a few could match by chance. Famous ones are the easy case, so a no is the stronger answer. Run the first check before this one: it shows whether page text comes back at all.
 
 ## Conditions for building it
 
