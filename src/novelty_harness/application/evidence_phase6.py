@@ -45,6 +45,7 @@ class Phase6EvidenceComponents:
         verifier_prompt_version: str = VERIFIER_PROMPT_VERSION,
         mapper_prompt_version: str = MAPPER_PROMPT_VERSION,
         source_selection_rule: SourceSelectionRule = DISCOVERY_HASH_V1,
+        patent_places: int | None = None,
     ) -> None:
         self.runner = runner
         # ADR-056: both set only by the reference profile.
@@ -53,6 +54,7 @@ class Phase6EvidenceComponents:
         self.mapper_prompt_version = mapper_prompt_version
         # ADR-067: set to unit-rrf-v1 only by the reference profile.
         self.source_selection_rule: SourceSelectionRule = source_selection_rule
+        self.patent_places = patent_places  # ADR-152: set only by the reference profile
         self.max_sources_per_mcu = max_sources_per_mcu
         self.max_expansions = max_expansions
         self.window_chars = window_chars
@@ -92,6 +94,7 @@ class Phase6EvidenceComponents:
                 verifier_prompt_version=self.verifier_prompt_version,
                 mapper_prompt_version=self.mapper_prompt_version,
                 source_selection_rule=self.source_selection_rule,
+                patent_places=self.patent_places,
             )
         finally:
             repository.close()

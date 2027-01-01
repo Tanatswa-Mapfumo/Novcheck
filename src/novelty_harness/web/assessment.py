@@ -1,6 +1,7 @@
 """Request-scoped composition of the native assessment pipeline for the alpha."""
 
 import asyncio
+import contextlib
 import fcntl
 import hashlib
 import json
@@ -11,7 +12,7 @@ import traceback
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
-from typing import Never, cast
+from typing import Final, Never, cast
 from uuid import uuid4
 
 import httpx
@@ -45,6 +46,7 @@ from novelty_harness.adjudication.step_recovery import (
 from novelty_harness.application.evidence_phase5 import GRAPH_REF, Phase5EvidenceComponents
 from novelty_harness.application.evidence_phase6 import Phase6EvidenceComponents
 from novelty_harness.application.execution_budget import (
+    AssessmentCannotFinish,
     AssessmentStoppedAfterDecomposition,
     finish_check,
     graph_target_ids,
@@ -123,7 +125,8 @@ from novelty_harness.providers.deepseek import (
     DeepSeekProvider,
     observation_record,
 )
-from novelty_harness.providers.http import HTTPRuntime
+from novelty_harness.providers.epo_ops import EpoOpsProvider
+from novelty_harness.providers.http import HTTPRuntime, RetryPolicy
 from novelty_harness.providers.openalex_semantic import OpenAlexRetrievalProvider
 from novelty_harness.providers.registry import ProviderRegistry
 from novelty_harness.reporting.background_notice import (
@@ -132,6 +135,7 @@ from novelty_harness.reporting.background_notice import (
 )
 from novelty_harness.reporting.direct_match_notice import direct_match_notice
 from novelty_harness.reporting.models import ReportGenerationLimits, ReportOptions
+from novelty_harness.reporting.patent_notice import load_patent_notice
 from novelty_harness.reporting.prompts import RECOVERY_INSTRUCTION as REPORT_RECOVERY_INSTRUCTION
 from novelty_harness.reporting.reader import ReviewFailureIssue, ReviewFailureNotice
 from novelty_harness.research.adaptive.scheduling import UNIT_ROUND_ROBIN_V1, UNIT_ROUND_ROBIN_V2
@@ -139,6 +143,8 @@ from novelty_harness.research.adaptive.stopping import StoppingPolicy
 from novelty_harness.research.applicability import EvidenceFamilyApplicabilityAssessor
 from novelty_harness.research.coverage import CoveragePolicy
 from novelty_harness.research.critique import SearchPlanCritic
+from novelty_harness.research.patent_step import RULE as PATENT_RULE
+from novelty_harness.research.patent_step import PatentStep
 from novelty_harness.research.planning import SearchStrategist
 from novelty_harness.research.provider_queries import (
     PROVIDER_QUERY_CONTRACT,
@@ -166,6 +172,16 @@ from novelty_harness.runtime.tracing.models import TraceEvent
 from novelty_harness.runtime.wire_records import parse_wire_rows
 from novelty_harness.web.config import PHASE6_DEFAULT_MAX_SOURCES_PER_MCU, AlphaSettings
 from novelty_harness.web.jobs import atomic_json
+from novelty_harness.web.patents import (
+    CALLS_PER_PLACE,
+    CREDENTIALS_FILE,
+    MAX_PLACES,
+    PatentAccess,
+    PatentCheck,
+    patent_check,
+    read_credentials,
+)
+from novelty_harness.web.patents import HOST as PATENT_HOST
 from novelty_harness.web.semantic import AlphaSemanticRunner
 
 
@@ -290,6 +306,13 @@ class PreparedUnderstanding:
         return update if update is not None else UnderstandingUpdate()
 
 
+_HOSTS: Final = {
+    "model": frozenset({"api.deepseek.com"}),
+    "research": frozenset({"api.openalex.org", "api.crossref.org"}),
+    "patent": frozenset({PATENT_HOST}),  # ADR-152
+}
+
+
 class WireBudget:
     """Reserve each actual HTTP attempt durably before httpx dispatches it.
 
@@ -313,11 +336,7 @@ class WireBudget:
         return self.category
 
     def _metadata(self, text: str) -> tuple[dict[str, JsonValue], ...]:
-        allowed = frozenset(
-            {"api.deepseek.com"}
-            if self.category == "model"
-            else {"api.openalex.org", "api.crossref.org"}
-        )
+        allowed = _HOSTS.get(self.category, _HOSTS["research"])
         return parse_wire_rows(
             text,
             category=self.category,
@@ -356,11 +375,7 @@ class WireBudget:
             return journal.checkpoint(self.journal_id, self.journal_scope, rows)
 
     async def before_request(self, request: httpx.Request) -> None:
-        allowed = (
-            {"api.deepseek.com"}
-            if self.category == "model"
-            else {"api.openalex.org", "api.crossref.org"}
-        )
+        allowed = _HOSTS.get(self.category, _HOSTS["research"])
         if request.url.scheme != "https" or request.url.host not in allowed:
             raise ValueError("outbound endpoint is not configured for the alpha")
         intent = current_dispatch_intent() if self.category == "model" else None
@@ -888,6 +903,16 @@ async def run_live_assessment(
     research_budget = WireBudget(
         data_dir / "research-attempts.jsonl", limit=settings.max_provider_calls, category="research"
     )
+    patent_access = None  # ADR-152: its own key file, client and journal; refused first
+    if settings.patent_search_requests is not None:
+        patent_access = PatentAccess(
+            *read_credentials(settings.data_dir.parent / CREDENTIALS_FILE),
+            budget=WireBudget(
+                data_dir / "patent-attempts.jsonl",
+                limit=settings.patent_search_requests,
+                category="patent",
+            ),
+        )
     async with (
         httpx.AsyncClient(
             timeout=httpx.Timeout(180, connect=15),
@@ -899,7 +924,14 @@ async def run_live_assessment(
             follow_redirects=False,
             event_hooks={"request": [research_budget.before_request]},
         ) as research_client,
-        asyncio.timeout(settings.deadline_seconds),
+        asyncio.timeout(settings.deadline_seconds) as run_clock,
+        contextlib.nullcontext()
+        if patent_access is None
+        else httpx.AsyncClient(
+            timeout=httpx.Timeout(30, connect=15),
+            follow_redirects=False,
+            event_hooks={"request": [patent_access.budget.before_request]},
+        ) as patent_client,
     ):
         result = await _run_with_clients(
             request,
@@ -909,6 +941,10 @@ async def run_live_assessment(
             model_client=model_client,
             research_client=research_client,
             model_budget=model_budget,
+            run_ends=run_clock.when(),
+            patents=None
+            if patent_access is None or patent_client is None
+            else (patent_access, patent_client),
         )
         if model_budget.exhausted:
             raise BudgetExhausted("Model budget exhausted; no completed assessment claimed")
@@ -924,6 +960,8 @@ async def _run_with_clients(
     model_client: httpx.AsyncClient,
     research_client: httpx.AsyncClient,
     model_budget: WireBudget | None = None,
+    run_ends: float | None = None,
+    patents: tuple[PatentAccess, httpx.AsyncClient] | None = None,
 ) -> AlphaAssessmentResult:
     reference_profile = settings.execution_profile == "private-alpha-reference-batch-v1"
     per_mcu_planning = per_mcu_research_planning(settings.execution_profile)
@@ -1008,6 +1046,16 @@ async def _run_with_clients(
         }
     if settings.answer_recovery_names:  # ADR-139: never omitted when selected
         run_settings["answer_recovery"] = list(settings.answer_recovery_names)
+    patent_requests = settings.patent_search_requests if reference_profile else None
+    if (patent_requests is None) != (patents is None):
+        raise ValueError("a patent search needs its key file and its own client")
+    if patent_requests is not None:  # ADR-152
+        run_settings |= {
+            "patent_search": PATENT_RULE,
+            "patent_search_requests": patent_requests,
+            "patent_extra_calls_at_most": CALLS_PER_PLACE * MAX_PLACES,
+            "patent_search_source": "live-smoke per-run owner approval (ADR-152)",
+        }
     if run_settings:
         (data_dir / "run-settings.json").write_text(json.dumps(run_settings) + "\n")
     repeats_read_once = "duplicate-keys-identical-v1" in settings.answer_recovery_names
@@ -1184,6 +1232,7 @@ async def _run_with_clients(
         probe = reference_profile and settings.stop_after_decomposition
         if not probe:  # a probe is judged by the finish check against the full run's cap
             require_budget_feasible(budget_plan)
+        patent: PatentCheck | None = None
         if reference_profile and settings.max_targets is not None:
             # ADR-113: refuse a run that cannot be expected to reach the freeze before
             # any research, counting what every finished run also needs.
@@ -1198,6 +1247,14 @@ async def _run_with_clients(
                 every_target_judged=settings.disagreement_scope == "scoped-v1",
             )
             record = check.as_json()
+            if patent_requests is not None:  # ADR-152
+                patent = patent_check(
+                    check,
+                    requests=patent_requests,
+                    sources_per_part=per_run_sources or PHASE6_DEFAULT_MAX_SOURCES_PER_MCU,
+                    documents=search_documents or settings.max_documents,
+                )
+                record["patents"] = patent.as_json()
             if reference_profile and settings.decomposition_scope in PART_SCOPES:
                 # ADR-114: what became of every candidate a part-scope re-ask named
                 # (counts only; per candidate in part-scope-v1.json).
@@ -1213,20 +1270,23 @@ async def _run_with_clients(
                 }
             atomic_json(data_dir / "finish-check-v1.json", record)
             require_finishable(budget_plan, check)
+            if patent is not None and patent.refusals:
+                raise AssessmentCannotFinish(budget_plan, replace(check, refusals=patent.refusals))
             if settings.stop_after_decomposition:
                 raise AssessmentStoppedAfterDecomposition(check)
         registry = ProviderRegistry()
         openalex = OpenAlexRetrievalProvider(runtime)
         crossref = CrossrefRetrievalProvider(runtime)
+        source_guard: SourceGuard | None = None
         if reference_profile and settings.source_guard == "source-guard-v1":
             # ADR-137: every page from either provider passes the guard first.
-            guard = SourceGuard(
+            source_guard = SourceGuard(
                 cutoff=request.as_of,
                 excluded=parse_exclusions(settings.excluded_sources),
                 record=data_dir / SOURCE_GUARD_RECORD,
             )
             for search in (openalex, crossref):
-                search.set_source_guard(guard)
+                search.set_source_guard(source_guard)
         for search in (openalex, crossref):
             registry.register(search, search.descriptor, compiler=search.compiler)
         policy = CoveragePolicy.standard()
@@ -1237,6 +1297,26 @@ async def _run_with_clients(
             max_full_text_fetches=0,
             max_elapsed_seconds=settings.deadline_seconds,
         )
+
+        def time_to_spare() -> bool:
+            """At least half of the run's time must be left for the steps still to come."""
+            return (
+                run_ends is not None
+                and run_ends - asyncio.get_running_loop().time() >= settings.deadline_seconds / 2
+            )
+
+        patent_step: PatentStep | None = None
+        if patents is not None and patent is not None and patent_requests is not None:  # ADR-152
+            access, patent_client = patents
+            epo = EpoOpsProvider(
+                HTTPRuntime(patent_client, policy=RetryPolicy(max_attempts=1)),
+                key=access.key,
+                secret=access.secret,
+            )
+            epo.set_source_guard(source_guard)
+            patent_step = PatentStep(
+                epo, max_requests=patent_requests, guard=source_guard, time_to_spare=time_to_spare
+            )
         targets = (
             {}
             if reference_profile
@@ -1341,6 +1421,7 @@ async def _run_with_clients(
                 ),
                 # ADR-068: v2's page floor, only with per-run search documents.
                 initial_page_floor=search_page_floor,
+                patents=patent_step,
             ),
             evidence=Phase5EvidenceComponents(),
             phase6=Phase6EvidenceComponents(
@@ -1357,6 +1438,7 @@ async def _run_with_clients(
                 else MAPPER_PROMPT_VERSION,
                 # ADR-067: only the reference profile picks each unit's best-ranked sources.
                 source_selection_rule=UNIT_RRF_V1 if reference_profile else DISCOVERY_HASH_V1,
+                patent_places=None if patent is None else patent.places,  # ADR-152
             ),
             phase7=phase7,
             # ADR-105: with stop_after_freeze the run ends at the Phase 7 freeze.
@@ -1473,6 +1555,9 @@ async def _run_with_clients(
                         review_failure=notice,
                         direct_matches=direct_matches,
                         background=background,
+                        patents=load_patent_notice(  # ADR-152; None without the step
+                            data_dir, writer.assessment_dir(result.record.assessment_id)
+                        ),
                     )
                 except Exception as error:
                     if scoped:

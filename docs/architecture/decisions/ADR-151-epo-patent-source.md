@@ -3,6 +3,7 @@
 - Status: **Proposed**. Built at 0 paid calls and without a key. NOT approved. It is not registered on any path a run can take, so it changes no run. Wiring it in is ADR-152, after the live check.
 - Branch: `claude/v12-search-epo`, on `claude/v11-source-guard` (ADR-136 and ADR-137).
 - Date: 29 December 2026.
+- Changed by ADR-152: only an English abstract counts as text to compare; every number seen is noted with its family, so an exclusion can work on the whole family; one family takes one place over all searches of a run.
 
 ## Context
 
@@ -38,7 +39,7 @@ A difference is fixed here before ADR-152 is written.
 ## Risks
 
 - **Only 25 matches are read.** The service itself reaches 2,000 per search and reports no total above 10,000. If a query matches thousands and the order is by date, the best one may not be among them. The adapter reports no total today. ADR-152 must decide on a second page or narrower queries from the counts the live check gives.
-- **Six required words can be too strict, three too loose.** Patent wording differs from ours. The follow-up round (ADR-150) could use it later.
+- **Six required words can be too strict, three too loose.** Patent wording differs from ours.
 - **English abstracts are not guaranteed.** The English one is taken when there is one, else the first. A foreign abstract is kept and will be compared as it is.
 - **The 404 rule** would also read a wrong address as "no match". The address is fixed, and the live check covers it. The trace lists such a search as a failed request, although the result is an ordinary "nothing found".
 - **Pace.** Ten searches take a minute. A run with 16 patent queries needs up to about three minutes for them.

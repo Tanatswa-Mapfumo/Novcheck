@@ -16,7 +16,7 @@ import re
 import unicodedata
 from collections.abc import Mapping, Sequence
 from datetime import date
-from typing import Final, Protocol
+from typing import Final, Literal, Protocol
 from xml.etree import ElementTree
 
 from pydantic import JsonValue
@@ -89,6 +89,11 @@ def split_words(text: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
 
 def content_words(text: str) -> tuple[str, ...]:
     return split_words(text)[0]
+
+
+def has_fewer_words(text: str) -> bool:
+    """Whether a search with fewer words than the query's own is possible."""
+    return min(len(content_words(text)), MAX_WORDS) > FEWER_WORDS
 
 
 def _cql(words: Sequence[str], as_of: date) -> str:
@@ -173,7 +178,7 @@ def read_documents(
 ) -> list[dict[str, JsonValue]]:
     """One plain record per patent document on the page, in the service's own order. How
     many could not be used is added to ``notes``."""
-    empty = 0
+    empty = foreign = 0
     rows: list[dict[str, JsonValue]] = []
     for document in (e for e in root.iter() if _name(e) == "exchange-document"):
         country, number = document.get("country", ""), document.get("doc-number", "")
@@ -195,11 +200,13 @@ def read_documents(
         ]
         one_format = [n for other, n in names if other == min(o for o, _ in names)]
         title = _english([t for d in data for t in _all(d, "invention-title")])
-        abstract = _english(_all(document, "abstract"))
+        abstracts = _all(document, "abstract")
+        abstract = _english([a for a in abstracts if a.get("lang", "").casefold() == "en"])
         shown = f"{title or ''} {abstract or ''}".casefold()
         if not shown.strip() or UNAVAILABLE in shown:
             empty += 1  # nothing in it to compare, or a placeholder for a withheld record
             continue
+        foreign += abstract is None and _english(abstracts) is not None
         rows.append(
             {
                 "number": f"{country}{number}{document.get('kind', '')}",
@@ -213,7 +220,18 @@ def read_documents(
         )
     if empty and notes is not None:
         notes.append(f"{empty} records without title and abstract, or withheld, left out")
+    if foreign and notes is not None:  # ADR-152: only an English abstract is compared
+        notes.append(f"{foreign} records with an abstract in another language only")
     return rows
+
+
+def family_numbers(root: ElementTree.Element) -> dict[str, str | None]:
+    """ADR-152: every patent number on the page and its family, whatever else is missing."""
+    found: dict[str, str | None] = {}
+    for e in (e for e in root.iter() if _name(e) == "exchange-document"):
+        number = f"{e.get('country', '')}{e.get('doc-number', '')}{e.get('kind', '')}"
+        found[number] = e.get("family-id") or found.get(number)
+    return found
 
 
 def _fullness(row: dict[str, JsonValue]) -> tuple[bool, bool, bool]:
@@ -281,6 +299,11 @@ class EpoOpsProvider(NativeRequests):
         self._key, self._secret = key, secret
         self._token: _Token | None = None
         self._pace = SECONDS_BETWEEN
+        # ADR-152: every patent number seen on any page and its family, noted before any
+        # record is left out, so that a family can be excluded by any of its members.
+        self.families_seen: dict[str, str | None] = {}
+        # ADR-152: a caller with few requests asks for one of the two searches at a time.
+        self.words: Literal["all, then fewer", "all", "fewer"] = "all, then fewer"
         runtime.longest_waits[self.name] = LONGEST_WAIT
 
     def min_interval(self) -> float:
@@ -407,12 +430,14 @@ class EpoOpsProvider(NativeRequests):
         compiled = self.compiler.compile(intent, as_of=as_of)
         words = content_words(intent.text)
         tries = [compiled]
-        if min(len(words), MAX_WORDS) > FEWER_WORDS:
+        if self.words != "all" and has_fewer_words(intent.text):
             longest = sorted(words[:MAX_WORDS], key=lambda w: -len(w))[:FEWER_WORDS]
             fewer = [w for w in words if w in longest]
             tries.append(
                 compiled.model_copy(update={"params": {**compiled.params, "q": _cql(fewer, as_of)}})
             )
+        if self.words == "fewer":
+            tries = tries[1:] or tries
         notes = [*compiled.compilation_notes]
         results: list[HTTPResult] = []
         sent: list[CompiledProviderQuery] = []
@@ -470,6 +495,9 @@ class EpoOpsProvider(NativeRequests):
         root = self.runtime.parse_xml(result, provider=self.name, query_id=query.query_id)
         notes: list[str] = []
         rows: list[dict[str, JsonValue]] = []
+        for number, family in family_numbers(root).items():
+            # A later sighting without a family does not undo an earlier one with it.
+            self.families_seen[number] = family or self.families_seen.get(number)
         for row in read_documents(root, notes):
             if row["published"] is None:
                 notes.append("Publication date unavailable; chronology unresolved")

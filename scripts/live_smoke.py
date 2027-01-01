@@ -279,6 +279,7 @@ def overrides(
     source_guard: str | None = None,
     excluded_sources: tuple[str, ...] = (),
     answer_recovery: tuple[str, ...] = (),
+    patent_search_requests: int | None = None,
 ) -> dict[str, str]:
     validate_run_bounds(cap, deadline)
     if model not in MODEL_PRICES:
@@ -355,6 +356,12 @@ def overrides(
         if not set(answer_recovery) <= set(ANSWER_RECOVERY_RULES):
             raise ValueError(f"answer recovery rules must be in {ANSWER_RECOVERY_RULES}")
         values[ANSWER_RECOVERY_KEY] = ",".join(sorted(set(answer_recovery)))
+    if patent_search_requests is not None:  # ADR-152; absent by default
+        if type(patent_search_requests) is not int or not 1 <= patent_search_requests <= 16:
+            raise ValueError("patent search requests must be within 1..16")
+        if max_targets is None or stop_after_decomposition:
+            raise ValueError("a patent search needs the finish check and a full run")
+        values["NOVCHECK_ALPHA_PATENT_SEARCH_REQUESTS"] = str(patent_search_requests)
     return values
 
 
@@ -464,6 +471,7 @@ def validate_approval(
     source_guard: str | None = None,
     excluded_sources: tuple[str, ...] = (),
     answer_recovery: tuple[str, ...] = (),
+    patent_search_requests: int | None = None,
 ) -> list[str]:
     """Return every mismatch between the owner approval record and this run."""
     expected: dict[str, Any] = {
@@ -568,6 +576,14 @@ def validate_approval(
         problems.append(
             f"excluded_sources: expected {sorted(set(excluded_sources))!r}, "
             f"found {found_excluded!r}"
+        )
+    # ADR-152: the patent step's own requests are named exactly, or not at all.
+    found_patents = record.get("patent_search_requests")
+    if found_patents != patent_search_requests or type(found_patents) is not type(
+        patent_search_requests
+    ):
+        problems.append(
+            f"patent_search_requests: expected {patent_search_requests!r}, found {found_patents!r}"
         )
     found_rules = record.get("verdict_rules", [])
     if found_rules != sorted(set(verdict_rules)):
@@ -962,6 +978,9 @@ def preflight(
             source_guard=getattr(args, "source_guard", None),
             excluded_sources=getattr(args, "excluded_source_ids", ()),
             answer_recovery=recovery if set(recovery) <= set(ANSWER_RECOVERY_RULES) else (),
+            patent_search_requests=getattr(args, "patent_search_requests", None)
+            if max_targets is not None and not args.stop_after_decomposition
+            else None,
         ).items()
     }
     checks.append(
@@ -971,6 +990,8 @@ def preflight(
             f"forced by derived config overlay: {PROFILE} (web default legacy-v1 unchanged)",
         )
     )
+    if getattr(args, "patent_search_requests", None) is not None:  # ADR-152
+        checks.append(Check("patent_search", True, patent_worst_case(args)))
     checks.append(config_presence(args.config))
     facts["DEEPSEEK_API_KEY_env_present_informational"] = (
         os.environ.get("DEEPSEEK_API_KEY") is not None
@@ -1120,6 +1141,7 @@ def preflight(
                 source_guard=getattr(args, "source_guard", None),
                 excluded_sources=getattr(args, "excluded_source_ids", ()),
                 answer_recovery=tuple(getattr(args, "answer_recovery", None) or ()),
+                patent_search_requests=getattr(args, "patent_search_requests", None),
             )
             consumed = consumed_approvals(args.evidence_root)
             digest = hashlib.sha256(args.approval_record.read_bytes()).hexdigest()
@@ -1236,6 +1258,8 @@ def summarize_job(job: Path) -> dict[str, Any]:
         for key in ("search_max_documents", "search_page_floor"):  # ADR-068
             if key in recorded:
                 summary[key] = recorded[key]
+        if "patent_search_requests" in recorded:  # ADR-152
+            summary["patent_search_requests"] = recorded["patent_search_requests"]
         if "search_review_failure_permission" in recorded:
             summary["search_review_failure_permission"] = recorded[
                 "search_review_failure_permission"
@@ -1356,6 +1380,7 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
         source_guard=getattr(args, "source_guard", None),
         excluded_sources=getattr(args, "excluded_source_ids", ()),
         answer_recovery=tuple(getattr(args, "answer_recovery", None) or ()),
+        patent_search_requests=getattr(args, "patent_search_requests", None),
     )
     write_smoke_overlay(args.config, derived, values)
     settings = read_private_settings(derived)
@@ -1388,6 +1413,8 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
         "probe_full_run_calls": settings.probe_full_run_calls,
         "disagreement_scope": settings.disagreement_scope,  # ADR-121
     }
+    if settings.patent_search_requests is not None:  # ADR-152; absent by default
+        effective["patent_search_requests"] = settings.patent_search_requests
     if settings.verdict_rule_names:  # ADR-125 onward; absent by default
         effective["verdict_rules"] = list(settings.verdict_rule_names)
     if settings.answer_recovery_names:  # ADR-139; absent by default
@@ -1423,6 +1450,7 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
         or settings.probe_full_run_calls != args.probe_full_run_cap
         or settings.source_guard != (getattr(args, "source_guard", None) or "off")
         or settings.excluded_sources != ",".join(getattr(args, "excluded_source_ids", ()))
+        or settings.patent_search_requests != getattr(args, "patent_search_requests", None)
         or settings.disagreement_scope
         != getattr(args, "disagreement_scope", DEFAULT_DISAGREEMENT_SCOPE)
         or settings.verdict_rule_names
@@ -1551,6 +1579,9 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     # ADR-137: yardstick runs. The record names both exactly; needs --idea-file and --as-of.
     parser.add_argument("--source-guard", choices=(SOURCE_GUARD,), default=None)
     parser.add_argument("--exclude-sources", type=Path, default=None)
+    # ADR-152 (Proposed): one patent search step with this many requests of its own (1..16),
+    # and one extra comparison a target; the record must name the same number.
+    parser.add_argument("--patent-search-requests", type=int, default=None)
     parser.add_argument("--native-guard-dir", type=Path)
     # The owner-approved overall ledger ceiling; the approval record must name it.
     parser.add_argument("--overall-cap", type=int, default=OVERALL_CALL_CAP)
@@ -1704,9 +1735,57 @@ def resolve_source_guard(args: argparse.Namespace) -> str | None:
     return None
 
 
+def patent_worst_case(args: argparse.Namespace) -> str:
+    """ADR-152: the most the flag can add, so that the record's cap is set knowing it."""
+    from novelty_harness.web.config import PHASE6_DEFAULT_MAX_SOURCES_PER_MCU
+    from novelty_harness.web.patents import CALLS_PER_PLACE, MAX_PLACES
+
+    targets = MAX_PLACES if args.max_targets is None else args.max_targets
+    places = min(MAX_PLACES, targets)
+    sources = args.phase6_max_sources_per_mcu or PHASE6_DEFAULT_MAX_SOURCES_PER_MCU
+    # Calls such a run may spend without patents too, but which the finish check leaves out.
+    # A combination has at least two parts.
+    others = CALLS_PER_PLACE * sources * max(0, targets - 2)
+    extra = CALLS_PER_PLACE * places
+    return (
+        f"at most {args.patent_search_requests} free patent requests and {extra} extra model "
+        f"calls ({places} parts and combinations, {CALLS_PER_PLACE} each) inside the call cap; "
+        f"the cap must have room for up to {extra + others} calls above the finish check's own "
+        "number, and a cap too small is refused once the idea has been split, after the "
+        "splitting calls"
+    )
+
+
+def resolve_patent_search(args: argparse.Namespace) -> str | None:
+    """ADR-152: refuse a bad number, a probe, a yardstick run whose patent lookup was not
+    done, or a missing key file, before any other work."""
+    requests = getattr(args, "patent_search_requests", None)
+    if requests is None:
+        return None
+    if not 1 <= requests <= 16:
+        return "--patent-search-requests must be within 1..16"
+    if args.max_targets is None or args.stop_after_decomposition:
+        return "--patent-search-requests needs the finish check and a full run"
+    if getattr(args, "source_guard", None) is not None:
+        from novelty_harness.research.source_guard import patent_list_refusal
+
+        refusal = patent_list_refusal(frozenset(args.excluded_source_ids))
+        if refusal is not None:
+            return "--patent-search-requests: " + refusal
+    from novelty_harness.web.patents import CREDENTIALS_FILE, BadFile, read_credentials
+
+    try:
+        read_credentials(args.config.parent / CREDENTIALS_FILE)
+    except BadFile as error:
+        return f"--patent-search-requests: {CREDENTIALS_FILE}: {error}"
+    return None
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse(argv)
-    model_refusal = resolve_model_prices(args) or resolve_source_guard(args)
+    model_refusal = (
+        resolve_model_prices(args) or resolve_source_guard(args) or resolve_patent_search(args)
+    )
     if model_refusal is not None:
         print("REFUSED: " + model_refusal)
         return 2

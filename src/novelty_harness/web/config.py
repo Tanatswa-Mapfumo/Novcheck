@@ -7,7 +7,9 @@ from typing import Literal
 from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, DotEnvSettingsSource, SettingsConfigDict
 
+from novelty_harness.research.patent_step import MAX_REQUESTS as MAX_PATENT_REQUESTS
 from novelty_harness.research.review_failure import PERMISSION_ID_PATTERN
+from novelty_harness.research.source_guard import parse_exclusions, patent_list_refusal
 
 ORDINARY_MAX_DEADLINE_SECONDS = 1800
 LIVE_SMOKE_MAX_DEADLINE_SECONDS = 5400
@@ -118,6 +120,12 @@ class AlphaSettings(BaseSettings):
     # ADR-139 (Proposed): answer recovery rules, comma-separated, each named by the
     # approval record; reference profile only. Empty (the default) changes nothing.
     answer_recovery: str = ""
+    # ADR-152 (Proposed): one patent search step with this many requests of its own (at most
+    # 16), and one extra comparison a target for the best patent found. Absent (the default)
+    # sends no patent search, byte-identical. Marked reference-profile live smoke runs only;
+    # it needs the finish check, the EPO's key file, and in a yardstick run an exclusion list
+    # whose patent lookup was done.
+    patent_search_requests: int | None = Field(default=None, ge=1, le=MAX_PATENT_REQUESTS)
 
     @property
     def verdict_rule_names(self) -> tuple[str, ...]:
@@ -241,6 +249,22 @@ class AlphaSettings(BaseSettings):
         return self
 
     @model_validator(mode="after")
+    def bound_patent_search(self) -> "AlphaSettings":
+        if self.patent_search_requests is None:
+            return self
+        if not (
+            self.live_smoke_run and self.execution_profile == "private-alpha-reference-batch-v1"
+        ):
+            raise ValueError("a patent search requires a marked reference-profile live smoke run")
+        if self.max_targets is None or self.stop_after_decomposition:
+            raise ValueError("a patent search needs the finish check and a full run")
+        if self.source_guard != "off":
+            refusal = patent_list_refusal(parse_exclusions(self.excluded_sources))
+            if refusal is not None:
+                raise ValueError(refusal)
+        return self
+
+    @model_validator(mode="after")
     def bound_source_guard(self) -> "AlphaSettings":
         if self.excluded_sources.strip() and self.source_guard == "off":
             raise ValueError("excluded sources need source-guard-v1")
@@ -352,6 +376,7 @@ _OVERLAY_FIELDS = frozenset(
         "probe_full_run_calls",
         "source_guard",
         "excluded_sources",
+        "patent_search_requests",
     }
 )
 

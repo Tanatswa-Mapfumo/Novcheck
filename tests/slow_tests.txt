@@ -459,3 +459,6 @@ tests/integration/test_run11_adr065_replay.py
 tests/unit/web/test_job_final_stage_probe.py
 tests/unit/web/test_job_continuation.py::test_continuation_reproduces_the_recorded_workflow_from_its_saved_store
 tests/integration/test_phase7_judge_no_decision.py
+tests/integration/test_patents_live_smoke.py::test_finding_no_patent_changes_no_question_and_no_decision
+tests/integration/test_patents_live_smoke.py::test_a_patent_found_is_compared_beside_the_papers
+tests/integration/test_patents_live_smoke.py::test_off_leaves_no_trace

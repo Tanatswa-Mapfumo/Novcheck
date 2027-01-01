@@ -7,11 +7,16 @@ from novelty_harness.domain.base import utc_now
 from novelty_harness.domain.evidence import SourcePassage, SourceRecord
 from novelty_harness.domain.mcu import MCU, MCUGraph
 from novelty_harness.providers.registry import ProviderRegistry
-from novelty_harness.research.adaptive.pipeline import ResearchResult, run_adaptive_research
+from novelty_harness.research.adaptive.pipeline import (
+    ResearchResult,
+    run_adaptive_research,
+    write_research_artifacts,
+)
 from novelty_harness.research.adaptive.scheduling import InitialScheduling
 from novelty_harness.research.adaptive.stopping import StoppingPolicy
 from novelty_harness.research.coverage import CoveragePolicy
 from novelty_harness.research.models import ResearchPlan
+from novelty_harness.research.patent_step import PatentStep, limits_after_patents
 from novelty_harness.research.review_failure import SearchPlanReviewFailure
 from novelty_harness.runtime.artifacts.writer import RunArtifactWriter
 from novelty_harness.runtime.budgets.controller import BudgetController
@@ -35,6 +40,7 @@ class Phase4ResearchComponents:
         *,
         initial_scheduling: InitialScheduling | None = None,
         initial_page_floor: int | None = None,
+        patents: PatentStep | None = None,
     ) -> None:
         self.registry, self.coverage_policy = registry, coverage_policy
         self.budget_limits, self.stopping_policy = budget_limits, stopping_policy
@@ -42,6 +48,12 @@ class Phase4ResearchComponents:
         self.initial_scheduling: InitialScheduling | None = initial_scheduling
         # ADR-068: set only with unit-round-robin-v2 (a marked reference live smoke run).
         self.initial_page_floor = initial_page_floor
+        # ADR-152: what the paper search may use; ``budget_limits`` also holds what the patent
+        # step then used, for a later research request.
+        self.paper_limits = budget_limits
+        # ADR-152: None (the default) sends no patent search. A step that finds no patent
+        # hands back the very result it was given.
+        self.patents = patents
 
     async def execute(
         self,
@@ -55,14 +67,14 @@ class Phase4ResearchComponents:
         budget_allowance: BudgetLimits | None = None,
         review_failure: SearchPlanReviewFailure | None = None,
     ) -> ResearchResult:
-        return await run_adaptive_research(
+        found = await run_adaptive_research(
             assessment=assessment,
             mcus=mcus,
             reviewed_plan=plan,
             provider_registry=self.registry,
             coverage_policy=self.coverage_policy,
             budget_controller=BudgetController(),
-            budget_limits=budget_allowance or self.budget_limits,
+            budget_limits=budget_allowance or self.paper_limits,
             stopping_policy=self.stopping_policy,
             trace_sink=trace_sink,
             artifact_writer=writer,
@@ -71,3 +83,21 @@ class Phase4ResearchComponents:
             initial_page_floor=self.initial_page_floor,
             review_failure=review_failure,
         )
+        searching = self.patents if budget_allowance is None else None  # ADR-152
+        if searching is None:
+            return found
+        result = await searching.run(
+            assessment_id=assessment.assessment_id,
+            first=found,
+            mcus=mcus,
+            plan=plan,
+            writer=writer,
+            clock=clock,
+        )
+        if result is found:  # no patent to add
+            return found
+        self.budget_limits = limits_after_patents(
+            self.paper_limits, found.budget_usage, result.budget_usage
+        )
+        write_research_artifacts(writer, assessment, result)
+        return result

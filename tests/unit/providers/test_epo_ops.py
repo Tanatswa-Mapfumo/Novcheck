@@ -142,7 +142,8 @@ async def test_one_search_returns_comparable_patents_best_match_first() -> None:
     assert best.raw_metadata["patent_priority_date"] == "2014-11-03"
     assert best.raw_metadata["date_parts"] == {"published": {"date-parts": [[2016, 5, 12]]}}
     german = batch.candidates[3].raw_metadata
-    assert german["abstract"] == "Ein Relais mit Bimetall."
+    assert german["abstract"] is None  # only an English abstract is compared (ADR-152)
+    assert "1 records with an abstract in another language only" in batch.limitations
     assert batch.candidates[1].raw_metadata["abstract"] is None
     assert batch.next_cursor is None and batch.exhausted
 
@@ -417,7 +418,7 @@ async def test_the_evidence_step_reads_a_patent_as_a_patent(tmp_path) -> None:
     source = by_number[("US2016900002A1",)]
     assert source.source_type.value == "PATENT"
     assert source.dates.model_dump(mode="json")["patent_priority_date"] == "2014-11-03"
-    assert len(evidence.passages) == 3  # every patent with an abstract
+    assert len(evidence.passages) == 2  # every patent with an English abstract
 
 
 def shared_identity(one: str, two: str) -> bool:
@@ -460,3 +461,42 @@ async def test_the_token_hides_itself() -> None:
     assert TOKEN not in f"{token} {token!r} {vars(adapter)}"
     with pytest.raises(TypeError):
         pickle.dumps(token)
+
+
+async def test_every_member_of_a_family_is_noted_whatever_is_left_out() -> None:
+    adapter = provider(Service())
+    await retrieve(adapter, as_of=date(1990, 1, 1))  # all are later
+    assert adapter.families_seen["EP9000002A1"] == adapter.families_seen["US2016900002A1"]
+    assert len(adapter.families_seen) == 5
+
+
+async def test_a_caller_can_ask_for_one_search_at_a_time() -> None:
+    empty = httpx.Response(404, text="<error/>")
+    service = Service(empty, empty)
+    adapter = provider(service)
+    adapter.words = "all"
+    assert (await retrieve(adapter)).candidates == ()
+    adapter.words = "fewer"
+    assert (await retrieve(adapter)).candidates == ()
+    assert [q.count(" ") for q in service.queries] == [7, 6]
+    assert service.queries[1].startswith('ta all "thermal relay bimetal"')
+
+
+def test_an_exclusion_list_can_name_a_family_and_must_say_the_lookup_was_done() -> None:
+    from novelty_harness.research.source_guard import patent_list_refusal
+
+    listed = parse_exclusions("W123\n10.1000/x1\npatent-lookup:done\nfamily:70000002\n")
+    assert patent_list_refusal(listed) is None
+    assert "not done" in (patent_list_refusal(parse_exclusions("W123")) or "")
+    by_number = parse_exclusions("patent-lookup:done,EP9000002A1")
+    assert "family instead" in (patent_list_refusal(by_number) or "")
+    assert patent_list_refusal(parse_exclusions("patent-lookup:done,family:x"))
+    guard = SourceGuard(AS_OF, listed)
+    assert guard.excludes_family("70000002", ()) and not guard.excludes_family("7", ("EP1A1",))
+    assert SourceGuard(AS_OF, by_number).excludes_family(None, ("EP9000002B1",))
+
+
+async def test_a_listed_family_is_dropped_from_a_page() -> None:
+    adapter = provider(Service())
+    adapter.set_source_guard(SourceGuard(AS_OF, frozenset({"family:70000002"})))
+    assert "US2016900002A1" not in numbers(await retrieve(adapter))

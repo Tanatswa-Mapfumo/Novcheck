@@ -93,8 +93,10 @@ independent critic must review exclusions too.
 ## EPO Open Patent Services (Proposed, not registered)
 
 `providers/epo_ops.py` (ADR-151) searches patent titles and abstracts, one page of 25 a
-query, at most ten searches a minute. It needs a free key and secret. No run can select
-it, and it has not met the live service: `scripts/epo_live_check.py` does that first.
+query, at most ten searches a minute. It needs a free key and secret, and it has not met
+the live service: `scripts/epo_live_check.py` does that first. Only a marked live smoke
+run can select it, as a step of its own beside the paper search (ADR-152, Proposed); it is
+in no provider registry, so patents never read as covered.
 
 ## Official API references
 

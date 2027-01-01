@@ -19,7 +19,7 @@ from __future__ import annotations
 import calendar
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -45,6 +45,22 @@ _PREFIXES = (
     "https://openalex.org/",
     "http://openalex.org/",
 )
+
+
+# ADR-152: how a list names a whole patent family, and says its patent lookup was done.
+FAMILY = "family:"
+LOOKUP_DONE = "patent-lookup:done"
+
+
+def patent_list_refusal(excluded: frozenset[str]) -> str | None:
+    """ADR-152: why a yardstick run may not search patents with this exclusion list."""
+    if LOOKUP_DONE not in excluded:
+        return f"the exclusion list has no line {LOOKUP_DONE!r}: the patent lookup was not done"
+    if any(normalize_patent_number(name) is not None for name in excluded):
+        return "the exclusion list names a patent by number; it must name its family instead"
+    if any(n.startswith(FAMILY) and not re.fullmatch(r"family:\d+", n) for n in excluded):
+        return "the exclusion list holds a family number that is not a number"
+    return None
 
 
 def normalize_source_id(value: str) -> str:
@@ -147,6 +163,9 @@ class SourceGuard:
             return "EXCLUDED"
         if self._excludes_patent(result.metadata.get("patent_number")):
             return "EXCLUDED"
+        family = result.metadata.get("family_id")
+        if isinstance(family, str) and FAMILY + family in self.excluded:  # ADR-152
+            return "EXCLUDED"
         published = _latest_publication(result)
         if published is None:
             return "UNDATED"
@@ -161,6 +180,12 @@ class SourceGuard:
             return False
         listed = (normalize_patent_number(name) for name in self.excluded)
         return any(same_patent(found, other) for other in listed if other is not None)
+
+    def excludes_family(self, family_id: str | None, numbers: Iterable[str]) -> bool:
+        """ADR-152: whether the family, or any of its known members, is on the list."""
+        return (family_id is not None and FAMILY + family_id in self.excluded) or any(
+            self._excludes_patent(number) for number in numbers
+        )
 
     def apply(self, page: SearchPage) -> SearchPage:
         kept: list[SearchResult] = []
