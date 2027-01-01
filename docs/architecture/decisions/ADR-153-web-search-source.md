@@ -57,14 +57,14 @@ So neither an empty nor a full answer says anything about what exists, a phrase 
 ## The source
 
 - **One host, one shape.** `DeepSeekWebSource.ask` sends one phrase, asks for 20 results with page text, which is what the product check measured, and hands on address, title, page text and the stated date. The snippet and the summary are left out.
-- **What may leave the machine:** a plain phrase of at most eight words and 80 characters. Quotation marks, operators and line breaks are refused before sending.
+- **What may leave the machine:** a plain phrase of at most eight words and 80 characters. Quotation marks, operators, addresses, line breaks and long numbers are refused before sending. Code cannot tell a short sentence of the idea from the name of a kind of product: the later step must compare each phrase with the idea's text, and on a dated run with the exclusions (`Exclusions.name` takes any text).
 - **Money:** at most 22 searches. Each is written to a private journal before it is sent, with the highest cost so far; an unknown outcome counts as paid. No retries. A journal that exists is refused, so a second start pays nothing.
-- **Failures:** 401, 402, 403 and 429 stop every later search. Anything else, an answer in another form included, is `FAILED`, never `EMPTY`.
+- **Failures:** 401, 402, 403 and 429 stop every later search. Anything else is `FAILED`, never `EMPTY`: an answer in another form, an empty list beside an error, or a search that is not finished when its time is up.
 - **Dates** (`admit`): on a dated test run `before:` is added, and our own guard still checks every page: undated, after the cut-off, or naming a later year in its address, title or text means left out and counted. On an ordinary run undated pages are kept, and a date after today is shown as no date.
-- **The idea's own source** on a dated run: left out by number (DOI, preprint, patent) or title in its address, title or text. A dated run without a list is refused, and so is a title of fewer than four words, because it cannot be looked for safely.
-- **The words that are read** (`extract`): the page's start and the places with most of the searched words, up to a fixed length.
+- **The idea's own source** on a dated run: left out by number (DOI, preprint, patent) or title in its address, title or text. Numbers are found in the ways pages write them: any version of a preprint, a patent with or without signs and kind code, the publisher's part of a DOI alone. A title is also found by its first six words. Where in doubt it leaves out too much. A dated run without a title on its list is refused, and so is a title of fewer than four words.
+- **The words that are read** (`extract`): the page's start and the places with most of the searched words, up to a fixed length. Places begin and end with a sentence where they can.
 
-Limits: a page can have been edited in the same year, or without naming a year, so on a dated run no page is proof. News that names neither number nor title gets through; a person reads the kept pages before such a run is scored. A later year can be a forecast, so some good pages are lost.
+Limits: a page can have been edited in the same year, without naming a year, or naming it in a short form ("05/03/24"), so on a dated run no page is proof. News that names neither number nor title gets through; a person reads the kept pages before such a run is scored. A later year can be a forecast, so some good pages are lost.
 
 ## Conditions for building it
 

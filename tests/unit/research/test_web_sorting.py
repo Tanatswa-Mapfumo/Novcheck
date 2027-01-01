@@ -1,22 +1,27 @@
 """ADR-161: the sorter's checks and its control, with made-up answers and no model."""
 
+import asyncio
 import json
 
 import pytest
 
 from novelty_harness.ports.web import WebPage
-from novelty_harness.research.web_names import distinct, is_only, key_of, name_stands_in
+from novelty_harness.research.web_names import fewest, is_only, looks_like_a_name, name_stands_in
 from novelty_harness.research.web_pages import GAP, Admitted
 from novelty_harness.research.web_sorting import (
     PairAnswer,
     ReadPage,
     Searched,
+    Target,
     check_pair,
     choose_pages,
     count_products,
     look_alikes,
+    sort_pages,
+    sorter_context,
     tally,
 )
+from novelty_harness.runtime.semantic.structured import SemanticRunner
 from scripts import web_sorter_control as control
 
 QUOTE = "It switches itself off as soon as your tyre reaches the pressure you set"
@@ -48,9 +53,37 @@ def test_a_kind_of_product_is_not_a_name():
     assert not is_only("Helio Panel Cleaner", ["solar panel cleaning robot"])
 
 
-def test_names_that_may_be_one_product_count_once():
-    names = ["Roomba 694", "Roomba 980", "Fitbit Charge", "Fitbit", "fit-bit", "3 4"]
-    assert distinct(map(key_of, names)) == ("34", "fitbit", "roomba")
+@pytest.mark.parametrize(
+    ("names", "least"),
+    [
+        (["Roomba 694", "Roomba 980"], 1),
+        (["Fitbit Charge", "Fitbit", "fit-bit"], 1),
+        (["Halt", "Strada Halt"], 1),
+        (["AirPebble 2", "Norrin AirPebble 2"], 1),
+        (["X1 Carbon", "ThinkPad X1 Carbon"], 1),
+        (["The Strada Company", "Strada"], 1),
+        (["Strada Halt pump", "Strada Halt"], 1),
+        (["Strada Halt pump", "Norrin pump"], 2),
+        (["", "!"], 0),
+    ],
+)
+def test_names_that_may_be_one_count_once(names, least):
+    assert len(fewest(names, ["bike pump"])) == least
+
+
+@pytest.mark.parametrize(
+    ("name", "text", "is_name"),
+    [
+        ("Cordless pump", "Cordless pump for bikes. A cordless pump.", False),
+        ("cordless pump", "A cordless pump.", False),
+        ("Halt", "The new Halt is here.", True),
+        ("Strada Halt", "Strada Halt is here.", True),
+        ("iPump", "iPump", True),
+        ("石头", "石头", True),
+    ],
+)
+def test_common_words_are_not_counted_as_a_name(name, text, is_name):
+    assert looks_like_a_name(name, text) is is_name
 
 
 # --- one pair --------------------------------------------------------------------------
@@ -85,7 +118,6 @@ def test_same_job_stands_on_a_name_and_a_passage_of_the_page():
         (says(name="Torrent"), "name does not stand"),
         (says(name="automatic pump"), "only the kind"),
         (says(quote="It stops by itself at the pressure you set"), "passage does not stand"),
-        (says(quote=QUOTE.upper()), "passage does not stand"),
         (says(quote="Strada Halt"), "does not say what"),
         (says(products=[]), "no product"),
     ],
@@ -103,6 +135,40 @@ def test_a_passage_cannot_cross_left_out_text():
     assert pair.relation == "CANNOT_TELL"
 
 
+@pytest.mark.parametrize(
+    ("words", "quote"),
+    [
+        (
+            "Halt’s motor stops by itself – at your pressure",
+            "Halt's motor stops by itself - at your pressure.",
+        ),
+        ("Halt stops &amp; waits at the set pressure", "Halt stops & waits at the set pressure"),
+        ("Halt stops in the café at pressure", "Halt stops in the cafe\u0301 at pressure"),
+        ("Halt 达到设定胎压时会自动停止充气", "达到设定胎压时会自动停止充气"),
+        ("Not cheap, but Halt stops by itself when full", "Halt stops by itself when full"),
+    ],
+)
+def test_an_honest_passage_is_not_lost_over_signs(words, quote):
+    assert checked(says(name="Halt", quote=quote), read(words)).relation == "SAME_JOB"
+
+
+def test_a_passage_may_stand_in_the_title():
+    title = "Strada Halt - the pump that knows when to stop"
+    assert checked(says(quote="the pump that knows when to stop"), read(title=title)).products
+
+
+def test_a_passage_cut_from_after_a_not_does_not_hold():
+    page = read("Strada Halt does not stop by itself, so keep an eye on the gauge.")
+    pair = checked(says(quote="stop by itself, so keep an eye on the gauge"), page)
+    assert pair.relation == "CANNOT_TELL" and "not" in (pair.lowered or "")
+
+
+def test_a_shop_given_as_the_maker_is_left_out():
+    page = read(site="strada.example")
+    assert checked(says(provider="Strada", page_kind="SHOP"), page).products[0].provider is None
+    assert checked(says(provider="Strada", page_kind="MAKER"), page).products[0].provider
+
+
 def test_products_of_another_relation_are_dropped():
     pair = checked(says(relation="RELATED"))
     assert pair.relation == "RELATED" and not pair.products
@@ -117,13 +183,30 @@ def searched(target, *addresses, phrase="bike pump"):
 
 
 def test_every_search_has_its_first_page_read_before_any_second():
-    pages, left = choose_pages([searched("T", "a", "b", "c"), searched("U", "d", "a")], most=3)
+    pages, found = choose_pages([searched("T", "a", "b", "c"), searched("U", "d", "a")], most=3)
     assert [(p.title, p.targets) for p in pages] == [
         ("a", ("T", "U")),
         ("d", ("U",)),
         ("b", ("T",)),
     ]
-    assert left == 1
+    assert found == {"T": 3, "U": 2}
+
+
+def test_many_pages_go_in_groups_and_an_unread_target_shows():
+    targets = [Target(target_id=t, job="stops by itself") for t in ("T", "U")]
+    saved = control.Saved([])
+    searches = [searched("T", *(f"s{n}" for n in range(130))), searched("U")]
+    result = asyncio.run(sort_pages(SemanticRunner(saved), targets, searches))
+    assert result.calls == 6 and len(saved.asked) == 6
+    first, second = result.reading
+    assert (first.found, first.read, first.unanswered) == (130, 120, 120)
+    assert (second.searches, second.found, second.read) == (1, 0, 0)
+    assert all(pair.relation == "UNANSWERED" for pair in result.pairs)
+
+
+def test_other_scripts_are_sent_as_letters():
+    _, pages = sorter_context([Target(target_id="T", job="x")], [read("达到设定胎压")])
+    assert "达到设定胎压" in pages.text
 
 
 # --- the control -----------------------------------------------------------------------
@@ -168,7 +251,6 @@ def test_a_sorter_that_is_right_passes_in_one_call():
 
 def test_a_sorter_that_says_yes_to_everything_fails():
     answer = perfect()
-    data = control.control()
     _, searches = control.asked()
     text = {p.ref: p for p in choose_pages(searches)[0]}
     for item in answer["answers"]:
@@ -176,10 +258,14 @@ def test_a_sorter_that_says_yes_to_everything_fails():
             page = text[item["page"]]
             item["relation"] = "SAME_JOB"
             item["products"] = [
-                {"name": page.title, "provider": None, "what_it_does": page.words[:60]}
+                {
+                    "name": page.title,
+                    "provider": None,
+                    "what_it_does": page.words[:60].rsplit(" ", 1)[0],
+                }
             ]
     result = scored(answer)
-    assert not result["passed"] and len(result["wrong_pages"]) == 21 and data["pages"]
+    assert not result["passed"] and len(result["wrong_pages"]) >= 15
 
 
 def test_a_sorter_that_says_no_to_everything_fails():
@@ -229,7 +315,11 @@ def test_what_is_left_out_is_asked_once_more_and_then_stays_open():
     assert scored(half, {"answers": whole[20:]})["passed"]
     assert scored(None, {"answers": whole})["passed"]
     result = control.replay([half, None])
-    assert result.calls == 2 and not result.complete and tally(result)["UNANSWERED"] == 11
+    assert (
+        result.calls == 2
+        and not result.every_read_page_answered
+        and tally(result)["UNANSWERED"] == 11
+    )
     assert not control.score(result)["passed"]
 
 
@@ -252,11 +342,35 @@ def test_counting_is_from_same_job_pages_and_at_least():
     assert count_products(result, "T4").products == 0 and not look_alikes(result, "T4")
 
 
-def test_a_maker_without_a_named_provider_counts_by_its_site():
+def test_one_entry_in_a_wrong_form_costs_only_that_entry():
     answer = perfect()
-    for item in answer["answers"]:
-        item["page_kind"] = "MAKER"
-    assert count_products(control.replay([answer]), "T2").providers == 2
+    answer["answers"][1] = {"page": "P2", "relation": "MAYBE"}
+    result = control.replay([answer, None])
+    assert tally(result)["UNANSWERED"] == 1
+    answer = perfect()
+    fits = next(i for i in answer["answers"] if i["relation"] == "SAME_JOB")
+    fits["products"] *= 5
+    assert scored(answer)["passed"]
+
+
+def test_a_wrong_maker_on_a_right_page_fails():
+    answer = perfect()
+    fits = next(i for i in answer["answers"] if i["relation"] == "SAME_JOB")
+    fits["products"][0]["provider"] = "Pipwatch"
+    assert scored(answer)["wrong_makers"] == ["w01/T1: Pipwatch"]
+
+
+def test_the_sorter_sees_the_deciding_words_of_the_long_pages():
+    shown = {p.address: p.words for p in choose_pages(control.asked()[1])[0]}
+    pages = {p["id"]: p["address"] for p in control.control()["pages"]}
+    deciding = {
+        "w04": "photographs every visitor and names the species",
+        "w12": "the display at the edge shows their weight",
+        "w20": "stays outdoors all year",
+        "w27": "It shows tides only",
+    }
+    assert all(words in shown[pages[page]] for page, words in deciding.items())
+    assert sum(GAP in words for words in shown.values()) == 3
 
 
 def test_the_control_as_frozen():

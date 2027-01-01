@@ -15,7 +15,7 @@ from novelty_harness.research.web_pages import (
 )
 
 CUTOFF = date(2022, 6, 30)
-NONE = Exclusions.of([], [])
+NONE = Exclusions.of([], ["A title that is in no page here"])
 
 
 def page(day="2021-05-06", text="It stops by itself.", **more):
@@ -86,7 +86,10 @@ def test_the_ideas_own_source_is_left_out(more):
     assert outcome(page(text="doi 10.5555/abc.123"), exclusions=own) == "2021-05-06"
 
 
-@pytest.mark.parametrize(("ids", "titles"), [(["10.1"], []), ([], ["Smart pump"]), ([], [""])])
+@pytest.mark.parametrize(
+    ("ids", "titles"),
+    [(["10.1"], ["One two three four"]), ([], ["Smart pump"]), ([], [""]), ([], [])],
+)
 def test_an_exclusion_that_cannot_work_is_refused_not_skipped(ids, titles):
     with pytest.raises(ValueError):
         Exclusions.of(ids, titles)
@@ -116,3 +119,50 @@ def test_the_extract_keeps_the_start_and_the_places_with_the_searched_words():
 
 def test_a_page_cannot_bring_the_gap_sign_itself():
     assert "[…]" not in extract("one […] two", [], limit=100)
+
+
+@pytest.mark.parametrize(
+    ("listed", "stands"),
+    [
+        ("arXiv:2101.01234", "https://arxiv.org/abs/2101.01234"),
+        ("https://arxiv.org/abs/2101.01234v3", "arxiv.org/pdf/2101.01234v1.pdf"),
+        ("2101.01234", "arxiv.org/pdf/2101.01234v1.pdf"),
+        ("10.48550/arXiv.2101.01234", "arxiv.org/abs/2101.01234"),
+        ("hep-th/9901001", "arxiv.org/abs/hep-th/9901001v2"),
+        ("10.1101/2020.01.02.123456", "x.example/10.1101/2020.01.02.123456v1.full"),
+        ("10.1038/s41586-020-1234-5", "nature.example/articles/s41586-020-1234-5"),
+        ("10.1038/s41586-020-1234-5", "10.1038%252Fs41586-020-1234-5"),
+        ("10.1038/s41586-020-1234-5", "10.1038&#47;s41586-\u200b020-1234-5"),
+        ("US10123456", "patents.example/patent/US10123456B2/en"),
+        ("US10123456B2", "U.S. Patent No. 10,123,456"),
+        ("US 10,123,456 B2", "US10123456"),
+        ("EP1234567", "EP 1 234 567 B1"),
+        ("WO2020123456", "WO 2020/123456 A1"),
+    ],
+)
+def test_a_listed_number_is_found_in_the_ways_pages_write_it(listed, stands):
+    own = Exclusions.of([listed], ["One two three four"])
+    assert own.name(f"see {stands} there")
+    assert not own.name("see 2101.012345, 12101.01234, US101234567, EP12345678, 10.1038/s41586-0")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Salt and pepper grinders that stop by themselves",
+        "salt &amp; pepper grinders that stop by themselves",
+        "Salt & pep\u00adper grinders that stop by ...",
+    ],
+)
+def test_a_title_is_found_however_the_page_writes_it(text):
+    title = "Salt & pepper grinders that stop by themselves"
+    assert Exclusions.of([], [title]).name(text)
+    assert not Exclusions.of([], [title]).name("Salt and pepper grinders")
+
+
+def test_blocks_begin_with_a_sentence_so_that_no_not_is_cut_away():
+    text = "Intro here. " * 30 + "The pump does not stop by itself. " + "More words here. " * 200
+    words = extract(text, ["pump stop itself"], limit=1200)
+    for part in words.split(GAP)[1:]:
+        assert text[text.index(part) - 2] in ".!?"
+    assert "does not stop by itself" in words

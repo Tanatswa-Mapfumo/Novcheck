@@ -13,10 +13,13 @@ import unicodedata
 from collections.abc import Iterable
 from typing import Final
 
-from novelty_harness.research.web_pages import words_of
+from novelty_harness.research.web_pages import stem, words_of
 
 _PART: Final = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+|[^\W\d_]+")
-_LETTER: Final = "[a-z0-9\u00df-\u024f]"  # Latin ones only: Chinese text may touch a name
+# Chinese, Japanese and Korean text may touch a name, so its letters do not count here.
+_LETTER: Final = "[^\\W_\u1100-\u11ff\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]"
+# Words that name a kind of firm, not the firm.
+_FIRM: Final = frozenset("the company co inc ltd limited llc plc gmbh ag sa corp group".split())
 _MARKS: Final = re.compile("[\u2122\u00ae\u00a9*\\\\]")
 
 
@@ -40,28 +43,48 @@ def name_stands_in(name: str, text: str) -> bool:
 def is_only(name: str, phrases: Iterable[str]) -> bool:
     """Whether the name is nothing but words of what was searched for: then it names a
     kind of product ("solar panel cleaning robot"), not a product."""
-    asked = {_stem(w) for phrase in phrases for w in words_of(phrase)}
-    return all(_stem(word) in asked for word in words_of(plain(name)))
+    asked = {stem(w) for phrase in phrases for w in words_of(phrase)}
+    return all(stem(word) in asked for word in words_of(plain(name)))
 
 
-def _stem(word: str) -> str:
-    for ending in ("ing", "ers", "er", "es", "ed", "s"):
-        if word.endswith(ending) and len(word) - len(ending) >= 4:
-            return word[: -len(ending)]
-    return word
+def looks_like_a_name(name: str, text: str) -> bool:
+    """False for a name that the page writes like any other words ("cordless pump", also
+    where it begins a sentence). Names in lower case are lost to the count, not to the
+    reader. Scripts without capitals always pass."""
+    words = plain(name).split()
+    if any(c.isdigit() or c.isupper() for word in words for c in word[1:]):
+        return True
+    if not any(c.isupper() or c.islower() for c in name):
+        return True
+    if any(word[:1].isupper() for word in words[1:]):
+        return True
+    inside = re.compile(rf"[^.!?:|\s]\s+{re.escape(plain(name))}(?!\w)")
+    return words[:1] != [] and words[0][:1].isupper() and bool(inside.search(plain(text)))
 
 
-def key_of(name: str) -> str:
-    """Letters only. Model numbers are left out, so two sizes of one product are one."""
+def same_name(one: str, other: str, beside: Iterable[str] = ()) -> bool:
+    """Whether two names may be one: all words of one stand in the other, or its letters
+    do. Model numbers, words for a kind of firm, and the words searched for do not count."""
+    first, second = (_core(name, beside) for name in (one, other))
+    if set(first) <= set(second) or set(second) <= set(first):
+        return True
+    short, long = sorted(("".join(first), "".join(second)), key=len)
+    return short in long
+
+
+def _core(name: str, beside: Iterable[str]) -> list[str]:
+    asked = {stem(w) for phrase in beside for w in words_of(phrase)}
     words = words_of(plain(name))
-    return "".join([w for w in words if not any(c.isdigit() for c in w)] or words)
+    words = [w for w in words if w not in _FIRM] or words
+    words = [w for w in words if stem(w) not in asked] or words
+    words = [w for w in words if not any(c.isdigit() for c in w)] or words
+    return words
 
 
-def distinct(keys: Iterable[str]) -> tuple[str, ...]:
-    """The fewest the names can stand for: a key that begins with another one is the same
-    product ("Fitbit" and "Fitbit Charge")."""
-    kept: list[str] = []
-    for key in sorted({k for k in keys if k}, key=lambda k: (len(k), k)):
-        if not any(key.startswith(short) for short in kept):
-            kept.append(key)
-    return tuple(sorted(kept))
+def fewest(names: Iterable[str], beside: Iterable[str] = ()) -> tuple[str, ...]:
+    """One name for each group that may be one, so the number is the fewest they can be."""
+    beside, kept = tuple(beside), list[str]()
+    for name in sorted({n for n in names if words_of(n)}, key=lambda n: (len(_core(n, beside)), n)):
+        if not any(same_name(name, other, beside) for other in kept):
+            kept.append(name)
+    return tuple(kept)

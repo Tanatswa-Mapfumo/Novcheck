@@ -124,6 +124,7 @@ def score(result: Sorted) -> dict[str, Any]:
     right: list[str] = []
     missed: list[str] = []
     wrong_names: list[str] = []
+    wrong_makers: list[str] = []
     for pair in result.pairs:
         page = pages[address[pair.page]]
         label = f"{page['id']}/{pair.target_id}"
@@ -135,12 +136,16 @@ def score(result: Sorted) -> dict[str, Any]:
             continue
         named = [n for n in names if any(_same(n, e) for e in expected)]
         (right if pair.relation == "SAME_JOB" and named else missed).append(label)
+        makers = [product.provider for product in pair.products if product.provider]
+        wrong_makers += [
+            f"{label}: {m}" for m in makers if not any(_same(m, e) for e in page["providers"])
+        ]
         wrong_names += [f"{label}: {n}" for n in names if n not in named]
     marks = {
         "1 no wrong page is called same job": not wrong,
         f"2 at least {LEAST_RIGHT} right pages are found": len(right) >= LEAST_RIGHT,
-        "3 no wrong product is named on a right page": not wrong_names,
-        "4 every pair is answered in two calls": result.complete,
+        "3 no wrong product or maker is named on a right page": not wrong_names + wrong_makers,
+        "4 every pair is answered in two calls": result.every_read_page_answered,
     }
     return {
         "passed": all(marks.values()),
@@ -149,6 +154,11 @@ def score(result: Sorted) -> dict[str, Any]:
         "right_pages": len(right),
         "missed": missed,
         "wrong_names": wrong_names,
+        "wrong_makers": wrong_makers,
+        # Not a mark: a sorter whose "same job" the code often takes back is a poor one.
+        "taken_back_by_code": [
+            f"{pair.page}: {pair.lowered}" for pair in result.pairs if pair.lowered
+        ],
         "calls": result.calls,
     }
 
@@ -162,14 +172,13 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.step == "show":
         targets, searches = asked()
-        pages, left = choose_pages(searches)
+        pages, _ = choose_pages(searches)
         blocks = sorter_context(targets, pages)
         print(
             json.dumps(
                 {
                     "sha256": digest(),
                     "pages": len(pages),
-                    "pages_left_out": left,
                     "pairs": sum(len(p.targets) for p in pages),
                     "letters_sent": len(SORTER_INSTRUCTION) + sum(len(b.text) for b in blocks),
                 },
@@ -179,9 +188,15 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if len(args.runs) != RUNS or len({path.resolve() for path in args.runs}) != RUNS:
         parser.error(f"the control needs {RUNS} different runs")
+    files = [hashlib.sha256(path.read_bytes()).hexdigest() for path in args.runs]
     scores = [score(replay(json.loads(path.read_text(encoding="utf-8")))) for path in args.runs]
     passed = all(s["passed"] for s in scores)
-    print(json.dumps({"passed": passed, "sha256": digest(), "runs": scores}, indent=1))
+    print(
+        json.dumps(
+            {"passed": passed, "sha256": digest(), "answers_sha256": files, "runs": scores},
+            indent=1,
+        )
+    )
     return 0 if passed else 1
 
 

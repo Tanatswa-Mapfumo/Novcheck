@@ -14,11 +14,11 @@ Stage 1 lists the products found and counts them, beside the verdict. It changes
 
 **The sorter** (`research/web_sorting.py`):
 
-1. Pages with the same address are joined. The first page of every search is read before the second of any, at most 120 pages with 1,200 letters each. The rest are counted as not read.
-2. One model call sorts all of them: *same job*, *related*, *not this* or *cannot tell* for each page and each target it was found for. The instruction says that no page fitting is a normal result. What is left out is asked for once more; then it stays *unanswered*, which is never read as "nothing".
-3. *Same job* needs a product's name and a passage that says what it does. Code checks both against the very words the model was given. The passage must match letter for letter and cannot cross left-out text. A name made only of the searched words ("solar panel cleaner") is no name. If nothing holds, the page becomes *cannot tell*, with the reason.
+1. Pages with the same address are joined. The first page of every search is read before the second of any, at most 120 pages with 1,200 letters each. For each target the record holds how many pages were found, read and not answered: with none read, or some left, nothing may be said about what was not found.
+2. Each model call sorts up to 30 pages, as many as the control tests: *same job*, *related*, *not this* or *cannot tell* for each page and each target it was found for. The instruction says that no page fitting is a normal result. An entry in a wrong form costs that entry only. What is left out is asked for once more, in at most two calls; then it stays *unanswered*, which is never read as "nothing".
+3. *Same job* needs a product's name and a passage that says what it does. Code checks both against the very words the model was given. The passage must have the page's words in their order; signs, capitals and accents make no difference. It cannot cross left-out text, and it does not hold when the page has a "not" just before it. A name made only of the searched words ("solar panel cleaner") is no name. If nothing holds, the page becomes *cannot tell*, with the reason.
 4. Only *same job* counts. The number of results never does.
-5. **Counting is "at least".** Names that may be one product count once: model numbers are left out, and a name that begins with another is the same one. Shops, lists and news are never providers.
+5. **Counting is "at least".** Names that may be one product count once: model numbers and the searched words are left out, and when all words of one name stand in another they are the same ("Halt", "Strada Halt"). A name that the page writes like common words ("cordless pump") is not counted. A provider counts only when a page names it, never by the page's address, and not when it is the shop or paper itself.
 
 Code cannot prove that the job is the same. **The control** is there for that: `docs/evaluation/web-sorter-control.md`.
 
@@ -34,6 +34,7 @@ The step (`web-step-v1`) with its turns, time and record; the call that writes t
 
 - The passage stands in the page, but it can be about another product on the same page. The control has three such lists.
 - A page's claim is not checked. A maker may promise more than the product does.
-- 120 pages of 1,200 letters is a guess until the page lengths of the live check are known.
+- At most 120 pages mean four calls and two more, not the two calls planned on 30 December. 120 pages of 1,200 letters is a guess until the page lengths of the live check are known.
 - A product whose real name is made only of common words of the search is lost.
-- Counting as few as possible can join two different products whose names begin alike.
+- Counting as few as possible can join two different products. And one product with two quite different names, or a common phrase written in capitals, still counts twice. So the report should say "pages name at least N".
+- A "not" inside the passage, or further away, is the sorter's to see.

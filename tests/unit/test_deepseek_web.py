@@ -88,6 +88,10 @@ def test_a_dated_run_asks_for_pages_up_to_and_with_the_cutoff(tmp_path):
         "-pump",
         "pump\nhelmet",
         "a pump that stops when the tyre is full now",
+        "pump OR helmet",
+        "US 10123456",
+        "10.5555/abc",
+        "pump/helmet",
         "x" * 81,
     ],
 )
@@ -134,6 +138,8 @@ def test_an_empty_answer_is_its_own_case(tmp_path):
     [
         (b"not json", "PARSE_FAILURE"),
         (b"[]", "PARSE_FAILURE"),
+        ({"results": [], "error": {"type": "x"}}, "PARSE_FAILURE"),
+        ({"results": [], "code": 50000, "msg": "timeout"}, "PARSE_FAILURE"),
         ({"answer": []}, "PARSE_FAILURE"),
         ({"results": [ROW, "text"]}, "PARSE_FAILURE"),
         (500, "SERVER_FAILURE"),
@@ -198,3 +204,42 @@ def test_rows_without_an_address_or_text_are_counted_and_the_key_never_comes_bac
     answer = ask(source(tmp_path, Service({"results": rows})))
     assert (answer.results, answer.without_address, answer.without_text) == (5, 2, 2)
     assert answer.pages[0].text == "say [REDACTED] now"
+
+
+def test_a_slow_answer_ends_at_the_time_limit_and_not_at_its_last_read(tmp_path):
+    class Slow(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            for _ in range(50):
+                await asyncio.sleep(0.02)
+                yield b" "
+
+    client = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _r: httpx.Response(200, stream=Slow()))
+    )
+    web = DeepSeekWebSource(
+        client, api_key=SecretStr(KEY), journal=tmp_path / "j", seconds_left=lambda: 0.1
+    )
+    assert ask(web).failure == "TIMEOUT"
+
+
+def test_two_searches_at_once_keep_their_own_numbers(tmp_path):
+    web = source(tmp_path, Service({"results": []}, {"results": [ROW]}))
+
+    async def both():
+        await asyncio.gather(web.ask("bike pump"), web.ask("bird feeder"))
+
+    asyncio.run(both())
+    assert sorted(r["search"] for r in journal(tmp_path)) == [1, 1, 2, 2]
+
+
+@pytest.mark.parametrize("key", ["", " ", "ké", "a b"])
+def test_a_key_that_cannot_be_sent_is_refused_before_any_journal(tmp_path, key):
+    with pytest.raises(ValueError) as error:
+        DeepSeekWebSource(httpx.AsyncClient(), api_key=SecretStr(key), journal=tmp_path / "j")
+    assert not (tmp_path / "j").exists() and "ké" not in str(error.value)
+
+
+def test_page_words_come_without_codes_and_invisible_signs(tmp_path):
+    row = ROW | {"content": "Salt &amp;amp; pep\u00adper", "url": "https://maker.example/a%2Fb"}
+    (page,) = ask(source(tmp_path, Service({"results": [row]}))).pages
+    assert (page.text, page.address) == ("Salt & pepper", "https://maker.example/a%2Fb")
