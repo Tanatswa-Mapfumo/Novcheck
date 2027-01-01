@@ -186,7 +186,7 @@ def msup(base: str, raised: str) -> str:
         ("(a + b)<sup>(n)</sup>", "(a + b)^(n)"),
         ("x<sup>(a)(b)</sup>", "x^((a)(b))"),
         ("Ca<sup>2+</sup> and Cl<sup>-</sup>", "Ca^(2+) and Cl^-"),
-        ("SO<sub>4</sub><sup>2\u2212</sup>", "SO4^(2\u2212)"),
+        ("SO<sub>4</sub><sup>2\u2212</sup>", "SO_4^(2\u2212)"),
         ("Na<sup>+</sup>/K<sup>+</sup>", "Na^+/K^+"),
         ("<sup>14</sup>C dating", "^(14)C dating"),
         ("x<sup>*</sup>y", "x^(*)y"),
@@ -218,7 +218,7 @@ def msup(base: str, raised: str) -> str:
         (msup("<mi>f</mi>", "<mo>\u2032</mo>"), "f\u2032y"),
         (
             "<math><msubsup><mi>x</mi><mi>i</mi><mn>2</mn></msubsup></math>",
-            "xi^2",
+            "x_i^2",
         ),
         (
             "<math><msup><msup><mi>x</mi><mn>2</mn></msup><mn>3</mn></msup></math>",
@@ -231,7 +231,7 @@ def msup(base: str, raised: str) -> str:
         (
             "<math><mmultiscripts><mi>C</mi><mn>2</mn><mo>-</mo><mprescripts/><mn>6</mn><mn>14</mn>"
             "</mmultiscripts></math>",
-            "6^(14)C2^-",
+            "_6^(14)C_2^-",
         ),
         # MathML with an empty base or an empty part, as isotopes and ions are often written.
         ("10" + msup("<mrow/>", "<mn>6</mn>"), "10 ^(6)y"),
@@ -255,7 +255,35 @@ def msup(base: str, raised: str) -> str:
         ("<i>x<sup>n+1</i></sup> y and <b>x<sup>n+1</b> y", "x^(n+1) y and x^(n+1) y"),
         ("x<sup>2</sup>&#8290;y", "x^(2)\u2062y"),
         ("the m<sup>2 </sup>area", "the m^2 area"),
-        ("k<sub>1</sub><sup>st</sup>", "k1^(st)"),
+        ("k<sub>1</sub><sup>st</sup>", "k_1^(st)"),
+        # What is lowered beside something raised has its own mark; elsewhere it reads on.
+        ("x<sup>2</sup><sub>i</sub>, y<sub>i</sub><sup>2</sup>", "x^2_i, y_i^2"),
+        ("x<sup>2</sup><sub>i</sub>y, <sup>14</sup><sub>6</sub>C", "x^2_(i)y, ^14_(6)C"),
+        ("x<sub>n+1</sub><sup>2</sup>, x<sub>n</sub><sup>+1</sup>", "x_(n+1)^2, x_n^+1"),
+        ("x<sub>n<sup>2</sup></sub><sup>3</sup>, x<sub>n<sup>2</sup></sub>", "x_(n^2)^3, x_(n^2)"),
+        ("e<sup>x<sub>i</sub></sup>, CO<sub>2</sub>, H<sub>2</sub>O", "e^(xi), CO2, H2O"),
+        ("10<sub>2</sub><sup>3</sup>, x<sub> </sub><sup>2</sup>", "10_2^3, x ^2"),
+        ("x&lt;sub&gt;i&lt;/sub&gt;&lt;sup&gt;2&lt;/sup&gt;", "x_i^2"),
+        ("x\ufdd2i\ufdd3<sup>2</sup>", "xi^2"),
+        ("x<sub>i</sub>^2, CO<sub>2</sub><sup>\u2122</sup>", "x_i^2, CO2\u2122"),
+        ("<sup>1</sup>/<sub>2</sub><sup>3</sup>", "1/2^3"),
+        ("x<sup>2</sup><sub>1</sub>, 10<sup>2</sup><sub>3</sub>", "x^2_1, 10^2_3"),
+        (
+            msup(
+                "<msub><mi>x</mi><mrow><mi>n</mi><mo>-</mo><mn>1</mn></mrow></msub>", "<mn>2</mn>"
+            ),
+            "x_(n-1)^(2)y",
+        ),
+        ("<math><mfrac><msub><mi>x</mi><mi>i</mi></msub><mn>2</mn></mfrac></math>", "xi/2"),
+        # One of the two signs lost on the way: no endless loop, and none in the text.
+        ("<tex-math>\\begin{document}<sub>a \\end{document} b</sub></tex-math>", "a"),
+        ("<tex-math><sub>a \\begin{document}b</sub> c\\end{document}</tex-math>", "b c"),
+        (
+            "<sub>x &lt;math&gt;&lt;mi&gt;a&lt;/mi&gt;&lt;annotation&gt;b</sub> c"
+            "&lt;/annotation&gt;&lt;/math&gt;",
+            "x a",
+        ),
+        (msup("<msub><mi>x</mi><mi>i</mi></msub>", "<mn>2</mn>"), "x_i^(2)y"),
         ("|x|<sup>2</sup>/<sub>2</sub>, 10<sup>6</sup>/<sub>2</sub>", "|x|^2/2, 10^6/2"),
     ],
 )

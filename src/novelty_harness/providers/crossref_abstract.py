@@ -55,12 +55,24 @@ _SIMPLE: Final = re.compile(r"[-+\u2212\u2013]?[\w.,]+")
 _UP: Final = "\ufdd0"
 _DOWN: Final = "\ufdd1"
 _RAISED: Final = re.compile(f"[{_UP}{_DOWN}]")
+# The same for what is lowered: it needs a mark only beside something raised.
+_LOW: Final = "\ufdd2"
+_LOW_END: Final = "\ufdd3"
+_HELD: Final = f"{_UP}{_DOWN}{_LOW}{_LOW_END}"
+_LOWERED: Final = re.compile(f"[{_LOW}{_LOW_END}]")
 # Signs without a width, such as MathML's invisible times.
 _VISIBLE: Final = re.compile(r"[^\s\x00-\x1f\x7f-\x9f\u200b-\u200d\u2060-\u2064\ufeff]")
-_OPEN_END: Final = re.compile(rf"[\u200b-\u200d\u2060-\u2064\ufeff]*(?:[\w{_UP}]|[.,]\w)")
+_OPEN_END: Final = re.compile(rf"[\u200b-\u200d\u2060-\u2064\ufeff]*(?:[^\W_]|{_UP}|[.,]\w)")
 _CHARGE: Final = re.compile(r"[-+\u2212]\d+|\d*[-+\u2212]")  # no citation reads so
 # Raised by nature, so they read the same without a mark.
 _RAISED_SIGNS: Final = frozenset("\u00b0\u00ba\u00aa\u00ae\u2122\u00a9\u2032\u2033\u2034")
+_BARE: Final = f"{_UP}[{''.join(sorted(_RAISED_SIGNS))}]{_DOWN}"
+# What makes a lowered part need its mark, after it and before it.
+_BEFORE_RAISED: Final = re.compile(rf"(?!{_BARE})[{_UP}^]")
+_AFTER_RAISED: Final = re.compile(rf"(?<!{_BARE[:-1]}){_DOWN}_?$")
+_LOW_OPEN_END: Final = re.compile(rf"{_OPEN_END.pattern}|{_LOW}")
+# A name that carries its own index needs no brackets: x_(n-1)^2, but (2x...)^2.
+_INDEXED: Final = re.compile(rf"[^\W\d_]+{_LOW}[^{_HELD}]*{_LOW_END}")
 # One number, letter or sign needs no brackets; "-kt" does, or it could read as "-k" times t.
 _ONE: Final = re.compile(r"[-+\u2212\u2013]?(?:\d+(?:\.\d+)?|[^\W\d_])|[^\w\s()\[\]{}]")
 
@@ -73,19 +85,53 @@ def abstract_text(markup: JsonValue) -> str | None:
     A bare "<" in the text stays, and digits that stood apart are never joined into another
     number: a fraction reads 1/2 and a power 10^-3. Whatever is raised keeps a mark, with
     brackets where its end would be in doubt: e^(-kt), Ca^(2+), ^(14)C. Only an ordinal (5th)
-    and a linked citation go without."""
+    and a linked citation go without. What is lowered reads on (CO2), but beside something
+    raised it has its mark: x_i^2."""
     if not isinstance(markup, str):
         return None
-    text = _RAISED.sub("", markup[:MAX_MARKUP_CHARS])
+    text = re.sub(f"[{_HELD}]", "", markup[:MAX_MARKUP_CHARS])
     for start, end in (("<!--", "-->"), ("<?", "?>")):
         text = _without(text, start, end)
     text = _plain(text.replace("<![CDATA[", "").replace("]]>", ""), None)
     # Escaped a second time: tags only if one is closed (or a line break), entities always.
     text = _plain(text, _ESCAPED if "</" in text or "<br" in text else frozenset())
     text = " ".join(_CONTROL.sub(" ", text).split())
-    text = _marked(text)
+    text = _marked(" ".join(_with_lowered(text).split()))
     words = len(text.split()) + len(_UNSPACED.findall(text)) // 2
     return text if words >= MIN_ABSTRACT_WORDS else None
+
+
+def _lower(text: str) -> str:
+    """The lowered text between its two signs; the spaces at its ends stand outside."""
+    inside = text.strip()
+    if not _VISIBLE.search(inside):
+        return text
+    at = text.index(inside)
+    return f"{text[:at]}{_LOW}{inside}{_LOW_END}{text[at + len(inside) :]}"
+
+
+def _with_lowered(text: str) -> str:
+    """The text with "_" before each lowered part that has something raised beside it or in
+    it; the others read on. A sign without its partner is dropped."""
+    levels: list[list[str]] = [[]]
+    at = 0
+    for sign in _LOWERED.finditer(text):
+        levels[-1].append(text[at : sign.start()])
+        at = sign.end()
+        if sign[0] == _LOW:
+            levels.append([])
+        elif len(levels) > 1:
+            inside = "".join(levels.pop())
+            before = "".join(piece[-4:] for piece in levels[-1][-4:])[-4:]
+            raised_next = _BEFORE_RAISED.match(text, at) is not None
+            if raised_next or _AFTER_RAISED.search(before) or _RAISED.search(inside):
+                open_end = not raised_next and _LOW_OPEN_END.match(text, at) is not None
+                clear = _SIMPLE.fullmatch(inside) is not None and not open_end
+                levels[-1].append("" if before.endswith("_") else "_")
+                inside = inside if clear else f"({inside})"
+            levels[-1].append(inside)
+    levels[-1].append(text[at:])
+    return "".join("".join(level) for level in levels)
 
 
 def _marked(text: str) -> str:
@@ -181,8 +227,10 @@ def _plain(markup: str, names: frozenset[str] | None) -> str:
                 text = "^" + text.lstrip()
             elif not endless:
                 text = _raise(text)
+        elif name == "sub" and not endless:
+            text = _lower(text)
         elif name == "xref" and _is_citation("sup", pieces) and text.count(_UP) < 2:
-            linked = _RAISED.sub("", text).strip()
+            linked = re.sub(f"[{_HELD}]", "", text).strip()
             text = text if _CHARGE.fullmatch(linked) else f" {linked}"
         elif forced and name == "tex-math":
             name = ""  # never closed: it may hold the rest of the abstract
@@ -228,7 +276,7 @@ def _render(name: str, pieces: Sequence[_Piece]) -> str:
     if name in {"msup", "msubsup", "mmultiscripts"}:
         return _scripts(name, [p for p in pieces if p[0] or p[1].strip()])
     if name == "msub" and len(parts) == 2:
-        return _join([("", parts[0].strip()), ("sub", parts[1].strip())])
+        return _join([("", parts[0].strip()), ("sub", _lower(parts[1].strip()))])
     if name in {"munder", "munderover"}:
         return " ".join(p.strip() for p in parts)
     if name == "mfenced":  # its first three pieces are its brackets and separator
@@ -250,7 +298,7 @@ def _render(name: str, pieces: Sequence[_Piece]) -> str:
     if name in _MATH_INLINE:  # line breaks between its elements are layout
         pieces = [p for p in pieces if p[0] or p[1].strip()]
     text = _join(pieces)
-    if name == "title" and _HEADING.fullmatch(" ".join(text.split())):
+    if name == "title" and _HEADING.fullmatch(" ".join(_LOWERED.sub("", text).split())):
         return " "
     return text if name in _INLINE else f" {text} "
 
@@ -268,13 +316,15 @@ def _scripts(name: str, parts: Sequence[_Piece]) -> str:
     if len(texts) < 2:
         return "".join(texts)
     if name == "msubsup" and len(texts) == 3:
-        return _join([("", texts[0]), ("sub", texts[1])]) + _raise(texts[2])
+        return _join([("", texts[0]), ("sub", _lower(texts[1]))]) + _raise(texts[2])
     base = _join([("", text) for text in texts[:-1]])
-    return (_group(base) if base else "") + _raise(texts[-1])
+    return (base if not base or _INDEXED.fullmatch(base) else _group(base)) + _raise(texts[-1])
 
 
 def _pairs(texts: Sequence[str]) -> list[_Piece]:
-    return [("", _raise(text)) if at % 2 else ("sub", text) for at, text in enumerate(texts)]
+    return [
+        ("", _raise(text)) if at % 2 else ("sub", _lower(text)) for at, text in enumerate(texts)
+    ]
 
 
 def _join(pieces: Sequence[_Piece]) -> str:
@@ -286,17 +336,21 @@ def _join(pieces: Sequence[_Piece]) -> str:
         if (
             name == "sup"
             and not (last.isalpha() or last in _CLOSING)
-            and (above := text.strip(_UP + _DOWN + " ")).isdecimal()
+            and (above := text.strip(_HELD + " ")).isdecimal()
             and _is_fraction(above, pieces[index + 1 : index + 3], mixed=last.isdigit())
         ):  # 2<sup>1</sup>/<sub>2</sub> is two and a half; 10<sup>6</sup>/mL is a power
             text = (" " if last.isdigit() else "") + above
-        elif last.isdigit() and text[0].isdigit():
+            pieces[index + 2] = ("sub", _LOWERED.sub("", pieces[index + 2][1]))
+        elif last.isdigit() and text.lstrip(_HELD)[:1].isdigit() and text[0] != _UP:
             text = ("_" if name == "sub" else " ") + text
-        elif heavy and text[0].isupper():  # a bold heading run into its paragraph
+        elif (
+            heavy and text.lstrip(_HELD)[:1].isupper() and text[0] != _UP
+        ):  # a bold heading run into its paragraph
             text = " " + text
         out.append(text)
-        last = text.rstrip(_DOWN)[-1:]
-        heavy = name in _HEAVY and len(text) > 3 and (last.islower() or last in {".", ":"})
+        last = text.rstrip(_HELD)[-1:]
+        size = len(text) - 2 * text.count(_LOW)
+        heavy = name in _HEAVY and size > 3 and (last.islower() or last in {".", ":"})
     return "".join(out)
 
 
@@ -304,7 +358,7 @@ def _is_fraction(above: str, after: Sequence[_Piece], *, mixed: bool) -> bool:
     """Whether a lowered number follows a slash; after a whole number it must be the larger."""
     match after:
         case [(_, slash), ("sub", below)]:
-            below = below.strip()
+            below = below.strip(_HELD + " ")
             return (
                 slash.strip() in {"/", "\u2044"}
                 and below.isdecimal()
@@ -316,7 +370,7 @@ def _is_fraction(above: str, after: Sequence[_Piece], *, mixed: bool) -> bool:
 
 def _group(text: str) -> str:
     text = " ".join(text.split())
-    return text if _SIMPLE.fullmatch(text) else f"({text})"
+    return text if _SIMPLE.fullmatch(_LOWERED.sub("", text)) else f"({text})"
 
 
 def _latex(source: str) -> str:

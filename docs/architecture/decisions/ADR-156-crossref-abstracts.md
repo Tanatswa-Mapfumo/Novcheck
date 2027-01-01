@@ -17,6 +17,15 @@ Crossref sends an abstract with a record when the publisher deposited one: about
    - A formula with a MathML copy is read from that copy. One with LaTeX only keeps its LaTeX, and so does a formula block with more LaTeX formulas than MathML ones.
    - Digits that stood apart are not joined into another number: a fraction reads 1/2, a lowered number after a digit 10_2, a root sqrt(x), and any other two digits from neighbouring elements get a space.
    - Whatever is raised keeps a mark: r^2, 10^-3, Cl^-. It stands in brackets when it is more than one number, letter or sign, or when a letter or digit follows at once: e^(-kt), x^(n+1), Ca^(2+), x^(2)y, ^(14)C. So x^n+1 is never x^(n+1).
+   - What is lowered reads on, unless something raised (or a "^" in the text) stands right beside it or inside it; signs raised by nature and fractions, below, do not count. Then it gets "_", with brackets by the same kind of rule:
+
+     | Deposited | Reads |
+     |---|---|
+     | `CO<sub>2</sub>, H<sub>2</sub>O` | CO2, H2O |
+     | `SO<sub>4</sub><sup>2-</sup>` | SO_4^(2-) |
+     | `x<sub>n<sup>2</sup></sub>` | x_(n^2) |
+     | `x<sup>2</sup><sub>i</sub>, y<sub>i</sub><sup>2</sup>` | x^2_i, y_i^2 |
+     | `x<sub>n+1</sub><sup>2</sup>` | x_(n+1)^2 |
    - Without a mark stay only: an ordinal that fits its number (1st, 2nd, 11th) or follows a letter that stands alone (nth); signs that are raised by nature (°, ′, ™); a citation that is a link (`xref`, one raised part, with only signs beside it, and not a charge or a negative power), which gets a space (heat 3); a raised number over a lowered one, which is a fraction (2 1/2; 10^6/2 is none); and the limits of a sum and accents in MathML.
    - A heading that says only "Abstract" or "Summary" is left out.
    - Markup that was sent escaped a second time is removed too, if it is one of the known tags and one is closed.
@@ -35,7 +44,7 @@ Crossref sends an abstract with a record when the publisher deposited one: about
 ## Risks
 
 - Text that is not an abstract (a publisher's notice longer than 8 words) would be read as one. The comparison step must still find the feature in it.
-- A citation without a link cannot be told from a power, so it is marked (heat^3), and so is one whose link is not an `xref`. What a power belongs to can be unclear after a lowered expression: x with the index n+1, squared, reads xn+1^2. "2 to the power nd" reads 2nd. A raised part whose paragraph ends before its tag is closed gets its mark, but its end is unknown. Tables and matrices in MathML read as a row of terms.
+- A citation without a link cannot be told from a power, so it is marked (heat^3), and so is one whose link is not an `xref`. "2 to the power nd" reads 2nd. A raised part whose paragraph ends before its tag is closed gets its mark, but its end is unknown. Tables and matrices in MathML read as a row of terms.
 - Text a publisher struck through is kept as if it still stood.
 - In a document escaped twice, the publisher's own words in angle brackets are lost if they equal a tag name and another tag is closed.
 - A number of which one digit is set in bold is broken up (0.0<b>5</b> reads 0.0 5). Entities are decoded twice, so the rare text "&amp;copy" inside an address reads ©.
