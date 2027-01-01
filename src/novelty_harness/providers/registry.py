@@ -1,5 +1,6 @@
 import os
 from dataclasses import dataclass
+from typing import Protocol
 
 from pydantic import ConfigDict, Field
 
@@ -9,6 +10,10 @@ from novelty_harness.domain.idea import NonBlankText
 from novelty_harness.ports.search import SearchProvider
 from novelty_harness.providers.errors import FailureCategory, provider_error
 from novelty_harness.research.provider_queries import ProviderQueryCompiler
+
+
+class Credential(Protocol):
+    def resolve(self) -> str | None: ...
 
 
 class CredentialRef(ContractModel):

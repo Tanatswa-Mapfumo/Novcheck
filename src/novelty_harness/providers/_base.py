@@ -12,7 +12,7 @@ from novelty_harness.ports.models import (
 from novelty_harness.ports.search_audit import ScreeningDiagnostics
 from novelty_harness.providers.errors import FailureCategory, provider_error
 from novelty_harness.providers.http import HTTPResult, HTTPRuntime
-from novelty_harness.providers.registry import CredentialRef, ProviderDescriptor
+from novelty_harness.providers.registry import Credential, ProviderDescriptor
 from novelty_harness.research.models import SearchIntent
 from novelty_harness.research.provider_queries import ProviderQueryCompiler, compile_intent
 from novelty_harness.research.query_taxonomy import QueryFamily
@@ -49,7 +49,7 @@ class HTTPSearchAdapter(ABC):
     # Only OpenAlex sets this: exempts inverted-index position lists from key-name redaction.
     openalex_abstract_positions: bool = False
 
-    def __init__(self, runtime: HTTPRuntime, *, credential: CredentialRef | None = None) -> None:
+    def __init__(self, runtime: HTTPRuntime, *, credential: Credential | None = None) -> None:
         self.runtime, self.credential = runtime, credential
         self._limitations: dict[str, tuple[str, ...]] = {}
         self._diagnostics: dict[str, ScreeningDiagnostics] = {}
