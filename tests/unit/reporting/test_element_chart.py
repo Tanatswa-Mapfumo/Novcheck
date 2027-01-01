@@ -1092,6 +1092,8 @@ def test_m2b_an_earlier_research_round_is_named():
 
     assert not element_test.last_round_only(packet(("q2",)))
     assert element_test.last_round_only(packet(("q0", "q1", "q2")))
+    # The Mac's n2: an escalation that sends every earlier query again adds no new id.
+    assert element_test.last_round_only(packet(("q2", "q2")))
     line = rule_lines(
         _rule_chart(),
         _finding("element_test_not_found_floor_met", "budget_stopped"),

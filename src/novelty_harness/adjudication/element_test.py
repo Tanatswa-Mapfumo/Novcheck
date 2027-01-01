@@ -566,18 +566,23 @@ def last_round_only(packet: AdjudicationCasePacket | Any) -> bool:
     """Ruling 15 (b), the Mac's M2b: True when the sealed manifest's query history holds
     queries sent in an earlier research round (a Phase 7 escalation replaces the research
     record, and the earlier round's answers are not sealed), so ``planned_searches``
-    counts the last round's answered queries only."""
+    counts the last round's answered queries only.
+
+    The first round writes the history as one entry per request event, in order; an
+    escalation appends its own attempts. So the history differs from the research
+    record's own list exactly when a later round ran, even one that sent every earlier
+    query again (the Mac's n2: a set test missed that case)."""
     manifest = packet.manifest
     research = getattr(manifest, "research_result", None)
-    history = tuple(getattr(manifest, "query_history", ()) or ())
+    history = tuple(str(q) for q in (getattr(manifest, "query_history", ()) or ()))
     if research is None or not history:
         return False
-    current = {
+    current = tuple(
         str(getattr(e.compiled_query, "query_id", ""))
         for e in research.request_events
         if e.compiled_query is not None
-    }
-    return any(str(q) not in current for q in history)
+    )
+    return history != current
 
 
 def _value(x: Any) -> str:

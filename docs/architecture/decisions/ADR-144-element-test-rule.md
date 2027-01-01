@@ -137,6 +137,11 @@ A recording cannot show how often a real decomposition puts the whole idea in th
 - Ruling 15 (b): the held floor-met verdict gives the planned searches run, in numbers (answered queries, not requests).
 - Ruling 16: the floor counts only works the part's own searches (or a member's) found. After the separate cloud review of that commit: works are joined before they are sorted (one work never counts on the floor and again elsewhere), unrouted works are worded neutrally, a query counts as run only with a successful call, the budget line no longer implies the budget is the only hold, and the Say line's scope goes into the template's own words only. After the Mac's read of that commit: a query counts as run only with a successful call (M2a), an earlier research round is named (M2b), and the scope is looked for with the idea's own words set aside, so a claim that quotes the scope sentence cannot stand in for it (n1).
 
+## Nits from the Mac's read of e59f7aca, made at the join (1 January 2027)
+
+- n1 (limit, not changed): a part whose own claim is exactly the rendered scope sentence (or "among the sources compared" when every family was searched) makes a valid report refuse, because the scope the renderer wrote then lies inside a span of the idea's own words. The check can only refuse in that case, never let an unscoped line through.
+- n2 (fixed): "counting the last research round only" is now printed whenever the manifest's query history differs from the sealed research record's own list of requests (the first round writes one history entry per request, in order; an escalation appends its attempts). Before, it was printed only when the history held a query id missing from the record, so an escalation that sent every earlier query again went unnamed, and a query answered only in the earlier round counted as not run without the note. The count itself still covers the last round only (the earlier answers are not sealed).
+
 ## Testing on a real run, and cost
 
 No saved run can exercise the rule at 0 calls:
