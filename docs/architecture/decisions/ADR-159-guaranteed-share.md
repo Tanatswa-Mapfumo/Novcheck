@@ -67,4 +67,4 @@ Round 2 (at e6fd8d13): CONFORMING, four minor findings. Taken in: a part without
 
 Found after round 3 by comparing the messages of the known failing architecture tests with those of the base: the reporting package imported the search code, hidden behind a violation that is older than this work. The report now gets plain data (`reporting/search_share_notice.py`), worked out in `application/search_share.py`. The sentences did not change.
 
-The second reader's read (at 36a2dd82): CONFORMING WITH FINDINGS, nothing blocking. Taken in: the depth of every search, in the record and the report (F1); the neutral name of the sealed field (F4).
+The second reader's read (at 36a2dd82): CONFORMING WITH FINDINGS, nothing blocking. Taken in: the depth of every search, in the record and the report (F1); the neutral name of the sealed field (F4). Cloud review of that commit: CONFORMING, two minor points of wording, taken in (an unknown size no longer hides a known one; an incomplete answer is called that).

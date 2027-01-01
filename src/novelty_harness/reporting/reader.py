@@ -1391,19 +1391,22 @@ def _share_lines(view: _View, notice: SearchShareNotice) -> list[str]:
         + f". {answered} of {_count(sum(t.required for t in rows), 'search', 'searches')} "
         "were run and answered. [C]"
     ]
-    fewest: dict[int, list[str]] = {}
+    fewest: dict[str, list[str]] = {}
     for row in rows:
-        allowed = [s.asked or 0 for s in row.searches if s.state != "NOT_SENT"]
-        if allowed:
-            name = _quote(view.scope_label(row.target_id))
-            fewest.setdefault(min(allowed), []).append(name)
+        sent = [s for s in row.searches if s.state != "NOT_SENT"]
+        known = [s.asked for s in sent if s.asked is not None]
+        if sent:
+            least = (str(min(known)) if known else "") + (
+                "" if len(known) == len(sent) else " (one not known)" if known else "not known"
+            )
+            fewest.setdefault(least, []).append(_quote(view.scope_label(row.target_id)))
     if fewest:
         lines.append(
             "- An answered search is not a full search: each reads only the first results. The "
             "fewest results that one of these searches was allowed: "
             + "; ".join(
-                f"{number or 'not known'} for {', '.join(fewest[number])}"
-                for number in sorted(fewest)
+                f"{number} for {', '.join(fewest[number])}"
+                for number in sorted(fewest, key=lambda n: (len(n.split(" ")[0]), n))
             )
             + ". [C]"
         )
@@ -1468,7 +1471,7 @@ def _share_table(view: _View, notice: SearchShareNotice) -> list[str]:
     ]
     for row in rows:
         cells = [
-            _SEARCH_STATE[s.state]
+            ("incomplete" if s.state == "FAILED" and s.kept else _SEARCH_STATE[s.state])
             + (
                 f" ({_NOT_SENT[s.reason]})"
                 if s.reason

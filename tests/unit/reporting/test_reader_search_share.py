@@ -135,8 +135,22 @@ def test_a_depth_nothing_tells_is_called_unknown(report_shape) -> None:
     ids = [f.target_id for f in report_shape.ir.target_findings]
     rows = [target(i, "ANSWERED", "ANSWERED", asked=(None, 5)) for i in ids]
     summary, evidence = told(report_shape, reader_notice(record(*rows), {}, confirmed=True))
-    assert any("was allowed: not known for " in x for x in summary)
+    assert any("was allowed: 5 (one not known) for " in x for x in summary)
+    rows = [target(i, "ANSWERED", "ANSWERED", asked=(None, None)) for i in ids]
+    found, _ = told(report_shape, reader_notice(record(*rows), {}, confirmed=True))
+    assert any("was allowed: not known for " in x for x in found)
     assert any("answered (3 kept of an unknown number allowed)" in x for x in evidence)
+
+
+def test_an_incomplete_answer_is_called_that(report_shape) -> None:
+    ids = [f.target_id for f in report_shape.ir.target_findings]
+    rows = [target(i, "ANSWERED", "ANSWERED") for i in ids]
+    part = rows[0].model_dump()
+    first, second = part["guaranteed"]
+    cut = ({**first, "state": "FAILED", "results_kept": 2}, second)
+    rows[0] = TargetShare.model_validate({**part, "guaranteed": cut, "cut_short": True})
+    _, evidence = told(report_shape, reader_notice(record(*rows), {}, confirmed=True))
+    assert any("| incomplete (2 kept of 4 allowed); answered" in x for x in evidence)
 
 
 def test_a_lost_record_or_one_of_other_parts_is_never_left_unsaid(report_shape) -> None:
