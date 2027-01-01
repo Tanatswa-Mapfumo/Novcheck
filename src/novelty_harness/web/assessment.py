@@ -119,6 +119,7 @@ from novelty_harness.ports.reporting import ReportPorts
 from novelty_harness.ports.retrieval_audit import BudgetExhausted
 from novelty_harness.providers.crossref_pagination import CrossrefRetrievalProvider
 from novelty_harness.providers.deepseek import (
+    CALL_TIME_LIMIT_SECONDS,
     TRANSPORT_RETRY_WAIT_SECONDS,
     DeepSeekObservation,
     DeepSeekProvider,
@@ -1068,6 +1069,10 @@ async def _run_with_clients(
         identical_top_level_repeats=repeats_read_once,
         on_repeated_keys=RepeatedKeysJournal(data_dir / "model-repeated-keys.jsonl")
         if repeats_read_once
+        else None,
+        # ADR-145 (opt-in): a wall-clock limit on each Phase 1 to 6 call, all calls timed.
+        call_time_limit_seconds=CALL_TIME_LIMIT_SECONDS
+        if "call-time-limit-v1" in settings.answer_recovery_names
         else None,
     )
     runners: list[SemanticRunner] = []

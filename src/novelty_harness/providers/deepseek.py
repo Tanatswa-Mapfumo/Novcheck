@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import time
 from collections.abc import Awaitable, Callable, Iterator, Sequence
 from dataclasses import asdict, dataclass
 from typing import cast
@@ -34,14 +35,25 @@ class DeepSeekObservation:
     # token at the full price. None when the provider did not report them.
     cache_hit_input_tokens: int | None = None
     cache_miss_input_tokens: int | None = None
+    # ADR-145 (call-time-limit-v1 only): seconds from sending the request to the first
+    # streamed bytes of the answer, and to the end of the call (the dispatch's own
+    # time, the fixed resend wait excluded). None when not measured.
+    first_token_seconds: float | None = None
+    whole_call_seconds: float | None = None
 
 
-_CACHE_FIELDS = ("cache_hit_input_tokens", "cache_miss_input_tokens")
+_CACHE_FIELDS = (
+    "cache_hit_input_tokens",
+    "cache_miss_input_tokens",
+    "first_token_seconds",
+    "whole_call_seconds",
+)
 
 
 def observation_record(observation: DeepSeekObservation) -> dict[str, object]:
-    """The journal row: today's five keys, plus the cache split only when reported,
-    so rows without it keep their exact bytes."""
+    """The journal row: today's five keys, plus the cache split only when reported and
+    the call times only when measured (ADR-145), so rows without them keep their exact
+    bytes."""
     record: dict[str, object] = asdict(observation)
     for key in _CACHE_FIELDS:
         if record[key] is None:
@@ -278,6 +290,63 @@ def _stream_completion(data: bytes, secret: str) -> dict[str, object]:
 # ADR-085: the fixed wait before the one transport resend (reference profile).
 TRANSPORT_RETRY_WAIT_SECONDS = 20.0
 
+# ADR-145 (call-time-limit-v1): the limit on one dispatch of a Phase 1 to 6 task (1.5
+# times the slowest recorded success, 395 s), read on the monotonic clock, so awake time
+# only. Phase 7 ("phase7_...") and Phase 8 ("phase8-...") tasks are measured, not
+# limited, until their own figure is set.
+CALL_TIME_LIMIT_SECONDS = 600.0
+CALL_TIME_LIMIT = "DEEPSEEK_CALL_TIME_LIMIT"
+
+# The Phase 1 to 6 tasks the limit applies to, by name. Any other task is timed only
+# (the side that never ends a run), and a test lists every task the code sends, so a
+# new task forces a decision.
+CALL_TIME_LIMITED_TASKS = frozenset(
+    {
+        "normalize_idea",
+        "assess_sufficiency",
+        "decompose_a",
+        "decompose_b",
+        "align_mcus",
+        "criticize_mcus",
+        "review_mcu_structure",
+        "plan_mcu_reconciliation",
+        "assess_families",
+        "plan_research",
+        "criticize_search",
+        "revise_search",
+        "map_evidence",
+        "verify_support",
+    }
+)
+CALL_TIME_TIMED_ONLY_PREFIXES = ("phase7_", "phase8-")
+
+
+def call_time_limited(task: str) -> bool:
+    """ADR-145: whether a task's dispatches are limited (Phases 1 to 6 only)."""
+    return task in CALL_TIME_LIMITED_TASKS
+
+
+def call_time_limit_ready() -> bool:
+    """ADR-145: whether the installed httpx has the decoder the timed path uses (a
+    private method, so the kit's dry run and the provider's constructor both check it)."""
+    return callable(getattr(httpx.Response, "_get_content_decoder", None))
+
+
+class _CallTimeLimit(Exception):
+    """ADR-145: a dispatch ran past its time limit (times kept for the journal)."""
+
+    def __init__(self, first_token: float | None, whole_call: float) -> None:
+        super().__init__("call time limit")
+        self.first_token, self.whole_call = first_token, whole_call
+
+
+class _TimedFailure(Exception):
+    """ADR-145: a timed dispatch ended in a transport error (times kept)."""
+
+    def __init__(self, error: httpx.HTTPError, first_token: float | None, whole: float) -> None:
+        super().__init__(str(error))
+        self.error, self.first_token, self.whole_call = error, first_token, whole
+
 
 class DeepSeekProvider:
     name = "deepseek"
@@ -296,6 +365,8 @@ class DeepSeekProvider:
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         identical_top_level_repeats: bool = False,
         on_repeated_keys: Callable[[str, tuple[str, ...]], None] | None = None,
+        call_time_limit_seconds: float | None = None,
+        clock: Callable[[], float] | None = None,
     ) -> None:
         if not api_key.strip() or "\n" in api_key or "\r" in api_key:
             raise ValueError("DEEPSEEK_API_KEY is required and must be a single line")
@@ -332,6 +403,17 @@ class DeepSeekProvider:
             raise ValueError("transport retry wait must be in (0, 120] seconds")
         self._retry_wait = transport_retry_wait_seconds
         self._sleep = sleep
+        # ADR-145 (opt-in, call-time-limit-v1): every dispatch is streamed and timed;
+        # a Phase 1 to 6 dispatch that has not finished within the limit is closed and
+        # ends as DEEPSEEK_CALL_TIME_LIMIT. None: the request path is as before.
+        if call_time_limit_seconds is not None and call_time_limit_seconds <= 0:
+            raise ValueError("call time limit must be positive")
+        if call_time_limit_seconds is not None and not call_time_limit_ready():
+            # The timed path decodes with httpx's own decoder (a private method): a
+            # version without it must fail here, before any paid call, not mid-run.
+            raise RuntimeError("call-time-limit-v1 needs httpx.Response._get_content_decoder")
+        self._time_limit = call_time_limit_seconds
+        self._clock = clock or time.monotonic
 
     @property
     def observations(self) -> tuple[DeepSeekObservation, ...]:
@@ -493,6 +575,8 @@ class DeepSeekProvider:
         output_tokens: int | None = None
         cache_hit_tokens: int | None = None
         cache_miss_tokens: int | None = None
+        first_token: float | None = None  # ADR-145: measured under the rule only
+        whole_call: float | None = None
         finish_reason: str | None = None
         content_characters: int | None = None
         nonwhitespace_characters: int | None = None
@@ -513,6 +597,8 @@ class DeepSeekProvider:
                 failure or "SUCCESS",
                 cache_hit_input_tokens=cache_hit_tokens,
                 cache_miss_input_tokens=cache_miss_tokens,
+                first_token_seconds=first_token,
+                whole_call_seconds=whole_call,
             )
             self._observations.append(observation)
             if self._on_observation is not None:
@@ -542,16 +628,32 @@ class DeepSeekProvider:
 
         response: httpx.Response | None = None
         for dispatch in range(2):
+            first_token, whole_call = None, None  # ADR-145: never a previous dispatch's
             if self._calls >= self._max_calls:
                 return result(failure="DEEPSEEK_CALL_BUDGET")
             self._calls += 1  # Count actual dispatch attempts, including failed requests.
             failure: str | None = None
             try:
-                response = await self._client.post(
-                    "https://api.deepseek.com/chat/completions",
-                    headers={"Authorization": "Bearer " + self._key},
-                    json=payload,
-                    timeout=httpx.Timeout(180.0, connect=15.0),
+                if self._time_limit is None:
+                    response = await self._client.post(
+                        "https://api.deepseek.com/chat/completions",
+                        headers={"Authorization": "Bearer " + self._key},
+                        json=payload,
+                        timeout=httpx.Timeout(180.0, connect=15.0),
+                    )
+                else:
+                    response, first_token, whole_call = await self._timed_post(
+                        payload, self._time_limit if call_time_limited(task) else None
+                    )
+            except _CallTimeLimit as tripped:
+                failure = CALL_TIME_LIMIT
+                first_token, whole_call = tripped.first_token, tripped.whole_call
+            except _TimedFailure as timed:  # ADR-145: the same failure, with its times
+                first_token, whole_call = timed.first_token, timed.whole_call
+                failure = (
+                    "DEEPSEEK_TIMEOUT"
+                    if isinstance(timed.error, httpx.TimeoutException)
+                    else "DEEPSEEK_TRANSPORT_FAILURE"
                 )
             except httpx.TimeoutException:
                 failure = "DEEPSEEK_TIMEOUT"
@@ -664,11 +766,62 @@ class DeepSeekProvider:
             return result(failure="DEEPSEEK_INVALID_RESPONSE")
         return result(content=checked.data, raw=text)
 
+    async def _timed_post(
+        self, payload: dict[str, JsonValue], limit: float | None
+    ) -> tuple[httpx.Response, float | None, float]:
+        """ADR-145: one dispatch, streamed and timed; closed and refused when it has not
+        finished within ``limit`` seconds (None: timed, not limited). The answer's bytes
+        are read in full before anything reads them, as with a plain post."""
+        start = self._clock()
+        first: float | None = None
+        try:
+            async with asyncio.timeout(limit) as window:
+                async with self._client.stream(
+                    "POST",
+                    "https://api.deepseek.com/chat/completions",
+                    headers={"Authorization": "Bearer " + self._key},
+                    json=payload,
+                    timeout=httpx.Timeout(180.0, connect=15.0),
+                ) as streamed:
+                    raw: list[bytes] = []
+                    async for chunk in streamed.aiter_raw():  # wire bytes, as sent
+                        if first is None and chunk:
+                            first = self._clock() - start
+                        raw.append(chunk)
+                    decoder = streamed._get_content_decoder()  # pyright: ignore[reportPrivateUsage]
+                    chunks = [decoder.decode(b"".join(raw)), decoder.flush()]
+                    # Decoded bytes: the rebuilt response carries no content encoding.
+                    headers = [
+                        (k, v)
+                        for k, v in streamed.headers.multi_items()
+                        if k.lower()
+                        not in {"content-encoding", "content-length", "transfer-encoding"}
+                    ]
+                    response = httpx.Response(
+                        streamed.status_code,
+                        headers=headers,
+                        content=b"".join(chunks),
+                        request=streamed.request,
+                    )
+        except TimeoutError:
+            if not window.expired():  # not the limit: propagate as before
+                raise
+            raise _CallTimeLimit(first, self._clock() - start) from None
+        except httpx.HTTPError as error:
+            raise _TimedFailure(error, first, self._clock() - start) from error
+        return response, first, self._clock() - start
+
     def _resend(self, failure: str) -> bool:
-        """ADR-085: whether a failed dispatch is resent once (transport failures only)."""
+        """ADR-085: whether a failed dispatch is resent once (transport failures only,
+        and ADR-145's call time limit)."""
         if self._retry_wait is None or current_dispatch_intent() is not None:
             return False
-        if failure in {"DEEPSEEK_TIMEOUT", "DEEPSEEK_TRANSPORT_FAILURE", "DEEPSEEK_HTTP_429"}:
+        if failure in {
+            "DEEPSEEK_TIMEOUT",
+            "DEEPSEEK_TRANSPORT_FAILURE",
+            "DEEPSEEK_HTTP_429",
+            CALL_TIME_LIMIT,
+        }:
             return True
         code = failure.removeprefix("DEEPSEEK_HTTP_")
         return code.isdigit() and 500 <= int(code) <= 599

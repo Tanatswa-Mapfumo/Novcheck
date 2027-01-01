@@ -37,10 +37,12 @@ LIVE_SMOKE_MAX_SEARCH_PAGE_FLOOR = 3
 # only fault is a top-level key repeated with identical copies is read once.
 # ADR-142 (Proposed): after a v4 part-scope re-ask, the next answer keeps every open
 # question and input quote of the rejected answers.
+# ADR-145 (Proposed): call-time-limit-v1, a wall-clock limit on each Phase 1 to 6 call.
 ANSWER_RECOVERY_RULES = (
     "decomposition-unreadable-retry-v1",
     "duplicate-keys-identical-v1",
     "scope-retention-questions-quotes-v1",
+    "call-time-limit-v1",
 )
 
 
