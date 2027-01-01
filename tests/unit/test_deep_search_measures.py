@@ -10,6 +10,7 @@ from pathlib import Path
 import httpx
 import pytest
 
+from novelty_harness.research.fusion.rrf import RRF_K
 from scripts import deep_search_measures as script
 
 NAMES = ("D04", "D06", "D07")
@@ -498,18 +499,23 @@ def test_the_order_joins_places_and_rare_words_and_puts_no_text_last() -> None:
         (3, "kettle", {}),
         (4, "red kettle lid", {"abstract_inverted_index": None}),
     )
-    assert [w.id for w in script.orders_of(part(), [[d, a, c, b]])[0]] == ["w1", "w2", "w3", "w4"]
+    assert [w.id for w in script.orders_of(part().words, [[d, a, c, b]])[0]] == [
+        "w1",
+        "w2",
+        "w3",
+        "w4",
+    ]
     # Found by two lists: the first list no longer leads alone.
-    assert script.orders_of(part(), [[a, b], [c, b]])[0][0].id == "w2"
+    assert script.orders_of(part().words, [[a, b], [c, b]])[0][0].id == "w2"
     rows = [[a, b, c], [c, a]]
-    assert script.orders_of(part(), rows) == script.orders_of(part(), rows)
+    assert script.orders_of(part().words, rows) == script.orders_of(part().words, rows)
 
 
 def test_the_parts_take_turns_and_no_work_twice() -> None:
     a, b, c = works((1, "x", {}), (2, "x", {}), (3, "x", {}))
-    assert [w.id for w in script.keep([[a, b], [a, c]])] == ["w1", "w3", "w2"]
+    assert [w.id for w in script.keep([[a, b], [a, c]], 36)] == ["w1", "w3", "w2"]
     many = works(*((n, "x", {}) for n in range(1, 80)))
-    assert len(script.keep([many[:50], many[50:]])) == 36
+    assert len(script.keep([many[:50], many[50:]], script.MAX_KEPT)) == 36
 
 
 def test_requests_stay_within_24_and_meaning_goes_first() -> None:
@@ -547,6 +553,6 @@ def test_saved_queries_that_fit_no_part_are_refused(args) -> None:
 def test_the_rule_in_the_script_is_the_one_in_the_document() -> None:
     page = Path("docs/evaluation/deep-search-measures.md").read_text()
     assert f"fewer than **{script.LEAST_KEPT} of the {script.KNOWN_WORKS}**" in page
-    assert (script.MAX_REQUESTS, script.MAX_KEPT, script.RRF_K) == (24, 36, 60)
+    assert (script.MAX_REQUESTS, script.MAX_KEPT, RRF_K) == (24, 36, 60)
     assert "1,500 characters: 50 results" in page and script.DEPTH == 100
     assert os.path.basename(script.__file__) == "deep_search_measures.py"

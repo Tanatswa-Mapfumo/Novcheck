@@ -21,7 +21,6 @@ import argparse
 import gzip
 import hashlib
 import json
-import math
 import os
 import re
 import stat
@@ -43,7 +42,7 @@ from novelty_harness.providers.openalex import (  # noqa: E402
     MalformedAbstractIndex,
     _decode_abstract_index,
 )
-from novelty_harness.research.fusion.rrf import RRF_K  # noqa: E402
+from novelty_harness.research.deep_search import keep, orders_of, words_of  # noqa: E402
 from novelty_harness.research.source_guard import (  # noqa: E402
     latest_publication_day,
     normalize_source_id,
@@ -60,12 +59,6 @@ LONGEST_WAIT = 60.0  # a longer one means: another day
 TRIES = 3
 KEY_NAME = "OPENALEX_API_KEY"
 FOLLOW_UP = "follow-up round"  # the one kind of answer the design does not need
-_COMMON = frozenset(
-    "a an and are as at be been by can do does each for from has have if in into is it its may "
-    "more most no not of on one only or other over same so some such than that the their them "
-    "then there these they this those through to under up use used uses using via was what "
-    "when where which while who will with within without".split()
-)
 
 
 class Refused(RuntimeError):
@@ -457,18 +450,6 @@ def fetch(
 # --- reading the answers --------------------------------------------------------------------
 
 
-def stem(word: str) -> str:
-    for ending in ("ings", "ing", "ers", "er", "ed", "es", "s", "e"):
-        if word.endswith(ending) and len(word) - len(ending) >= 4:
-            return word[: -len(ending)]
-    return word
-
-
-def words_of(text: str) -> frozenset[str]:
-    found = re.findall(r"[^\W_]+", text.casefold())
-    return frozenset(stem(w) for w in found if w not in _COMMON)
-
-
 def work_of(row: dict[str, Any], idea: Idea) -> Work:
     own = normalize_source_id(row["id"])
     doi = row.get("doi")
@@ -531,42 +512,6 @@ def in_turn(idea: Idea, *, with_meaning: bool) -> dict[str, list[Request]]:
     return chosen
 
 
-def orders_of(part: Part, lists: Sequence[Sequence[Work]]) -> tuple[list[Work], ...]:
-    """The part's pool, best first: joined, by places alone, by words alone."""
-    pool: dict[str, Work] = {}
-    places: dict[str, float] = {}
-    for rows in lists:
-        for place, work in enumerate(rows, 1):
-            pool.setdefault(work.id, work)
-            places[work.id] = places.get(work.id, 0.0) + 1 / (RRF_K + place)
-    asked = sorted(words_of(part.words))
-    weight = {
-        w: math.log((len(pool) + 1) / (1 + sum(w in x.words for x in pool.values()))) for w in asked
-    }
-    share = {i: math.fsum(weight[w] for w in asked if w in x.words) for i, x in pool.items()}
-    by_place = sorted(pool, key=lambda i: (-places[i], i))
-    first = {i: n for n, i in enumerate(by_place, 1)}
-    by_words = sorted(pool, key=lambda i: (-share[i], first[i]))
-    second = {i: n for n, i in enumerate(by_words, 1)}
-    joined = {i: 1 / (RRF_K + first[i]) + 1 / (RRF_K + second[i]) for i in pool}
-    ranked = sorted(pool, key=lambda i: (not pool[i].has_text, -joined[i], first[i]))
-    return tuple([pool[i] for i in ids] for ids in (ranked, by_place, by_words))
-
-
-def keep(orders: Sequence[Sequence[Work]]) -> list[Work]:
-    """Each part in turn takes its best work not yet kept, until 36."""
-    kept: dict[str, Work] = {}
-    left = [list(rows) for rows in orders]
-    while any(left) and len(kept) < MAX_KEPT:
-        for rows in left:
-            while rows and rows[0].id in kept:
-                rows.pop(0)
-            if rows and len(kept) < MAX_KEPT:
-                work = rows.pop(0)
-                kept[work.id] = work
-    return list(kept.values())
-
-
 # --- measures -------------------------------------------------------------------------------
 
 
@@ -608,7 +553,7 @@ def one_idea(out: Path, idea: Idea) -> dict[str, Any]:
 
     def arm(with_meaning: bool) -> tuple[dict[str, Any], dict[str, list[Work]]]:
         plan = in_turn(idea, with_meaning=with_meaning)
-        every = {p.name: orders_of(p, [lists[r] for r in plan[p.name]]) for p in idea.parts}
+        every = {p.name: orders_of(p.words, [lists[r] for r in plan[p.name]]) for p in idea.parts}
         orders = {name: rows[0] for name, rows in every.items()}
         # Each known work's best place in any part: joined, by places alone, by words alone.
         best = {
@@ -619,7 +564,7 @@ def one_idea(out: Path, idea: Idea) -> dict[str, Any]:
             for s, k in known.items()
             if any(w.names & k for rows in orders.values() for w in rows)
         }
-        kept = keep(list(orders.values()))
+        kept = keep(list(orders.values()), MAX_KEPT)
         return {
             "requests": len({r for rows in plan.values() for r in rows}),
             "pool": len({w.id for rows in orders.values() for w in rows}),
