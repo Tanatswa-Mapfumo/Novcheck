@@ -383,6 +383,28 @@ def config_presence(path: Path) -> Check:
     return Check("credential_file_present", True, f"{path} private regular file")
 
 
+def openalex_key_presence(config: Path) -> Check | None:
+    """ADR-157: metadata only, like the file above; None where the owner has no key file."""
+    from novelty_harness.web.openalex_key import KEY_FILE, through_a_link
+
+    path = config.parent / KEY_FILE
+    if not os.path.lexists(path):
+        return None
+    info = os.lstat(path)
+    ok = (
+        stat.S_ISREG(info.st_mode)
+        and not info.st_mode & 0o077
+        and info.st_uid == os.getuid()
+        and not through_a_link(path)
+    )
+    said = (
+        "private regular file; its key is sent to OpenAlex"
+        if ok
+        else "not your own private file, or behind a link"
+    )
+    return Check("openalex_key_file", ok, said)
+
+
 def ledger_total(jobs_dir: Path) -> tuple[int, int]:
     """Cumulative actual model wire reservations across every retained job."""
     total = jobs = 0
@@ -1003,6 +1025,8 @@ def preflight(
         )
     )
     checks.append(config_presence(args.config))
+    if key_check := openalex_key_presence(args.config):
+        checks.append(key_check)
     facts["DEEPSEEK_API_KEY_env_present_informational"] = (
         os.environ.get("DEEPSEEK_API_KEY") is not None
     )
@@ -1367,7 +1391,13 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
     from novelty_harness.web.jobs import AlphaSubmission, JobStore
     from novelty_harness.web.launch import create_launcher
     from novelty_harness.web.macos_guard import build_native_guard
+    from novelty_harness.web.openalex_key import KEY_FILE, BadKeyFile, read_openalex_key
 
+    try:  # ADR-157: a file that is not as it should be stops here, before the job
+        openalex_key = read_openalex_key(args.config.parent / KEY_FILE)
+    except BadKeyFile as error:
+        print(f"REFUSED: {error}")
+        return 2
     started = datetime.now(UTC)
     evidence = next_evidence_dir(args.evidence_root, started.strftime("%Y%m%d"))
     evidence.mkdir(parents=True, mode=0o700)
@@ -1450,6 +1480,10 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
         MAX_REPORT_CALLS,
         args.deadline_seconds,
     )
+    if openalex_key and settings.data_dir.parent != args.config.parent:
+        dump(evidence / "refused.json", {"reason": "the job would read another OpenAlex key file"})
+        print("REFUSED: the job would read another OpenAlex key file than the one checked")
+        return 2
     if (
         settings.execution_profile,
         settings.model,

@@ -166,6 +166,8 @@ from novelty_harness.runtime.tracing.models import TraceEvent
 from novelty_harness.runtime.wire_records import parse_wire_rows
 from novelty_harness.web.config import PHASE6_DEFAULT_MAX_SOURCES_PER_MCU, AlphaSettings
 from novelty_harness.web.jobs import atomic_json
+from novelty_harness.web.openalex_key import KEY_FILE as OPENALEX_KEY_FILE
+from novelty_harness.web.openalex_key import REFUSED_FILE, read_openalex_key
 from novelty_harness.web.semantic import AlphaSemanticRunner
 
 
@@ -955,6 +957,19 @@ async def _run_with_clients(
     search_documents = settings.search_max_documents if reference_profile else None
     search_page_floor = settings.search_page_floor if search_documents is not None else None
     run_settings: dict[str, object] = {}
+    # ADR-157: the owner's OpenAlex key, if its file is there (marked live smoke run only).
+    # Read before any call, so a file that is not as it should be costs nothing.
+    openalex_key = (
+        read_openalex_key(settings.data_dir.parent / OPENALEX_KEY_FILE)
+        if reference_profile and settings.live_smoke_run
+        else None
+    )
+    if openalex_key is not None:
+        run_settings |= {"openalex_key": "present"}
+        openalex_key.on_refused = lambda status, category: atomic_json(
+            data_dir / REFUSED_FILE,
+            {"status": status, "failure": category, "then": "the key was not sent again"},
+        )
     if reference_profile and settings.max_targets is not None:  # ADR-113
         run_settings |= {
             "max_targets": settings.max_targets,
@@ -1234,7 +1249,7 @@ async def _run_with_clients(
             if settings.stop_after_decomposition:
                 raise AssessmentStoppedAfterDecomposition(check)
         registry = ProviderRegistry()
-        openalex = OpenAlexRetrievalProvider(runtime)
+        openalex = OpenAlexRetrievalProvider(runtime, credential=openalex_key)
         crossref = CrossrefRetrievalProvider(runtime)
         if crossref_abstracts:  # ADR-156
             crossref.carry_abstracts = True

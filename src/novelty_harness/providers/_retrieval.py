@@ -132,13 +132,11 @@ class NativeRequests(HTTPSearchAdapter):
         call = None
         failure = None
         try:
-            result = await self.runtime.request(
-                provider=self.name,
+            result = await self.send(
                 query_id=compiled.query_id,
                 method=compiled.method,
                 endpoint=compiled.endpoint,
-                params=self.request_params(params),
-                headers=self.headers(),
+                params=params,
                 min_interval=self.min_interval() if interval is None else interval,
             )
             call = result.call

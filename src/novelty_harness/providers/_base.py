@@ -1,4 +1,5 @@
 from abc import ABC, abstractmethod
+from dataclasses import replace
 from datetime import date
 
 from pydantic import BaseModel, ConfigDict, JsonValue, ValidationError
@@ -10,9 +11,9 @@ from novelty_harness.ports.models import (
     SearchQuery,
 )
 from novelty_harness.ports.search_audit import ScreeningDiagnostics
-from novelty_harness.providers.errors import FailureCategory, provider_error
-from novelty_harness.providers.http import HTTPResult, HTTPRuntime
-from novelty_harness.providers.registry import CredentialRef, ProviderDescriptor
+from novelty_harness.providers.errors import FailureCategory, ProviderError, provider_error
+from novelty_harness.providers.http import HTTPAttempt, HTTPResult, HTTPRuntime
+from novelty_harness.providers.registry import Credential, ProviderDescriptor, RefusableCredential
 from novelty_harness.research.models import SearchIntent
 from novelty_harness.research.provider_queries import ProviderQueryCompiler, compile_intent
 from novelty_harness.research.query_taxonomy import QueryFamily
@@ -49,7 +50,7 @@ class HTTPSearchAdapter(ABC):
     # Only OpenAlex sets this: exempts inverted-index position lists from key-name redaction.
     openalex_abstract_positions: bool = False
 
-    def __init__(self, runtime: HTTPRuntime, *, credential: CredentialRef | None = None) -> None:
+    def __init__(self, runtime: HTTPRuntime, *, credential: Credential | None = None) -> None:
         self.runtime, self.credential = runtime, credential
         self._limitations: dict[str, tuple[str, ...]] = {}
         self._diagnostics: dict[str, ScreeningDiagnostics] = {}
@@ -88,6 +89,52 @@ class HTTPSearchAdapter(ABC):
         if token:
             headers["Authorization"] = "Bearer " + token
         return headers
+
+    async def send(
+        self,
+        *,
+        query_id: str,
+        method: str,
+        endpoint: str,
+        params: dict[str, str | int | float | bool],
+        min_interval: float,
+    ) -> HTTPResult:
+        """One request; once more without the credential if the service refuses it
+        (ADR-157). Only a credential that can be refused is ever dropped."""
+
+        async def request() -> HTTPResult:
+            return await self.runtime.request(
+                provider=self.name,
+                query_id=query_id,
+                method=method,
+                endpoint=endpoint,
+                params=self.request_params(params),
+                headers=headers,
+                min_interval=min_interval,
+            )
+
+        headers = self.headers()
+        start = len(self.runtime.attempts)
+
+        def tried() -> list[HTTPAttempt]:
+            return [a for a in self.runtime.attempts[start:] if a.provider_name == self.name]
+
+        try:
+            return await request()
+        except ProviderError as error:
+            # The status, not the category: an unreadable limit header hides the category.
+            status = tried()[-1].status_code if tried() else None
+            if (
+                "Authorization" not in headers
+                or not isinstance(self.credential, RefusableCredential)
+                or status not in {401, 403}
+            ):
+                raise
+            self.credential.refuse(status, error.failure.category.value)
+        earlier = tried()
+        headers = self.headers()
+        result = await request()
+        return replace(result, attempts=(*earlier, *result.attempts))
 
     def min_interval(self) -> float:
         return 0.1
@@ -136,13 +183,11 @@ class HTTPSearchAdapter(ABC):
         start = len(self.runtime.attempts)
         notes: tuple[str, ...] = ()
         try:
-            result = await self.runtime.request(
-                provider=self.name,
+            result = await self.send(
                 query_id=query.query_id,
                 method=compiled.method,
                 endpoint=compiled.endpoint,
-                params=self.request_params(params),
-                headers=self.headers(),
+                params=params,
                 min_interval=self.min_interval(),
             )
             data = self.runtime.parse_json(
