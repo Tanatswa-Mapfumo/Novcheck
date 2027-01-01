@@ -24,6 +24,7 @@ Without a key OpenAlex allows 0.10 dollars of use a day for an internet address,
 
 - **A refused key** (403 until its email address is confirmed) leaves the run with the daily allowance without a key, which may be used up. Run the check script before the first run with a key. It shows the daily allowance; whether OpenAlex answers 200 to a key it does not know is not documented.
 - The real form of OpenAlex keys is not documented. If it holds other signs, the file is refused and this rule needs a change.
+- The path is checked for links just after the file is opened, so a link that gives way to a real folder in the moment between is not noticed. Whoever can do that can already write where the key lies. The file itself is opened without following a link, and its owner, mode and size are read from the open file.
 - A key is tied to an account, so OpenAlex can link the searches to it. Without one it sees the address.
 - The approval record does not name the key. It is free and changes no limit of the run, but with it a search can succeed that would have been refused with 429, so two runs are only comparable if both had it or neither met the limit.
 - If the file is removed between the kit's check and the start of the job, the run has no key, and `run-settings.json` says so by not naming one.
