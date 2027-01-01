@@ -7,7 +7,7 @@ with the length alone.
 
 import html
 import re
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from typing import Final
 
 from pydantic import JsonValue
@@ -42,11 +42,21 @@ _ESCAPED: Final = (
     | _FORMULA
     | frozenset(
         "p sec title div abstract ul ol li list list-item math mfrac msup msubsup msqrt mroot "
-        "munder munderover mfenced mtable mtr mtd tex-math annotation".split()
+        "munder munderover mmultiscripts mfenced mtable mtr mtd tex-math annotation".split()
     )
 )
+_CLOSING: Final = frozenset(")]}")
 _HEADING: Final = re.compile(r"(?:abstract|summary)\s?[.:]?", re.IGNORECASE)
 _SIMPLE: Final = re.compile(r"[-+\u2212\u2013]?[\w.,]+")
+# What is raised is held between these two until the whole text is known. Unicode keeps them
+# free for such use: they are never characters of a text.
+_UP: Final = "\ufdd0"
+_DOWN: Final = "\ufdd1"
+_RAISED: Final = re.compile(f"[{_UP}{_DOWN}]")
+# Raised by nature, so they read the same without a mark.
+_RAISED_SIGNS: Final = frozenset("\u00b0\u00ba\u00aa\u00ae\u2122\u00a9\u2032\u2033\u2034")
+# One number, letter or sign needs no brackets; "-kt" does, or it could read as "-k" times t.
+_ONE: Final = re.compile(r"[-+\u2212\u2013]?(?:\d+(?:\.\d+)?|[^\W\d_])|[^\w\s()\[\]{}]")
 
 type _Piece = tuple[str, str]  # the name of the element it came from ("" for text), its text
 
@@ -55,18 +65,69 @@ def abstract_text(markup: JsonValue) -> str | None:
     """The abstract without its markup, every word kept; None if there is none.
 
     A bare "<" in the text stays, and digits that stood apart are never joined into another
-    number: a fraction reads 1/2 and a power 10^-3."""
+    number: a fraction reads 1/2 and a power 10^-3. Whatever is raised keeps a mark, with
+    brackets where its end would be in doubt: e^(-kt), Ca^(2+), ^(14)C. Only an ordinal (5th)
+    and a linked citation go without."""
     if not isinstance(markup, str):
         return None
-    text = markup[:MAX_MARKUP_CHARS]
+    text = _RAISED.sub("", markup[:MAX_MARKUP_CHARS])
     for start, end in (("<!--", "-->"), ("<?", "?>")):
         text = _without(text, start, end)
     text = _plain(text.replace("<![CDATA[", "").replace("]]>", ""), None)
     # Escaped a second time: tags only if one is closed (or a line break), entities always.
     text = _plain(text, _ESCAPED if "</" in text or "<br" in text else frozenset())
     text = " ".join(_CONTROL.sub(" ", text).split())
+    text = _marked(text)
     words = len(text.split()) + len(_UNSPACED.findall(text)) // 2
     return text if words >= MIN_ABSTRACT_WORDS else None
+
+
+def _marked(text: str) -> str:
+    """The text with "^" before each raised part, the innermost first."""
+    levels: list[list[str]] = [[]]
+    for start, piece in _pieces(text):
+        if piece == _UP:
+            levels.append([])
+        elif piece == _DOWN and len(levels) > 1:
+            inside = " ".join("".join(levels.pop()).split())
+            before = "".join(levels[-1][-2:])[-4:]
+            levels[-1].append(_mark(before, inside, text[start + 1 : start + 3]))
+        elif piece != _DOWN:
+            levels[-1].append(piece)
+    return "".join("".join(level) for level in levels)
+
+
+def _pieces(text: str) -> Iterator[tuple[int, str]]:
+    at = 0
+    for sign in _RAISED.finditer(text):
+        if sign.start() > at:
+            yield at, text[at : sign.start()]
+        yield sign.start(), sign[0]
+        at = sign.end()
+    if at < len(text):
+        yield at, text[at:]
+
+
+def _mark(before: str, raised: str, after: str) -> str:
+    if not raised or raised in _RAISED_SIGNS or _ordinal(before, raised, after):
+        return raised
+    open_end = re.match(rf"[\w{_UP}]|[.,]\w", after) is not None
+    closed = raised[0] == "(" and raised.find(")") == len(raised) - 1
+    if closed or (_ONE.fullmatch(raised) and not open_end):
+        return "^" + raised
+    return f"^({raised})"
+
+
+def _ordinal(before: str, raised: str, after: str) -> bool:
+    """1st, 2nd, 3rd, 4th, 11th; nth after a letter that stands alone."""
+    if re.match(r"\w", after):
+        return False
+    if re.search(r"(?:^|[^\w^])[a-z]$", before):
+        return raised == "th"
+    if not before[-1:].isdecimal():
+        return False
+    teen = re.search(r"1\d$", before) is not None
+    return raised == ("th" if teen else {"1": "st", "2": "nd", "3": "rd"}.get(before[-1], "th"))
 
 
 def _without(text: str, start: str, end: str) -> str:
@@ -88,8 +149,13 @@ def _plain(markup: str, names: frozenset[str] | None) -> str:
         name, pieces = stack.pop()
         open_names[name] -= 1
         text = _render(name, pieces)
-        if name == "sup" and any(kind == "xref" for kind, _ in pieces):
-            name = "xref"  # a citation, not a power
+        if name == "sup":
+            if open_names.get("xref") or any(kind == "xref" for kind, _ in pieces):
+                name, text = "", f" {text.strip()}"  # a linked citation, not a power
+            elif forced:  # never closed: where it ends is unknown
+                text = "^" + text.lstrip()
+            else:
+                text = f"{_UP}{text}{_DOWN}"
         elif forced and name == "tex-math":
             name = ""  # never closed: it may hold the rest of the abstract
         stack[-1][1].append((name, text))
@@ -132,12 +198,12 @@ def _render(name: str, pieces: Sequence[_Piece]) -> str:
     if name == "mfrac" and len(parts) == 2:
         return f"{_group(parts[0])}/{_group(parts[1])}"
     if name == "msup" and len(parts) == 2:
-        return f"{_group(parts[0])}^{_group(parts[1])}"
+        return f"{_group(parts[0])}{_UP}{parts[1]}{_DOWN}"
     if name == "msubsup" and len(parts) == 3:
-        return f"{_join([('', parts[0].strip()), ('sub', parts[1].strip())])}^{_group(parts[2])}"
+        return f"{_join([('', parts[0].strip()), ('sub', parts[1].strip())])}{_UP}{parts[2]}{_DOWN}"
     if name == "msub" and len(parts) == 2:
         return _join([("", parts[0].strip()), ("sub", parts[1].strip())])
-    if name in {"munder", "munderover"}:
+    if name in {"munder", "munderover", "mmultiscripts"}:
         return " ".join(p.strip() for p in parts)
     if name == "mfenced":  # its first three pieces are its brackets and separator
         (_, opened), (_, shut), (_, between) = pieces[:3]
@@ -169,23 +235,29 @@ def _join(pieces: Sequence[_Piece]) -> str:
     heavy = False
     pieces = [p for p in pieces if p[1]]
     for index, (name, text) in enumerate(pieces):
-        if name == "sup" and last.isdigit() and re.match(r"\s*[-+\u2212\u2013\d]", text):
-            # 2<sup>1</sup>/<sub>2</sub> is two and a half; 10<sup>6</sup>/mL is a power.
-            match pieces[index + 1 : index + 3]:
-                case [(_, slash), ("sub", below)] if (
-                    slash.strip() in {"/", "\u2044"} and below.strip().isdigit()
-                ):
-                    text = " " + text.strip()
-                case _:
-                    text = "^" + text.strip()
+        if (
+            name == "sup"
+            and not (last.isalpha() or last in _CLOSING)
+            and (above := text.strip(_UP + _DOWN + " ")).isdecimal()
+            and _is_fraction(pieces[index + 1 : index + 3])
+        ):  # 2<sup>1</sup>/<sub>2</sub> is two and a half; 10<sup>6</sup>/mL is a power
+            text = (" " if last.isdigit() else "") + above
         elif last.isdigit() and text[0].isdigit():
             text = ("_" if name == "sub" else " ") + text
         elif heavy and text[0].isupper():  # a bold heading run into its paragraph
             text = " " + text
         out.append(text)
-        last = text[-1]
-        heavy = name in _HEAVY and len(text) > 3 and (last.islower() or last in ".:")
+        last = text.rstrip(_DOWN)[-1:]
+        heavy = name in _HEAVY and len(text) > 3 and (last.islower() or last in {".", ":"})
     return "".join(out)
+
+
+def _is_fraction(after: Sequence[_Piece]) -> bool:
+    match after:
+        case [(_, slash), ("sub", below)]:
+            return slash.strip() in {"/", "\u2044"} and below.strip().isdigit()
+        case _:
+            return False
 
 
 def _group(text: str) -> str:
