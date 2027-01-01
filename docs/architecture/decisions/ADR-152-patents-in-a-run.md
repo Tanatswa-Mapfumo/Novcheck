@@ -24,7 +24,7 @@ A run compares papers only. For a device idea the closest earlier work is often 
 
 ## Records
 
-`run-settings.json` names the step, its requests and the most extra calls. `finish-check-v1.json` has a `patents` part with the calls and the floor. `phase4/patents.json` lists each query sent with its part and what came of it, and per part the family compared, the publication, its date, how it was found and the families not compared. A Phase 6 snapshot in which a patent took a place is `v3` and names how many. The step's requests and documents are added to the run's use **and** to its limits when a patent is handed on, so the room for a later request is what it was.
+`run-settings.json` names the step, its requests and the most extra calls. `finish-check-v1.json` has a `patents` part with the calls and the floor. `phase4/patents.json` lists each query sent with its part and what came of it, and per part the family compared, the publication, its date, how it was found and the families not compared. A Phase 6 snapshot in which a patent took a place is `v3` and names how many. The step's requests and documents are added to the run's use **and** to its limits when a patent is handed on, so the room for a later request is what it was, except for the time the step took.
 
 ## Tests
 
@@ -36,6 +36,8 @@ A run compares papers only. For a device idea the closest earlier work is often 
 
 An independent cloud review read the earlier form in three rounds. Round 1: not conforming. Setting the patent calls aside made the follow-up round skip itself (no longer part of this); and the lookup script called works searched that it had not fully searched. Round 2: the run conforms, the script still had gaps. Round 3: conforming with four small findings, all in the script, fixed after it with tests. The Mac has not read it: that waits for ADR-151's live check.
 
+This form, without the follow-up round, was read once more against the earlier one and against main (at bd8b3772): conforming, with two sentences added here.
+
 ## Limits
 
 - Titles and abstracts only, and only English ones. No claims, no classes, no full text. A patent whose only abstract is in another language is counted, not compared.
@@ -43,6 +45,7 @@ An independent cloud review read the earlier form in three rounds. Round 1: not 
 - A patent dated between two members of its family is compared by its own date; the priority date is kept beside it and decides nothing.
 - When one part gets a patent, the models see it in the shared packet while they judge the other parts too. The native gates of the other parts use only their own comparisons, but a limitation from the added patent (such as context that could not be fetched) is stated for the whole run, which can only add a caution.
 - **The full report (`report.md`, `.json`, `.yaml`) is not changed.** Its coverage entries still say that patents have no provider, which errs on the careful side. The reader report says what the step did (point 10); its first line, "Search providers", names the patent office only when a patent was handed on.
+- With the rule `direct-match-thin-description-v1` (ADR-131) one verified source that shows every stated feature may settle "exists already". That source can now be a patent's English abstract, as it could be a paper's. It can never lead to "new".
 - Patents found but not compared do not weaken a gate. They are named in the record only.
 - A search for one part's words finds patents about that part. Whether one patent holds the whole idea is seen only for patents found this way.
 - A Phase 7 research request sends no patent search. It then rebuilds the evidence from its own search only, and stops when evidence compared before is missing from it, so it could not follow a run that compared a patent. No live run makes such requests today.
