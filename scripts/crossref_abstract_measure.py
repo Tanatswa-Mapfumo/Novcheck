@@ -120,16 +120,18 @@ def answer_of(out: Path, doi: str) -> dict[str, Any] | None:
         raise Refused(f"a saved answer cannot be read: {path.name}") from None
 
 
-def sent_before(out: Path) -> int:
+def sent_before(out: Path) -> Counter[str]:
+    """How often each DOI, given by its hash, was asked in all runs."""
     path = out / "requests.log"
-    return len(path.read_text(encoding="ascii").splitlines()) if path.exists() else 0
+    lines = path.read_text(encoding="ascii").splitlines() if path.exists() else []
+    return Counter(line.rpartition(" ")[2] for line in lines)
 
 
-def note_request(out: Path) -> None:
+def note_request(out: Path, doi: str) -> None:
     """Before it is sent, so that the limit holds over a crash too."""
     flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
     with os.fdopen(os.open(out / "requests.log", flags, 0o600), "a", encoding="ascii") as handle:
-        handle.write(datetime.now(UTC).isoformat(timespec="seconds") + "\n")
+        handle.write(f"{datetime.now(UTC).isoformat(timespec='seconds')} {order(doi)}\n")
 
 
 def read(response: httpx.Response, doi: str) -> dict[str, Any] | str:
@@ -165,13 +167,14 @@ def send(
     with httpx.Client(
         transport=transport, timeout=httpx.Timeout(60), follow_redirects=False
     ) as client:
-        for doi in dois:
+        tried = sent_before(out)  # old failures go last, so that they cannot block the rest
+        for doi in sorted(dois, key=lambda d: tried[order(d)]):
             if answer_of(out, doi) is not None:
                 continue
-            if sent_before(out) >= MAX_REQUESTS:
+            if sent_before(out).total() >= MAX_REQUESTS:
                 stop = f"{MAX_REQUESTS} requests sent in all"
                 break
-            note_request(out)
+            note_request(out, doi)
             asked += 1
             sleep(PAUSE_SECONDS)
             try:
@@ -274,7 +277,7 @@ def run(
     return {
         "to_ask": len(every),
         "left": sum(answer_of(out, d) is None for d in every),
-        "requests_in_all": sent_before(out),
+        "requests_in_all": sent_before(out).total(),
         "this_run": said,
         "groups": {name: {**sizes[name], **counts[name]} for name in chosen},
         "mark": verdict(len(chosen["first ten"]), counts["first ten"]),

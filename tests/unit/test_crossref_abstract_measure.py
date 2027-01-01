@@ -129,6 +129,19 @@ def test_it_stops_when_crossref_refuses_or_fails(ready, answer, sent) -> None:
     assert len(service.sent) == sent and said["this_run"]["stopped"] and said["left"] == 10
 
 
+def test_old_failures_do_not_block_the_works_never_asked(ready, monkeypatch) -> None:
+    monkeypatch.setattr(script, "FAILURES_IN_A_ROW", 2)
+    learn = Crossref()
+    ready.out, place = ready.out.parent / "other", ready.out
+    run(ready, learn)
+    ready.out = place
+    number = [int(d.rsplit(".", 1)[1]) for d in learn.sent]
+    bad = {n: httpx.Response(301) for n in (number[0], number[2])}
+    run(ready, Crossref({**bad, number[4]: httpx.Response(429)}))
+    assert run(ready, Crossref(bad))["left"] == 3  # the one Crossref refused comes after them
+    assert run(ready, Crossref(bad))["left"] == 2
+
+
 def test_the_limit_of_requests_holds_over_all_runs(ready, monkeypatch) -> None:
     monkeypatch.setattr(script, "MAX_REQUESTS", 6)
     down = Crossref(dict.fromkeys(range(100, 120), httpx.Response(500)))

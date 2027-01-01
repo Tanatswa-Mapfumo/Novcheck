@@ -13,7 +13,7 @@ From each group: the works without an abstract at OpenAlex and with a DOI, each 
 
 ## Lookups
 
-One request to Crossref for each DOI, one a second, kept first. No repeat within a run. A failure is not saved, and a later run asks for it again. A 404 counts as "not held" only with Crossref's own words for an unknown DOI; any other is a failure. A 401, 403 or 429 stops the run, and so do five failures in a row of any kind. At most 220 requests over all runs, repeats included.
+One request to Crossref for each DOI, one a second, kept first. No repeat within a run. A failure is not saved. A later run asks for it again, after the works never asked. A 404 counts as "not held" only with Crossref's own words for an unknown DOI; any other is a failure. A 401, 403 or 429 stops the run, and so do five failures in a row of any kind. At most 220 requests over all runs, repeats included.
 
 "With an abstract" means: the record has one, and without its markup it holds at least 100 letters or digits. The same text in several works counts once, as some publishers put a notice there.
 
@@ -34,6 +34,6 @@ Nothing is decided until nine in ten of the chosen works are answered. With fewe
 - Three ideas from few fields. Publishers differ much, so the number of DOI prefixes is printed beside the works.
 - At 150 works a true share of 10% reads as roughly 5% to 15%.
 - Works that only Crossref returns are not in the saved answers, so this says nothing about them.
-- A DOI that Crossref answers with a redirect, or whose form a web address cannot carry, counts as a failure.
+- A DOI that Crossref answers with a redirect counts as a failure. One whose form a web address cannot carry counts as a failure or as not held.
 - The rule for a text is simpler than ADR-156's own, which also drops texts under 8 words.
 - It shows how often a text is there, not whether it changes a verdict.
