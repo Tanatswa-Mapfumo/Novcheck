@@ -84,7 +84,10 @@ def test_a_hostile_abstract_takes_no_time(piece) -> None:
             f"{WORDS} (a+b)^2 now",
         ),
         (f"<p>10<sup>-3</sup> and 2<jats:sup>10</jats:sup> {WORDS}</p>", f"10^-3 and 2^10 {WORDS}"),
-        (f"<p>Na<sup>+</sup> on the 5<sup>th</sup> day {WORDS}</p>", f"Na+ on the 5th day {WORDS}"),
+        (
+            f"<p>Na<sup>+</sup> on the 5<sup>th</sup> day {WORDS}</p>",
+            f"Na^+ on the 5th day {WORDS}",
+        ),
         (
             formula("<math><mn>2</mn><mfrac><mn>1</mn><mn>2</mn></mfrac></math>"),
             f"{WORDS} 2 1/2 now",
@@ -158,6 +161,77 @@ def test_the_words_are_kept_and_the_markup_is_not(markup, text) -> None:
         assert "x/2" in str(abstract_text(markup)) and "{y}" in str(abstract_text(markup))
         return
     assert abstract_text(markup) == text
+
+
+def msup(base: str, raised: str) -> str:
+    return f"<math><msup>{base}<mrow>{raised}</mrow></msup><mi>y</mi></math>"
+
+
+@pytest.mark.parametrize(
+    ("markup", "text"),
+    [
+        ("r<sup>2</sup> = 0.9", "r^2 = 0.9"),
+        ("5 m<sup>2</sup>, 3 m<sup>-1</sup>.", "5 m^2, 3 m^-1."),
+        ("x<sup>n</sup> + 1", "x^n + 1"),
+        ("x<sup>n</sup>+1", "x^n+1"),
+        ("x<sup>n+1</sup>", "x^(n+1)"),
+        ("e<sup>-kt</sup>", "e^(-kt)"),
+        ("e<sup>-k</sup>t", "e^(-k)t"),
+        ("e<sup>\u2212<i>kt</i></sup>", "e^(\u2212kt)"),
+        ("x<sup>2</sup>y and <i>x<sup>2</sup></i>y", "x^(2)y and x^(2)y"),
+        ("x<sup>y<sup>2</sup></sup>", "x^(y^2)"),
+        ("x<sup>2</sup><sup>3</sup>", "x^(2)^3"),
+        ("x<sup>1.5</sup>.", "x^1.5."),
+        ("(a + b)<sup>2</sup>", "(a + b)^2"),
+        ("(a + b)<sup>(n)</sup>", "(a + b)^(n)"),
+        ("x<sup>(a)(b)</sup>", "x^((a)(b))"),
+        ("Ca<sup>2+</sup> and Cl<sup>-</sup>", "Ca^(2+) and Cl^-"),
+        ("SO<sub>4</sub><sup>2\u2212</sup>", "SO4^(2\u2212)"),
+        ("Na<sup>+</sup>/K<sup>+</sup>", "Na^+/K^+"),
+        ("<sup>14</sup>C dating", "^(14)C dating"),
+        ("x<sup>*</sup>y", "x^(*)y"),
+        ("25<sup>\u00b0</sup>C", "25\u00b0C"),
+        ("25<sup>o</sup>C", "25^(o)C"),
+        # A citation: marked when nothing says it is one, apart when a link does.
+        ("heat<sup>3</sup> and", "heat^3 and"),
+        ("heat<sup>1,2</sup> and", "heat^(1,2) and"),
+        ("heat<sup><xref>3</xref></sup> and", "heat 3 and"),
+        ("heat<xref><sup>3</sup></xref>, 5<xref><sup>3</sup></xref>", "heat 3, 5 3"),
+        ("heat.<sup><xref>3</xref>,<xref>4</xref></sup> And", "heat. 3,4 And"),
+        (
+            "1<sup>st</sup>, 22<sup>nd</sup>, 3<sup>rd</sup>, 11<sup>th</sup>",
+            "1st, 22nd, 3rd, 11th",
+        ),
+        ("the n<sup>th</sup> step", "the nth step"),
+        ("2<sup>th</sup> and 4<sup>nd</sup>", "2^(th) and 4^(nd)"),  # no ordinals
+        ("a<sup>th</sup>b", "a^(th)b"),
+        ("10<sup>-3</sup>M, 10<sup>6</sup>/mL", "10^(-3)M, 10^6/mL"),
+        ("10<sup>6</sup>5", "10^6 5"),
+        ("<sup>1</sup>/<sub>2</sub> and 2<sup>1</sup>/<sub>2</sub>", "1/2 and 2 1/2"),
+        ("x<sup>1</sup>/<sub>2</sub>", "x^1/2"),
+        ("x<sup></sup>y", "xy"),
+        ("x<sup>2 and on", "x^2 and on"),
+        ("x&lt;sup&gt;2&lt;/sup&gt; y", "x^2 y"),
+        ("x\ufdd02\ufdd1", "x2"),  # the two signs used inside are not taken from the text
+        (msup("<mi>e</mi>", "<mo>-</mo><mi>k</mi><mi>t</mi>"), "e^(-kt)y"),
+        (msup("<mi>x</mi>", "<mn>2</mn>"), "x^(2)y"),
+        (msup("<mi>f</mi>", "<mo>\u2032</mo>"), "f\u2032y"),
+        (
+            "<math><msubsup><mi>x</mi><mi>i</mi><mn>2</mn></msubsup></math>",
+            "xi^2",
+        ),
+        (
+            "<math><msup><msup><mi>x</mi><mn>2</mn></msup><mn>3</mn></msup></math>",
+            "(x^2)^3",
+        ),
+        (
+            "<math><mmultiscripts><mi>C</mi><mprescripts/><none/><mn>14</mn></mmultiscripts></math>",
+            "C 14",
+        ),
+    ],
+)
+def test_nothing_raised_reads_as_if_it_were_not(markup, text) -> None:
+    assert abstract_text(f"<p>{WORDS}: {markup}</p>") == f"{WORDS}: {text}"
 
 
 async def crossref_candidates(carry: bool, *abstracts):

@@ -15,7 +15,9 @@ Crossref sends an abstract with a record when the publisher deposited one: about
 2. The markup is removed and every word kept (`providers/crossref_abstract.py`):
    - Marks inside a word leave no gap (CO2, pH); any other tag is a space. Names are read without regard to case. A bare "<" in the text stays. Comments and control characters go.
    - A formula with a MathML copy is read from that copy. One with LaTeX only keeps its LaTeX, and so does a formula block with more LaTeX formulas than MathML ones.
-   - Digits that stood apart are not joined into another number: a fraction reads 1/2, a power in MathML or a raised number after a digit reads 10^-3, a lowered number after a digit 10_2, a root sqrt(x), and any other two digits from neighbouring elements get a space. A raised citation link after a digit gets a space too.
+   - Digits that stood apart are not joined into another number: a fraction reads 1/2, a lowered number after a digit 10_2, a root sqrt(x), and any other two digits from neighbouring elements get a space.
+   - Whatever is raised keeps a mark: r^2, 10^-3, Cl^-. It stands in brackets when it is more than one number, letter or sign, or when a letter or digit follows at once: e^(-kt), x^(n+1), Ca^(2+), x^(2)y, ^(14)C. So x^n+1 is never x^(n+1).
+   - Without a mark stay only: an ordinal that fits its number (1st, 2nd, 11th) or follows a letter that stands alone (nth); signs that are raised by nature (°, ′, ™); a citation that is a link, which gets a space (heat 3); and a fraction made of a raised and a lowered number (2 1/2).
    - A heading that says only "Abstract" or "Summary" is left out.
    - Markup that was sent escaped a second time is removed too, if it is one of the known tags and one is closed.
    - At most the first 50,000 characters are read; the time grows with the length alone.
@@ -33,7 +35,7 @@ Crossref sends an abstract with a record when the publisher deposited one: about
 ## Risks
 
 - Text that is not an abstract (a publisher's notice longer than 8 words) would be read as one. The comparison step must still find the feature in it.
-- A raised number after a letter or a bracket still loses its mark (m<sup>2</sup> reads m2), because it cannot be told from a footnote or a chemical name. Tables and matrices in MathML read as a row of terms.
+- A citation without a link cannot be told from a power, so it is marked (heat^3). "2 to the power nd" reads 2nd. A raised part whose tag is never closed gets its mark, but its end is unknown. Tables and matrices in MathML read as a row of terms.
 - Text a publisher struck through is kept as if it still stood.
 - In a document escaped twice, the publisher's own words in angle brackets are lost if they equal a tag name and another tag is closed.
 - A number of which one digit is set in bold is broken up (0.0<b>5</b> reads 0.0 5). Entities are decoded twice, so the rare text "&amp;copy" inside an address reads ©.
@@ -46,6 +48,8 @@ Cloud review, round 1 (at 50dbddc): NOT CONFORMING, two material findings, both 
 Round 2 (at 4d1c83c): numbers from neighbouring elements were still joined outside powers and fractions (a mixed number, a sum's limits, a citation after a digit). Fixed by one rule wherever two pieces meet. Minors fixed: a dash as a minus sign, MathML escaped twice, a formula held only in an annotation, an unclosed LaTeX tag.
 
 Round 3 (at 1937376): the joined numbers are closed. One new material fault from the fix, corrected: 10<sup>6</sup>/mL had lost its power sign. Minor fixed: brackets that MathML draws by itself.
+
+The Mac's review (at c15c644e): CONFORMING WITH FINDINGS. One to fix before use, fixed: a raised part after a letter lost its mark, so e<sup>-kt</sup> read as "e-kt". The rule above replaces the one for digits. Minor fixed: the lookup script follows a redirect only on the same host, and stops at a 429.
 
 ## Tests
 
