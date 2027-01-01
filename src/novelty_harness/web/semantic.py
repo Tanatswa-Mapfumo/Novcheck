@@ -97,8 +97,6 @@ from novelty_harness.mcu.typed_decomposition import (
     CARRIER_MISPLACED,
     CARRIER_UNKNOWN,
     FOLD_REFUSED,
-    KEPT_AS_LONGER,
-    NOT_LOST,
     ONE_PARENT_NO_WHOLE,
     ONE_PARENT_TOO_MANY,
     QUOTE_NOT_IN_INPUT,
@@ -447,18 +445,10 @@ _GROUNDING_NOTES = {
 # grounding messages that had none and fell back to the generic note.
 BASELINE_SHOWN = "reask-baseline-shown-v1"
 COMBINATION_NOTES = "grounding-notes-combinations-v1"
-# ADR-146 rulings of 1 Jan (each opt-in): a longer quote within the same sentences keeps
-# a baseline quote (typed_kept_faults), and the combination relation rule in full in the
-# first request's contract (the re-ask's words, COMBINATION_RELATION_RULE).
-KEEP_LONGER_QUOTE = "keep-longer-quote-v1"
+# ADR-146 fifth piece (ruling of 1 Jan, opt-in): the combination relation rule in full in
+# the first request's contract (the re-ask's words, COMBINATION_RELATION_RULE).
 CONTRACT_COMBINATION_RULE = "contract-combination-relation-v1"
-REASK_RULES = (
-    ALL_FAULTS,
-    BASELINE_SHOWN,
-    COMBINATION_NOTES,
-    KEEP_LONGER_QUOTE,
-    CONTRACT_COMBINATION_RULE,
-)
+REASK_RULES = (ALL_FAULTS, BASELINE_SHOWN, COMBINATION_NOTES, CONTRACT_COMBINATION_RULE)
 _COMBINATION_GROUNDING_NOTES = {
     "unsupported combination": (
         "COMBINATION_NOT_IN_SUPPORT",
@@ -801,7 +791,6 @@ class AlphaSemanticRunner(SemanticRunner):
         # relationship endpoints before its checks; each repair recorded (paths only).
         self.answer_repairs: frozenset[str] = answer_repairs & frozenset(REPAIR_RULES)
         self.typed_repairs: dict[str, list[dict[str, object]]] = {}
-        self.typed_longer_quotes: dict[str, list[str]] = {}
         # ADR-146 pieces 1, 2 and 4 (Proposed, opt-in): what a typed re-ask shows.
         self.reask_rules: frozenset[str] = reask_rules & frozenset(REASK_RULES)
         super().__init__(self.capture, config)
@@ -885,12 +874,7 @@ class AlphaSemanticRunner(SemanticRunner):
         blocks: tuple[ContextBlock, ...] = ()
         if ALL_FAULTS in rules:
             faults = all_typed_faults(
-                answer,
-                idea,
-                flags=flags,
-                combinations=combinations,
-                held=held,
-                longer_quote=KEEP_LONGER_QUOTE in rules,
+                answer, idea, flags=flags, combinations=combinations, held=held
             )
             text += describe_all(faults, {m: c for m, (c, _) in _TYPED_NOTES.items()})
             listed = dict.fromkeys(m for m, _ in faults.typed or ())
@@ -907,10 +891,8 @@ class AlphaSemanticRunner(SemanticRunner):
         ):
             kept = [
                 f"{kind} {item}"
-                for kind, item in typed_kept_faults(
-                    held, answer, idea.original_input, longer_quote=KEEP_LONGER_QUOTE in rules
-                )
-                if kind not in NOT_LOST
+                for kind, item in typed_kept_faults(held, answer, idea.original_input)
+                if kind != "EXEMPT"
             ]
             blocks = (
                 ContextBlock(
@@ -974,19 +956,10 @@ class AlphaSemanticRunner(SemanticRunner):
         context: Sequence[ContextBlock],
     ) -> None:
         """ADR-140: refuse an answer that lost something of a rejected v5 answer."""
-        kept = typed_kept_faults(
-            held,
-            answer,
-            _context_idea(context).original_input,
-            longer_quote=KEEP_LONGER_QUOTE in self.reask_rules,
-        )
-        if any(kind not in NOT_LOST for kind, _ in kept):
+        kept = typed_kept_faults(held, answer, _context_idea(context).original_input)
+        if any(kind != "EXEMPT" for kind, _ in kept):
             raise _TypedRejection(TYPED_NOT_KEPT)
         self._record_typed_exempt(task, [item for kind, item in kept if kind == "EXEMPT"])
-        longer = sorted({item for kind, item in kept if kind == KEPT_AS_LONGER})
-        if longer:  # ADR-146 keep-longer-quote-v1: ids only, only when it applied
-            self.typed_longer_quotes[task] = longer
-            self._write_part_scope()
 
     def _record_typed_exempt(self, task: str, items: list[str]) -> None:
         """ADR-140: sentences of a rejected v5 answer that were not in the input (what
@@ -1026,8 +999,6 @@ class AlphaSemanticRunner(SemanticRunner):
             record["typed_attributes"] = self.typed_attributes
         if self.typed_repairs:  # ADR-146: only when a repair was made
             record["typed_repairs"] = self.typed_repairs
-        if self.typed_longer_quotes:  # ADR-146: only when a longer quote kept one
-            record["typed_longer_quotes"] = self.typed_longer_quotes
         if self.typed_retention_exempt:  # ADR-140: only when a sentence was let go
             record["typed_retention_exempt"] = self.typed_retention_exempt
         if self.typed_decompositions is not None:  # ADR-140

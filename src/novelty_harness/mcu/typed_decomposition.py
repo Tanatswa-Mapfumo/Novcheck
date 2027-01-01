@@ -13,7 +13,6 @@ contract, so every later step reads what it reads today.
 Without the rule nothing here runs (decomposition-a/b-v4 stay byte-identical).
 """
 
-import re
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Literal
@@ -1000,72 +999,10 @@ def parent_findings(answer: TypedDecomposition) -> tuple[bool, frozenset[str]]:
     return nesting, bad
 
 
-# ADR-146 (opt-in rule keep-longer-quote-v1, the build thread's ruling of 1 Jan): a
-# baseline quote counts as kept when the SAME candidate now quotes an exact input span
-# that contains it and stays inside the input sentence or sentences the baseline quote
-# lies in. Sentences end where part scope's split ends them (white space after ".",
-# "!" or "?"; also after an ellipsis sign, and after closing quote marks or brackets
-# that follow the mark), and at
-# any line or paragraph break (stricter). A quote that starts or ends in the white space
-# between sentences is never kept this way. Such a quote is reported as LONGER.
-KEPT_AS_LONGER = "LONGER"
-NOT_LOST = frozenset({"EXEMPT", KEPT_AS_LONGER})
-_MARK = "[.!?\u2026]"
-_CLOSERS = "[\"'\u2019\u201d)\\]]"
-_SENTENCE_END = re.compile(
-    rf"(?:(?<={_MARK})|(?<={_MARK}{_CLOSERS})|(?<={_MARK}{_CLOSERS}{_CLOSERS}))\s+"
-    "|[\r\n\v\f\x1c-\x1e\x85\u2028\u2029]+"
-)
-
-
-def _sentence_spans(original: str) -> list[tuple[int, int]]:
-    spans: list[tuple[int, int]] = []
-    start = 0
-    for end in _SENTENCE_END.finditer(original):
-        spans.append((start, end.start()))
-        start = end.end()
-    spans.append((start, len(original)))
-    return spans
-
-
-def _occurrences(needle: str, text: str) -> Iterator[int]:
-    at = text.find(needle)
-    while at != -1:
-        yield at
-        at = text.find(needle, at + 1)
-
-
-def longer_within_sentences(quote: str, longer: str, original: str) -> bool:
-    """True when ``longer`` is an exact span of ``original`` holding ``quote`` and, for
-    some place of ``longer`` in the input and of ``quote`` inside it, ``longer`` does not
-    reach past the sentence where ``quote`` starts or the sentence where it ends."""
-    if not quote or quote == longer or quote not in longer:
-        return False
-    spans = _sentence_spans(original)
-
-    def sentence_of(at: int) -> tuple[int, int] | None:
-        for first, last in spans:
-            if first <= at < last:
-                return first, last
-        return None  # inside a sentence break: no sentence holds it
-
-    for at in _occurrences(longer, original):
-        for inner in _occurrences(quote, longer):
-            first = sentence_of(at + inner)
-            last = sentence_of(at + inner + len(quote) - 1)
-            if first is None or last is None:
-                continue
-            if first[0] <= at and at + len(longer) <= last[1]:
-                return True
-    return False
-
-
 def typed_kept_faults(
     rejected: Sequence[HeldAnswer],
     answer: TypedDecomposition,
     original: str,
-    *,
-    longer_quote: bool = False,
 ) -> tuple[tuple[str, str], ...]:
     """What a later answer lost of the rejected v5 answers before it, beyond ADR-114's
     candidate retention: the Mac's five points and the build thread's rulings of 30 Dec
@@ -1117,15 +1054,7 @@ def typed_kept_faults(
                 if q not in original:
                     faults.append(("EXEMPT", cid))
                 elif q not in quotes:
-                    now_quotes = by_id[cid].source_support if cid in by_id else ()
-                    if longer_quote and any(
-                        longer_within_sentences(q, longer, original)
-                        for longer in now_quotes
-                        if longer in original
-                    ):
-                        faults.append((KEPT_AS_LONGER, cid))
-                    else:
-                        faults.append(("QUOTE", cid))
+                    faults.append(("QUOTE", cid))
         for k in held.answer.combinations:
             for step in k.operation:
                 if step.quote not in original:
