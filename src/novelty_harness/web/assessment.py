@@ -966,9 +966,9 @@ async def _run_with_clients(
     )
     if openalex_key is not None:
         run_settings |= {"openalex_key": "present"}
-        openalex_key.on_refused = lambda category: atomic_json(
+        openalex_key.on_refused = lambda status, category: atomic_json(
             data_dir / REFUSED_FILE,
-            {"failure": category, "then": "the key was not sent again"},
+            {"status": status, "failure": category, "then": "the key was not sent again"},
         )
     if reference_profile and settings.max_targets is not None:  # ADR-113
         run_settings |= {

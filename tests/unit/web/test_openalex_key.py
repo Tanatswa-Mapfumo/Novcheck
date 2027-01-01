@@ -66,7 +66,8 @@ def test_a_link_a_folder_and_a_pipe_are_refused(tmp_path) -> None:
     (tmp_path / "gone").symlink_to(tmp_path / "nothing")
     (tmp_path / "folder").mkdir()
     os.mkfifo(tmp_path / "pipe", 0o600)
-    for name in ("link", "gone", "folder", "pipe"):
+    (tmp_path / "way").symlink_to(tmp_path)
+    for name in ("link", "gone", "folder", "pipe", "way/real.env"):
         with pytest.raises(BadKeyFile):
             read_openalex_key(tmp_path / name)
 
@@ -124,8 +125,8 @@ async def test_a_refused_key_is_dropped_and_the_search_goes_on(
     assert key is not None
     told = []
 
-    def note(category: str) -> None:
-        told.append(category)
+    def note(refused: int, category: str) -> None:
+        told.append((refused, category))
         raise OSError("no room")
 
     key.on_refused = note
@@ -150,7 +151,7 @@ async def test_a_refused_key_is_dropped_and_the_search_goes_on(
             notes = repr(events) + first.model_dump_json()
     assert sent == [f"Bearer {SECRET}", None, None]
     kind = "AUTHENTICATION_FAILURE" if status == 401 else "AUTHORIZATION_FAILURE"
-    assert told == [kind if limit == "0" else "PARSE_FAILURE"]
+    assert told == [(status, kind if limit == "0" else "PARSE_FAILURE")]
     assert SECRET not in notes
 
 
@@ -209,8 +210,9 @@ async def test_only_a_marked_run_with_the_file_sends_a_key(
     assert record.exists() is used
     if used:
         assert json.loads(record.read_text()) == {"openalex_key": "present"}
-        provider.credential.refuse("AUTHORIZATION_FAILURE")
+        provider.credential.refuse(403, "AUTHORIZATION_FAILURE")
         assert json.loads((job / "openalex-key-refused.json").read_text()) == {
+            "status": 403,
             "failure": "AUTHORIZATION_FAILURE",
             "then": "the key was not sent again",
         }

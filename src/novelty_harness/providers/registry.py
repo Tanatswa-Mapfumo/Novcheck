@@ -20,7 +20,7 @@ class Credential(Protocol):
 class RefusableCredential(Credential, Protocol):
     """One a provider can go on without, once the service has refused it."""
 
-    def refuse(self, category: str) -> None: ...
+    def refuse(self, status: int, category: str) -> None: ...
 
 
 class CredentialRef(ContractModel):
