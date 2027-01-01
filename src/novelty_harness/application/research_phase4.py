@@ -37,6 +37,7 @@ class Phase4ResearchComponents:
         initial_page_floor: int | None = None,
         first_source: str | None = None,
         first_source_needs_text: bool = False,
+        guaranteed_searches: int | None = None,
     ) -> None:
         self.registry, self.coverage_policy = registry, coverage_policy
         self.budget_limits, self.stopping_policy = budget_limits, stopping_policy
@@ -48,6 +49,8 @@ class Phase4ResearchComponents:
         self.first_source = first_source
         # ADR-155 with ADR-156: a part has a result only once a document of it has an abstract.
         self.first_source_needs_text = first_source_needs_text
+        # ADR-159: None (the default) gives no part or combination a guaranteed share.
+        self.guaranteed_searches = guaranteed_searches
 
     async def execute(
         self,
@@ -77,5 +80,6 @@ class Phase4ResearchComponents:
             initial_page_floor=self.initial_page_floor,
             first_source=self.first_source,
             first_source_needs_text=self.first_source_needs_text,
+            guaranteed_searches=self.guaranteed_searches,
             review_failure=review_failure,
         )
