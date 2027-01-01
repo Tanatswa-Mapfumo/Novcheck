@@ -25,15 +25,42 @@ from novelty_harness.mcu.part_scope import (
     summary_faults,
 )
 from novelty_harness.mcu.typed_decomposition import (
+    CARRIER_UNKNOWN,
+    FOLD_REFUSED,
     HeldAnswer,
     TypedDecomposition,
     plain,
     retention_view,
+    shown_id,
     typed_faults,
     typed_kept_faults,
 )
 
 ALL_FAULTS = "reask-all-faults-v1"
+# The Mac's read W, F5: fixed notes when the typed checks did not all run.
+NOT_ALL_TYPED_AFTER_CARRIER = (
+    "Not every typed check ran: the checks after an unknown carried_by id (parents, "
+    "top-level parts, the whole idea, operation steps, feature ids and the folded "
+    "reading) need every carrier to stand, so a later proposal can meet them."
+)
+NOT_ALL_TYPED_FOLD = (
+    "Not every typed check ran: the check of the folded reading runs only once every "
+    "other typed check passes, so a later proposal can meet it."
+)
+
+
+def typed_not_all_ran(typed: tuple[tuple[str, str], ...] | None) -> str | None:
+    """The fixed note for typed checks that did not run, or None when all ran (no typed
+    fault, or the fold's own check ran). ``typed_faults`` stops after an unknown carrier
+    and runs the fold's check only when no other typed fault was found."""
+    messages = {m for m, _ in typed or ()}
+    if CARRIER_UNKNOWN in messages:
+        return NOT_ALL_TYPED_AFTER_CARRIER
+    if messages and FOLD_REFUSED not in messages:
+        return NOT_ALL_TYPED_FOLD
+    return None
+
+
 # The stated length limit: items beyond it are counted, never shown.
 ITEM_LIMIT = 40
 
@@ -46,7 +73,40 @@ class AllFaults:
     scope: tuple[str, ...] | None
     typed: tuple[tuple[str, str], ...] | None  # (message, where)
     retention: tuple[str, ...] | None
-    keeping: tuple[tuple[str, str], ...] | None  # (kind, id), EXEMPT left out
+    keeping: tuple[tuple[str, str], ...] | None  # (kind, where), EXEMPT left out
+
+
+def kept_where(held: Sequence[HeldAnswer], kind: str, item: str) -> str:
+    """The Mac's read W, F2: where a keeping item of ``typed_kept_faults`` stands, by
+    position: the first held rejected proposal (numbered from 1, the baseline) that
+    holds the id, its candidate position (or, for a SENTENCE, a combination position
+    when no candidate holds it), and the id only in its shown form (``shown_id``).
+    Nothing a model wrote leaves the untrusted blocks."""
+    if kind == "QUESTION" and item == "global_unknowns":
+        return "global_unknowns"
+    for n, rejected in enumerate(held, 1):
+        for i, candidate in enumerate(rejected.answer.candidates):
+            if candidate.mcu.mcu_id == item:
+                return f"rejected proposal {n} candidates[{i}] {shown_id(item)}"
+    if kind in ("SENTENCE", "EXEMPT"):  # only these name a combination
+        for n, rejected in enumerate(held, 1):
+            for k, typed in enumerate(rejected.answer.combinations):
+                if typed.combination.combination_id == item:
+                    return f"rejected proposal {n} combinations[{k}] {shown_id(item)}"
+    return f"(position not found) {shown_id(item)}"
+
+
+def kept_items(
+    held: Sequence[HeldAnswer], answer: TypedDecomposition, original: str
+) -> tuple[tuple[str, str], ...]:
+    """``typed_kept_faults`` without EXEMPT, each item by kind and position (kept_where)."""
+    return tuple(  # one line per item, however many of its sentences were lost
+        dict.fromkeys(
+            (kind, kept_where(held, kind, item))
+            for kind, item in typed_kept_faults(held, answer, original)
+            if kind != "EXEMPT"
+        )
+    )
 
 
 def all_typed_faults(
@@ -85,11 +145,7 @@ def all_typed_faults(
     keeping: tuple[tuple[str, str], ...] | None = ()
     if held:
         try:
-            keeping = tuple(
-                (kind, item)
-                for kind, item in typed_kept_faults(held, answer, original)
-                if kind != "EXEMPT"
-            )
+            keeping = kept_items(held, answer, original)
         except Exception:  # noqa: BLE001 - its needs do not stand: not checked
             keeping = None
     return AllFaults(grounding, scope, typed, retention, keeping)
@@ -110,7 +166,8 @@ def describe_all(faults: AllFaults, categories: dict[str, str]) -> str:
         ),
         ("retention of named parts", faults.retention),
         (
-            "keeping of earlier answers",
+            "keeping of earlier answers, numbered from the first readable rejected "
+            "proposal before the one shown",
             None
             if faults.keeping is None
             else tuple(f"{kind} {item}" for kind, item in faults.keeping),
@@ -137,4 +194,7 @@ def describe_all(faults: AllFaults, categories: dict[str, str]) -> str:
     )
     if hidden:
         text += f" {hidden} more item(s) are not shown; fix the listed ones and check the rest."
+    note = typed_not_all_ran(faults.typed)
+    if note is not None:
+        text += " " + note
     return text

@@ -28,6 +28,18 @@ PART_SCOPE = "part-scope-v1"
 PART_SCOPE_V2 = "part-scope-v2"  # ADR-118: part-scope-v1 plus mutual-best alignment
 PART_SCOPE_V3 = "part-scope-v3"  # ADR-119: v2 plus steps and whole configuration
 STRUCTURAL_KEY = "structural_set_asides"
+REPAIRS_KEY = "typed_repairs"  # ADR-146; the same names as the runner's and the rules'
+REPAIR_RULES = frozenset(
+    {"repair-uniform-span-v1", "repair-endpoint-concept-v1", "repair-combination-endpoint-v1"}
+)
+# A repaired item's JSON path: a part's or a combination's quote, or a link's endpoint.
+REPAIR_PATH = re.compile(
+    r"candidates\[\d+\]\.(source_support|behaviours)\[\d+\]"
+    r"|candidates\[\d+\]\.mcu\.relationships\[\d+\]\.(subject|object)"
+    r"|combinations\[\d+\]\.source_support\[\d+\]"
+    r"|combinations\[\d+\]\.operation\[\d+\]\.quote"
+    r"|combinations\[\d+\]\.combination\.relationships\[\d+\]\.(subject|object)"
+)
 UNREADABLE_RULES = "(unreadable)"  # ADR-125 onward: a malformed verdict_rules value
 DISAGREEMENT_SCOPE_RECORD = "disagreement_scope.json"  # ADR-121, in the assessment folder
 SCOPED_V1 = "scoped-v1"
@@ -143,6 +155,11 @@ class BackgroundNotice:
         tuple[tuple[str, str, tuple[tuple[str, str, int, str, int, int], ...]], ...] | None
     ) = None
     typed_split_unreadable: bool = False
+    # ADR-146 (the Mac's read W, F3): each 0-call repair of a typed answer, as recorded
+    # under typed_repairs: (reading, attempt, rule, JSON path). None when no repair was
+    # made (the key is written only then), so no report byte changes there.
+    repairs: tuple[tuple[str, int, str, str], ...] | None = None
+    repairs_unreadable: bool = False
 
 
 class _Unreadable(ValueError):
@@ -273,9 +290,52 @@ def load_background_notice(job_dir: Path, asm_dir: Path) -> BackgroundNotice | N
     check. Never raises: anything that cannot be read or does not agree is shown as
     unreadable."""
     try:
-        return _load(job_dir, asm_dir)
+        notice = _load(job_dir, asm_dir)
     except Exception:  # report text only: shown to the reader, never a failed job
-        return BackgroundNotice(items=(), unreadable=True)
+        notice = BackgroundNotice(items=(), unreadable=True)  # the repairs still listed
+    if notice is None:
+        return None
+    path = job_dir / PART_SCOPE_RECORD
+    if not _exists(path):
+        return notice
+    try:  # an unreadable record is already shown by the lists above
+        record = _object(_read(path))
+    except Exception:
+        return notice
+    if record is None or REPAIRS_KEY not in record:
+        return notice  # ADR-146: the key is written only when a repair was made
+    try:  # its own list
+        return replace(notice, repairs=_repairs(record[REPAIRS_KEY]))
+    except Exception:
+        return replace(notice, repairs=(), repairs_unreadable=True)
+
+
+def _repairs(value: object) -> tuple[tuple[str, int, str, str], ...]:
+    """ADR-146: every recorded repair, per reading in order; anything else unreadable."""
+    tasks = _object(value)
+    if tasks is None or not tasks:
+        raise _Unreadable("repair record malformed")
+    found: list[tuple[str, int, str, str]] = []
+    for task in sorted(tasks):
+        rows = _list(tasks[task])
+        if task not in _READINGS or not rows:
+            raise _Unreadable("repair record malformed")
+        for value_row in rows:
+            row = _object(value_row)
+            attempt = row.get("attempt") if row is not None else None
+            rule = row.get("rule") if row is not None else None
+            path = row.get("path") if row is not None else None
+            if (
+                not isinstance(attempt, int)
+                or isinstance(attempt, bool)
+                or attempt < 1
+                or rule not in REPAIR_RULES
+                or not isinstance(path, str)
+                or not REPAIR_PATH.fullmatch(path)
+            ):
+                raise _Unreadable("repair row malformed")
+            found.append((_READINGS[task], attempt, cast(str, rule), path))
+    return tuple(found)
 
 
 def _load(job_dir: Path, asm_dir: Path) -> BackgroundNotice | None:

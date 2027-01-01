@@ -1,6 +1,6 @@
 # ADR-146: What a typed re-ask shows, and two 0-call repairs
 
-- Status: **Proposed**. Built at 0 paid calls on the build thread's ruling of 1 January 2027 (19:52 UTC), from the code reading in `next-card/later/TYPED-EARLY-ENDS-NOTE.md`. Each piece is its own answer-recovery rule, off by default; without them every request and record is byte-identical. It needs the cloud's review, the Mac's read and Tanatswa's card before use.
+- Status: **Proposed**. Built at 0 paid calls on the build thread's ruling of 1 January 2027 (19:52 UTC), from the code reading in `next-card/later/TYPED-EARLY-ENDS-NOTE.md`. Each piece is its own answer-recovery rule, off by default; without them every request and record is byte-identical. With any of them on, a faultless answer's first request changes under exactly TWO rules: `grounding-notes-combinations-v1` (its two notes at the contract's end) and `contract-combination-relation-v1` (the relation rule in the contract); every other rule changes only a re-ask or a record. It needs the cloud's review, the Mac's read and Tanatswa's card before use.
 - Ref: `claude/v11-reask-faults`, on the card line's step 7.
 - Rule names (answer-recovery rules, reference profile only, named by the approval record under `answer_recovery`): `reask-all-faults-v1` (piece 1), `reask-baseline-shown-v1` (piece 2), `grounding-notes-combinations-v1` (piece 4), `repair-uniform-span-v1` (piece 3a), `repair-endpoint-concept-v1` (piece 3b); after the rulings of 1 January (about 20:53 UTC), `repair-combination-endpoint-v1` (3c) and `contract-combination-relation-v1` (the fifth piece); `keep-longer-quote-v1` was built and withdrawn (item 6).
 - Date: 1 January 2027.
@@ -30,6 +30,15 @@ Repair 3 of the note (a wider rewording repair) is not built.
 6. **Withdrawn: a longer quote keeping a quote** (`keep-longer-quote-v1`). It was built (a baseline quote kept when the same candidate holds a longer exact input span within the same sentences), measured and withdrawn by the build thread on 1 January: 0 of the 3 quote swaps in the two batches (1 January and 29 December) fit the bound, because each added the preceding sentence, and a retention rule no measurement supports is not kept. The cure for this pattern is piece 2: the model is shown the baseline and told which quote it did not keep.
 7. **The combination relation rule in the first request** (`contract-combination-relation-v1`). The first request's contract carries the re-ask's COMBINATION_RELATION_RULE word for word, not only the shorter sentence of the part-scope instruction.
 
+### Fixes after the Mac's read W of 1 January (new commits, the same rule names)
+
+8. - **F1** (3b and 3c): an endpoint value equal to any part's `mcu_id` is left alone, even when it is also one member's feature id (a feature "mcu_carbon" on another part no longer turns the link mcu_carbon to mcu_filter into one from that part). In 3b such a value is never read as a concept.
+   - **F2**: with the rules on, no text a model wrote stands outside the untrusted blocks. Each keeping item (piece 1's keeping list and piece 2's "Not kept" list) and each whole-idea member not held is named by kind and position (`rejected proposal N candidates[i]`, or `combinations[k]`), and its id follows only when it matches `^[a-z][a-z0-9_]{0,47}$`; any other id is written "(id not shown)". The ids stay inside the blocks.
+   - **F3**: each repair is also a journal event, one row in `typed-answer-repairs.jsonl` (policy, task, attempt, rule, JSON path), a file of its own because `recovery-attempts.jsonl` lists refused attempts only. The reader report lists each recorded repair (reading, answer, a quote or link of a part or combination, the rule) under "Answers repaired before they were checked", read from `typed_repairs` by the plain-data pattern of the background notice (reporting reads the JSON record; no model, check or rule code is imported; guard lists are unchanged). No repair recorded, no section: no report byte changes.
+   - **F5**: when piece 1 lists typed faults and not every typed check ran (after an unknown carried_by id, or the folded reading's check, which runs only once every other typed check passes), a fixed note says so.
+   - **F6**: 3a repairs only a span that begins and ends at a word boundary of the input: "CAT" inside "Concatenate" is no match (a combining accent counts as part of its word). Matches inside a word are not counted, and the one match left at word boundaries is the span; two or more still leave the quote as it is.
+   - The separate review of these fixes found nothing high; its lows were fixed (keeping items placed by kind, repeated items listed once, numbering stated, repairs listed even when another list is unreadable, accents kept whole). Replay with every rule on: 03 B is still accepted at attempt 2 by 3a alone.
+
 ## How it meets "a retry never changes a verdict"
 
 The pieces change what a re-ask says and, for 3a, 3b and 3c, the exact characters of a quote or the name of an endpoint the model already gave. No check is loosened: a repaired quote must still be an exact excerpt, and a repaired endpoint must still name a declared feature or member. The refusal order, the number of attempts and the keeping rule are unchanged; `validate_typed` still raises the first typed fault, read lazily from `typed_faults`, so nothing after it runs; the fold's refusal is still chained to the fold's own error.
@@ -41,7 +50,10 @@ The pieces change what a re-ask says and, for 3a, 3b and 3c, the exact character
 - A check in piece 1 that fails in any way on a malformed answer is listed as not checked; it never ends the step.
 - Piece 1 lists part-scope faults even when grounding refused first; the runner checks part scope only once grounding passes, so the list may name more than the next refusal would.
 - 3c reads only exact feature ids, never a concept or another letter case.
-- Ids in the lists are the answer's own ids; they are shown as ids, as the ADR-074 details already do.
+- An id of a model answer stands outside the untrusted blocks only in its shown form (item 8, F2); a keeping item is placed in the first rejected proposal that holds its id, which for a SENTENCE, QUOTE or QUESTION first given in a later proposal may be an earlier proposal holding the same id.
+- 3a folds letter case for unit symbols too ("MM" matches "mm"), so a quote can be set to a unit written in another case; the span is still the input's own exact words.
+- Keeping items are numbered over the readable rejected proposals before the one shown (unreadable ones are not held). Only proposal 1, the baseline, is shown as a block, and only under piece 2; a keeping item from another proposal is named by its number and position only.
+- A repeated keeping item (several sentences of one candidate lost) is listed once.
 
 ## Tests
 

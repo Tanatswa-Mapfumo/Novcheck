@@ -854,6 +854,49 @@ def _typed_lines(notice: BackgroundNotice | None) -> list[str]:
     return lines
 
 
+_REPAIR_WORDS = {  # ADR-146: what each 0-call repair did, in fixed words
+    "repair-uniform-span-v1": (
+        "a quote that matched one span of your text once spaces, quote marks, dashes "
+        "and letter case were made uniform was set to your exact words"
+    ),
+    "repair-endpoint-concept-v1": (
+        "a link end that named one of the part's features by its concept was set to "
+        "that feature's id"
+    ),
+    "repair-combination-endpoint-v1": (
+        "a link end that named one member part's feature was set to that member part"
+    ),
+}
+
+
+def _repair_lines(notice: BackgroundNotice | None) -> list[str]:
+    """ADR-146 (the Mac's read W, F3): each 0-call repair of a reading's answer, by
+    reading, answer, part or link and rule. Only where a repair was recorded."""
+    if notice is None or notice.repairs is None:
+        return []
+    lines = [
+        "",
+        "## Answers repaired before they were checked",
+        "",
+        "Each line is one item of a reading's answer that was changed at no cost before "
+        "its checks ran, under the rule named on the line. A repair only sets an item to "
+        "your exact words or to an id the answer itself declared; the repaired answer "
+        "then met every check as any other answer. Positions count from 0.",
+        "",
+    ]
+    if notice.repairs_unreadable:
+        return [*lines, "- The record of these repairs could not be read."]
+    for reading, attempt, rule, path in notice.repairs:
+        head, _, _ = path.partition(".")
+        owner = "part" if head.startswith("candidates") else "combination"
+        what = "link" if ".relationships[" in path else "quote"
+        lines.append(
+            f"- Reading {reading}, answer {attempt}: a {what} of {owner} {_text(head)} "
+            f"({_text(path)}): {_REPAIR_WORDS[rule]} ({rule})."
+        )
+    return lines
+
+
 def _structural_lines(notice: BackgroundNotice | None) -> list[str]:
     """ADR-119 (part-scope-v3 only): steps and whole-configuration items set aside."""
     if notice is None or notice.structural is None:
@@ -1152,6 +1195,7 @@ def _summary(
     lines += _direct_match_lines(view)
     lines += _background_lines(background)
     lines += _structural_lines(background)
+    lines += _repair_lines(background)
     lines += _typed_split_lines(background)
     lines += _carried_lines(background)
     lines += _typed_lines(background)

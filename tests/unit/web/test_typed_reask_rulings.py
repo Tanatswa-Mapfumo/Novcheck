@@ -147,3 +147,15 @@ async def test_the_fifth_piece_puts_the_rule_in_the_first_request_only_when_name
     assert rule in trusted(on[0])
     head, tail = trusted(off[0]).split("\nRequired native protocol")
     assert trusted(on[0]) == head + " " + rule + "\nRequired native protocol" + tail
+
+
+def test_3c_a_value_equal_to_any_part_id_is_left_even_when_a_member_declares_it():
+    # The Mac's read W, F1: feature "mcu_carbon" on mcu_pump; the link mcu_carbon to
+    # f_filter must not become mcu_pump to mcu_filter.
+    data = _linked(subject="mcu_carbon")
+    data["candidates"][0]["mcu"]["features"].append({"feature_id": "mcu_carbon", "concept": "c"})
+    assert "mcu_carbon" not in data["combinations"][0]["combination"]["member_ids"]
+    repaired, done = repair_answer(typed(data), TEXT, RULE_3C)
+    relation = repaired.combinations[0].combination.relationships[0]
+    assert (relation.subject, relation.object) == ("mcu_carbon", "mcu_filter")
+    assert [r.path.rsplit(".", 1)[1] for r in done] == ["object"]

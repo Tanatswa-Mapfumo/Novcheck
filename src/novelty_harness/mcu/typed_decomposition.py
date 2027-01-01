@@ -13,6 +13,7 @@ contract, so every later step reads what it reads today.
 Without the rule nothing here runs (decomposition-a/b-v4 stay byte-identical).
 """
 
+import re
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Literal
@@ -350,6 +351,17 @@ def validate_typed(answer: TypedDecomposition, original: str) -> None:
         raise ValueError(message)
 
 
+# ADR-146, the Mac's read W, F2: an id of a model answer is written outside the untrusted
+# block only when it has this shape; any other is "(id not shown)".
+_SHOWN_ID = re.compile(r"[a-z][a-z0-9_]{0,47}")
+ID_NOT_SHOWN = "(id not shown)"
+
+
+def shown_id(value: str) -> str:
+    """``value`` when it is a plain id (``^[a-z][a-z0-9_]{0,47}$``), else a fixed mark."""
+    return value if _SHOWN_ID.fullmatch(value) else ID_NOT_SHOWN
+
+
 def typed_faults(answer: TypedDecomposition, original: str) -> Iterator[tuple[str, str]]:
     """ADR-146: every typed fault, in the checks' own order, as (message, where); where
     is built from positions and ids only. validate_typed stops at the first. Read to the
@@ -412,11 +424,17 @@ def typed_faults(answer: TypedDecomposition, original: str) -> Iterator[tuple[st
         held = {h for m in whole.combination.member_ids for h in homes.get(m, (m,))}
         if held != top_ids:
             found = True
-            missing = sorted(top_ids - held)
+            # The Mac's read W, F2: the parts not held by position, the id only in the
+            # shown form (never free text outside the untrusted block).
+            missing = [
+                f"candidates[{i}] {shown_id(c.mcu.mcu_id)}"
+                for i, c in enumerate(answer.candidates)
+                if c.mcu.mcu_id in top_ids - held
+            ]
             yield (
                 WHOLE_IDEA_MEMBERS,
                 f"combinations[{k}].combination.member_ids"
-                + (f" (not held: {', '.join(missing)})" if missing else ""),
+                + (f" (not held: {', '.join(dict.fromkeys(missing))})" if missing else ""),
             )
     for k, combination in enumerate(answer.combinations):
         if combination.operation and not combination.whole_idea:

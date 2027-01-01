@@ -225,3 +225,52 @@ def test_a_repair_toward_an_id_given_in_another_case_is_not_made_either():
     data = with_draw(answer(), carried_by=("mcu_pump",))
     model = typed(_endpoint(data, subject="draws water", obj="F_DRAW"))
     assert repair_answer(model, TEXT, frozenset({ENDPOINT_CONCEPT})) == (model, ())
+
+
+def test_an_endpoint_equal_to_a_part_id_is_never_read_as_a_concept():
+    # The Mac's read W, F1 (same bound in 3b): a feature whose concept is a part's id.
+    data = with_draw(answer(), carried_by=("mcu_pump",))
+    data["candidates"][-1]["mcu"]["features"].append(
+        {"feature_id": "f_named", "concept": "MCU_Carbon"}
+    )
+    model = typed(_endpoint(data, subject="mcu_carbon"))
+    assert repair_answer(model, TEXT, frozenset({ENDPOINT_CONCEPT})) == (model, ())
+
+
+@pytest.mark.asyncio
+async def test_each_repair_is_also_a_journal_event_and_refusals_stay_apart(tmp_path):
+    # The Mac's read W, F3.
+    from novelty_harness.web.semantic import REPAIR_JOURNAL, REPAIR_POLICY
+
+    await run(tmp_path, [_support_only()], BOTH)
+    rows = [json.loads(x) for x in (tmp_path / REPAIR_JOURNAL).read_text().splitlines()]
+    assert rows == [
+        {
+            "policy": REPAIR_POLICY,
+            "task": "decompose_a",
+            "attempt": 1,
+            "rule": UNIFORM_SPAN,
+            "path": "candidates[0].source_support[0]",
+        }
+    ]
+    assert not (tmp_path / "recovery-attempts.jsonl").exists()
+    await run(tmp_path / "none", [answer()], BOTH)
+    assert not (tmp_path / "none" / REPAIR_JOURNAL).exists()
+
+
+@pytest.mark.parametrize(
+    ("quote", "original", "span"),
+    [
+        ("CAT", "Concatenate the logs.", None),  # inside a word: left
+        ("concat", "Concatenate the logs.", None),  # ends inside a word: left
+        ("ATE the", "Concatenate the logs.", None),  # begins inside a word: left
+        ("CAT", "A Cat and concatenate.", "Cat"),  # the in-word lookalike is no match
+        ("CAFE", "Try cafe\u0301 now.", None),  # a decomposed accent is part of the word
+        ("CONCATENATE the", "Concatenate the logs.", "Concatenate the"),
+        ('"hello"', "She said \u201cHello\u201d twice.", "\u201cHello\u201d"),
+        ("the LOGS.", "Concatenate the logs.", "the logs."),
+    ],
+)
+def test_a_repaired_span_begins_and_ends_at_a_word_boundary(quote, original, span):
+    # The Mac's read W, F6.
+    assert uniform_span(quote, original) == span

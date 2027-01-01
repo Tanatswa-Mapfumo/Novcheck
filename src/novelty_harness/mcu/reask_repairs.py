@@ -7,15 +7,20 @@ is byte-identical.
   original input, but matches exactly one span of it once white space, quote marks,
   dashes and letter case are made uniform, is replaced by that exact span of the input.
   Nothing else: no other change of wording is forgiven, and two or more matching spans
-  leave the quote as it is (the check then refuses it as before).
+  leave the quote as it is (the check then refuses it as before). The one span must
+  begin and end at a word boundary of the input (the Mac's read W, F6): "CAT" inside
+  "Concatenate" is left as it is. Letter case is folded for unit symbols too, a stated
+  limit (ADR-146).
 - ``repair-endpoint-concept-v1``: a relationship endpoint of a part that names no
   feature id of that part, but equals (letter case aside) the concept of exactly one of
-  its features, is replaced by that feature's id. Ambiguous or unknown: left as it is.
+  its features, is replaced by that feature's id. Ambiguous or unknown, or equal to any
+  part's id: left as it is.
 - ``repair-combination-endpoint-v1`` (the build thread's ruling of 1 Jan, "3c"): a
   combination relationship endpoint that is no member id but is, exactly, a feature id
   declared by one part of the answer and that part is a member of the combination, is
   replaced by that member's id. A feature id declared by no part, by two or more parts,
-  or by a part that is not a member is left as it is (the check refuses it as before),
+  or by a part that is not a member, and a value equal to any part's id (the Mac's read
+  W, F1), are left as they are (the check refuses them as before),
   and no repair makes a link from a member to itself or repeats a relationship the
   combination already gives.
 
@@ -26,6 +31,7 @@ the parsed answer and never choose what supports a part.
 
 from __future__ import annotations
 
+import unicodedata
 from dataclasses import dataclass
 
 from novelty_harness.domain.mcu import MCURelationship
@@ -102,18 +108,31 @@ def uniform_span(quote: str, original: str) -> str | None:
     if not wanted.strip():
         return None
     text, spans = _uniform(original)
-    found: list[int] = []
-    start = text.find(wanted)
-    while start != -1:
-        found.append(start)
-        if len(found) > 1:
-            return None
-        start = text.find(wanted, start + 1)
+    # The Mac's read W, F6: only a span that begins and ends at a word boundary of the
+    # input counts ("CAT" inside "Concatenate" is no match); it must then be the one.
+    found: list[tuple[int, int]] = []
+    at = text.find(wanted)
+    while at != -1:
+        start, end = spans[at][0], spans[at + len(wanted) - 1][1]
+        if not (_inside_word(original, start) or _inside_word(original, end)):
+            found.append((start, end))
+            if len(found) > 1:
+                return None
+        at = text.find(wanted, at + 1)
     if len(found) != 1:
         return None
-    first, last = found[0], found[0] + len(wanted) - 1
-    span = original[spans[first][0] : spans[last][1]]
+    span = original[found[0][0] : found[0][1]]
     return span if span.strip() else None
+
+
+def _word(char: str) -> bool:
+    # A combining mark belongs to the word it follows (a decomposed accent).
+    return char.isalnum() or char == "_" or unicodedata.category(char).startswith("M")
+
+
+def _inside_word(text: str, at: int) -> bool:
+    """True when position ``at`` of ``text`` falls between two word characters."""
+    return 0 < at < len(text) and _word(text[at - 1]) and _word(text[at])
 
 
 def _fixed(
@@ -161,6 +180,9 @@ def _repair_spans(
 
 
 def _repair_endpoints(answer: TypedDecomposition, done: list[Repair]) -> TypedDecomposition:
+    # The Mac's read W, F1: a value that names a part (any part's id, in any case) is
+    # never read as a concept.
+    part_ids = {c.mcu.mcu_id.casefold() for c in answer.candidates}
     candidates: list[TypedCandidate] = []
     for i, candidate in enumerate(answer.candidates):
         mcu = candidate.mcu
@@ -174,7 +196,11 @@ def _repair_endpoints(answer: TypedDecomposition, done: list[Repair]) -> TypedDe
             update: dict[str, str] = {}
             for end in ("subject", "object"):
                 value: str = getattr(relationship, end)
-                if value in ids or value.strip().casefold() in folded_ids:
+                if (
+                    value in ids
+                    or value.strip().casefold() in folded_ids
+                    or value.strip().casefold() in part_ids
+                ):
                     continue  # an id (in whatever case) is never read as a concept
                 matches = by_concept.get(value.strip().casefold(), set())
                 if len(matches) == 1:
@@ -199,6 +225,9 @@ def _repair_endpoints(answer: TypedDecomposition, done: list[Repair]) -> TypedDe
 def _repair_combination_endpoints(
     answer: TypedDecomposition, done: list[Repair]
 ) -> TypedDecomposition:
+    # The Mac's read W, F1: a value equal to any part's id is left alone, even when it
+    # is also one member's feature id.
+    part_ids = {c.mcu.mcu_id for c in answer.candidates}
     owners: dict[str, set[str]] = {}
     for candidate in answer.candidates:
         for feature in candidate.mcu.features:
@@ -212,7 +241,7 @@ def _repair_combination_endpoints(
             update: dict[str, str] = {}
             for end in ("subject", "object"):
                 value: str = getattr(relationship, end)
-                if value in members:
+                if value in members or value in part_ids:
                     continue
                 declared = owners.get(value, set())
                 if len(declared) == 1 and declared <= members:

@@ -375,3 +375,89 @@ def test_an_unreadable_background_record_never_hides_the_structural_list(tmp_pat
     notice = load_background_notice(job, asm)
     assert notice is not None and notice.unreadable
     assert notice.structural == (("A", "step", "candidate", "mcu_s1", "First step", "B", "comb_b"),)
+
+
+# ADR-146 (the Mac's read W, F3): each 0-call repair of a typed answer is listed.
+REPAIRS = {
+    "decompose_b": [
+        {
+            "attempt": 2,
+            "rule": "repair-combination-endpoint-v1",
+            "path": "combinations[0].combination.relationships[1].object",
+        },
+    ],
+    "decompose_a": [
+        {"attempt": 1, "rule": "repair-uniform-span-v1", "path": "candidates[3].source_support[0]"},
+        {
+            "attempt": 1,
+            "rule": "repair-endpoint-concept-v1",
+            "path": "candidates[2].mcu.relationships[0].subject",
+        },
+    ],
+}
+REPAIR_HEADING = "## Answers repaired before they were checked"
+
+
+def test_recorded_repairs_are_listed_by_reading_answer_part_or_link_and_rule(
+    tmp_path, report_shape
+):
+    record = _record(a=[_row(0, ["constraints[0]"])], typed_repairs=REPAIRS)
+    notice = load_background_notice(*_scoped_job(tmp_path / "a", record))
+    assert notice is not None and not notice.unreadable and len(notice.items) == 1
+    assert notice.repairs == (
+        ("A", 1, "repair-uniform-span-v1", "candidates[3].source_support[0]"),
+        ("A", 1, "repair-endpoint-concept-v1", "candidates[2].mcu.relationships[0].subject"),
+        (
+            "B",
+            2,
+            "repair-combination-endpoint-v1",
+            "combinations[0].combination.relationships[1].object",
+        ),
+    )
+    summary = reader.render_reader_report(report_shape, background=notice).summary
+    assert REPAIR_HEADING in summary
+    assert (
+        "- Reading A, answer 1: a quote of part candidates\\[3\\] "
+        "(candidates\\[3\\].source\\_support\\[0\\]):" in summary
+    )
+    assert "- Reading A, answer 1: a link of part candidates\\[2\\]" in summary
+    assert "- Reading B, answer 2: a link of combination combinations\\[0\\]" in summary
+    assert "(repair-combination-endpoint-v1)." in summary
+
+
+def test_no_repair_record_no_section_and_a_malformed_one_is_unreadable(tmp_path, report_shape):
+    plain = load_background_notice(*_scoped_job(tmp_path / "a", _record()))
+    assert plain is not None and plain.repairs is None
+    assert REPAIR_HEADING not in reader.render_reader_report(report_shape, background=plain).summary
+    for n, bad in enumerate(
+        (
+            {"decompose_a": [{"attempt": 1, "rule": "repair-x", "path": "candidates[0]"}]},
+            {
+                "decompose_a": [
+                    {
+                        "attempt": 1,
+                        "rule": "repair-uniform-span-v1",
+                        "path": "candidates[0].statement",
+                    }
+                ]
+            },
+            {"decompose_c": [REPAIRS["decompose_a"][0]]},
+            [],
+        )
+    ):
+        notice = load_background_notice(
+            *_scoped_job(tmp_path / f"b{n}", _record(typed_repairs=bad))
+        )
+        assert notice is not None and notice.repairs == () and notice.repairs_unreadable
+        summary = reader.render_reader_report(report_shape, background=notice).summary
+        assert "- The record of these repairs could not be read." in summary
+
+
+def test_repairs_are_listed_even_when_another_piece_is_unreadable(tmp_path):
+    record = _record(typed_repairs=REPAIRS)
+    job, asm = _scoped_job(tmp_path, record, settings={"decomposition_scope": "nonsense"})
+    notice = load_background_notice(job, asm)
+    assert notice is not None and notice.unreadable and notice.repairs and len(notice.repairs) == 3
+    bad = {"decompose_a": [dict(REPAIRS["decompose_a"][0], attempt=True)]}
+    notice = load_background_notice(*_scoped_job(tmp_path / "t", _record(typed_repairs=bad)))
+    assert notice is not None and notice.repairs_unreadable
