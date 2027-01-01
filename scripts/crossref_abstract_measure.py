@@ -9,7 +9,7 @@ S     another folder inside a ``.novelty-harness/yardstick``: Crossref's answers
 
 Without ``--send`` nothing is sent: it prints how many works would be asked, and the counts
 of what is saved. Counts only, never a title, a DOI or a text. Exit 0 when every chosen work
-is answered, 3 when something is left.
+is answered, 3 when something is left, 2 when it refuses.
 """
 
 from __future__ import annotations
@@ -57,9 +57,10 @@ API = "https://api.crossref.org/works/"
 FIRST, MOST_FIRST, MOST_KEPT = 10, 150, 50
 MAX_REQUESTS = 220  # over all runs
 PAUSE_SECONDS = 1.0
+UNKNOWN = "resource not found."  # Crossref's own words; another 404 is a failure
 LEAST_LETTERS = 100
 LOW, HIGH, LEAST_HELD, LEAST_ANSWERED = 0.05, 0.15, 60, 0.9
-FAILURES_IN_A_ROW = 3
+FAILURES_IN_A_ROW = 5
 
 
 # --- which works -------------------------------------------------------------------------
@@ -133,7 +134,7 @@ def note_request(out: Path) -> None:
 
 def read(response: httpx.Response, doi: str) -> dict[str, Any] | str:
     """What is saved, or a failure's short name."""
-    if response.status_code == 404:
+    if response.status_code == 404 and response.text.strip().casefold() == UNKNOWN:
         return {"doi": doi, "held": False}
     if response.status_code != 200:
         return f"HTTP {response.status_code}"
@@ -184,10 +185,9 @@ def send(
                 said = read(response, doi)
             if isinstance(said, str):
                 failed[said] += 1
-                # A refusal of one DOI says nothing about the next one.
-                in_a_row += said.startswith("HTTP 5") or said.endswith(("Error", "Timeout"))
+                in_a_row += 1
                 if in_a_row == FAILURES_IN_A_ROW:
-                    stop = "three failures in a row"
+                    stop = f"{FAILURES_IN_A_ROW} failures in a row"
                     break
                 continue
             in_a_row = 0
@@ -198,15 +198,23 @@ def send(
 # --- counting -------------------------------------------------------------------------------
 
 
-def has_text(abstract: str | None) -> bool:
+def text_of(abstract: str | None) -> str | None:
+    """Its letters and digits, if there are enough."""
     plain = html.unescape(re.sub(r"<[^>]*>", " ", abstract or ""))
-    return sum(c.isalnum() for c in plain) >= LEAST_LETTERS
+    letters = "".join(c for c in plain if c.isalnum()).casefold()
+    return letters if len(letters) >= LEAST_LETTERS else None
 
 
 def count(out: Path, dois: Sequence[str]) -> dict[str, Any]:
     rows = [row for d in dois if (row := answer_of(out, d)) is not None]
     held = [row for row in rows if row["held"]]
-    with_text = [row for row in held if has_text(row["abstract"])]
+    texts: dict[str, dict[str, Any]] = {}
+    readable = 0
+    for row in held:
+        if (text := text_of(row["abstract"])) is not None:
+            readable += 1
+            texts.setdefault(text, row)  # a publisher's notice repeats: it counts once
+    with_text = list(texts.values())
 
     def kinds(found: list[dict[str, Any]]) -> dict[str, int]:
         names = (r["type"] if re.fullmatch(r"[a-z-]{1,40}", str(r["type"])) else "?" for r in found)
@@ -220,7 +228,8 @@ def count(out: Path, dois: Sequence[str]) -> dict[str, Any]:
         "held_by_crossref": len(held),
         "with_an_abstract": len(with_text),
         "share": round(len(with_text) / len(held), 3) if held else None,
-        "abstract_too_short": sum(bool(r["abstract"]) for r in held) - len(with_text),
+        "same_text_again": readable - len(with_text),
+        "abstract_too_short": sum(bool(r["abstract"]) for r in held) - readable,
         "held_by_type": kinds(held),
         "with_an_abstract_by_type": kinds(with_text),
         "doi_prefixes": prefixes(held),
@@ -230,8 +239,10 @@ def count(out: Path, dois: Sequence[str]) -> dict[str, Any]:
 
 def verdict(chosen: int, counts: dict[str, Any]) -> str:
     held = counts["held_by_crossref"]
-    if held < LEAST_HELD or counts["answered"] < LEAST_ANSWERED * chosen:
-        return "nothing decided: too few answers"
+    if counts["answered"] < LEAST_ANSWERED * chosen:
+        return "nothing decided: answers are missing"
+    if held < LEAST_HELD:
+        return "too few works held: the lead rules"
     share = counts["with_an_abstract"] / held
     if share < LOW:
         return "under 5%: not merging ADR-156 is recommended"
@@ -245,8 +256,9 @@ def run(
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
     answers, out = private_folder(args.answers), private_folder(args.out)
-    if out == answers or answers in out.parents or out in answers.parents:
-        raise Refused("--out must be another folder than --answers")
+    for given in (answers, *(Path(os.path.abspath(p)) for p in (args.test_dir, args.gold))):
+        if out == given or given in out.parents or out in given.parents:
+            raise Refused("--out must be a folder of its own")
     ideas = read_ideas(args, answers)
     wanted = [r for r, kind in needed(ideas).items() if kind != FOLLOW_UP]
     if missing := sum(saved(answers, r) is None for r in wanted):

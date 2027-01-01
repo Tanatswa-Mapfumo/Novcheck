@@ -65,6 +65,7 @@ def test_it_asks_once_for_each_work_without_text_and_counts(ready, capsys) -> No
                 100: {"abstract": LONG},
                 101: {"abstract": "<p>Short.</p>"},
                 102: httpx.Response(404, text="Resource not found."),
+                104: {"abstract": LONG.replace("jats:", "")},
                 103: {"type": "SECRET TYPE"},
             }
         ),
@@ -76,14 +77,14 @@ def test_it_asks_once_for_each_work_without_text_and_counts(ready, capsys) -> No
     assert (first["works"], first["without_an_abstract_at_openalex"]) == (10, 9)
     assert (first["of_these_with_a_doi"], first["chosen"], first["answered"]) == (8, 8, 8)
     assert (first["held_by_crossref"], first["with_an_abstract"], first["share"]) == (7, 1, 0.143)
-    assert first["abstract_too_short"] == 1
+    assert (first["abstract_too_short"], first["same_text_again"]) == (1, 1)
     assert first["held_by_type"] == {"?": 1, "journal-article": 6}
     assert (first["doi_prefixes"], first["doi_prefixes_with_an_abstract"]) == (1, 1)
     # The design keeps the later ones too; each DOI is asked once for both groups.
     assert said["groups"]["kept"]["chosen"] == said["to_ask"] == len(service.sent) == 10
     assert len(set(service.sent)) == 10 and slept == [1.0] * 10
     assert service.sent == sorted(service.sent, key=script.order)
-    assert said["left"] == 0 and said["mark"].startswith("nothing decided")
+    assert said["left"] == 0 and said["mark"].startswith("too few works held")
     assert "SECRET" not in json.dumps(said) and "10.1000" not in json.dumps(said)
     again = run(ready, service)
     assert len(service.sent) == 10 and again["groups"] == said["groups"]
@@ -113,7 +114,14 @@ def test_dois_that_cannot_be_read_do_not_stop_it(ready) -> None:
 
 
 @pytest.mark.parametrize(
-    "answer, sent", [(httpx.Response(429), 1), (httpx.Response(500), 3), (httpx.Response(403), 1)]
+    "answer, sent",
+    [
+        (httpx.Response(429), 1),
+        (httpx.Response(500), 5),
+        (httpx.Response(403), 1),
+        (httpx.Response(200, text="<html>Sign in</html>"), 5),
+        (httpx.Response(404, text="<html>No such page</html>"), 5),
+    ],
 )
 def test_it_stops_when_crossref_refuses_or_fails(ready, answer, sent) -> None:
     service = Crossref(dict.fromkeys(range(100, 120), answer))
@@ -122,18 +130,23 @@ def test_it_stops_when_crossref_refuses_or_fails(ready, answer, sent) -> None:
 
 
 def test_the_limit_of_requests_holds_over_all_runs(ready, monkeypatch) -> None:
-    monkeypatch.setattr(script, "MAX_REQUESTS", 4)
+    monkeypatch.setattr(script, "MAX_REQUESTS", 6)
     down = Crossref(dict.fromkeys(range(100, 120), httpx.Response(500)))
     run(ready, down)
     service = Crossref()
     said = run(ready, service)
-    assert len(service.sent) == 1 and said["requests_in_all"] == 4
-    assert "4 requests" in said["this_run"]["stopped"]
+    assert len(service.sent) == 1 and said["requests_in_all"] == 6
+    assert "6 requests" in said["this_run"]["stopped"]
     assert run(ready, service)["this_run"]["sent"] == 0
 
 
 def test_it_needs_all_answers_and_a_folder_of_its_own(ready) -> None:
-    for place in (ready.answers, ready.answers / "inside", ready.answers.parent.parent):
+    for place in (
+        ready.answers,
+        ready.answers / "inside",
+        ready.answers.parent.parent,
+        ready.test_dir,
+    ):
         ready.out, good = place, ready.out
         with pytest.raises(script.Refused):
             run(ready, Crossref())
@@ -152,7 +165,7 @@ def test_it_needs_all_answers_and_a_folder_of_its_own(ready) -> None:
         (150, 150, 100, 5, "5% to"),
         (150, 150, 100, 15, "5% to"),
         (150, 150, 100, 16, "over"),
-        (150, 150, 59, 59, "nothing"),
+        (150, 150, 59, 59, "too few works held"),
         (150, 134, 100, 50, "nothing"),
         (150, 135, 100, 50, "over"),
     ],
@@ -163,6 +176,6 @@ def test_the_marks(chosen, answered, held, found, said) -> None:
 
 
 def test_what_counts_as_an_abstract() -> None:
-    assert script.has_text(LONG) and not script.has_text(None)
-    assert not script.has_text("<jats:p " + "x" * 500 + "/>&#160;")
-    assert script.has_text("<p>" + "水" * 100 + "</p>") and not script.has_text("a" * 99)
+    assert script.text_of(LONG) and not script.text_of(None)
+    assert not script.text_of("<jats:p " + "x" * 500 + "/>&#160;")
+    assert script.text_of("<p>" + "水" * 100 + "</p>") and not script.text_of("a" * 99)
