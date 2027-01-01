@@ -90,11 +90,13 @@ def test_it_follows_no_redirect_to_another_host_and_stops_at_a_429(step) -> None
         name = request.url.path.rsplit("/", 1)[-1]
         if name in places:
             return httpx.Response(301, headers={"location": places[name]})
+        if name in "de":
+            return httpx.Response(304) if name == "d" else httpx.Response(200, json=[])
         if name == "c":
             return httpx.Response(429)
         return httpx.Response(200, json={"message": {}})
 
     with httpx.Client(transport=httpx.MockTransport(respond)) as client:
-        counts = step([f"10.5555/{n}" for n in "abcd"], client, pause=0)
-    assert (counts["asked"], counts["failed"], counts["stopped"]) == (3, 1, 1)
-    assert len(sent) == 4 and len(set(sent)) == 1
+        counts = step([f"10.5555/{n}" for n in "abdecf"], client, pause=0)
+    assert (counts["asked"], counts["failed"], counts["stopped"]) == (5, 3, 1)
+    assert len(sent) == 6 and len(set(sent)) == 1

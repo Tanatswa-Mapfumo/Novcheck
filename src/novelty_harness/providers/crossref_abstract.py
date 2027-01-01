@@ -1,8 +1,8 @@
 """ADR-156 (Proposed): a Crossref abstract as plain text.
 
 Crossref passes on what each publisher deposited: JATS or HTML marks, MathML, LaTeX copies
-of formulas, markup escaped twice, or plain text. One pass over the tags, so the time grows
-with the length alone.
+of formulas, markup escaped twice, or plain text. One pass over the tags; the text read is
+bounded, and with it the time.
 """
 
 import html
@@ -45,7 +45,7 @@ _ESCAPED: Final = (
         "munder munderover mmultiscripts mfenced mtable mtr mtd tex-math annotation".split()
     )
 )
-_CLOSING: Final = frozenset(")]}")
+_CLOSING: Final = frozenset(")]}|\u2016\u27e9")
 _HEADING: Final = re.compile(r"(?:abstract|summary)\s?[.:]?", re.IGNORECASE)
 _SIMPLE: Final = re.compile(r"[-+\u2212\u2013]?[\w.,]+")
 # What is raised is held between these two until the whole text is known. Unicode keeps them
@@ -53,6 +53,9 @@ _SIMPLE: Final = re.compile(r"[-+\u2212\u2013]?[\w.,]+")
 _UP: Final = "\ufdd0"
 _DOWN: Final = "\ufdd1"
 _RAISED: Final = re.compile(f"[{_UP}{_DOWN}]")
+# Signs without a width, such as MathML's invisible times.
+_INVISIBLE: Final = re.compile(r"[\u200b-\u200d\u2060-\u2064\ufeff]+")
+_OPEN_END: Final = re.compile(rf"[\u200b-\u200d\u2060-\u2064\ufeff]*(?:[\w{_UP}]|[.,]\w)")
 # Raised by nature, so they read the same without a mark.
 _RAISED_SIGNS: Final = frozenset("\u00b0\u00ba\u00aa\u00ae\u2122\u00a9\u2032\u2033\u2034")
 # One number, letter or sign needs no brackets; "-kt" does, or it could read as "-k" times t.
@@ -91,7 +94,7 @@ def _marked(text: str) -> str:
         elif piece == _DOWN and len(levels) > 1:
             inside = " ".join("".join(levels.pop()).split())
             before = "".join(levels[-1][-2:])[-4:]
-            levels[-1].append(_mark(before, inside, text[start + 1 : start + 3]))
+            levels[-1].append(_mark(before, inside, _OPEN_END.match(text, start + 1) is not None))
         elif piece != _DOWN:
             levels[-1].append(piece)
     return "".join("".join(level) for level in levels)
@@ -108,26 +111,37 @@ def _pieces(text: str) -> Iterator[tuple[int, str]]:
         yield at, text[at:]
 
 
-def _mark(before: str, raised: str, after: str) -> str:
-    if not raised or raised in _RAISED_SIGNS or _ordinal(before, raised, after):
+def _mark(before: str, raised: str, open_end: bool) -> str:
+    if not raised or raised in _RAISED_SIGNS or (not open_end and _ordinal(before, raised)):
         return raised
-    open_end = re.match(rf"[\w{_UP}]|[.,]\w", after) is not None
     closed = raised[0] == "(" and raised.find(")") == len(raised) - 1
     if closed or (_ONE.fullmatch(raised) and not open_end):
         return "^" + raised
     return f"^({raised})"
 
 
-def _ordinal(before: str, raised: str, after: str) -> bool:
+def _ordinal(before: str, raised: str) -> bool:
     """1st, 2nd, 3rd, 4th, 11th; nth after a letter that stands alone."""
-    if re.match(r"\w", after):
-        return False
     if re.search(r"(?:^|[^\w^])[a-z]$", before):
         return raised == "th"
-    if not before[-1:].isdecimal():
+    if not re.search(r"(?:^|\W)\d+$", before):
         return False
     teen = re.search(r"1\d$", before) is not None
     return raised == ("th" if teen else {"1": "st", "2": "nd", "3": "rd"}.get(before[-1], "th"))
+
+
+def _raise(text: str) -> str:
+    """The raised text between its two signs; a space at its end stands after it."""
+    if not _INVISIBLE.sub("", text).strip():
+        return text
+    return f"{_UP}{text.strip()}{_DOWN}{' ' if text[-1].isspace() else ''}"
+
+
+def _is_citation(link: str, pieces: Sequence[_Piece]) -> bool:
+    """Whether it holds ``link`` elements and, beside them, only signs."""
+    return any(kind == link for kind, _ in pieces) and not any(
+        re.search(r"\w", text) for kind, text in pieces if kind != link
+    )
 
 
 def _without(text: str, start: str, end: str) -> str:
@@ -145,17 +159,19 @@ def _plain(markup: str, names: frozenset[str] | None) -> str:
     stack: list[tuple[str, list[_Piece]]] = [("", [])]
     open_names: dict[str, int] = {}
 
-    def close(*, forced: bool = False) -> None:
+    def close(*, forced: bool = False, endless: bool = False) -> None:
         name, pieces = stack.pop()
         open_names[name] -= 1
         text = _render(name, pieces)
         if name == "sup":
-            if open_names.get("xref") or any(kind == "xref" for kind, _ in pieces):
-                name, text = "", f" {text.strip()}"  # a linked citation, not a power
-            elif forced:  # never closed: where it ends is unknown
+            if _is_citation("xref", pieces):
+                name, text = "", f" {text.strip()}"  # not a power
+            elif endless and text.strip():  # never closed: where it ends is unknown
                 text = "^" + text.lstrip()
-            else:
-                text = f"{_UP}{text}{_DOWN}"
+            elif not endless:
+                text = _raise(text)
+        elif name == "xref" and _is_citation("sup", pieces) and text.count(_UP) < 2:
+            text = f" {_RAISED.sub('', text).strip()}"
         elif forced and name == "tex-math":
             name = ""  # never closed: it may hold the rest of the abstract
         stack[-1][1].append((name, text))
@@ -174,13 +190,13 @@ def _plain(markup: str, names: frozenset[str] | None) -> str:
             open_names[name] = open_names.get(name, 0) + 1
         elif open_names.get(name):
             while stack[-1][0] != name:
-                close(forced=True)
+                close(forced=True, endless=name not in _INLINE)
             close()
         else:
             stack[-1][1].append(("", " "))
     stack[-1][1].append(("", html.unescape(markup[at:])))
     while len(stack) > 1:
-        close(forced=True)
+        close(forced=True, endless=True)
     return _join(stack[0][1])
 
 
@@ -197,13 +213,11 @@ def _render(name: str, pieces: Sequence[_Piece]) -> str:
     parts = [text for kind, text in pieces if kind and text.strip()]
     if name == "mfrac" and len(parts) == 2:
         return f"{_group(parts[0])}/{_group(parts[1])}"
-    if name == "msup" and len(parts) == 2:
-        return f"{_group(parts[0])}{_UP}{parts[1]}{_DOWN}"
-    if name == "msubsup" and len(parts) == 3:
-        return f"{_join([('', parts[0].strip()), ('sub', parts[1].strip())])}{_UP}{parts[2]}{_DOWN}"
+    if name in {"msup", "msubsup", "mmultiscripts"}:
+        return _scripts(name, [p for p in pieces if p[0] or p[1].strip()])
     if name == "msub" and len(parts) == 2:
         return _join([("", parts[0].strip()), ("sub", parts[1].strip())])
-    if name in {"munder", "munderover", "mmultiscripts"}:
+    if name in {"munder", "munderover"}:
         return " ".join(p.strip() for p in parts)
     if name == "mfenced":  # its first three pieces are its brackets and separator
         (_, opened), (_, shut), (_, between) = pieces[:3]
@@ -229,6 +243,26 @@ def _render(name: str, pieces: Sequence[_Piece]) -> str:
     return text if name in _INLINE else f" {text} "
 
 
+def _scripts(name: str, parts: Sequence[_Piece]) -> str:
+    """A base with what is lowered and raised beside it; any of them may be empty."""
+    texts = [text.strip() for _, text in parts]
+    if name == "mmultiscripts":  # the base, pairs after it, and pairs that stand before it
+        kinds = [kind for kind, _ in parts]
+        split = kinds.index("mprescripts") if "mprescripts" in kinds else len(kinds)
+        before, after = _pairs(texts[split + 1 :]), _pairs(texts[1:split])
+        return _join([*before, ("", "".join(texts[: min(split, 1)])), *after])
+    if len(texts) < 2:
+        return "".join(texts)
+    if name == "msubsup" and len(texts) == 3:
+        return _join([("", texts[0]), ("sub", texts[1])]) + _raise(texts[2])
+    base = _join([("", text) for text in texts[:-1]])
+    return (_group(base) if base else "") + _raise(texts[-1])
+
+
+def _pairs(texts: Sequence[str]) -> list[_Piece]:
+    return [("", _raise(text)) if at % 2 else ("sub", text) for at, text in enumerate(texts)]
+
+
 def _join(pieces: Sequence[_Piece]) -> str:
     out: list[str] = []
     last = ""  # the end of what stands so far
@@ -239,7 +273,7 @@ def _join(pieces: Sequence[_Piece]) -> str:
             name == "sup"
             and not (last.isalpha() or last in _CLOSING)
             and (above := text.strip(_UP + _DOWN + " ")).isdecimal()
-            and _is_fraction(pieces[index + 1 : index + 3])
+            and _is_fraction(above, pieces[index + 1 : index + 3], mixed=last.isdigit())
         ):  # 2<sup>1</sup>/<sub>2</sub> is two and a half; 10<sup>6</sup>/mL is a power
             text = (" " if last.isdigit() else "") + above
         elif last.isdigit() and text[0].isdigit():
@@ -252,10 +286,16 @@ def _join(pieces: Sequence[_Piece]) -> str:
     return "".join(out)
 
 
-def _is_fraction(after: Sequence[_Piece]) -> bool:
+def _is_fraction(above: str, after: Sequence[_Piece], *, mixed: bool) -> bool:
+    """Whether a lowered number follows a slash; after a whole number it must be the larger."""
     match after:
         case [(_, slash), ("sub", below)]:
-            return slash.strip() in {"/", "\u2044"} and below.strip().isdigit()
+            below = below.strip()
+            return (
+                slash.strip() in {"/", "\u2044"}
+                and below.isdecimal()
+                and not (mixed and (len(below), below) <= (len(above), above))
+            )
         case _:
             return False
 
