@@ -184,7 +184,12 @@ def _rules_conflict(rules: tuple[str, ...] | list[str]) -> bool:
 VERDICT_RULES_KEY = "NOVCHECK_ALPHA_VERDICT_RULES"
 # ADR-139 (Proposed): answer recovery rules. None by default; each one must be named by
 # the approval record under answer_recovery.
-ANSWER_RECOVERY_RULES = ("decomposition-unreadable-retry-v1", "duplicate-keys-identical-v1")
+# ADR-145 (Proposed): call-time-limit-v1, a wall-clock limit on each Phase 1 to 6 call.
+ANSWER_RECOVERY_RULES = (
+    "decomposition-unreadable-retry-v1",
+    "duplicate-keys-identical-v1",
+    "call-time-limit-v1",
+)
 ANSWER_RECOVERY_KEY = "NOVCHECK_ALPHA_ANSWER_RECOVERY"
 # ADR-062: the owner's per-run permission to record a failed search-plan review and
 # continue. Absent (the default): a BLOCKED review stops the run as before.
