@@ -3,6 +3,7 @@
 import json
 
 import httpx
+import pytest
 
 from scripts import crossref_overlap as script
 
@@ -43,6 +44,7 @@ def test_it_asks_for_ten_different_dois_and_prints_only_counts() -> None:
         "with_abstract": 1,
         "not_held": 7,
         "failed": 1,
+        "stopped": 0,
     }
 
 
@@ -74,4 +76,25 @@ def test_it_counts_the_shapes_of_the_abstracts_and_not_their_words() -> None:
         "limits_or_fence": 0,
         "digit_after_sub": 0,
         "failed": 1,
+        "stopped": 0,
     }
+
+
+@pytest.mark.parametrize("step", [script.overlap, script.abstracts])
+def test_it_follows_no_redirect_to_another_host_and_stops_at_a_429(step) -> None:
+    sent: list[str] = []
+    places = {"a": "https://elsewhere.test/a", "b": "/works/moved"}
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        sent.append(request.url.host)
+        name = request.url.path.rsplit("/", 1)[-1]
+        if name in places:
+            return httpx.Response(301, headers={"location": places[name]})
+        if name == "c":
+            return httpx.Response(429)
+        return httpx.Response(200, json={"message": {}})
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        counts = step([f"10.5555/{n}" for n in "abcd"], client, pause=0)
+    assert (counts["asked"], counts["failed"], counts["stopped"]) == (3, 1, 1)
+    assert len(sent) == 4 and len(set(sent)) == 1
