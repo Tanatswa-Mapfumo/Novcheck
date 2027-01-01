@@ -50,6 +50,7 @@ from scripts.deep_search_measures import (  # noqa: E402
     read_ideas,
     results,
     saved,
+    through_a_link,
     write,
 )
 
@@ -259,6 +260,8 @@ def run(
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
     answers, out = private_folder(args.answers), private_folder(args.out)
+    if through_a_link(args.test_dir) or through_a_link(args.gold):
+        raise Refused("--test-dir and --gold must not pass through a link")
     for given in (answers, *(Path(os.path.abspath(p)) for p in (args.test_dir, args.gold))):
         if out == given or given in out.parents or out in given.parents:
             raise Refused("--out must be a folder of its own")

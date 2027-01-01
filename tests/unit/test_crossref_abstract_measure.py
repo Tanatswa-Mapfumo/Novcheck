@@ -171,6 +171,23 @@ def test_it_needs_all_answers_and_a_folder_of_its_own(ready) -> None:
     assert service.sent == []
 
 
+def test_a_link_that_two_dots_hide_is_refused(ready, tmp_path) -> None:
+    (tmp_path / "elsewhere" / "deep").mkdir(parents=True)
+    link = ready.out.parent / "link"
+    link.symlink_to(tmp_path / "elsewhere" / "deep")
+    service = Crossref()
+    for name in ("out", "answers", "test_dir", "gold"):
+        good = getattr(ready, name)
+        for way in (link / ".." / "out", link):
+            setattr(ready, name, way)
+            with pytest.raises(script.Refused, match="link"):
+                run(ready, service)
+        setattr(ready, name, good)
+    assert service.sent == [] and not (tmp_path / "elsewhere" / "out").exists()
+    ready.out = ready.out.parent / "none" / ".." / ready.out.name  # two dots, no link
+    assert run(ready, service)["left"] == 0
+
+
 @pytest.mark.parametrize(
     "chosen, answered, held, found, said",
     [

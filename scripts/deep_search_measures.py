@@ -226,13 +226,18 @@ def needed(ideas: Sequence[Idea]) -> dict[Request, str]:
 # --- the saved answers ------------------------------------------------------------------
 
 
+def through_a_link(path: Path) -> bool:
+    """Whether links lead to another place than the path as written, also behind a ".."."""
+    return os.path.realpath(path) != os.path.abspath(path)
+
+
 def private_folder(path: Path) -> Path:
     """An existing ``.novelty-harness/yardstick`` above it, and no link on the way."""
-    path = Path(os.path.abspath(path))
+    path, given = Path(os.path.abspath(path)), path
     places = [p for p in path.parents if p.name == "yardstick"]
     if not any(p.parent.name == ".novelty-harness" and p.is_dir() for p in places):
         raise Refused("--out must lie inside an existing .novelty-harness/yardstick")
-    if any(p.is_symlink() for p in (path, *path.parents)):
+    if through_a_link(given):
         raise Refused("--out must not pass through a link")
     return path
 
