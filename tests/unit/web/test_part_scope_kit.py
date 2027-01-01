@@ -122,6 +122,10 @@ def test_the_job_summary_shows_the_scope_and_the_finish_check(tmp_path) -> None:
     (job / "finish-check-v1.json").write_text(json.dumps(checked))
     shown = live_smoke.summarize_job(job)["finish_check"]["decomposition_disagreements"]
     assert shown == {"unresolved": 2, "combination_links": 1}  # ADR-116
+    assert "combination_phase6_calls" not in live_smoke.summarize_job(job)["finish_check"]
+    checked["combination_phase6_calls"] = 6  # ADR-141: shown when recorded
+    (job / "finish-check-v1.json").write_text(json.dumps(checked))
+    assert live_smoke.summarize_job(job)["finish_check"]["combination_phase6_calls"] == 6
     (job / "finish-check-v1.json").write_text("not json")
     assert live_smoke.summarize_job(job)["finish_check"] == "unreadable"
 

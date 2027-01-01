@@ -325,6 +325,11 @@ class FinishCheck:
     needs: planning re-asks, Phase 6 for every part at its source limit, the two
     rebuttals and the judges at two in three targets judged (run 15: 4 of 6).
 
+    ADR-141: Phase 6 compares every target with its sources, combinations included
+    (evidence/phase6_pipeline.py adds one target per combination under the same source
+    limit), so ``combination_phase6_calls`` adds two calls per combination at the source
+    limit. ``phase6_calls`` stays the parts' count, so no recorded key changes meaning.
+
     Report calls are not in the floor: a live smoke run allows none (its
     ``MAX_REPORT_CALLS`` is 0) and the report's full fallback needs none, so the least a
     finishing run spends on its report is 0 (Mac review of 10e789ca, minor 2)."""
@@ -342,6 +347,8 @@ class FinishCheck:
     expected_phase7_input_tokens: int
     assumed_input_tokens_per_call: int | None
     refusals: tuple[str, ...]
+    # ADR-141: last, and written as an added key of finish-check-v1.
+    combination_phase6_calls: int = 0
 
     def as_json(self) -> dict[str, JsonValue]:
         values = cast(dict[str, JsonValue], asdict(self))
@@ -372,9 +379,13 @@ def finish_check(
     targets = len(plan.partition.target_ids)
     revisions = -(-parts * PLANNING_REVISIONS_SEEN // PLANNING_PARTS_SEEN)
     phase6 = 2 * parts * sources_per_part
+    # ADR-141: the targets beyond the parts are the combinations (never below 0).
+    combination_phase6 = 2 * max(0, targets - parts) * sources_per_part
     rebuttals = 2
     judges = 2 * targets if every_target_judged else 2 * (-(-2 * targets // 3))
-    floor = plan.known_mandatory_calls + revisions + phase6 + rebuttals + judges
+    floor = (
+        plan.known_mandatory_calls + revisions + phase6 + combination_phase6 + rebuttals + judges
+    )
     remaining = (
         plan.snapshot.remaining
         if full_run_calls is None
@@ -402,6 +413,7 @@ def finish_check(
         expected_phase7_input_tokens=expected,
         assumed_input_tokens_per_call=assumed_input_tokens_per_call,
         refusals=tuple(refusals),
+        combination_phase6_calls=combination_phase6,
     )
 
 

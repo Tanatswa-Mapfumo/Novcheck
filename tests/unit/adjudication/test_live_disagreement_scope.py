@@ -159,8 +159,9 @@ def test_the_finish_floor_counts_judges_on_every_target_under_the_scoped_rule() 
     }
     default = finish_check(plan, **common)  # type: ignore[arg-type]
     scoped = finish_check(plan, **common, every_target_judged=True)  # type: ignore[arg-type]
-    assert default.judge_calls == 12 and default.finish_floor == 46
-    assert scoped.judge_calls == 16 and scoped.finish_floor == 50
+    # ADR-141: + 4 for the 2 combinations (8 targets, 6 parts).
+    assert default.judge_calls == 12 and default.finish_floor == 50
+    assert scoped.judge_calls == 16 and scoped.finish_floor == 54
     assert scoped.finish_floor >= default.finish_floor
 
 
