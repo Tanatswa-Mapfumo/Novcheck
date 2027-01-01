@@ -17,10 +17,10 @@ Crossref sends an abstract with a record when the publisher deposited one: about
    - A formula with a MathML copy is read from that copy. One with LaTeX only keeps its LaTeX, and so does a formula block with more LaTeX formulas than MathML ones.
    - Digits that stood apart are not joined into another number: a fraction reads 1/2, a lowered number after a digit 10_2, a root sqrt(x), and any other two digits from neighbouring elements get a space.
    - Whatever is raised keeps a mark: r^2, 10^-3, Cl^-. It stands in brackets when it is more than one number, letter or sign, or when a letter or digit follows at once: e^(-kt), x^(n+1), Ca^(2+), x^(2)y, ^(14)C. So x^n+1 is never x^(n+1).
-   - Without a mark stay only: an ordinal that fits its number (1st, 2nd, 11th) or follows a letter that stands alone (nth); signs that are raised by nature (°, ′, ™); a citation that is a link (`xref`, with only signs beside it), which gets a space (heat 3); a raised number over a lowered one, which is a fraction (2 1/2; 10^6/2 is none); and the limits of a sum and accents in MathML.
+   - Without a mark stay only: an ordinal that fits its number (1st, 2nd, 11th) or follows a letter that stands alone (nth); signs that are raised by nature (°, ′, ™); a citation that is a link (`xref`, one raised part, with only signs beside it, and not a charge or a negative power), which gets a space (heat 3); a raised number over a lowered one, which is a fraction (2 1/2; 10^6/2 is none); and the limits of a sum and accents in MathML.
    - A heading that says only "Abstract" or "Summary" is left out.
    - Markup that was sent escaped a second time is removed too, if it is one of the known tags and one is closed.
-   - At most the first 50,000 characters are read; the time is bounded with them (half a second at worst in the tests).
+   - At most the first 50,000 characters are read; the time is bounded with them (about a second at worst, on hostile input).
 3. An abstract of fewer than 8 words counts as a placeholder and is not kept. In Chinese, Japanese and Thai, which use no spaces, two characters count as a word.
 4. An abstract that is missing or not text costs nothing else on the page. It is read beside the wire model, so no identifier changes.
 
@@ -51,7 +51,7 @@ Round 3 (at 1937376): the joined numbers are closed. One new material fault from
 
 The Mac's review (at c15c644e): CONFORMING WITH FINDINGS. One to fix before use, fixed: a raised part after a letter lost its mark, so e<sup>-kt</sup> read as "e-kt". The rule above replaces the one for digits. Minor fixed: the lookup script follows a redirect only on the same host, and sends nothing more to a provider that answers 429.
 
-Cloud review of that fix (at 72464857): NOT CONFORMING, three material findings, all fixed: MathML with an empty base lost its mark (isotopes, ions), an empty raised part joined two numbers, and a power inside a link was taken for a citation. Minors fixed: crossed tags, invisible signs, a space inside the raised part, ordinals after an index, improper fractions, two crashes of the lookup script.
+Cloud review of that fix (at 72464857): NOT CONFORMING, three material findings, all fixed: MathML with an empty base lost its mark (isotopes, ions), an empty raised part joined two numbers, and a power inside a link was taken for a citation. Minors fixed: crossed tags, invisible signs, a space inside the raised part, ordinals after an index, improper fractions, two crashes of the lookup script. Second round (at 8d539741): CONFORMING WITH FINDINGS, minors only, fixed: isotopes escaped twice, time on hostile input, blank raised parts that only looked filled, MathML never closed, charges inside a link.
 
 ## Tests
 
