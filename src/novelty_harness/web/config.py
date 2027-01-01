@@ -38,11 +38,18 @@ LIVE_SMOKE_MAX_SEARCH_PAGE_FLOOR = 3
 # ADR-142 (Proposed): after a v4 part-scope re-ask, the next answer keeps every open
 # question and input quote of the rejected answers.
 # ADR-145 (Proposed): call-time-limit-v1, a wall-clock limit on each Phase 1 to 6 call.
+# ADR-146 (Proposed): 0-call repairs of a typed answer's quotes and relationship endpoints,
+# and what a typed re-ask shows (every fault at once, the baseline, combination notes).
 ANSWER_RECOVERY_RULES = (
     "decomposition-unreadable-retry-v1",
     "duplicate-keys-identical-v1",
     "scope-retention-questions-quotes-v1",
     "call-time-limit-v1",
+    "repair-uniform-span-v1",  # ADR-146
+    "repair-endpoint-concept-v1",  # ADR-146
+    "reask-all-faults-v1",  # ADR-146
+    "reask-baseline-shown-v1",  # ADR-146
+    "grounding-notes-combinations-v1",  # ADR-146
 )
 
 

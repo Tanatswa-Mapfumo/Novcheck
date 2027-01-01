@@ -13,7 +13,7 @@ contract, so every later step reads what it reads today.
 Without the rule nothing here runs (decomposition-a/b-v4 stay byte-identical).
 """
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Literal
 
@@ -336,30 +336,54 @@ def _homes(answer: TypedDecomposition) -> dict[str, tuple[str, ...]]:
 
 def validate_typed(answer: TypedDecomposition, original: str) -> None:
     """ADR-140 native checks, at 0 calls. Raises ValueError with a TYPED_MESSAGES text.
-    None asks for a part to move (option A); a step's tie is the model's own."""
+    None asks for a part to move (option A); a step's tie is the model's own.
+    ADR-146: the checks are typed_faults, read lazily, so this raises at exactly the
+    point it always did and nothing after it runs."""
+    for message, _ in typed_faults(answer, original):
+        raise ValueError(message)
+
+
+def typed_faults(answer: TypedDecomposition, original: str) -> Iterator[tuple[str, str]]:
+    """ADR-146: every typed fault, in the checks' own order, as (message, where); where
+    is built from positions and ids only. validate_typed stops at the first. Read to the
+    end (re-ask rule reask-all-faults-v1), a check whose needs do not stand is left out:
+    nothing after an unknown carrier (the homes need its ids), and the fold's own check
+    only when no other typed fault was found."""
+    found = False
     by_id = {c.mcu.mcu_id: c for c in answer.candidates}
-    for c in answer.candidates:
-        if any(b not in original for b in c.behaviours):
-            raise ValueError(QUOTE_NOT_IN_INPUT)
-    for k in answer.combinations:
-        if any(step.quote not in original for step in k.operation):
-            raise ValueError(QUOTE_NOT_IN_INPUT)
-    for c in answer.candidates:
+    for i, c in enumerate(answer.candidates):
+        for j, b in enumerate(c.behaviours):
+            if b not in original:
+                found = True
+                yield QUOTE_NOT_IN_INPUT, f"candidates[{i}].behaviours[{j}]"
+    for k, combination in enumerate(answer.combinations):
+        for j, step in enumerate(combination.operation):
+            if step.quote not in original:
+                found = True
+                yield QUOTE_NOT_IN_INPUT, f"combinations[{k}].operation[{j}].quote"
+    unknown = False
+    for i, c in enumerate(answer.candidates):
         if c.carried_by and (c.kind != "METHOD_STEP" or c.parent_id is not None):
-            raise ValueError(CARRIER_MISPLACED)
-        if any(i not in by_id or by_id[i].kind not in CARRIERS for i in c.carried_by):
-            raise ValueError(CARRIER_UNKNOWN)
+            found = True
+            yield CARRIER_MISPLACED, f"candidates[{i}].carried_by"
+        if any(i2 not in by_id or by_id[i2].kind not in CARRIERS for i2 in c.carried_by):
+            found = unknown = True
+            yield CARRIER_UNKNOWN, f"candidates[{i}].carried_by"
+    if unknown:
+        return  # the checks below read where each carrier stands
     attached = {c.mcu.mcu_id for c in attached_steps(answer)}
-    for c in answer.candidates:
+    for i, c in enumerate(answer.candidates):
         if c.parent_id is not None and (
             c.parent_id not in by_id
             or by_id[c.parent_id].parent_id is not None
             or c.parent_id in attached
         ):
-            raise ValueError(BAD_PARENT)
+            found = True
+            yield BAD_PARENT, f"candidates[{i}].parent_id"
     top_ids = {c.mcu.mcu_id for c in answer.candidates if c.parent_id is None} - attached
     if len(top_ids) > TOP_LEVEL_LIMIT:
-        raise ValueError(TOO_MANY_TOP_LEVEL)
+        found = True
+        yield TOO_MANY_TOP_LEVEL, f"{len(top_ids)} top-level candidates"
     homes = _homes(answer)  # the whole-idea members as answered
     wholes = [k for k in answer.combinations if k.whole_idea]
     sub_ids = [c.mcu.mcu_id for c in answer.candidates if c.parent_id is not None]
@@ -367,30 +391,49 @@ def validate_typed(answer: TypedDecomposition, original: str) -> None:
         # The Mac's review M1, M2: one top-level part holding the others is never
         # accepted. Neither re-ask moves anything out of the answer.
         if 1 + len(sub_ids) > TOP_LEVEL_LIMIT:
-            raise ValueError(ONE_PARENT_TOO_MANY)
+            found = True
+            yield ONE_PARENT_TOO_MANY, f"{1 + len(sub_ids)} parts under one top-level part"
         if not wholes:
-            raise ValueError(ONE_PARENT_NO_WHOLE)
+            found = True
+            yield ONE_PARENT_NO_WHOLE, "combinations"
     if (len(top_ids) >= 2 and len(wholes) != 1) or len(wholes) > 1:
-        raise ValueError(WHOLE_IDEA_COUNT)
-    for whole in wholes:
+        found = True
+        yield WHOLE_IDEA_COUNT, f"{len(wholes)} whole-idea combinations"
+    for k, whole in enumerate(answer.combinations):
+        if not whole.whole_idea:
+            continue
         held = {h for m in whole.combination.member_ids for h in homes.get(m, (m,))}
         if held != top_ids:
-            raise ValueError(WHOLE_IDEA_MEMBERS)
-    for k in answer.combinations:
-        if k.operation and not k.whole_idea:
-            raise ValueError(OPERATION_ELSEWHERE)
-        if any(i not in by_id for step in k.operation for i in step.involves):
-            raise ValueError(OPERATION_UNKNOWN_ID)
-    if any(f.feature_id.startswith(_RESERVED) for c in answer.candidates for f in c.mcu.features):
-        raise ValueError(RESERVED_FEATURE_ID)
+            found = True
+            missing = sorted(top_ids - held)
+            yield (
+                WHOLE_IDEA_MEMBERS,
+                f"combinations[{k}].combination.member_ids"
+                + (f" (not held: {', '.join(missing)})" if missing else ""),
+            )
+    for k, combination in enumerate(answer.combinations):
+        if combination.operation and not combination.whole_idea:
+            found = True
+            yield OPERATION_ELSEWHERE, f"combinations[{k}].operation"
+        for j, step in enumerate(combination.operation):
+            if any(i2 not in by_id for i2 in step.involves):
+                found = True
+                yield OPERATION_UNKNOWN_ID, f"combinations[{k}].operation[{j}].involves"
+    for i, c in enumerate(answer.candidates):
+        for j, f in enumerate(c.mcu.features):
+            if f.feature_id.startswith(_RESERVED):
+                found = True
+                yield RESERVED_FEATURE_ID, f"candidates[{i}].mcu.features[{j}].feature_id"
+    if found:
+        return  # the fold reads an answer that passed every check above
     # Review round 1 M1: whatever the fold builds is checked here, inside the re-ask
     # loop, so an answer the runner accepts never fails later outside it.
     from novelty_harness.mcu.decomposition import validate_decomposition
 
     try:
         validate_decomposition(fold(answer)[0], original)
-    except ValueError as error:
-        raise ValueError(FOLD_REFUSED) from error
+    except ValueError:
+        yield FOLD_REFUSED, "the folded reading"
 
 
 @dataclass(frozen=True)

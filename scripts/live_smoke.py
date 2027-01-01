@@ -190,6 +190,11 @@ ANSWER_RECOVERY_RULES = (
     "duplicate-keys-identical-v1",
     "scope-retention-questions-quotes-v1",  # ADR-142
     "call-time-limit-v1",
+    "repair-uniform-span-v1",  # ADR-146
+    "repair-endpoint-concept-v1",  # ADR-146
+    "reask-all-faults-v1",  # ADR-146
+    "reask-baseline-shown-v1",  # ADR-146
+    "grounding-notes-combinations-v1",  # ADR-146
 )
 ANSWER_RECOVERY_KEY = "NOVCHECK_ALPHA_ANSWER_RECOVERY"
 # ADR-062: the owner's per-run permission to record a failed search-plan review and
