@@ -3,7 +3,8 @@ it hold, and what do their Crossref abstracts look like?
 
 Zero model calls, no key, no idea text. It reads the saved first round of a run, takes the
 first ten different DOIs that came from Crossref and from no OpenAlex answer, and asks
-OpenAlex and then Crossref for each (two free requests a work). It prints counts only.
+OpenAlex and then Crossref for each (two free requests a work). It prints counts only,
+and stops at the first 429 of a provider ("stopped": 1).
 Run it on the Mac (the cloud cannot reach the hosts):
 
     .venv/bin/python scripts/crossref_overlap.py <run>/phase4/retrieval_batches.jsonl
@@ -45,18 +46,39 @@ def crossref_dois(lines: Iterable[str], limit: int = LOOKUPS) -> list[str]:
     return [doi for doi in found if doi not in both][:limit]
 
 
+class Stop(RuntimeError):
+    """A provider asked to slow down: nothing more is sent."""
+
+
+def ask(client: httpx.Client, url: str) -> httpx.Response:
+    """The answer; a redirect is followed once, and only to the same host."""
+    response = client.get(url)
+    if response.is_redirect:
+        place = response.url.join(response.headers["location"])
+        if (place.scheme, place.netloc) != (response.url.scheme, response.url.netloc):
+            raise httpx.TooManyRedirects("another host", request=response.request)
+        response = client.get(place)
+    if response.status_code == 429:
+        raise Stop
+    return response
+
+
 def overlap(dois: list[str], client: httpx.Client, pause: float = PAUSE_SECONDS) -> dict[str, int]:
     counts = {"asked": 0, "held_by_openalex": 0, "with_abstract": 0, "not_held": 0, "failed": 0}
+    counts["stopped"] = 0
     for doi in dois:
         counts["asked"] += 1
         try:
-            response = client.get("https://api.openalex.org/works/doi:" + quote(doi, safe="/"))
+            response = ask(client, "https://api.openalex.org/works/doi:" + quote(doi, safe="/"))
             if response.status_code == 404:
                 counts["not_held"] += 1
             else:
                 response.raise_for_status()
                 counts["held_by_openalex"] += 1
                 counts["with_abstract"] += bool(response.json().get("abstract_inverted_index"))
+        except Stop:
+            counts["stopped"] = 1
+            break
         except (httpx.HTTPError, ValueError):
             counts["failed"] += 1
         time.sleep(pause)
@@ -72,11 +94,11 @@ def abstracts(
         "limits_or_fence": r"<(?:\w+:)?(?:munderover|munder|mfenced)\b",
         "digit_after_sub": r"</(?:\w+:)?sub>\d",
     }
-    counts = dict.fromkeys((*names, *shapes, "failed"), 0)
+    counts = dict.fromkeys((*names, *shapes, "failed", "stopped"), 0)
     for doi in dois:
         counts["asked"] += 1
         try:
-            response = client.get("https://api.crossref.org/works/" + quote(doi, safe="/"))
+            response = ask(client, "https://api.crossref.org/works/" + quote(doi, safe="/"))
             response.raise_for_status()
             markup = response.json()["message"].get("abstract")
             if isinstance(markup, str):
@@ -88,6 +110,9 @@ def abstracts(
                 for name, pattern in shapes.items():
                     counts[name] += re.search(pattern, markup) is not None
                 counts["sup"] += re.search(r"<(?:\w+:)?sup\b", markup) is not None
+        except Stop:
+            counts["stopped"] = 1
+            break
         except (httpx.HTTPError, ValueError, KeyError, AttributeError):
             counts["failed"] += 1
         time.sleep(pause)
@@ -99,10 +124,10 @@ def main(argv: list[str]) -> int:
         print(__doc__)
         return 2
     dois = crossref_dois(Path(argv[0]).read_text(encoding="utf-8").splitlines())
-    with httpx.Client(timeout=30, follow_redirects=True) as client:
+    with httpx.Client(timeout=30, follow_redirects=False) as client:
         counts = {"openalex": overlap(dois, client), "crossref": abstracts(dois, client)}
     print(json.dumps(counts))
-    return 0 if dois and not any(c["failed"] for c in counts.values()) else 1
+    return 0 if dois and not any(c["failed"] or c["stopped"] for c in counts.values()) else 1
 
 
 if __name__ == "__main__":
