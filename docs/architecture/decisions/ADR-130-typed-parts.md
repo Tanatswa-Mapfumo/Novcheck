@@ -1,6 +1,6 @@
 # ADR-130: Constraints, benefits and context are attributes of parts (typed parts)
 
-- Status: **Proposed**. Built at 0 paid calls on the owner's answer to the research review (29 Dec 2026, 13:09 UTC: "i agree with everything except 1 which i think should be b"), relayed by the build thread; the review's C3 accepted the types and kept both readings. NOT approved for use or merge: it touches what is judged, so it needs the cloud's adversarial review, the Mac's review and the owner's card.
+- Status: **Accepted** after the Mac's independent review (CONFORMING WITH FINDINGS, no material finding open) and the owner card cmsg_013vPvbKqECnSwXDG4Wp1Fhm2Wy28mZQykR2W52n1eMEw1, answer cmsg_013vPvbKqECnSwXDG4Wp1FhmQ4fjy4uaNPzBGkZwf969qU: Tanatswa, 31 Dec 2026 20:55 UTC, option "Yes, merge and run the test"; merged on main by fast-forward to d5250839. Earlier: Built at 0 paid calls on the owner's answer to the research review (29 Dec 2026, 13:09 UTC: "i agree with everything except 1 which i think should be b"), relayed by the build thread; the review's C3 accepted the types and kept both readings. NOT approved for use or merge: it touches what is judged, so it needs the cloud's adversarial review, the Mac's review and the owner's card.
 - Branch: `claude/v11-typed-parts`, on main e49170a.
 - Amends: ADR-119's structural scope (a second step after it, before alignment); uses ADR-125's `verdict_rules` as its selector, rule name `typed-parts-v1`.
 - Date: 29 December 2026.

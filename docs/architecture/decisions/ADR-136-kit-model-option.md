@@ -1,6 +1,6 @@
 # ADR-136: The live-smoke kit can run a second model, priced from a fixed table
 
-- Status: **Proposed**. Built at 0 paid calls on the build thread's request of 29 Dec 2026 (D note, item 1). NOT approved: it is on the paid path and needs the Mac's independent review. Each Flash batch needs its own owner card.
+- Status: **Accepted** after the Mac's independent review (CONFORMING WITH FINDINGS, no material finding open) and the owner card cmsg_013vPvbKqECnSwXDG4Wp1Fhm2Wy28mZQykR2W52n1eMEw1, answer cmsg_013vPvbKqECnSwXDG4Wp1FhmQ4fjy4uaNPzBGkZwf969qU: Tanatswa, 31 Dec 2026 20:55 UTC, option "Yes, merge and run the test"; merged on main by fast-forward to d5250839. Earlier: Built at 0 paid calls on the build thread's request of 29 Dec 2026 (D note, item 1). NOT approved: it is on the paid path and needs the Mac's independent review. Each Flash batch needs its own owner card.
 - Branch: `claude/v11-kit-model`, on main e49170a.
 - Date: 29 December 2026.
 
