@@ -88,7 +88,17 @@ def test_the_ideas_own_source_is_left_out(more):
 
 @pytest.mark.parametrize(
     ("ids", "titles"),
-    [(["10.1"], ["One two three four"]), ([], ["Smart pump"]), ([], [""]), ([], [])],
+    [
+        (["10.1"], ["One two three four"]),
+        (["10,123,456"], ["One two three four"]),
+        (["US10123456 US10123457"], ["One two three four"]),
+        (["10.5555/abc.12, 10.5555/abc.13"], ["One two three four"]),
+        (["https://nature.example/articles/s41586"], ["One two three four"]),
+        (["W2741809807"], ["One two three four"]),
+        ([], ["Smart pump"]),
+        ([], [""]),
+        ([], []),
+    ],
 )
 def test_an_exclusion_that_cannot_work_is_refused_not_skipped(ids, titles):
     with pytest.raises(ValueError):
@@ -138,6 +148,21 @@ def test_a_page_cannot_bring_the_gap_sign_itself():
         ("US 10,123,456 B2", "US10123456"),
         ("EP1234567", "EP 1 234 567 B1"),
         ("WO2020123456", "WO 2020/123456 A1"),
+        ("WO1999012345", "WO 99/12345"),
+        ("US20190123456A1", "US 2019/0123456 A1"),
+        ("US 2019/0123456", "US 2019/123456"),
+        ("U.S. Patent No. 10,123,456", "US10123456B2"),
+        ("US Patent 10,123,456", "US 10\u2019123\u2019456"),
+        ("https://patents.google.com/patent/US10123456B2/en", "US 10,123,456 B2"),
+        ("USD123456S", "US D123,456 S"),
+        ("USRE45123", "US RE45,123 E"),
+        ("arXiv: 2101.01234", "arxiv.org/abs/2101.01234"),
+        ("arXiv:2101.01234 [cs.CL]", "arxiv.org/abs/2101.01234"),
+        ("http://arxiv.org/pdf/2101.01234.pdf", "arXiv 2101.01234"),
+        ("https://www.arxiv.org/html/2101.01234v2", "arXiv 2101.01234"),
+        ("math/0211159", "math.DG/0211159"),
+        ("DOI: 10.5555/abc.12", "10.5555 / abc.12"),
+        ("10.1101/2020.01.02.123456v1", "10.1101/2020.01.02.123456v2.full"),
     ],
 )
 def test_a_listed_number_is_found_in_the_ways_pages_write_it(listed, stands):
@@ -152,6 +177,7 @@ def test_a_listed_number_is_found_in_the_ways_pages_write_it(listed, stands):
         "Salt and pepper grinders that stop by themselves",
         "salt &amp; pepper grinders that stop by themselves",
         "Salt & pep\u00adper grinders that stop by ...",
+        "Salt & pepper\u2122 grinders that stop by themselves",
     ],
 )
 def test_a_title_is_found_however_the_page_writes_it(text):

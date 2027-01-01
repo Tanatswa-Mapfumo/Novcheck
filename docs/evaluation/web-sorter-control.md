@@ -36,4 +36,4 @@ The instruction may be changed once. The new one is tested on **new** pages, wri
 
 ## Cost
 
-About 18,000 letters a call and at most six calls: a few cents at most. It is a paid step and needs the owner's card. No script that sends it exists yet.
+About 17,000 letters a call and at most six calls: a few cents at most. It is a paid step and needs the owner's card. No script that sends it exists yet.

@@ -64,11 +64,20 @@ def test_a_kind_of_product_is_not_a_name():
         (["The Strada Company", "Strada"], 1),
         (["Strada Halt pump", "Strada Halt"], 1),
         (["Strada Halt pump", "Norrin pump"], 2),
+        (["Strada", "Halt", "Strada Halt"], 1),
+        (["Roomba 694", "694"], 1),
+        (["X1", "X1 Carbon"], 1),
+        (["S9", "Roomba S9"], 1),
         (["", "!"], 0),
     ],
 )
 def test_names_that_may_be_one_count_once(names, least):
-    assert len(fewest(names, ["bike pump"])) == least
+    assert fewest(names, ["bike pump"]) == least
+
+
+def test_makers_with_the_same_first_word_are_one():
+    makers = ["Strada Pumps Ltd", "Strada B.V.", "strada-pumpen", "Norrin"]
+    assert fewest(makers, makers=True) == 2
 
 
 @pytest.mark.parametrize(
@@ -76,7 +85,10 @@ def test_names_that_may_be_one_count_once(names, least):
     [
         ("Cordless pump", "Cordless pump for bikes. A cordless pump.", False),
         ("cordless pump", "A cordless pump.", False),
+        ("Cordless Pump", "Our cordless pump. Cordless pump!", False),
+        ("Cordless pump", "Cordless pump for bikes.", False),
         ("Halt", "The new Halt is here.", True),
+        ("Gramwood", "Gramwood is a board. Gramwood wipes clean.", True),
         ("Strada Halt", "Strada Halt is here.", True),
         ("iPump", "iPump", True),
         ("石头", "石头", True),
@@ -145,6 +157,11 @@ def test_a_passage_cannot_cross_left_out_text():
         ("Halt stops &amp; waits at the set pressure", "Halt stops & waits at the set pressure"),
         ("Halt stops in the café at pressure", "Halt stops in the cafe\u0301 at pressure"),
         ("Halt 达到设定胎压时会自动停止充气", "达到设定胎压时会自动停止充气"),
+        ("Halt\u2122 stops by itself at 100%25", "Halt\u2122 stops by itself at 100%25"),
+        ("With Halt you can set it and it stops by itself", "set it and it stops by itself"),
+        ("Halt won awards and stops by itself at pressure", "stops by itself at pressure"),
+        ("Without an app Halt stops by itself when full", "Halt stops by itself when full"),
+        ("Halt泵达到设定胎压时会自动停止充气非常方便", "达到设定胎压时会自动停止充气"),
         ("Not cheap, but Halt stops by itself when full", "Halt stops by itself when full"),
     ],
 )
@@ -157,8 +174,9 @@ def test_a_passage_may_stand_in_the_title():
     assert checked(says(quote="the pump that knows when to stop"), read(title=title)).products
 
 
-def test_a_passage_cut_from_after_a_not_does_not_hold():
-    page = read("Strada Halt does not stop by itself, so keep an eye on the gauge.")
+@pytest.mark.parametrize("no", ["does not", "doesn't", "doesn\u2019t", "can't", "won't", "cannot"])
+def test_a_passage_cut_from_after_a_not_does_not_hold(no):
+    page = read(f"Strada Halt {no} stop by itself, so keep an eye on the gauge.")
     pair = checked(says(quote="stop by itself, so keep an eye on the gauge"), page)
     assert pair.relation == "CANNOT_TELL" and "not" in (pair.lowered or "")
 
@@ -202,6 +220,32 @@ def test_many_pages_go_in_groups_and_an_unread_target_shows():
     assert (first.found, first.read, first.unanswered) == (130, 120, 120)
     assert (second.searches, second.found, second.read) == (1, 0, 0)
     assert all(pair.relation == "UNANSWERED" for pair in result.pairs)
+
+
+def test_what_was_paid_for_is_kept_when_a_later_call_breaks_off():
+    class Breaks(control.Saved):
+        async def generate_structured(self, **more):
+            if len(self.asked) == 1:
+                raise RuntimeError("gone")
+            return await super().generate_structured(**more)
+
+    first = {
+        "answers": [
+            {"page": f"P{n}", "target": "T", "relation": "NOT_THIS", "page_kind": "OTHER"}
+            for n in range(1, 31)
+        ]
+    }
+    search = searched("T", *(f"s{n}" for n in range(40)))
+    target = Target(target_id="T", job="stops by itself")
+    result = asyncio.run(sort_pages(SemanticRunner(Breaks([first])), [target], [search]))
+    assert (result.broke_off, result.calls) == ("RuntimeError", 2)
+    assert tally(result) == {"NOT_THIS": 30, "UNANSWERED": 10}
+
+
+def test_every_right_product_of_the_control_is_counted():
+    result = control.replay([perfect()])
+    counts = [count_products(result, f"T{n}").products for n in range(1, 7)]
+    assert counts == [3, 2, 2, 0, 3, 0]
 
 
 def test_other_scripts_are_sent_as_letters():

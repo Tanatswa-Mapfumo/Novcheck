@@ -17,32 +17,45 @@ from typing import Final, Literal
 from urllib.parse import parse_qsl, unquote, urlencode, urlsplit
 
 from novelty_harness.ports.web import WebPage
-from novelty_harness.research.source_guard import latest_publication_day, normalize_source_id
+from novelty_harness.research.source_guard import latest_publication_day
 
 Reason = Literal["undated", "after_cutoff", "names_a_later_year", "excluded"]
 _YEAR: Final = re.compile(r"(?<!\d)20[0-3]\d(?!\d)")
 _LEAST_TITLE_WORDS: Final = 4
 _TITLE_START: Final = 6  # a longer title is also found by its first words: pages cut titles
 _ARXIV: Final = re.compile(
-    r"(?:(?:https?://)?arxiv(?:\.org/(?:abs|pdf)/|[:./]*))?(\d{4}\.\d{4,5}|[a-z-]+(?:\.[a-z]{2})?/\d{7})(?:v\d+)?"
+    r"(?:https?://)?(?:www\.|export\.)?(?:arxiv(?:\.org/(?:abs|pdf|html)/|[:.\s]*))?"
+    r"(?:(\d{4}\.\d{4,5})|([a-z-]+)(?:\.[a-z]{2})?/(\d{7}))(?:v\d+)?(?:\.pdf)?(?:\s*\[[a-z.-]+\])?"
 )
-_DOI: Final = re.compile(r"(10\.\d{4,9})/(\S+)")
-_PATENT: Final = re.compile(r"[a-z]{2}[\s/]*(\d[\d\s,./-]*?)\s*(?:[a-z]\d?)?")
+_DOI: Final = re.compile(
+    r"(?:(?:https?://)?(?:dx\.|www\.)?doi\.org/|doi[:\s]*)?(10\.\d{4,9})\s*/\s*(\S+?)(?:(?<=\d)v\d+)?"
+)
+_PATENT_WORDS: Final = re.compile(
+    r"https?://patents\.google\.com/patent/|/en$|\b(?:patent|application|publication|pub|no)\b"
+)
+_PATENT: Final = re.compile(r"([a-z]{2})(d|re|pp|h)?(\d{5,13})(?:[a-z]\d?)?")
+_APART: Final = r"[\s,./'\u2019-]{0,3}"  # what may stand between the digits of a patent
+_MARKS: Final = re.compile("[\u2122\u00ae\u00a9*\\\\]")
+# A letter next to which a word or a name does not end. Chinese, Japanese and Korean text
+# has no spaces there, so its letters do not count.
+LETTER: Final = "[^\\W_\u1100-\u11ff\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]"
 
 
-def readable(text: str) -> str:
-    """Lower case, without accents, invisible signs, and codes for signs or letters."""
-    for _ in range(2):
-        text = html.unescape(unquote(text))
-    folded = unicodedata.normalize("NFKD", text)
-    return "".join(
-        c for c in folded if not unicodedata.combining(c) and unicodedata.category(c) != "Cf"
-    ).casefold()
+def plain(text: str) -> str:
+    """Without accents, trade marks, invisible or bold marks, codes for signs, wide gaps."""
+    folded = unicodedata.normalize("NFKD", _MARKS.sub("", html.unescape(html.unescape(text))))
+    kept = (c for c in folded if not unicodedata.combining(c) and unicodedata.category(c) != "Cf")
+    return re.sub(r"\s+", " ", "".join(kept))
+
+
+def decoded(text: str) -> str:
+    """As ``plain``, in lower case, and with an address's codes for letters read."""
+    return plain(unquote(unquote(html.unescape(text)))).casefold()
 
 
 def words_of(text: str) -> list[str]:
     """Lower-case words without accents or signs."""
-    return re.findall(r"[^\W_]+", readable(text))
+    return re.findall(r"[^\W_]+", plain(text).casefold())
 
 
 def stem(word: str) -> str:
@@ -53,25 +66,42 @@ def stem(word: str) -> str:
 
 
 def _number_pattern(listed: str) -> str:
-    """How one listed number may stand in a page. Where in doubt it finds too much."""
-    number = normalize_source_id(listed)
-    if (work := _ARXIV.fullmatch(number)) or (
-        work := _ARXIV.fullmatch(number.removeprefix("10.48550/"))
-    ):
-        return rf"(?<![\d.]){re.escape(work[1])}(?!\d)"
-    if doi := _DOI.fullmatch(number):
-        whole = re.escape(number)
+    """How one listed number may stand in a page. Where in doubt it finds too much. An entry
+    that is not exactly one known number is refused."""
+    text = decoded(listed).strip()
+    arxiv = _ARXIV.fullmatch(text.removeprefix("https://doi.org/").removeprefix("10.48550/"))
+    if arxiv and arxiv[1]:
+        return rf"(?<![\d.]){re.escape(arxiv[1])}(?!\d)"
+    if arxiv:
+        return rf"(?<![a-z-]){re.escape(arxiv[2])}(?:\.[a-z]{{2}})?/{arxiv[3]}(?!\d)"
+    if (doi := _DOI.fullmatch(text)) and not re.search(r"10\.\d{4,9}/", doi[2]):
+        whole = rf"{re.escape(doi[1])}\s*/\s*{re.escape(doi[2])}"
         # Publishers' addresses often hold only the part after the slash.
         alone = len(doi[2]) >= 8 and any(c.isdigit() for c in doi[2])
         either = f"(?:{whole}|{re.escape(doi[2])})" if alone else whole
         return rf"(?<![a-z0-9]){either}(?![a-uw-z0-9]|v(?!\d))"
-    if patent := _PATENT.fullmatch(number):
-        digits = re.sub(r"\D", "", patent[1]).lstrip("0")
-        if len(digits) >= 6:
-            return r"(?<!\d)0*" + r"[\s,./-]{0,3}".join(digits) + r"(?!\d)"
-    if len(number) < 6:
-        raise ValueError("an excluded number is too short to look for")
-    return rf"(?<![a-z0-9]){re.escape(number)}(?![a-z0-9])"
+    compact = re.sub(r"[\s,./':\u2019-]", "", _PATENT_WORDS.sub("", text))
+    if (patent := _PATENT.fullmatch(compact)) and (patent[2] or len(patent[3]) >= 6):
+        return _patent_pattern(patent[1], patent[2] or "", patent[3])
+    raise ValueError("an excluded number is not one DOI, arXiv or patent number with its country")
+
+
+def _patent_pattern(country: str, kind: str, digits: str) -> str:
+    def spelled(part: str) -> str:
+        return _APART.join(part)
+
+    year = ""
+    if country == "us" and not kind and len(digits) == 11:
+        year, digits = digits[:4], digits[4:]
+    elif country == "wo" and len(digits) == 10:
+        year, digits = digits[:4], digits[4:]
+    short = digits.lstrip("0")
+    number = f"0*{spelled(short)}" if len(short) >= 4 or not year else spelled(digits)
+    if year:
+        early = f"(?:{year[:2]})?" if country == "wo" else year[:2]
+        number = rf"{early}{year[2:]}{_APART}{number}"
+    before = rf"{kind}{_APART}" if kind else r"(?<!\d)"
+    return rf"{before}{number}(?!\d)"
 
 
 def _title_words(text: str) -> str:
@@ -104,9 +134,10 @@ class Exclusions:
 
     def name(self, text: str) -> bool:
         """Whether the text names the excluded work. For pages, and for search phrases."""
-        raw, plain = readable(text), f" {_title_words(text)} "
+        raw = decoded(text)
+        words = f" {_title_words(raw)} "
         return any(number.search(raw) for number in self.numbers) or any(
-            f" {title} " in plain for title in self.titles
+            f" {title} " in words for title in self.titles
         )
 
 

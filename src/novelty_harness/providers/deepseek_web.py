@@ -43,7 +43,8 @@ MAX_PAGE_TEXT: Final = 200_000
 _PHRASE: Final = re.compile(r"[^\W_]+(?:[-'’.+&][^\W_]+)*")
 _OPERATORS: Final = {"AND", "OR", "NOT", "NEAR"}
 _MOST_DIGITS: Final = 5  # more may be the number of a work or a patent
-_ERROR_FIELDS: Final = ("error", "errors", "code", "msg", "message")
+_ERROR_FIELDS: Final = ("error", "errors", "detail", "code", "status", "msg", "message")
+_FINE: Final = {"0", "200", "ok", "success", "none", "false", "[]", "{}", ""}
 # After one of these every later search would fail the same way, or should not be sent.
 _STOPS: Final = {
     401: FailureCategory.AUTHENTICATION_FAILURE,
@@ -192,7 +193,11 @@ class DeepSeekWebSource:
         rows = data.get("results") if isinstance(data, dict) else None
         if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
             return None
-        if not rows and isinstance(data, dict) and any(data.get(f) for f in _ERROR_FIELDS):
+        if (
+            not rows
+            and isinstance(data, dict)
+            and any(str(data.get(f)).casefold() not in _FINE for f in _ERROR_FIELDS)
+        ):
             return None
         pages: list[WebPage] = []
         no_address = no_text = 0

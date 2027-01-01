@@ -28,12 +28,13 @@ from novelty_harness.research.web_names import (
     is_only,
     looks_like_a_name,
     name_stands_in,
-    plain,
 )
 from novelty_harness.research.web_pages import (
     GAP,
+    LETTER,
     Admitted,
     extract,
+    plain,
     same_address,
     site_of,
     words_of,
@@ -51,8 +52,10 @@ PAGE_LETTERS: Final = 1_200
 TITLE_LETTERS: Final = 200
 MOST_PRODUCTS: Final = 4  # a page; more are not asked for
 LEAST_QUOTE: Final = 20  # letters that say what the product does; wide ones count twice
-_NOT: Final = frozenset(
-    "not no never nor without cannot isn aren wasn doesn don didn won can couldn wouldn".split()
+_NOT: Final = re.compile(
+    r"(?<![^\W_])(?:not|no|never|nor|without|cannot|"
+    r"(?:is|are|was|were|do|does|did|wo|ca|could|would|should|has|have|had)n['\u2019]?t)"
+    r"(?:[\W_]+[^\W_]+){0,4}[\W_]*$"
 )
 
 Relation = Literal["SAME_JOB", "RELATED", "NOT_THIS", "CANNOT_TELL"]
@@ -146,6 +149,7 @@ class Sorted(_Frozen):
     pages: tuple[ReadPage, ...]
     pairs: tuple[SortedPair, ...]
     calls: int = Field(ge=0)
+    broke_off: str | None = None  # the kind of error that ended the calls early
     reading: tuple[Reading, ...]
 
     @property
@@ -253,20 +257,23 @@ def sorter_context(targets: Sequence[Target], pages: Sequence[ReadPage]) -> list
     ]
 
 
-def passage_stands(quote: str, page: ReadPage) -> Literal["YES", "NO", "AFTER_A_NOT"]:
+def passage_stands(
+    quote: str, page: ReadPage, name: str = ""
+) -> Literal["YES", "NO", "AFTER_A_NOT"]:
     """The passage's words in their order, in the title or in one stretch of the page.
     Signs, capitals and accents make no difference. A "not" just before it, in the same
-    clause, turns its meaning round, so then it does not hold."""
-    words = words_of(quote)
+    clause, turns its meaning round, so then it does not hold. A passage that begins with
+    the product's name stands for itself."""
+    words, named = words_of(quote), words_of(name)
     if not words:
         return "NO"
-    wanted = re.compile(r"(?<![^\W_])" + r"[\W_]+".join(words) + r"(?![^\W_])")
+    wanted = re.compile(f"(?<!{LETTER})" + r"[\W_]+".join(words) + f"(?!{LETTER})")
     answer: Literal["NO", "AFTER_A_NOT"] = "NO"
     for stretch in (page.title, *page.words.split(GAP)):
         text = plain(stretch).casefold()
         for match in wanted.finditer(text):
-            sentence = re.split(r"[.!?,;:]\s|[。！？，]|\bbut\b", text[: match.start()])[-1]
-            if _NOT.isdisjoint(words_of(sentence)[-5:]):
+            clause = re.split(r"[.!?,;:]\s|[。！？，]|\bbut\b", text[: match.start()])[-1]
+            if (named and words[: len(named)] == named) or not _NOT.search(clause):
                 return "YES"
             answer = "AFTER_A_NOT"
     return answer
@@ -296,7 +303,7 @@ def check_pair(answer: PairAnswer, page: ReadPage, phrases: Sequence[str]) -> So
     why = "no product was named"
     for product in answer.products[:MOST_PRODUCTS]:
         quote = " ".join(product.what_it_does.split())
-        stands = passage_stands(quote, page)
+        stands = passage_stands(quote, page, product.name)
         if not name_stands_in(product.name, shown):
             why = "the name does not stand in the page"
         elif is_only(product.name, phrases):
@@ -355,7 +362,10 @@ async def sort_pages(
     phrases = {t: tuple(s.phrase for s in searches if s.target_id == t) for t in known}
     found: dict[tuple[str, str], SortedPair] = {}
     calls = 0
+    broke_off: str | None = None
     for most_calls in (None, MOST_ASKED_AGAIN):
+        if broke_off is not None:
+            break
         still_open = [
             p.model_copy(update={"targets": left})
             for p in pages
@@ -370,6 +380,9 @@ async def sort_pages(
                 )
             except SemanticOutputValidationError:
                 continue
+            except Exception as error:  # noqa: BLE001 - what was paid for is kept
+                broke_off = type(error).__name__
+                break
             found |= check_answer(answer, group, phrases)
     pairs = tuple(
         found.get((p.ref, t)) or SortedPair(page=p.ref, target_id=t, relation="UNANSWERED")
@@ -380,6 +393,7 @@ async def sort_pages(
         pages=pages,
         pairs=pairs,
         calls=calls,
+        broke_off=broke_off,
         reading=tuple(
             Reading(
                 target_id=t.target_id,
@@ -421,8 +435,8 @@ def count_products(result: Sorted, target_id: str, phrases: Sequence[str] = ()) 
     ]
     makers = [product.provider for product, _ in named if product.provider is not None]
     return ProductCount(
-        products=len(fewest(names, phrases)),
-        providers=len(fewest(makers)),
+        products=fewest(names, phrases),
+        providers=fewest(makers, makers=True),
         same_job_pages=len({pair.page for pair in pairs}),
     )
 

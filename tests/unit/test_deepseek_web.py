@@ -128,8 +128,9 @@ def test_a_second_start_pays_nothing(tmp_path):
         source(tmp_path, Service())
 
 
-def test_an_empty_answer_is_its_own_case(tmp_path):
-    answer = ask(source(tmp_path, Service({"results": []})))
+@pytest.mark.parametrize("more", [{}, {"message": "success"}, {"code": 200}, {"error": None}])
+def test_an_empty_answer_is_its_own_case(tmp_path, more):
+    answer = ask(source(tmp_path, Service({"results": []} | more)))
     assert (answer.state, answer.failure) == ("EMPTY", None)
 
 
@@ -139,6 +140,7 @@ def test_an_empty_answer_is_its_own_case(tmp_path):
         (b"not json", "PARSE_FAILURE"),
         (b"[]", "PARSE_FAILURE"),
         ({"results": [], "error": {"type": "x"}}, "PARSE_FAILURE"),
+        ({"results": [], "status": "error"}, "PARSE_FAILURE"),
         ({"results": [], "code": 50000, "msg": "timeout"}, "PARSE_FAILURE"),
         ({"answer": []}, "PARSE_FAILURE"),
         ({"results": [ROW, "text"]}, "PARSE_FAILURE"),
