@@ -47,13 +47,13 @@ def crossref_dois(lines: Iterable[str], limit: int = LOOKUPS) -> list[str]:
 
 
 class Stop(RuntimeError):
-    """A provider asked to slow down: nothing more is sent."""
+    """This provider asked to slow down: nothing more is sent to it."""
 
 
 def ask(client: httpx.Client, url: str) -> httpx.Response:
     """The answer; a redirect is followed once, and only to the same host."""
     response = client.get(url)
-    if response.is_redirect:
+    if response.has_redirect_location:
         place = response.url.join(response.headers["location"])
         if (place.scheme, place.netloc) != (response.url.scheme, response.url.netloc):
             raise httpx.TooManyRedirects("another host", request=response.request)
@@ -74,12 +74,13 @@ def overlap(dois: list[str], client: httpx.Client, pause: float = PAUSE_SECONDS)
                 counts["not_held"] += 1
             else:
                 response.raise_for_status()
+                words = response.json().get("abstract_inverted_index")
                 counts["held_by_openalex"] += 1
-                counts["with_abstract"] += bool(response.json().get("abstract_inverted_index"))
+                counts["with_abstract"] += bool(words)
         except Stop:
             counts["stopped"] = 1
             break
-        except (httpx.HTTPError, ValueError):
+        except (httpx.HTTPError, ValueError, AttributeError):
             counts["failed"] += 1
         time.sleep(pause)
     return counts
@@ -113,7 +114,7 @@ def abstracts(
         except Stop:
             counts["stopped"] = 1
             break
-        except (httpx.HTTPError, ValueError, KeyError, AttributeError):
+        except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
             counts["failed"] += 1
         time.sleep(pause)
     return counts

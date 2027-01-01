@@ -226,8 +226,28 @@ def msup(base: str, raised: str) -> str:
         ),
         (
             "<math><mmultiscripts><mi>C</mi><mprescripts/><none/><mn>14</mn></mmultiscripts></math>",
-            "C 14",
+            "^(14)C",
         ),
+        (
+            "<math><mmultiscripts><mi>C</mi><mn>2</mn><mo>-</mo><mprescripts/><mn>6</mn><mn>14</mn>"
+            "</mmultiscripts></math>",
+            "6^(14)C2^-",
+        ),
+        # MathML with an empty base or an empty part, as isotopes and ions are often written.
+        ("10" + msup("<mrow/>", "<mn>6</mn>"), "10 ^(6)y"),
+        ("Ca" + msup("<mi></mi>", "<mn>2</mn><mo>+</mo>"), "Ca ^(2+)y"),
+        (msup("<mi>x</mi>", ""), "xy"),
+        ("<math><msup>x<mn>2</mn></msup></math>", "x^2"),
+        ("<math><msubsup><mi>x</mi><mrow/><mn>2</mn></msubsup></math>", "x^2"),
+        ("10<sup> </sup>5, 1<sup></sup>2, 3<sup>&#8203;</sup>4", "10 5, 1 2, 3\u200b4"),
+        ("<xref>Eq. 10<sup>-3</sup> m, x<sup>2</sup></xref>", "Eq. 10^-3 m, x^2"),
+        ("m<sup>2<xref>3</xref></sup>", "m^(2 3)"),
+        ("heat<sup>[<xref>3</xref>\u2013<xref>5</xref>]</sup>", "heat [3\u20135]"),
+        ("<i>x<sup>n+1</i></sup> y and <b>x<sup>n+1</b> y", "x^(n+1) y and x^(n+1) y"),
+        ("x<sup>2</sup>&#8290;y", "x^(2)\u2062y"),
+        ("the m<sup>2 </sup>area", "the m^2 area"),
+        ("k<sub>1</sub><sup>st</sup>", "k1^(st)"),
+        ("|x|<sup>2</sup>/<sub>2</sub>, 10<sup>6</sup>/<sub>2</sub>", "|x|^2/2, 10^6/2"),
     ],
 )
 def test_nothing_raised_reads_as_if_it_were_not(markup, text) -> None:
