@@ -370,8 +370,10 @@ def openalex_key_presence(config: Path) -> Check | None:
     if not os.path.lexists(path):
         return None
     info = os.lstat(path)
-    ok = stat.S_ISREG(info.st_mode) and not info.st_mode & 0o077
-    said = "private regular file; its key is sent to OpenAlex" if ok else "not a private file"
+    ok = stat.S_ISREG(info.st_mode) and not info.st_mode & 0o077 and info.st_uid == os.getuid()
+    said = (
+        "private regular file; its key is sent to OpenAlex" if ok else "not your own private file"
+    )
     return Check("openalex_key_file", ok, said)
 
 
