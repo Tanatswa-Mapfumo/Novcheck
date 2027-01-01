@@ -468,7 +468,7 @@ def bad_labels(files: list[dict[str, Any]], third: dict[str, Any] | None = None)
             gold = GOLD.get(str(sheet.get("idea", "")), ())
             allowed = set(TAGS) if is_third else {*gold, "STEP", "BEHAVIOUR", *TAGS}
             for k, v in (sheet.get("items") or {}).items():
-                label = str(v)
+                label = "" if v is None else str(v)
                 words = label.split("+") if label else []
                 if str(k)[:2] not in ("A:", "B:") or any(w not in allowed for w in words):
                     found.append(f"{'third' if is_third else n}:{name}:{k}={label!r}")
@@ -494,8 +494,14 @@ def disputed_third(
             for f in files
         ]
         for k, v in (sheet.get("items") or {}).items():
-            if len({t.get(k, frozenset()) for t in tags}) > 1:
-                kept.setdefault(name, {"items": {}})["items"][k] = v
+            sets = [t.get(k, frozenset()) for t in tags]
+            agreed = frozenset.intersection(*sets) if sets else frozenset()
+            disputed = frozenset.union(*sets) - agreed if sets else frozenset()
+            if disputed:
+                # The third's word stands only for the tags in dispute; a tag both
+                # files carry stays.
+                said = _split("" if v is None else str(v))[1] & disputed
+                kept.setdefault(name, {"items": {}})["items"][k] = "+".join(sorted(agreed | said))
             else:
                 outside.append(f"{name}:{k}")
     return {"samples": kept}, outside
@@ -503,7 +509,10 @@ def disputed_third(
 
 def _untagged(sheet: dict[str, Any]) -> dict[str, Any]:
     """The sheet with the tags of marks 12 and 12m taken off every item label."""
-    items = {k: _split(str(v))[0] for k, v in (sheet.get("items") or {}).items()}
+    items = {
+        k: _split(str(v))[0] if _split(str(v))[1] else v
+        for k, v in (sheet.get("items") or {}).items()
+    }
     return {**sheet, "items": items}
 
 

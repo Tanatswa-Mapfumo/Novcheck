@@ -135,3 +135,20 @@ def test_a_label_without_a_tag_is_read_exactly_as_before():
     assert score._split("P1+") == ("P1+", frozenset())
     assert score._split("+") == ("+", frozenset())
     assert score._split("P1+P2+PARTLIST") == ("P1+P2", frozenset({"PARTLIST"}))
+
+
+def test_the_third_reader_settles_only_the_tags_in_dispute():
+    files = _files({"A:mcu_a": "P1+FRAMING"}, {"A:mcu_a": "P1+FRAMING+CORE"})
+    third = {"samples": {"d05": {"items": {"A:mcu_a": ""}}}}
+    kept, _ = score.disputed_third(files, third)
+    assert kept == {"samples": {"d05": {"items": {"A:mcu_a": "FRAMING"}}}}
+    third = {"samples": {"d05": {"items": {"A:mcu_a": "CORE+PARTLIST"}}}}
+    kept, _ = score.disputed_third(files, third)
+    assert kept == {"samples": {"d05": {"items": {"A:mcu_a": "CORE+FRAMING"}}}}
+    d05, labels, _ = _d05({"A:mcu_a": "P1+FRAMING", "A:mcu_b": "P2"})
+    assert not score.label_marks([d05], {}, labels, kept)[score.MARKS[12]][0]
+
+
+def test_a_null_label_is_still_no_label():
+    assert not score.bad_labels(_files({"A:mcu_a": None}, {}))
+    assert score._untagged({"items": {"A:mcu_a": None}}) == {"items": {"A:mcu_a": None}}

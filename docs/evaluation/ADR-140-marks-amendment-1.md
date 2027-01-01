@@ -24,7 +24,7 @@ The same batch failed mark 3 on its D10 clause (8 or fewer targets as run, no re
 
 **Labels.** WHOLE is retired; the scorer refuses a file that still uses it. Every word of an item label, split at "+", must be a gold id of the sample's idea, STEP, BEHAVIOUR, FRAMING, PARTLIST or CORE, and every item key must name reading A or B; the scorer refuses any other word (so a misspelt tag is never read as no tag). A labeller writes FRAMING, PARTLIST or CORE instead, alone or joined to a gold id with "+" (for example "P1+CORE"); the gold id then counts for every other mark as before. Tags on sub-parts, attached steps and operation sentences are not counted.
 - Mark 12 passes only if it passes under both files.
-- Where the two files differ on FRAMING, PARTLIST or CORE, a third reader, blind to both files and to the scores, labels those items only, into its own file (`--third`), with tags only (or ""). The scorer refuses a third file that names an item the two files agree on, or any word but a tag. Its tags stand for marks 12 and 12m on those items, never a gold id, and the output names the file with its sha256.
+- Where the two files differ on FRAMING, PARTLIST or CORE, a third reader, blind to both files and to the scores, labels those items only, into its own file (`--third`), with tags only (or ""). Its word settles only the tags in dispute; a tag both files carry stays. The scorer refuses a third file that names an item the two files agree on, or any word but a tag. Its tags stand for marks 12 and 12m on those items, never a gold id, and the output names the file with its sha256.
 
 **Scorer (one commit with this page).** `scripts/typed_batch_score.py`:
 - reads the tags and the third reader's file, and prints 12m and 3L;
