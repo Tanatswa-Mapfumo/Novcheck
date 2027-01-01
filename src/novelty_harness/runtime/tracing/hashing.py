@@ -31,6 +31,13 @@ def canonical_json(value: JsonValue | BaseModel, *, ensure_ascii: bool = True) -
     )
 
 
+def canonical_row(value: BaseModel) -> JsonValue:
+    """A model as plain JSON values with its sets sorted (ADR-160). ``model_dump`` in JSON
+    mode turns a set into a list in the set's own order, which changes from process to
+    process, and nothing later can tell that list from an ordered one."""
+    return json.loads(canonical_json(value))
+
+
 def canonical_hash(value: JsonValue | BaseModel) -> str:
     encoded = canonical_json(value).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()

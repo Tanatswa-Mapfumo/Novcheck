@@ -34,7 +34,7 @@ from novelty_harness.research.revision import SearchPlanReviser, review_and_revi
 from novelty_harness.research.screening import ScreeningExecutor, ScreeningRunResult
 from novelty_harness.runtime.artifacts.writer import RunArtifactWriter
 from novelty_harness.runtime.semantic.structured import SemanticCallAudit
-from novelty_harness.runtime.tracing.hashing import canonical_hash
+from novelty_harness.runtime.tracing.hashing import canonical_hash, canonical_row
 
 _log = logging.getLogger(__name__)
 
@@ -200,7 +200,7 @@ class Phase3ResearchComponents:
         writer.write_json(
             assessment_id,
             "phase3/preflight_coverage.json",
-            [c.model_dump(mode="json") for c in preflight],
+            [canonical_row(c) for c in preflight],
         )
         review_failure: SearchPlanReviewFailure | None = None
         if not plan.reviewed:
