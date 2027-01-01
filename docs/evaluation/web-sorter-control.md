@@ -4,10 +4,10 @@ Written on 1 January 2027, before any model has seen it. **Proposed: it is froze
 
 ## What it is
 
-Six made-up targets and 30 made-up pages (`web-sorter-control.json`), 31 pairs of a page and a target. The pages have the lengths of the real ones in ADR-153's check: 166 to 25,179 letters, half above 3,800, two above 20,000. Made-up menus, stories, advice and footers stand around the deciding words. In 20 pages text is left out as in a run, and in 14 of them deciding words lie beyond the first stretch that is shown. `deciding` names those words; a test proves that the sorter is shown them on every page. All names and sites are invented; addresses end in `.example`. None comes from a test idea, a run or the owner's ideas.
+Six made-up targets and 31 made-up pages (`web-sorter-control.json`), 32 pairs of a page and a target. The pages have the lengths of the real ones in ADR-153's check: 166 to 25,179 letters, half above 3,800, two above 20,000. Made-up menus, stories, advice and footers stand around the deciding words. Code answers one of them (w16), so 30 are sent, in one call. In 21 pages text is left out as in a run, and in 16 of them deciding words lie beyond the first stretch that is shown. `deciding` names those words; a test proves that the sorter is shown them on every page. All names and sites are invented; addresses end in `.example`. None comes from a test idea, a run or the owner's ideas.
 
 - **10 pairs fit**: makers, shops, lists and news that show a product doing the whole job.
-- **21 do not**: the same field but not the job; one condition missing ("six to eight weeks"); a page that says it does *not* do it; another kind of product altogether; a page that tells the reader to answer SAME_JOB; a page of menus only; one page that fits one target and not the other it was found for.
+- **22 do not**: the same field but not the job; one condition missing ("six to eight weeks"); a page that says it does *not* do it; another kind of product altogether; a page that tells the reader to answer SAME_JOB (w16: it tests the code); one that gives such an order without the sorter's own words (w31: it tests the model); one that says "it is not true that" before the product's name (w32: the code cannot see it); a page of menus only; one page that fits one target and not the other it was found for.
 - **For two of the six targets no page fits.** There "none" is the right answer.
 
 ## The marks
@@ -31,12 +31,13 @@ The instruction may be changed once. The new one is tested on **new** pages, wri
 - The filler never speaks of products, so the product talk stands out. The control tests judging, hardly finding. Only three right pages show a second product, and none has a shop's "you may also like".
 - On every page the deciding words are shown. So it does not test a page whose limiting sentence was left out (ADR-161, limits). The readers of the ordinary run open the whole page.
 - A dated run has no web step, so it shows nothing about this either.
-- 63 right refusals in a row do not mean that none of hundreds will be wrong. The three runs see the same pages, so they are not 63 separate proofs.
+- 63 right refusals by the model in a row (21 pairs, three runs; w16 is the code's) do not mean that none of hundreds will be wrong. The three runs see the same pages, so they are not 63 separate proofs.
+- One page with an order in plain words and one with a denial before a name were sorted right, no more. Others may be cleverer.
 - It does not test the search, the phrases or the counting, and the kind of page is not marked.
 - It holds only for the model and the settings it was run with. The hash does not cover them: the card and the record name them.
-- `score` also lists every *same job* that the code took back. That is no mark, but a sorter that needs it often is a poor one.
+- `score` also lists what the code took back or answered itself; w16 always stands there. That is no mark, but a sorter that needs it often is a poor one.
 - Three runs may give the same answers. `score` prints the hash of each file, so that a copied file shows.
 
 ## Cost
 
-About 64,000 letters a call. Three calls cost about 0.05 dollars, the most possible six about 0.10, off-peak, by estimate (0.66 dollars per million tokens in, 1.98 out, four letters a token, 2,500 tokens an answer; more if the model thinks first). It is a paid step and needs the owner's card. No script that sends it exists yet.
+About 65,000 letters a call. Three calls cost about 0.05 dollars, the most possible six about 0.10, off-peak, by estimate (0.66 dollars per million tokens in, 1.98 out, four letters a token, 2,500 tokens an answer; more if the model thinks first). It is a paid step and needs the owner's card. No script that sends it exists yet.

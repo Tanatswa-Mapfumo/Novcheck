@@ -77,16 +77,11 @@ def _core(name: str, beside: Iterable[str]) -> list[str]:
     return [w for w in words if not any(c.isdigit() for c in w)] or words
 
 
-def fewest(names: Iterable[str], beside: Iterable[str] = (), *, makers: bool = False) -> int:
+def fewest(names: Iterable[str], beside: Iterable[str] = ()) -> int:
     """How many groups the names fall into when all that may be one are joined, also by way
-    of a third. Two makers whose names begin with the same word are joined as well."""
+    of a third."""
     beside, groups = tuple(beside), list[list[str]]()
-
-    def one(name: str, other: str) -> bool:
-        first = makers and _core(name, ())[0] == _core(other, ())[0]
-        return first or same_name(name, other, beside)
-
     for name in sorted({n for n in names if words_of(n)}):
-        joined = [g for g in groups if any(one(name, other) for other in g)]
+        joined = [g for g in groups if any(same_name(name, other, beside) for other in g)]
         groups = [g for g in groups if g not in joined] + [[name, *(n for g in joined for n in g)]]
     return len(groups)

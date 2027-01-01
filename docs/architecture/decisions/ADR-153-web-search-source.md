@@ -59,6 +59,7 @@ Without a date every phrase was answered; with one, a search came back empty. So
 ## The source
 
 - **One host, one shape.** `DeepSeekWebSource.ask` sends one phrase, asks for 20 results with page text, which is what the product check measured, and hands on address, title, page text and the stated date. The snippet and the summary are left out.
+- **Behind a port.** The later step knows `WebSearch` (`ports/web.py`), not this class. The Phase 1 guard against concrete providers does not see it, because its operation is called `ask`. That guard allows operations in a Protocol and in the shared search base only, so every concrete provider breaks it, and on main it fails already. This source breaks it too. The shared base does not fit: it may send a request again and always asks for a day. `tests/unit/test_web_source_rule.py` applies the same rule to `ask` and holds the break to this one class. Whether that is enough is the lead thread's to say.
 - **What may leave the machine:** a plain phrase of at most eight words and 80 characters. Quotation marks, operators, addresses, line breaks and long numbers are refused before sending. Code cannot tell a short sentence of the idea from the name of a kind of product: the later step must compare each phrase with the idea's text, and on a dated run with the exclusions (`Exclusions.name` takes any text).
 - **Money:** at most 22 searches. Each is written to a private journal before it is sent, with the highest cost so far; an unknown outcome counts as paid. No retries. A journal that exists is refused, so a second start pays nothing.
 - **Scores** go to the journal, the lowest and the highest of each search, for later study. Nothing reads them: they are alike within a search, so they cannot tell a good page from a bad one, and one made-up phrase cannot set a floor.
@@ -88,5 +89,6 @@ Cloud review of the product check: NOT CONFORMING at first, two material finding
 
 ## Tests
 
+- `tests/unit/test_web_source_rule.py`: the rule against concrete providers, applied to this source.
 - `tests/unit/test_web_product_check.py`: the counting rule, the line on both sides, the frozen list by its hash, the card, the ceiling, counts only.
 - `tests/unit/test_web_live_check.py`: the card and its single use, the kit's own folders, counts only, the spend file, the cases it cannot tell, a stop at a refused key, the ceiling.

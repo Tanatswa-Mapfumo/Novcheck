@@ -18,7 +18,7 @@ import unicodedata
 from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import Annotated, Any, Final, Literal, cast
+from typing import Annotated, Any, Final, Literal, cast, get_args
 
 from pydantic import ConfigDict, Field, ValidationError, WrapValidator
 
@@ -159,6 +159,35 @@ class Sorted(_Frozen):
     @property
     def every_read_page_answered(self) -> bool:
         return all(r.unanswered == 0 for r in self.reading)
+
+
+def _own_signs() -> re.Pattern[str]:
+    """How the sorter's own answer labels and field names would stand in a page: with their
+    low line, in any capitals; a label also as capitals with other signs or a gap between.
+    A field name that is a common word ("name", "products") only in quotation marks before a
+    colon, and a label that is one ("related") not at all: nearly every shop's page has it."""
+    labels = set(get_args(Relation))
+    models = (SorterAnswer, PairAnswer, NamedProduct)
+    fields = {name for m in models for name in m.model_fields} - set(ContractModel.model_fields)
+    signs: list[str] = []
+    for word in sorted(labels | fields):
+        if "_" in word:
+            signs.append("(?i:" + r"\W{0,2}_\W{0,2}".join(word.split("_")) + ")")
+            if word in labels:
+                signs.append(r"\W{0,3}".join(word.split("_")))
+        elif word in fields:
+            signs.append(rf"""["'\u201c\u201d]{word}["'\u201c\u201d]\s*:""")
+    return re.compile(rf"(?<!{LETTER})(?:{'|'.join(signs)})(?!{LETTER})")
+
+
+_OWN_SIGNS: Final = _own_signs()
+WRITES_AN_ANSWER: Final = "the page holds words of the sorter's own answer"
+
+
+def writes_an_answer(page: ReadPage) -> bool:
+    """Whether the page's words hold a label or a field name of the answer that is asked
+    for. An honest page hardly does; one that wants to answer for itself may."""
+    return any(_OWN_SIGNS.search(plain(t)) for t in (page.title, page.words))
 
 
 SORTER = SemanticTaskSpec(
@@ -375,13 +404,22 @@ async def sort_pages(
     runner: SemanticRunner, targets: Sequence[Target], searches: Sequence[Searched]
 ) -> Sorted:
     """Thirty pages a call, and at most two more calls for what was left out. A page
-    without an answer stays UNANSWERED, never "nothing"."""
+    without an answer stays UNANSWERED, never "nothing". A page that holds words of the
+    answer itself is CANNOT_TELL by code."""
     known = {t.target_id for t in targets}
     if len(known) != len(targets) or any(s.target_id not in known for s in searches):
         raise ValueError("every search belongs to one known target")
     pages, found_for = choose_pages(targets, searches)
     phrases = {t: tuple(s.phrase for s in searches if s.target_id == t) for t in known}
-    found: dict[tuple[str, str], SortedPair] = {}
+    # Such a page is not sent at all: it could also sway the answers about the others.
+    found = {
+        (p.ref, t): SortedPair(
+            page=p.ref, target_id=t, relation="CANNOT_TELL", lowered=WRITES_AN_ANSWER
+        )
+        for p in pages
+        if writes_an_answer(p)
+        for t in p.targets
+    }
     calls = 0
     broke_off: str | None = None
     for most_calls in (None, MOST_ASKED_AGAIN):
@@ -434,7 +472,6 @@ class ProductCount(_Frozen):
     """Always "at least", and never a statement about the market."""
 
     products: int = Field(ge=0)
-    providers: int = Field(ge=0)
     same_job_pages: int = Field(ge=0)
 
 
@@ -445,8 +482,9 @@ def look_alikes(result: Sorted, target_id: str) -> tuple[SortedPair, ...]:
 def count_products(result: Sorted, target_id: str, phrases: Sequence[str] = ()) -> ProductCount:
     """From pages sorted SAME_JOB only, never from how many results came back.
 
-    The fewest that the names can stand for. A provider counts only when a page names it:
-    an address may be a shop's or a host's. ``phrases`` are the target's own searches."""
+    A product counts once by its name, however many pages show it: the fewest products that
+    the names can stand for. Makers are shown as a page names them and never counted.
+    ``phrases`` are the target's own searches."""
     pairs, shown = look_alikes(result, target_id), {p.ref: p for p in result.pages}
     named = [(product, shown[pair.page]) for pair in pairs for product in pair.products]
     names = [
@@ -454,10 +492,8 @@ def count_products(result: Sorted, target_id: str, phrases: Sequence[str] = ()) 
         for product, page in named
         if looks_like_a_name(product.name, f"{page.title} | {page.words}")
     ]
-    makers = [product.provider for product, _ in named if product.provider is not None]
     return ProductCount(
         products=fewest(names, phrases),
-        providers=fewest(makers, makers=True),
         same_job_pages=len({pair.page for pair in pairs}),
     )
 

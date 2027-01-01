@@ -1,6 +1,7 @@
-"""ADR-153 (Proposed): what a web search source hands on. Plain data, no behaviour."""
+"""ADR-153 (Proposed): what a web search source does and hands on."""
 
-from typing import Literal
+from datetime import date
+from typing import Literal, Protocol, runtime_checkable
 
 from pydantic import ConfigDict, Field
 
@@ -31,3 +32,11 @@ class WebAnswer(ContractModel):
     without_address: int = Field(default=0, ge=0)
     without_text: int = Field(default=0, ge=0)
     failure: str | None = None
+
+
+@runtime_checkable
+class WebSearch(Protocol):
+    """One paid search for one phrase. Whoever searches the web knows this, never a
+    concrete source."""
+
+    async def ask(self, phrase: str, *, cutoff: date | None = None) -> WebAnswer: ...

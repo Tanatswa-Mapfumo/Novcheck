@@ -39,6 +39,7 @@ from novelty_harness.research.web_sorting import (
     choose_pages,
     sort_pages,
     sorter_context,
+    writes_an_answer,
 )
 from novelty_harness.runtime.semantic.structured import SemanticRunner
 
@@ -173,12 +174,14 @@ def main(argv: list[str] | None = None) -> int:
     if args.step == "show":
         targets, searches = asked()
         pages, _ = choose_pages(targets, searches)
-        blocks = sorter_context(targets, pages)
+        sent = [page for page in pages if not writes_an_answer(page)]
+        blocks = sorter_context(targets, sent)
         print(
             json.dumps(
                 {
                     "sha256": digest(),
                     "pages": len(pages),
+                    "pages_sent": len(sent),
                     "pairs": sum(len(p.targets) for p in pages),
                     "letters_sent": len(SORTER_INSTRUCTION) + sum(len(b.text) for b in blocks),
                 },
