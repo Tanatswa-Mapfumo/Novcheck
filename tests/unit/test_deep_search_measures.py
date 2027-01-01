@@ -123,6 +123,8 @@ def test_each_answer_is_fetched_once_in_the_fixed_order(args) -> None:
         "failed": {},
         "stopped": None,
         "with_a_key": False,
+        "daily_limit": {},
+        "key_counts": None,
     }
     kinds = [
         "id"
@@ -191,7 +193,9 @@ def test_the_key_goes_to_openalex_only_and_is_never_kept(args, tmp_path, capsys)
     args.credentials.chmod(0o600)
     service = Service()
     assert fetch(args, service)["with_a_key"] is True
-    assert {r.headers["authorization"] for r in service.sent} == {"Bearer " + SECRET}
+    first, *rest = service.sent  # the first asks for the limit without the key
+    assert "authorization" not in first.headers
+    assert {r.headers["authorization"] for r in rest} == {"Bearer " + SECRET}
     assert all(SECRET not in str(r.url) for r in service.sent)
     for path in args.out.rglob("*"):
         if path.is_file():
@@ -200,6 +204,30 @@ def test_the_key_goes_to_openalex_only_and_is_never_kept(args, tmp_path, capsys)
             assert SECRET.encode() not in data
             assert path.stat().st_mode & 0o077 == 0
     assert SECRET not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("with_key", "counts", "left"), [("1.0", True, 0), ("0.1", False, 30), ("odd", None, 0)]
+)
+def test_a_key_that_is_not_counted_stops_before_any_search(
+    args, tmp_path, with_key, counts, left
+) -> None:
+    args.credentials = tmp_path / "openalex.env"
+    args.credentials.write_text(f"OPENALEX_API_KEY={SECRET}\n")
+    args.credentials.chmod(0o600)
+    service = Service()
+
+    def answer(request):
+        response = service(request)
+        limit = with_key if "authorization" in request.headers else "0.1"
+        response.headers["x-ratelimit-limit"] = limit
+        return response
+
+    said = fetch(args, answer)
+    assert (said["key_counts"], said["left"]) == (counts, left)
+    assert (len(service.sent) == 2) == (counts is False)
+    if counts is not None:
+        assert said["daily_limit"] == {"without_key": 0.1, "with_key": float(with_key)}
 
 
 @pytest.mark.parametrize(

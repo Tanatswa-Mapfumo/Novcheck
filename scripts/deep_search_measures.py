@@ -353,6 +353,15 @@ def ask(client: httpx.Client, request: Request, sleep: Callable[[float], None]) 
     return why
 
 
+def daily_limit(client: httpx.Client, request: Request) -> float | None:
+    """The day's budget OpenAlex names beside a free lookup; None if it names none."""
+    try:
+        said = client.get(API + request.path).headers.get("x-ratelimit-limit", "")
+    except httpx.HTTPError:
+        return None
+    return float(said) if re.fullmatch(r"\d{1,12}(\.\d{1,12})?", said) else None
+
+
 def fetch(
     args: argparse.Namespace,
     *,
@@ -366,12 +375,22 @@ def fetch(
     if args.credentials is not None:
         headers["Authorization"] = "Bearer " + read_key(args.credentials)
     stop: str | None = None
+    limits: dict[str, float | None] = {}
+    counts: bool | None = None
     failed: dict[str, int] = {}
     done = in_a_row = 0
     with httpx.Client(
         transport=transport, headers=headers, timeout=httpx.Timeout(60), follow_redirects=False
     ) as client:
-        for request in todo:
+        if headers and todo:  # a key that is not counted must not pass unnoticed
+            with httpx.Client(transport=transport, timeout=httpx.Timeout(60)) as plain:
+                limits["without_key"] = daily_limit(plain, lookup(ideas[0].gold[0]))
+            limits["with_key"] = daily_limit(client, lookup(ideas[0].gold[0]))
+            if None not in limits.values():
+                counts = limits["with_key"] > limits["without_key"]
+            if counts is False:
+                stop = "the key does not raise the daily limit"
+        for request in todo if stop is None else []:
             try:
                 answer = ask(client, request, sleep)
             except Stop as error:
@@ -403,6 +422,8 @@ def fetch(
         "failed": failed,
         "stopped": stop,
         "with_a_key": args.credentials is not None,
+        "daily_limit": limits,
+        "key_counts": counts,  # null: no key, or OpenAlex named no limit
     }
     with os.fdopen(
         os.open(out / "fetches.jsonl", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600), "a"
