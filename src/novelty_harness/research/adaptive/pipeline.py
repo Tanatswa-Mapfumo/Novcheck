@@ -68,7 +68,7 @@ from novelty_harness.research.review_failure import SearchPlanReviewFailure, con
 from novelty_harness.runtime.artifacts.writer import RunArtifactWriter
 from novelty_harness.runtime.budgets.controller import BudgetController, BudgetUsage
 from novelty_harness.runtime.config.models import BudgetLimits
-from novelty_harness.runtime.tracing.hashing import canonical_hash
+from novelty_harness.runtime.tracing.hashing import canonical_hash, canonical_row
 from novelty_harness.runtime.tracing.models import TraceEvent
 from novelty_harness.runtime.tracing.sinks import TraceSink
 
@@ -126,7 +126,7 @@ def write_research_artifacts(
     writer.write_json(
         identity,
         "phase4/coverage_matrix.json",
-        [c.model_dump(mode="json") for c in result.coverage_matrix],
+        [canonical_row(c) for c in result.coverage_matrix],
     )
     writer.write_json(identity, "phase4/research_result.json", result)
 

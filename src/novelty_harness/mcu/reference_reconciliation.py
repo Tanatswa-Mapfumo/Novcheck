@@ -65,9 +65,10 @@ def _routes(
     supplied: tuple[ReferenceRouteV1, ...],
     resolution: ReferenceResolutionV1,
 ) -> dict[str, tuple[str, ...]]:
-    expected = {r.ref_id for r in source}
     if len(resolution.output_group_ids) == 1 and not supplied:
-        return {ref: resolution.output_group_ids for ref in expected}
+        # ADR-160: in the inventory's order. A set's order changes from process to process.
+        return {r.ref_id: resolution.output_group_ids for r in source}
+    expected = {r.ref_id for r in source}
     mapped = {route.source_ref_id: route.group_ids for route in supplied}
     if len(mapped) != len(supplied) or set(mapped) != expected:
         raise ValueError("split routes must cover each source fact exactly once")
@@ -176,7 +177,8 @@ def construct_reconciliation(
         raise ValueError("context feature requires an exact actual output feature attachment")
     if any(group not in groups for _, group in attachments):
         raise ValueError("context feature attachment has foreign target")
-    for source_id, group in attachments:
+    for attachment in plan.feature_attachments:  # ADR-160: in the plan's order, not the set's
+        source_id, group = attachment.source_ref_id, attachment.group_id
         applicable = [
             binding
             for binding in plan.context_bindings
