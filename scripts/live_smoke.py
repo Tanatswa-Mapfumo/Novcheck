@@ -83,8 +83,8 @@ MAX_REPORT_CALLS = 0
 # Owner-approved 2026-12-13T04:01Z, up to 60 calls a run (ADR-054). 75 (ADR-106, Accepted:
 # owner card 2026-12-27T15:53:24Z) for a marked reference-profile live smoke run;
 # the --cap default stays 60. PROPOSED: 100 (ADR-109), for a run whose sizing needs more
-# than 75 calls (the owner's own longer idea at one source per part, or three sources
-# per part); needs Tanatswa's run card.
+# than 75 calls (the element rule's test run at three sources a part); needs Tanatswa's
+# run card.
 HARD_CALL_CAP = 100
 DEFAULT_CALL_CAP = 60
 OVERALL_CALL_CAP = 169

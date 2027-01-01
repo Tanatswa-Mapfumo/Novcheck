@@ -691,6 +691,6 @@ compatibility_decisions:
     artifact: docs/architecture/decisions/ADR-109-live-smoke-call-cap-100.md
     branch: claude/v11-call-cap-100 (aeed1494 cherry-picked onto d6d6f61c, plus a doc commit refreshing the context with the element rule's test-run sizing; replaces claude/v10-call-cap-100-main)
     scope: live_smoke HARD_CALL_CAP and LIVE_SMOKE_MAX_MODEL_CALLS 75 to 100, above 60 only on a marked reference-profile live smoke run; --cap default stays 60; ordinary runs keep 60
-    independent_review: CONFORMING WITH FINDINGS (minor, all fixed)
-    user_approval: REQUIRED_OWNER_DECISION_CARD (a run card approving a run sized above 75 calls, the owner's longer idea or 3 sources per part)
+    independent_review: 'aeed1494: CONFORMING WITH FINDINGS (minor, all fixed); v11 ref (1 Jan 2027): CONFORMING WITH FINDINGS (minor, all fixed: probe full-run cap stated and tested, which limits the record checks, off-peak figures)'
+    user_approval: REQUIRED_OWNER_DECISION_CARD (a run card approving a run sized above 75 calls: the element rule's test run at 3 sources a part)
     paid_calls: NONE
