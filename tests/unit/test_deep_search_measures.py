@@ -285,7 +285,11 @@ def test_the_measures_and_the_stop_rule(args) -> None:
     assert d04["3 words"]["in_no_keyword_list"] == ["w12"]
     assert d04["3 words"]["queries_whose_whole_list_was_seen"] == d04["3 words"]["queries"] == 6
     assert d04["2 keyword queries, ranked"]["known_kept"] == ["w11"]
-    assert d04["4 by meaning"] == {"known_found": ["w12"], "in_no_keyword_list": ["w12"]}
+    assert d04["4 by meaning"] == {
+        "results_of_each_part": [1, 1],
+        "known_found": ["w12"],
+        "in_no_keyword_list": ["w12"],
+    }
     design = d04["2 and 4, the design"]
     assert design["known_kept"] == ["w11", "w12"]
     assert design["known_in_a_parts_best_three"] == ["w12"]
@@ -294,7 +298,7 @@ def test_the_measures_and_the_stop_rule(args) -> None:
     assert (design["requests"], design["kept"]) == (6, 36)
     # The guard: W22 lies inside the cut-off month, W23 after it, W999 is excluded.
     assert d06["2 and 4, the design"]["known_kept"] == ["w22"]
-    assert d06["2 and 4, the design"]["pool"] == 2
+    assert d06["2 and 4, the design"]["pool"] == 3  # with W4000, by meaning
     assert d06["5 one step on"]["related_works"] == ["w21"]
     assert d06["5 one step on"]["referenced_works"] is None  # only empty lists: not known
     assert d06["5 one step on"]["found_by_nothing_else"] == ["w21"]
@@ -329,6 +333,24 @@ def test_a_hollow_answer_is_never_saved_and_never_a_no(args, answer) -> None:
     assert script.measure(args)["build"] is None
 
 
+def test_one_odd_row_or_a_row_short_is_accepted_and_shown(args) -> None:
+    rows = [work(n) for n in range(100, 199)]
+    del rows[5]["abstract_inverted_index"]
+    service = Service()
+    service.broken[7] = httpx.Response(200, json={"meta": {"count": 5000}, "results": rows})
+    assert fetch(args, service)["left"] == 0
+    assert script.measure(args)["ideas"]["D04"]["3 words"]["answers_a_little_short"] == 1
+
+
+def test_answers_without_their_inputs_hash_are_refused(args) -> None:
+    with pytest.raises(script.Refused):
+        script.measure(args)  # only a fetch fixes the inputs
+    fetch(args, Service())
+    (args.out / "inputs.json").unlink()
+    with pytest.raises(script.Refused):
+        fetch(args, Service())
+
+
 def test_by_meaning_there_is_always_a_result(args) -> None:
     said = fetch(args, Service(answer=lambda p: []))
     assert said["failed"] == {"HOLLOW": 6} and said["stopped"] is None
@@ -360,14 +382,13 @@ def test_two_listed_works_that_are_one_count_once(args) -> None:
     service = Service(by_id=by_id)
     first = service.answer
     service.answer = lambda p: (
-        [work(n, doi="https://doi.org/10.1/x") for n in (11, 12)]
-        if p.get("search") == "first kettle D04 P1 0"
-        else first(p)
+        [work(12)] if p.get("search") == "first kettle D04 P1 0" else first(p)
     )
     fetch(args, service)
     idea = script.measure(args)["ideas"]["D04"]
     assert idea["2 and 4, the design"]["known_kept"] == ["w11"]
     assert idea["1 by id"]["listed_twice"] == ["w12"]
+    assert idea["3 words"]["in_no_keyword_list"] == []
 
 
 def test_lasting_refusals_at_the_front_do_not_block_the_rest(args) -> None:

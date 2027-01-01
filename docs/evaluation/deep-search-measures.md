@@ -16,7 +16,7 @@ OpenAlex only, no model call. Every answer is saved and never fetched twice. In 
 2. Each distinct keyword query written in both rounds of the follow-up test: same text, `to_publication_date` at the idea's cut-off, 100 results.
 3. For each part, one search by meaning (`search.semantic`) with the part's statement, cut at a whole word to 1,500 characters: 50 results, years up to the cut-off's.
 
-An answer that is hollow (fewer results than its own count says, no result by meaning, or no date and abstract fields) is a failure and is not saved. The saved rounds and the known works are fixed by a hash at the first fetch. Results pass the run's source guard (ADR-137) before anything is counted. A place is counted after the guard.
+An answer that is hollow (a keyword answer with under nine tenths of the results its own count promises, no result by meaning, or no date or abstract field in any row) is a failure and is not saved. The saved rounds and the known works are fixed by a hash at the first fetch. Results pass the run's source guard (ADR-137) before anything is counted. A place is counted after the guard.
 
 ## The design being measured
 

@@ -187,8 +187,8 @@ def read_idea(test: Path, gold: Path, name: str) -> Idea:
     return Idea(name, cutoff, excluded, sources, parts, texts, frozenset(today))
 
 
-def read_ideas(args: argparse.Namespace, out: Path) -> list[Idea]:
-    """The inputs, the same ones as at the first fetch."""
+def read_ideas(args: argparse.Namespace, out: Path, *, first: bool = False) -> list[Idea]:
+    """The inputs, the same ones as at the first fetch, which alone fixes them."""
     ideas = [read_idea(args.test_dir, args.gold, name) for name in IDEAS]
     if (found := sum(len(i.gold) for i in ideas)) != KNOWN_WORKS:
         raise Refused(f"{found} known works, not the {KNOWN_WORKS} the stop rule is for")
@@ -202,7 +202,7 @@ def read_ideas(args: argparse.Namespace, out: Path) -> list[Idea]:
     ]
     digest = hashlib.sha256(json.dumps(rows).encode()).hexdigest()
     path = out / "inputs.json"
-    if not path.exists():
+    if not path.exists() and first and not (out / "answers").exists():
         write(path, json.dumps({"sha256": digest}).encode())
     elif load(path) != {"sha256": digest}:
         raise Refused("the saved rounds or the known works changed since the first fetch")
@@ -292,12 +292,12 @@ def _fault(request: Request, answer: Any, moved: bool) -> str | None:
         return "OTHER_FORM"
     rows, meta = [answer] if request.path else answer.get("results"), answer.get("meta")
     if not isinstance(rows, list) or not all(
-        isinstance(r, dict)
-        and isinstance(r.get("id"), str)
-        and {"publication_date", "abstract_inverted_index"} <= set(r)
-        for r in rows
+        isinstance(r, dict) and isinstance(r.get("id"), str) for r in rows
     ):
         return "OTHER_FORM"
+    for field in ("publication_date", "abstract_inverted_index"):
+        if rows and not any(field in r for r in rows):  # one odd row is no reason
+            return "OTHER_FORM"
     if request.path:
         same = normalize_source_id(answer["id"]) == request.path[1:].lower()
         return None if same or moved else "ANOTHER_WORK"
@@ -307,7 +307,8 @@ def _fault(request: Request, answer: Any, moved: bool) -> str | None:
     count = meta.get("count") if isinstance(meta, dict) else None
     if not isinstance(count, int):
         return "OTHER_FORM"
-    return "HOLLOW" if len(rows) < min(count, int(params["per_page"])) else None
+    expected = min(count, int(params["per_page"]))
+    return "HOLLOW" if len(rows) < 0.9 * expected else None  # a few short is shown, not refused
 
 
 def ask(client: httpx.Client, request: Request, sleep: Callable[[float], None]) -> Any:
@@ -359,7 +360,7 @@ def fetch(
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
     out = private_folder(args.out)
-    ideas = read_ideas(args, out)
+    ideas = read_ideas(args, out, first=True)
     todo = [r for r in needed(ideas) if saved(out, r) is None]
     headers = {}
     if args.credentials is not None:
@@ -537,6 +538,8 @@ def one_idea(out: Path, idea: Idea) -> dict[str, Any]:
     known = {s: {s} | (set(there[s].names) if s in there else set()) for s in idea.gold}
 
     # Two listed works that are one by now count once, under the first.
+    for _ in idea.gold:
+        known = {s: set().union(*(n for n in known.values() if n & known[s])) for s in idea.gold}
     same = {s: next(t for t in idea.gold if known[t] & known[s]) for s in idea.gold}
 
     def hit(names: set[str]) -> list[str]:
@@ -612,12 +615,17 @@ def one_idea(out: Path, idea: Idea) -> dict[str, Any]:
             "in_no_keyword_list": sorted(s for s, n in place.items() if n is None),
             "largest_share_of_a_querys_words": share,
             "queries": len(queries),
+            "answers_a_little_short": sum(
+                len(a["results"]) < min(a["meta"]["count"], DEPTH)
+                for a in (saved(out, q) for q in queries)
+            ),
             "queries_whose_whole_list_was_seen": sum(
                 saved(out, q)["meta"]["count"] <= DEPTH for q in queries
             ),
         },
         "2 keyword queries, ranked": words_only,
         "4 by meaning": {
+            "results_of_each_part": [len(saved(out, p.meaning)["results"]) for p in idea.parts],
             "known_found": by_meaning,
             "in_no_keyword_list": sorted(s for s in by_meaning if place[s] is None),
         },
