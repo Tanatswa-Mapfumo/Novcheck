@@ -128,6 +128,10 @@ SETTLED_SEPARATE = "settled-partner-separate-v1"
 #   carried as features, at most 8 top-level parts with sub-parts beyond). Folded into
 #   v4's form at 0 calls. Needs part-scope-v3. Applied at decomposition.
 TYPED_DECOMPOSITION = "typed-decomposition-v1"
+# - review-failed-parts-v1 (ADR-148): each structural test lists the parts it finds,
+#   named for what it lists, and "passed" is derived from that list. Reference
+#   reconciliation profile only. Applied at the structure review.
+REVIEW_FAILED_PARTS = "review-failed-parts-v1"
 DIRECT_MATCH_THIN_LIMIT = "phase2_insufficient_direct_match_only"
 VERDICT_RULES = (
     CALL_CONFIRMED_V2,
@@ -137,6 +141,7 @@ VERDICT_RULES = (
     GENERAL_NOTE_NEW_ONLY,
     GENERAL_NOTE_NEW_ONLY_V2,
     LINKS_TO_COMBINATION,
+    REVIEW_FAILED_PARTS,
     SET_ASIDE_FEATURES,
     SETTLED_SEPARATE,
     STATED_UNKNOWN_LIMITS,
@@ -153,6 +158,7 @@ VerdictRule = Literal[
     "general-note-new-only-v1",
     "general-note-new-only-v2",
     "link-differences-to-combination-v1",
+    "review-failed-parts-v1",
     "set-aside-features-v1",
     "settled-partner-separate-v1",
     "stated-unknown-limits-v1",

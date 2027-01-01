@@ -92,6 +92,7 @@ class UnderstandingComponents:
         separate_settled: bool = False,
         on_typed_attributes: Callable[[list[dict[str, object]]], None] | None = None,
         on_typed_decomposition: Callable[[str, dict[str, object]], None] | None = None,
+        review_lists: bool = False,
     ) -> None:
         if reconciliation_profile not in {"legacy-v1", "mcu-reference-plan-v1"}:
             raise ValueError("unsupported reconciliation profile")
@@ -156,6 +157,11 @@ class UnderstandingComponents:
         if on_typed_decomposition is not None and not structural_scope:
             raise ValueError("the typed decomposition needs the structural scope")
         self.on_typed_decomposition = on_typed_decomposition
+        # ADR-148 (research rule review-failed-parts-v1): each structural test lists the
+        # parts it finds and "passed" is derived from the list.
+        if review_lists and reconciliation_profile != "mcu-reference-plan-v1":
+            raise ValueError("the listed review needs the reference reconciliation profile")
+        self.review_lists = review_lists
         if intake_prompts not in INTAKE_PROMPTS:
             raise ValueError("unsupported intake prompts")
         # ADR-071: web/assessment.py selects intake-v2 on the reference profile only.
@@ -300,6 +306,8 @@ class UnderstandingComponents:
                 runner=self.runner,
                 on_artifact=record_reference,
                 combination_links_rule5=self.combination_links_rule5,
+                # ADR-148: passed only when selected, so the call is otherwise unchanged.
+                **({"review_lists": True} if self.review_lists else {}),
             )
         else:
             reconciled = await reconcile_decompositions(

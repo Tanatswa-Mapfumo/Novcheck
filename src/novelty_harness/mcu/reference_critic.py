@@ -403,6 +403,7 @@ async def reconcile_reference_decompositions(
     runner: SemanticRunner,
     on_artifact: Callable[[str, ContractModel], None] | None = None,
     combination_links_rule5: bool = False,
+    review_lists: bool = False,
 ) -> ReconciliationResultV2:
     """Build mechanically first, then independently review with no gate waiver.
 
@@ -444,7 +445,44 @@ async def reconcile_reference_decompositions(
         ),
     )
     emit("mcu_reconciliation_construction_v1.json", construction)
-    review, native = await run_with_reask(
+    if review_lists:  # ADR-148 (research rule review-failed-parts-v1)
+        review, native = await _review_with_lists(
+            runner, idea, left, right, alignment, plan, construction, emitter
+        )
+    else:
+        review, native = await _review(
+            runner, idea, left, right, alignment, plan, construction, emitter
+        )
+    common = derive_reconciliation_result(
+        left, right, alignment, native, combination_links_rule5=combination_links_rule5
+    )
+    return ReconciliationResultV2.model_validate(
+        {
+            **common.model_dump(),
+            "prompt_version": review.prompt_version,  # ADR-148: the lists version when selected
+            "inventory_digest": construction.inventory_digest,
+            "plan_digest": construction.plan_digest,
+            "construction_digest": canonical_hash(construction),
+            "review_digest": canonical_hash(review),
+            "context_bindings": construction.context_bindings,
+            "artifact_refs": tuple(artifacts),
+            "source_audits": runner.audits[start:],
+        }
+    )
+
+
+async def _review(
+    runner: SemanticRunner,
+    idea: CanonicalIdeaRepresentation,
+    left: MCUDecomposition,
+    right: MCUDecomposition,
+    alignment: DecompositionAlignment,
+    plan: ReconciliationPlanV1,
+    construction: ReconciliationConstructionV1,
+    emitter: Callable[[str], Callable[[ContractModel, bool], None]],
+) -> tuple[StructuralReviewV2, ReconciliationProposal]:
+    """The structure review as before ADR-148 (moved unchanged)."""
+    return await run_with_reask(
         runner,
         _REVIEW_SPEC,
         REFERENCE_REVIEW_INSTRUCTION,
@@ -460,22 +498,48 @@ async def reconcile_reference_decompositions(
         guard_categories=frozenset(category for category, _ in REVIEW_NOTES.values()),
         detail=review_detail(idea.original_input, construction),
     )
-    common = derive_reconciliation_result(
-        left, right, alignment, native, combination_links_rule5=combination_links_rule5
+
+
+async def _review_with_lists(
+    runner: SemanticRunner,
+    idea: CanonicalIdeaRepresentation,
+    left: MCUDecomposition,
+    right: MCUDecomposition,
+    alignment: DecompositionAlignment,
+    plan: ReconciliationPlanV1,
+    construction: ReconciliationConstructionV1,
+    emitter: Callable[[str], Callable[[ContractModel, bool], None]],
+) -> tuple[StructuralReviewV2, ReconciliationProposal]:
+    """ADR-148: the review answers one named list per test; every check, guard, note
+    and record reads the native view with ``passed`` derived from the lists."""
+    from novelty_harness.mcu.review_lists import (
+        REFERENCE_REVIEW_LISTS_INSTRUCTION,
+        REVIEW_LISTS_VERSION,
+        StructuralReviewListsV1,
+        listed_view,
     )
-    return ReconciliationResultV2.model_validate(
-        {
-            **common.model_dump(),
-            "prompt_version": REFERENCE_REVIEW_VERSION,
-            "inventory_digest": construction.inventory_digest,
-            "plan_digest": construction.plan_digest,
-            "construction_digest": canonical_hash(construction),
-            "review_digest": canonical_hash(review),
-            "context_bindings": construction.context_bindings,
-            "artifact_refs": tuple(artifacts),
-            "source_audits": runner.audits[start:],
-        }
+
+    spec = SemanticTaskSpec("review_mcu_structure", REVIEW_LISTS_VERSION, StructuralReviewListsV1)
+    sink = emitter("mcu_structural_review_v2.json")
+    detail = review_detail(idea.original_input, construction)
+    answer, native = await run_with_reask(
+        runner,
+        spec,
+        REFERENCE_REVIEW_LISTS_INSTRUCTION,
+        reference_review_context(idea, left, right, alignment, plan, construction),
+        check=lambda proposal: _validate_review(
+            idea, left, right, construction, listed_view(proposal)
+        ),
+        notes=REVIEW_NOTES,
+        judge="validator",
+        on_proposal=lambda value, final: sink(listed_view(value), final),
+        guard=lambda first, retry: preserve_structural_verdicts(
+            listed_view(first), listed_view(retry)
+        ),
+        guard_categories=frozenset(category for category, _ in REVIEW_NOTES.values()),
+        detail=lambda proposal, message: detail(listed_view(proposal), message),
     )
+    return listed_view(answer), native
 
 
 def parse_reconciliation_result(document: str) -> ReconciliationResult:

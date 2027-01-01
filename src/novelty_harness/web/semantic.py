@@ -4,9 +4,9 @@ import asyncio
 import hashlib
 import json
 import os
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import NoReturn, cast
+from typing import Any, NoReturn, cast
 
 from pydantic import BaseModel, JsonValue, ValidationError
 
@@ -1229,6 +1229,12 @@ class AlphaSemanticRunner(SemanticRunner):
         # that contradicts them stops the step; the accepted answer must keep them all.
         guard_review = self.step_guards and spec.task_name == "review_mcu_structure"
         review_pinned: dict[str, tuple[bool | None, str]] = {}
+        # ADR-148: a lists answer's verdicts are derived from its lists.
+        verdict_facts = (
+            _listed_verdict_facts()
+            if spec.prompt_version == "mcu-structural-review-lists-v1"
+            else structural_verdict_facts
+        )
         last_attempt = 3
         unreadable_retried = False  # ADR-139: at most one per step
         repair_typed = bool(self.answer_repairs) and spec.output_model is TypedDecomposition
@@ -1265,7 +1271,7 @@ class AlphaSemanticRunner(SemanticRunner):
                     self._verdict_changed(spec.task_name, attempt, last_attempt)
                 if review_pinned:
                     try:
-                        after = structural_verdict_facts(result.model_dump(mode="json"))
+                        after = verdict_facts(result.model_dump(mode="json"))
                     except FactsUnreadable:
                         after = None
                     pinned = [(name, *verdict) for name, verdict in review_pinned.items()]
@@ -1507,7 +1513,7 @@ class AlphaSemanticRunner(SemanticRunner):
                 unreadable = conflict = False
                 if guard_review and isinstance(error, SemanticOutputValidationError):
                     try:
-                        facts = structural_verdict_facts(self.capture.result.data)
+                        facts = verdict_facts(self.capture.result.data)
                     except FactsUnreadable:  # a verdict may exist but cannot be read
                         unreadable = True
                     else:
@@ -1622,3 +1628,10 @@ class AlphaSemanticRunner(SemanticRunner):
                     + reask_extra
                 )
         raise AssertionError("finite recovery loop must return or fail")
+
+
+def _listed_verdict_facts() -> Callable[[Any], list[tuple[str, bool | None, str]] | None]:
+    """ADR-148's reader, imported only when its answer shape is asked for."""
+    from novelty_harness.mcu.review_lists import listed_verdict_facts
+
+    return listed_verdict_facts
