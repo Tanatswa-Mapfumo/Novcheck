@@ -118,8 +118,9 @@ def test_each_answer_is_fetched_once_in_the_fixed_order(args) -> None:
     # 3 ideas: 2 known works, 4 + 2 keyword queries, 2 parts by meaning.
     assert said == {
         "needed": 30,
-        "saved_now": 30,
+        "saved_now": {"lookup": 6, "by meaning": 6, "first round": 12, "follow-up round": 6},
         "left": 0,
+        "cost_of_one_as_openalex_names_it": {},
         "failed": {},
         "stopped": None,
         "with_a_key": False,
@@ -134,8 +135,10 @@ def test_each_answer_is_fetched_once_in_the_fixed_order(args) -> None:
         else "words"
         for r in service.sent
     ]
-    assert kinds == ["id"] * 6 + ["words"] * 18 + ["meaning"] * 6
-    words, by_meaning = dict(service.sent[6].url.params), dict(service.sent[-1].url.params)
+    assert kinds == ["id"] * 6 + ["meaning"] * 6 + ["words"] * 18
+    asked = [r.url.params.get("search", "").split(" ")[0] for r in service.sent[12:]]
+    assert asked == ["first"] * 12 + ["later"] * 6
+    words, by_meaning = dict(service.sent[12].url.params), dict(service.sent[11].url.params)
     assert words == {
         "search": "first kettle D04 P1 0",
         "filter": "to_publication_date:2022-06-30",
@@ -147,7 +150,7 @@ def test_each_answer_is_fetched_once_in_the_fixed_order(args) -> None:
         "per_page": "50",
     }
     assert all("authorization" not in r.headers for r in service.sent)
-    assert fetch(args, service)["saved_now"] == 0 and len(service.sent) == 30
+    assert fetch(args, service)["saved_now"] == {} and len(service.sent) == 30
 
 
 def test_a_spent_day_stops_cleanly_and_the_next_call_goes_on(args) -> None:
@@ -156,13 +159,50 @@ def test_a_spent_day_stops_cleanly_and_the_next_call_goes_on(args) -> None:
         429, json={"reason": "daily_budget", "message": "SECRET TEXT"}, headers={"retry-after": "5"}
     )
     said = fetch(args, service)
-    assert (said["saved_now"], said["left"], said["stopped"]) == (8, 22, "429 daily_budget")
+    assert (said["left"], said["stopped"]) == (22, "429 daily_budget")
+    assert said["saved_now"] == {"lookup": 6, "by meaning": 2}
     assert script.measure(args)["build"] is None
-    assert script.measure(args)["ideas"]["D04"] == {"answers_missing": 6}
+    assert script.measure(args)["ideas"]["D04"] == {
+        "answers_missing": 6,
+        "of_these_the_design_needs": 4,
+    }
     assert fetch(args, service)["left"] == 0
     assert len(service.sent) == 31  # only the refused one was sent twice
     record = (args.out / "fetches.jsonl").read_text()
     assert "daily_budget" in record and "SECRET" not in record
+
+
+def test_the_rule_is_decided_without_the_follow_up_rounds_answers(args) -> None:
+    service = deep_service()
+    service.broken[25] = httpx.Response(429, json={"reason": "daily_budget"})
+    assert fetch(args, service)["left"] == 6
+    early = script.measure(args)
+    assert early["build"] is False
+    idea = early["ideas"]["D04"]
+    assert (idea["answers_missing"], idea["of_these_the_design_needs"]) == (2, 0)
+    assert idea["3 words"]["complete"] is False
+    assert idea["3 words"]["in_no_keyword_list"] is None
+    assert idea["4 by meaning"]["in_no_keyword_list"] is None
+    assert idea["5 one step on"]["found_by_nothing_else"] is None
+    fetch(args, service)
+    late = script.measure(args)
+    assert late["ideas"]["D04"]["3 words"]["complete"] is True
+    for name in NAMES:
+        for arm in ("2 keyword queries, ranked", "2 and 4, the design"):
+            assert early["ideas"][name][arm] == late["ideas"][name][arm]
+
+
+def test_the_cost_openalex_names_is_shown_for_each_kind(args) -> None:
+    service = Service()
+
+    def answer(request):
+        response = service(request)
+        cost = "0.01" if "search.semantic" in request.url.params else "0.001"
+        response.headers["x-ratelimit-credits-used"] = cost
+        return response
+
+    costs = fetch(args, answer)["cost_of_one_as_openalex_names_it"]
+    assert (costs["by meaning"], costs["first round"]) == ("0.01", "0.001")
 
 
 def test_a_short_pause_is_waited_out(args) -> None:
@@ -175,7 +215,7 @@ def test_a_short_pause_is_waited_out(args) -> None:
 def test_a_failure_is_not_saved_and_three_in_a_row_stop(args) -> None:
     service = Service()
     service.broken[7] = httpx.Response(400, json={"error": "x"})
-    service.broken[9] = httpx.Response(200, json={"results": "none"})
+    service.broken[14] = httpx.Response(200, json={"results": "none"})
     said = fetch(args, service)
     assert said["failed"] == {"HTTP 400": 1, "OTHER_FORM": 1} and said["left"] == 2
     assert fetch(args, service)["left"] == 0
@@ -356,7 +396,7 @@ def test_a_fourth_known_work_passes_the_rule(args) -> None:
 )
 def test_a_hollow_answer_is_never_saved_and_never_a_no(args, answer) -> None:
     service = Service()
-    service.broken[7] = httpx.Response(200, json=answer)
+    service.broken[13] = httpx.Response(200, json=answer)
     assert fetch(args, service)["left"] == 1
     assert script.measure(args)["build"] is None
 
@@ -365,7 +405,7 @@ def test_one_odd_row_or_a_row_short_is_accepted_and_shown(args) -> None:
     rows = [work(n) for n in range(100, 199)]
     del rows[5]["abstract_inverted_index"]
     service = Service()
-    service.broken[7] = httpx.Response(200, json={"meta": {"count": 5000}, "results": rows})
+    service.broken[13] = httpx.Response(200, json={"meta": {"count": 5000}, "results": rows})
     assert fetch(args, service)["left"] == 0
     assert script.measure(args)["ideas"]["D04"]["3 words"]["answers_a_little_short"] == 1
 

@@ -59,6 +59,7 @@ PAUSE_SECONDS = 1.1  # OpenAlex allows one search by meaning a second
 LONGEST_WAIT = 60.0  # a longer one means: another day
 TRIES = 3
 KEY_NAME = "OPENALEX_API_KEY"
+FOLLOW_UP = "follow-up round"  # the one kind of answer the design does not need
 _COMMON = frozenset(
     "a an and are as at be been by can do does each for from has have if in into is it its may "
     "more most no not of on one only or other over same so some such than that the their them "
@@ -209,12 +210,17 @@ def read_ideas(args: argparse.Namespace, out: Path, *, first: bool = False) -> l
     return ideas
 
 
-def needed(ideas: Sequence[Idea]) -> list[Request]:
-    """Everything to fetch, in the order the rules give."""
-    rows = [lookup(s) for i in ideas for s in i.gold]
-    rows += [q for i in ideas for p in i.parts for q in (*p.planned, *p.later)]
-    rows += [p.meaning for i in ideas for p in i.parts]
-    return list(dict.fromkeys(rows))
+def needed(ideas: Sequence[Idea]) -> dict[Request, str]:
+    """Everything to fetch and its kind, in the order the rules give."""
+    parts = [p for i in ideas for p in i.parts]
+    rows = [(lookup(s), "lookup") for i in ideas for s in i.gold]
+    rows += [(p.meaning, "by meaning") for p in parts]
+    rows += [(q, "first round") for p in parts for q in p.planned]
+    rows += [(q, FOLLOW_UP) for p in parts for q in p.later]
+    kinds: dict[Request, str] = {}
+    for request, kind in rows:
+        kinds.setdefault(request, kind)
+    return kinds
 
 
 # --- the saved answers ------------------------------------------------------------------
@@ -370,7 +376,8 @@ def fetch(
 ) -> dict[str, Any]:
     out = private_folder(args.out)
     ideas = read_ideas(args, out, first=True)
-    todo = [r for r in needed(ideas) if saved(out, r) is None]
+    wanted = needed(ideas)
+    todo = [r for r in wanted if saved(out, r) is None]
     headers = {}
     if args.credentials is not None:
         headers["Authorization"] = "Bearer " + read_key(args.credentials)
@@ -378,9 +385,21 @@ def fetch(
     limits: dict[str, float | None] = {}
     counts: bool | None = None
     failed: dict[str, int] = {}
-    done = in_a_row = 0
+    done: dict[str, int] = {}
+    costs: dict[str, str] = {}
+    last: list[str] = []
+    in_a_row = 0
+
+    def note_cost(response: httpx.Response) -> None:
+        said = response.headers.get("x-ratelimit-credits-used", "")
+        last[:] = [said] if re.fullmatch(r"\d{1,12}(\.\d{1,12})?", said) else []
+
     with httpx.Client(
-        transport=transport, headers=headers, timeout=httpx.Timeout(60), follow_redirects=False
+        transport=transport,
+        headers=headers,
+        timeout=httpx.Timeout(60),
+        follow_redirects=False,
+        event_hooks={"response": [note_cost]},
     ) as client:
         if headers and todo:  # a key that is not counted must not pass unnoticed
             with httpx.Client(transport=transport, timeout=httpx.Timeout(60)) as plain:
@@ -414,11 +433,14 @@ def fetch(
             # mtime=0: the same answer gives the same file.
             data = gzip.compress(json.dumps(row, ensure_ascii=False).encode(), mtime=0)
             write(out / "answers" / f"{request.name}.json.gz", data)
-            done += 1
+            kind = wanted[request]
+            done[kind] = done.get(kind, 0) + 1
+            costs.update({kind: cost for cost in last})
     said = {
-        "needed": len(needed(ideas)),
+        "needed": len(wanted),
         "saved_now": done,
-        "left": len(todo) - done,
+        "left": len(todo) - sum(done.values()),
+        "cost_of_one_as_openalex_names_it": costs,
         "failed": failed,
         "stopped": stop,
         "with_a_key": args.credentials is not None,
@@ -567,7 +589,9 @@ def one_idea(out: Path, idea: Idea) -> dict[str, Any]:
         return sorted({same[s] for s in idea.gold if known[s] & names})
 
     queries = list(dict.fromkeys(q for p in idea.parts for q in (*p.planned, *p.later)))
-    lists = {q: results(out, q, idea) for q in queries}
+    lists = {q: results(out, q, idea) for q in queries if saved(out, q) is not None}
+    # Whatever speaks of "no keyword query" needs the follow-up round's answers too.
+    whole = len(lists) == len(queries)
     place = {
         s: min(
             (n for rows in lists.values() for n, w in enumerate(rows, 1) if known[s] & w.names),
@@ -632,30 +656,35 @@ def one_idea(out: Path, idea: Idea) -> dict[str, Any]:
             "under_another_id_now": sorted(s for s, w in there.items() if w.id != s),
         },
         "3 words": {
+            "complete": whole,
             "place_in_a_keyword_list": {s: n for s, n in place.items() if n is not None},
-            "in_no_keyword_list": sorted(s for s, n in place.items() if n is None),
+            "in_no_keyword_list": sorted(s for s, n in place.items() if n is None)
+            if whole
+            else None,
             "largest_share_of_a_querys_words": share,
             "queries": len(queries),
             "answers_a_little_short": sum(
                 len(a["results"]) < min(a["meta"]["count"], DEPTH)
-                for a in (saved(out, q) for q in queries)
+                for a in (saved(out, q) for q in lists if q in queries)
             ),
             "queries_whose_whole_list_was_seen": sum(
-                saved(out, q)["meta"]["count"] <= DEPTH for q in queries
+                saved(out, q)["meta"]["count"] <= DEPTH for q in lists if q in queries
             ),
         },
         "2 keyword queries, ranked": words_only,
         "4 by meaning": {
             "results_of_each_part": [len(saved(out, p.meaning)["results"]) for p in idea.parts],
             "known_found": by_meaning,
-            "in_no_keyword_list": sorted(s for s in by_meaning if place[s] is None),
+            "in_no_keyword_list": sorted(s for s in by_meaning if place[s] is None)
+            if whole
+            else None,
         },
         "2 and 4, the design": design,
         "5 one step on": {
             "from_works": len({w.id for w in starts}),
             "linked_works": len(linked),
             **steps,
-            "found_by_nothing_else": sorted(set(hit(linked)) - elsewhere),
+            "found_by_nothing_else": sorted(set(hit(linked)) - elsewhere) if whole else None,
         },
     }
 
@@ -665,10 +694,14 @@ def measure(args: argparse.Namespace) -> dict[str, Any]:
     ideas = read_ideas(args, out)
     per_idea: dict[str, Any] = {}
     for idea in ideas:
-        rows = needed([idea])
-        missing = sum(saved(out, r) is None for r in rows)
-        per_idea[idea.name] = {"answers_missing": missing} if missing else one_idea(out, idea)
-    whole = not any("answers_missing" in row for row in per_idea.values())
+        missing = [kind for r, kind in needed([idea]).items() if saved(out, r) is None]
+        needs = sum(kind != FOLLOW_UP for kind in missing)
+        per_idea[idea.name] = {
+            "answers_missing": len(missing),
+            "of_these_the_design_needs": needs,
+            **({} if needs else one_idea(out, idea)),
+        }
+    whole = not any(row["of_these_the_design_needs"] for row in per_idea.values())
     kept = (
         sum(len(r["2 and 4, the design"]["known_kept"]) for r in per_idea.values()) if whole else 0
     )

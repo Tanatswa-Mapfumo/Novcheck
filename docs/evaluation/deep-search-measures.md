@@ -10,11 +10,14 @@ This is development on ideas already seen. It decides whether to build, and prov
 
 ## What is fetched
 
+**Changed once, on 1 January 2027, before any search answer was fetched** (only the known works had been looked up by id). A day without a key allows about 100 searches, and 103 are needed. So the searches the design uses now come first, which also shows at once whether a search by meaning is allowed and what it costs. And the decision waits only for the answers the design needs, as the first version of this page said; the version between asked for every answer.
+
 OpenAlex only, no model call. Every answer is saved and never fetched twice. In this order:
 
 1. Each known work by its id (free of charge).
-2. Each distinct keyword query written in both rounds of the follow-up test: same text, `to_publication_date` at the idea's cut-off, 100 results.
-3. For each part, one search by meaning (`search.semantic`) with the part's statement, cut at a whole word to 1,500 characters: 50 results, years up to the cut-off's.
+2. For each part, one search by meaning (`search.semantic`) with the part's statement, cut at a whole word to 1,500 characters: 50 results, years up to the cut-off's.
+3. Each distinct keyword query of the follow-up test's first round: same text, `to_publication_date` at the idea's cut-off, 100 results.
+4. The same for the follow-up round's queries.
 
 An answer that is hollow (a keyword answer with under nine tenths of the results its own count promises, no result by meaning, or no date or abstract field in any row) is a failure and is not saved. The saved rounds and the known works are fixed by a hash at the first fetch. Results pass the run's source guard (ADR-137) before anything is counted. A place is counted after the guard.
 
@@ -40,4 +43,4 @@ Shown beside measures 2 and 4, deciding nothing: each known work's best place in
 
 ## Stop rule
 
-If the whole design keeps fewer than **4 of the 19** known works among the 36 documents of their idea, deep search is not built. If any answer is missing, the result is "cannot tell", not no. Two listed works that OpenAlex has merged count once. Nothing else decides.
+If the whole design keeps fewer than **4 of the 19** known works among the 36 documents of their idea, deep search is not built. If an answer the design needs is missing (1 to 3 above), the result is "cannot tell", not no. The follow-up round's answers serve measure 3 and the side figures only; until they are in, what rests on them is shown as incomplete. Two listed works that OpenAlex has merged count once. Nothing else decides.
