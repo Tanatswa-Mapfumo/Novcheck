@@ -689,7 +689,7 @@ compatibility_decisions:
   ADR-109:
     status: PROPOSED_NOT_ACCEPTED
     artifact: docs/architecture/decisions/ADR-109-live-smoke-call-cap-100.md
-    branch: claude/v10-call-cap-100-main (one commit on main bdb56f8; replaces claude/v9-call-cap-100 and claude/v10-call-cap-100 1480c82d)
+    branch: claude/v11-call-cap-100 (aeed1494 cherry-picked onto d6d6f61c, plus a doc commit refreshing the context with the element rule's test-run sizing; replaces claude/v10-call-cap-100-main)
     scope: live_smoke HARD_CALL_CAP and LIVE_SMOKE_MAX_MODEL_CALLS 75 to 100, above 60 only on a marked reference-profile live smoke run; --cap default stays 60; ordinary runs keep 60
     independent_review: CONFORMING WITH FINDINGS (minor, all fixed)
     user_approval: REQUIRED_OWNER_DECISION_CARD (a run card approving a run sized above 75 calls, the owner's longer idea or 3 sources per part)
