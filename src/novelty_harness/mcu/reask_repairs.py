@@ -157,7 +157,7 @@ def _repair_endpoints(answer: TypedDecomposition, done: list[Repair]) -> TypedDe
     for i, candidate in enumerate(answer.candidates):
         mcu = candidate.mcu
         ids = {f.feature_id for f in mcu.features}
-        folded_ids = {i.casefold() for i in ids}
+        folded_ids = {fid.casefold() for fid in ids}
         by_concept: dict[str, set[str]] = {}
         for feature in mcu.features:
             by_concept.setdefault(feature.concept.strip().casefold(), set()).add(feature.feature_id)
@@ -175,7 +175,7 @@ def _repair_endpoints(answer: TypedDecomposition, done: list[Repair]) -> TypedDe
                         Repair(ENDPOINT_CONCEPT, f"candidates[{i}].mcu.relationships[{j}].{end}")
                     )
             changed = relationship.model_copy(update=update) if update else relationship
-            if update and changed.subject == changed.object:
+            if update and changed.subject.strip().casefold() == changed.object.strip().casefold():
                 # A link from a feature to itself is never made by a repair.
                 del done[len(done) - len(update) :]
                 changed = relationship

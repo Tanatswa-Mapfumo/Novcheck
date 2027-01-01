@@ -60,7 +60,7 @@ def all_typed_faults(
     original = idea.original_input
     try:
         flat = plain(answer)
-    except ValueError:
+    except Exception:  # noqa: BLE001 - nothing can be checked
         return AllFaults(None, None, None, None, None)
     try:
         grounding: tuple[str, ...] | None = all_decomposition_faults(flat, original)[0]

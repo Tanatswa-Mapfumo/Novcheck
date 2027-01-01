@@ -218,3 +218,10 @@ def test_the_fold_refusal_is_still_chained_to_its_cause(monkeypatch):
     with pytest.raises(ValueError, match=FOLD_REFUSED) as caught:
         validate_typed(model, TEXT)
     assert str(caught.value.__cause__) == "the fold's own refusal"
+
+
+def test_a_repair_toward_an_id_given_in_another_case_is_not_made_either():
+    # Confirmation minor: pump -> F_DRAW would become f_draw -> F_DRAW, a self-link.
+    data = with_draw(answer(), carried_by=("mcu_pump",))
+    model = typed(_endpoint(data, subject="draws water", obj="F_DRAW"))
+    assert repair_answer(model, TEXT, frozenset({ENDPOINT_CONCEPT})) == (model, ())
