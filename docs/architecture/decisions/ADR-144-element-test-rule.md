@@ -141,6 +141,7 @@ A recording cannot show how often a real decomposition puts the whole idea in th
 
 - n1 (limit, not changed): a part whose own claim is exactly the rendered scope sentence (or "among the sources compared" when every family was searched) makes a valid report refuse, because the scope the renderer wrote then lies inside a span of the idea's own words. The check can only refuse in that case, never let an unscoped line through.
 - n2 (fixed): "counting the last research round only" is now printed whenever the manifest's query history differs from the sealed research record's own list of requests (the first round writes one history entry per request, in order; an escalation appends its attempts). Before, it was printed only when the history held a query id missing from the record, so an escalation that sent every earlier query again went unnamed, and a query answered only in the earlier round counted as not run without the note. The count itself still covers the last round only (the earlier answers are not sealed).
+- n2, what is left (limit): an escalation records its attempted query ids once each, while the research record keeps one entry per request or page. So a first round that sent a query once, followed by an escalation that sent only that query again over two pages, leaves a history equal to the record's own list, and the note is missed. It can only hide the note, never print it wrongly; the manifest holds no other mark of an escalation.
 
 ## The report reads plain data (join, 1 January 2027)
 
@@ -148,7 +149,7 @@ The report's layer may import only the domain and its own modules (the Phase 1 r
 
 - `novelty_harness.domain.element_chart` holds the plain data: the chart's cells, rows, columns and findings, the rule's decision record (`ElementDecision`, `FloorWork`), its marks, prefixes and floor, and the pure text and chart helpers the reader uses (`sentences`, `excerpt`, `real_gap`, `held_by_ruling_10`). Standard library only. `evidence.element_chart` and `adjudication.element_test` import and re-export these names, so nothing else changes.
 - `novelty_harness.application.element_chart_report.element_chart_for_report` works the chart, each decision, the framing test, the search counts and the floor out of the sealed context and hands the reader a `RuleChartNotice` of plain values; the floor arrives as a value on it (`RuleChartNotice.floor`).
-- `reporting/element_chart.py` and `reporting/reader.py` render that data; neither imports adjudication or evidence. The guard's full per-file and per-import lists at the join equal the base's.
+- `reporting/element_chart.py` and `reporting/reader.py` render that data; neither imports the chart's or the rule's code from adjudication or evidence (reader.py's other adjudication imports are the base's, unchanged). The guard's full per-file and per-import lists at the join equal the base's.
 - Every rendered byte is unchanged except in one case: a recomputed decision that differs from the recorded mark now gets its own line saying so (see Limits).
 
 ## Testing on a real run, and cost
