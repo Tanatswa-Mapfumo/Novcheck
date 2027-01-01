@@ -123,11 +123,57 @@ async def test_the_rule_needs_call_confirmed_alignment_everywhere():
     left, right = _readings()
     with pytest.raises(ValueError, match="call-confirmed"):
         await align_decompositions(left, right, rule="exact-scope-v1", contained_unmatched=True)
+    with pytest.raises(ValueError, match="needs call-confirmed-v2 alignment"):
+        await align_decompositions(left, right, rule="call-confirmed-v1", contained_unmatched=True)
     with pytest.raises(ValueError, match="needs call-confirmed-v2"):
         DisagreementScope(graph_digest="0" * 64, items=(), rules=(ALIGN_CONTAINED,))
     assert live_smoke._rules_conflict([ALIGN_CONTAINED])
     assert not live_smoke._rules_conflict([ALIGN_CONTAINED, "call-confirmed-v2"])
     from novelty_harness.intake.pipeline import UnderstandingComponents
 
-    with pytest.raises(ValueError, match="call-confirmed alignment"):
+    with pytest.raises(ValueError, match="needs call-confirmed-v2 alignment"):
         UnderstandingComponents(None, contained_unmatched=True)  # type: ignore[arg-type]
+
+
+async def test_the_guarded_web_runner_lets_the_second_call_map_its_listed_pairs(tmp_path):
+    # Review finding 1: the runner's step guard checks against the pairs listed.
+    from novelty_harness.web.semantic import AlphaSemanticRunner
+
+    llm = Answers(call(PAIR))
+    found = await align_decompositions(
+        *_readings(),
+        runner=AlphaSemanticRunner(llm, recovery_dir=tmp_path, step_guards=True),
+        rule="call-confirmed-v2",
+        contained_unmatched=True,
+    )
+    [pair] = found.pairs
+    assert (pair.left_mcu_id, pair.right_mcu_id) == PAIR
+    assert len(_calls(llm)) == 1  # no re-ask
+
+
+async def test_the_guarded_runner_still_refuses_a_pair_outside_the_list(tmp_path):
+    from novelty_harness.web.semantic import AlphaSemanticRunner
+
+    left, right = _readings()
+    llm = Answers(call(("mcu_hinge", "mcu_nowhere")))
+    found = await align_decompositions(
+        left,
+        right,
+        runner=AlphaSemanticRunner(llm, recovery_dir=tmp_path, step_guards=True),
+        rule="call-confirmed-v2",
+        contained_unmatched=True,
+    )
+    assert found == await _align(left, right, Answers(), on=False)
+
+
+def test_guard_pairs_are_candidate_pairs_unless_the_contained_pairs_are_listed():
+    from novelty_harness.mcu.alignment import candidate_pairs, guard_pairs, listed_pairs
+
+    left, right = _readings(overlapping=True)
+    assert guard_pairs(left, right, []) == candidate_pairs(left, right)
+    first = [(p.left_mcu_id, p.right_mcu_id) for p in candidate_pairs(left, right)]
+    assert guard_pairs(left, right, first) == candidate_pairs(left, right)
+    [only] = guard_pairs(left, right, [PAIR])
+    assert (only.left_mcu_id, only.right_mcu_id) == PAIR
+    assert listed_pairs('[{"left_mcu_id": "a", "right_mcu_id": "b"}]') == [("a", "b")]
+    assert listed_pairs("not json") == [] and listed_pairs("[1]") == [] and listed_pairs(None) == []

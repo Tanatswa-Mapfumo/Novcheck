@@ -1,5 +1,6 @@
 import json
-from typing import Literal
+from collections.abc import Sequence
+from typing import Literal, cast
 
 from pydantic import (
     ConfigDict,
@@ -171,7 +172,7 @@ ALIGNMENT_TERMINAL = frozenset(
         # ADR-132: a settings error, raised before any call.
         "the settled-partner guard needs call-confirmed-v2 alignment",
         # ADR-149: a settings error, raised before any call.
-        "the contained-quote check needs call-confirmed alignment",
+        "the contained-quote check needs call-confirmed-v2 alignment",
     }
 )
 # ADR-123: under call-confirmed-v1 these refusals of the call's answer leave the pairs as
@@ -895,6 +896,44 @@ def contained_unmatched_pairs(
     ]
 
 
+def guard_pairs(
+    left: MCUDecomposition, right: MCUDecomposition, listed: Sequence[tuple[str, str]]
+) -> list[MCUAlignmentPair]:
+    """ADR-149 (review finding 1): the pairs an alignment answer may map, for the runner's
+    step guard and its fault details. ``candidate_pairs`` as before; only when the
+    request listed exactly the contained-quote pairs (ADR-149's second call), those
+    pairs. Those pairs hold only parts in no candidate pair, so the first call's list
+    never equals them, and with the rule off nothing changes."""
+    pairs = candidate_pairs(left, right)
+    if listed:
+        contained = contained_unmatched_pairs(left, right, pairs)
+        if sorted(listed) == sorted((p.left_mcu_id, p.right_mcu_id) for p in contained):
+            return contained
+    return pairs
+
+
+def listed_pairs(text: str | None) -> list[tuple[str, str]]:
+    """The (left, right) ids of an application-written pairs_to_check block; [] when it
+    is absent or not that shape."""
+    if text is None:
+        return []
+    try:
+        value: object = json.loads(text)
+    except ValueError:
+        return []
+    found: list[tuple[str, str]] = []
+    items: list[object] = cast(list[object], value) if isinstance(value, list) else []
+    for item in items:
+        if not isinstance(item, dict):
+            return []
+        entry = cast(dict[str, object], item)
+        a, b = entry.get("left_mcu_id"), entry.get("right_mcu_id")
+        if not isinstance(a, str) or not isinstance(b, str):
+            return []
+        found.append((a, b))
+    return found
+
+
 def _settled_added_only(
     pairs: list[MCUAlignmentPair], added: set[tuple[str, str]]
 ) -> list[MCUAlignmentPair]:
@@ -985,8 +1024,8 @@ async def align_decompositions(
         raise ValueError("moving link differences needs call-confirmed alignment")
     if separate_settled and rule != "call-confirmed-v2":
         raise ValueError("the settled-partner guard needs call-confirmed-v2 alignment")
-    if contained_unmatched and rule not in CALL_CONFIRMED_RULES:
-        raise ValueError("the contained-quote check needs call-confirmed alignment")
+    if contained_unmatched and rule != "call-confirmed-v2":
+        raise ValueError("the contained-quote check needs call-confirmed-v2 alignment")
     pairs = candidate_pairs(left, right)
     added = contained_unmatched_pairs(left, right, pairs) if contained_unmatched else []
     mappings: dict[tuple[str, str], SemanticMapping] = {}

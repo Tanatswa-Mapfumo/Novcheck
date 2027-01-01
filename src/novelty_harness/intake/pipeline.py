@@ -148,9 +148,9 @@ class UnderstandingComponents:
             raise ValueError("the settled-partner guard needs call-confirmed-v2 alignment")
         self.separate_settled = separate_settled
         # ADR-149: unmatched parts whose quotes contain one another get one more
-        # alignment call (call-confirmed alignment only).
-        if contained_unmatched and alignment_rule not in ("call-confirmed-v1", "call-confirmed-v2"):
-            raise ValueError("the contained-quote check needs call-confirmed alignment")
+        # alignment call (call-confirmed-v2 only).
+        if contained_unmatched and alignment_rule != "call-confirmed-v2":
+            raise ValueError("the contained-quote check needs call-confirmed-v2 alignment")
         self.contained_unmatched = contained_unmatched
         # ADR-130 (research rule typed-parts-v1): constraints, benefits and context
         # become attributes of parts after the structural scope, each written down.

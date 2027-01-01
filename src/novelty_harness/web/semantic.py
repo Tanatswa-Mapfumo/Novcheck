@@ -30,8 +30,10 @@ from novelty_harness.mcu.alignment import (
     ALIGNMENT_V3_VERSION,
     ALIGNMENT_VERSION,
     AlignmentProposal,
-    candidate_pairs,
+    MCUAlignmentPair,
     check_alignment_references,
+    guard_pairs,
+    listed_pairs,
 )
 from novelty_harness.mcu.alignment_faults import RULE as ALIGNMENT_RULE
 from novelty_harness.mcu.alignment_faults import alignment_faults
@@ -522,7 +524,7 @@ def _native_detail(
                 sides.append(MCUDecomposition.model_validate_json(values[0]))
             proposal = AlignmentProposal.model_validate_json(canonical_json(data), strict=True)
             return describe_faults(
-                alignment_faults(message, proposal, candidate_pairs(sides[0], sides[1])),
+                alignment_faults(message, proposal, _guarded_pairs(sides, context)),
                 ALIGNMENT_RULE,
             )
     except Exception:  # the fixed note alone still holds
@@ -730,7 +732,7 @@ def _check_native_grounding(
             sides.append(MCUDecomposition.model_validate_json(values[0]))
         try:
             # ADR-056: the unchanged check, made visible to this runner's loop.
-            check_alignment_references(model, candidate_pairs(sides[0], sides[1]))
+            check_alignment_references(model, _guarded_pairs(sides, context))
         except ValueError as error:
             if type(error) is ValueError and str(error) in ALIGNMENT_NOTES:
                 raise _AlignmentRejection(str(error), model) from error
@@ -1622,3 +1624,12 @@ class AlphaSemanticRunner(SemanticRunner):
                     + reask_extra
                 )
         raise AssertionError("finite recovery loop must return or fail")
+
+
+def _guarded_pairs(
+    sides: Sequence[MCUDecomposition], context: Sequence[ContextBlock]
+) -> list[MCUAlignmentPair]:
+    """ADR-149 (review finding 1): the pairs the alignment request listed may be mapped;
+    ``candidate_pairs`` for every request but the contained-quote call's."""
+    listed = [b.text for b in context if b.label == "pairs_to_check"]
+    return guard_pairs(sides[0], sides[1], listed_pairs(listed[0] if len(listed) == 1 else None))

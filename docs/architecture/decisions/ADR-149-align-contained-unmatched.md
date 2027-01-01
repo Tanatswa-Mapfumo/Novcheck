@@ -15,7 +15,9 @@ With `align-contained-unmatched-v1`, after the deterministic pairs are formed, e
 
 Code never pairs them itself. The added pairs then go through ADR-120's rules with the first call's mappings: a pair is settled only when the call maps it one to one, it is best or (under the amendment) corroborated among each part's pairs, and the call's feature pairs name both parts' features. A pair that ends settled as one part (EQUIVALENT, or call-confirmed as contained or overlapping) stays, marked with the note "Neither part matched any other part; their quotes contain one another, so a second alignment call checked them". Any other added pair (not mapped, ambiguous, refused, or settled with different links) is dropped again, so its parts stay unmatched exactly as without the rule; an added pair never becomes a blocking item.
 
-It costs one call when it fires, and none otherwise.
+It costs one call when it fires, and none otherwise; the runner may re-ask that call as it re-asks any alignment answer its step guard refuses, so at most one call plus the alignment step's re-ask limit. The finish check does not count it (it is sized from the split's targets, after alignment); the run's call cap and ledger count every call as always.
+
+The separate review (NOT CONFORMING) found that the runner's step guard and its fault details checked every alignment answer against the deterministic candidate pairs, so a live second call's correct answer would have been refused. Fixed: the guard and the details take the pairs the request listed (`guard_pairs`): the candidate pairs as before, or, only when the request lists exactly the contained-quote pairs, those pairs. The first call's list holds only parts already in a candidate pair, so it never equals them, and with the rule off nothing changes. The rule needs `call-confirmed-v2` in the pipeline, the alignment and the kit's verdict-rule check alike.
 
 ## Score (0 calls)
 
@@ -48,6 +50,7 @@ The rule does not reach the other doubles of the batch (02's time-counting part,
 
 - A wrong pairing needs the model to map a pair of different parts one to one and the pair to pass ADR-120's score and tie rules; the score above shows the tie rule refusing run 16's four one-to-many candidates. A one-to-many case with a single contained part would rest on the model and the score rule alone.
 - The projection assumes the second call answers as the gold says; only a paid run shows what the model does.
+- A refused second call leaves no trace in the alignment record: its pairs are dropped and the result equals the rule off; the refusal is in the runner's recovery journal only.
 - The added pairs' parts have no other pair, so the rule cannot change how any other pair is judged (checked on every sample: all other pairs equal).
 
 ## Tests
