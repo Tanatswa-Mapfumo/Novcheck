@@ -619,7 +619,7 @@ def validate_approval(
         )
     # ADR-159: named with its number when chosen; absent otherwise.
     share = record.get("guaranteed_searches")
-    if share != guaranteed_searches or isinstance(share, bool):
+    if share != guaranteed_searches or type(share) is not type(guaranteed_searches):
         problems.append(f"guaranteed_searches: expected {guaranteed_searches!r}, found {share!r}")
     found_rules = record.get("verdict_rules", [])
     if found_rules != sorted(set(verdict_rules)):

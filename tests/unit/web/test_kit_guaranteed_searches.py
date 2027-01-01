@@ -28,7 +28,9 @@ def test_the_record_names_the_number_exactly() -> None:
     assert check(named, **run)
     assert check(named, **run, guaranteed_searches=3)
     assert check(approval(**first), **run, guaranteed_searches=2)
-    assert check(approval(**first, guaranteed_searches=True), **run, guaranteed_searches=2)
+    for other in (True, 2.0, "2", None):
+        record = approval(**first, guaranteed_searches=other)
+        assert check(record, **run, guaranteed_searches=2)
 
 
 def test_the_flag_is_a_number() -> None:
