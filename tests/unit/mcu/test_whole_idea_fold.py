@@ -22,7 +22,7 @@ from novelty_harness.mcu.whole_idea_fold import (
 )
 from scripts import live_smoke
 from tests.fixtures.reference_batch import identity_reference_plan
-from tests.unit.mcu.test_typed_decomposition import WRAP_TEXT, _shape, combo, idea, typed
+from tests.unit.mcu.test_typed_decomposition import WRAP_TEXT, _shape, combo, idea, part, typed
 
 A_WHOLE = "The purifier cleans water at home."
 B_WHOLE = "The purifier never runs dry."
@@ -192,3 +192,50 @@ def test_the_ids_are_those_that_stand_after_the_typed_fold():
     built, _, _ = _built(a, b, rule=True)
     (joined,) = built.combinations
     assert joined.source_support == (A_WHOLE, B_WHOLE)
+
+
+def _three(
+    strategy: str, whole_id: str, statement: str, members=("mcu_pump", "mcu_filter", "mcu_tank")
+):
+    data = _shape("AS_ANSWERED", strategy)
+    data["candidates"].append(
+        part(
+            "mcu_tank",
+            "Tank",
+            ["Step 1: the pump draws water from the tank."],
+            features=(("f_tank", "tank"),),
+        )
+    )
+    data["combinations"] = [combo(whole_id, list(members), [statement], whole=True)]
+    return typed(data)
+
+
+def test_option_b_unequal_mapped_members_are_not_folded():
+    # The build thread's ruling of 1 January (23:18): fold only when the two whole
+    # ideas' mapped member sets are equal; otherwise both stay, as without the rule.
+    a = _three("INDEPENDENCE_FOCUSED", "comb_whole", A_WHOLE)
+    b = _three("RELATIONSHIP_FOCUSED", "comb_whole_b", B_WHOLE)
+    equal, _, _ = _built(a, b, rule=True)
+    assert len(equal.combinations) == 1  # equal members: folded
+    short = _three("RELATIONSHIP_FOCUSED", "comb_whole_b", B_WHOLE, ("mcu_pump", "mcu_filter"))
+    off, _, _ = _built(a, short, rule=False)
+    on, _, _ = _built(a, short, rule=True)
+    assert len(off.combinations) == 2
+    assert on.combinations == off.combinations  # unequal members: not folded
+
+
+def test_option_b_a_disagreement_on_the_folded_members_reaches_the_folded_target():
+    # Point 1 of the check: a combination disagreement is keyed by the mapped member
+    # set; with equal members it names exactly the folded combination, never nothing
+    # and never every target.
+    from novelty_harness.adjudication.disagreement_scope import combinations_named
+    from novelty_harness.mcu.reconciliation import COMBINATION_DISAGREEMENT
+
+    a = _three("INDEPENDENCE_FOCUSED", "comb_whole", A_WHOLE)
+    b = _three("RELATIONSHIP_FOCUSED", "comb_whole_b", B_WHOLE)
+    built, _, _ = _built(a, b, rule=True)
+    (joined,) = built.combinations
+    text = COMBINATION_DISAGREEMENT + ", ".join(sorted(joined.combination.member_ids))
+    assert combinations_named(text, [c.combination for c in built.combinations]) == (
+        joined.combination.combination_id,
+    )

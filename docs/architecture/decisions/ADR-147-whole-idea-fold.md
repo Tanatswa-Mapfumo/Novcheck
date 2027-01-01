@@ -1,6 +1,6 @@
 # ADR-147: The two readings' whole-idea combinations become one target
 
-- Status: **Parked** (build thread ruling, 1 January 2027, about 21:50 UTC): not carried in the next batch; the ref stays. Reasons under "Parked" below. Built at 0 paid calls on the build thread's ruling of 1 January 2027 (about 21:14 UTC, item T1 of the typed batch's findings). A verdict rule, off by default; without it every request and record is byte-identical.
+- Status: **Proposed, as option (b)** (build thread ruling, 1 January 2027, 23:18 UTC: unparked). It was parked at about 21:50 UTC for the reasons under "Parked" below; option (b) answers them. Built at 0 paid calls on the build thread's ruling of 1 January 2027 (about 21:14 UTC, item T1 of the typed batch's findings). A verdict rule, off by default; without it every request and record is byte-identical.
 - Ref: `claude/v11-whole-idea-fold`, on ADR-146's tip `claude/v11-reask-faults` (0316110d).
 - Rule name (verdict rule, named by the approval record under `verdict_rules`): `whole-idea-fold-v1`. It needs `typed-decomposition-v1` (ADR-140); the settings, the disagreement scope and the live-smoke kit refuse it alone.
 - Date: 1 January 2027.
@@ -60,6 +60,14 @@ Checked before building further, on the build thread's two questions:
 On the typed batch's pack (Rule 5 on), the two whole ideas map to the same members in 2 samples (links equal in one, 1 against 0 in the other) and to different members in 4 (02, 07, 09, 10); no combination disagreement is recorded in any sample.
 
 Options weighed: recording an item on the folded target whenever the sources' members or links differ is safe, but would hold the whole-idea target in 4 of 5 folded samples, which is worse than today's two decided targets; folding only when members and links are equal is safe but gains nothing on the pack. The rule also rescues no frozen mark: D10 stays above 8 targets, and D02's finish-check refusal is not a mark. The members differ because the readings' parts were not aligned, so the cure is upstream, in the alignment (the next item, T2).
+
+## Option (b), unparked (build thread ruling, 1 January 2027, 23:18 UTC)
+
+The two whole-idea combinations are folded only when their MAPPED member sets (each member mapped to its targets by the plan) are equal. Then no union of different members is ever asked of a source: the folded target holds the same members as either reading, and a link difference between the two readings is recorded by reconciliation as a combination disagreement keyed by that same member set, which the disagreement scope gives reach over exactly the folded combination, so the difference blocks the folded target. When the member sets differ, nothing is folded and both combinations stay, exactly as without the rule.
+
+Measure at 0 calls on the pack (construction replayed from the saved plans; the off path equals the saved construction in 5 of 6, and 10's saved construction differs from the replay in both arms alike): only 08 (D05) folds, 7 targets to 6. 06 (D07) already had one whole-idea combination (7). 02 (8), 07 (9), 09 (11) and 10 (8) are not folded: their whole ideas map to different members. With T2's three true D02 pairs made, D02's whole-idea members become equal, so D02 would fold: 4 parts and 1 combination, 5 targets. Samples 02 and 10 stay at 8.
+
+Tests: unequal mapped members are not folded (the same construction as the rule off); equal members fold; a disagreement text on the folded members names exactly the folded combination.
 
 ## Tests
 

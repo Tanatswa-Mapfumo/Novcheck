@@ -431,6 +431,25 @@ def _combinations(
     source_ids = {
         (r.strategy, r.owner_id): r.ref_id for r in inventory.references if r.kind == "CANDIDATE"
     }
+    if fold is not None:
+        # ADR-147 option (b), the build thread's ruling of 1 January (23:18): the two
+        # whole-idea combinations are folded only when their MAPPED member sets are
+        # equal. Then a link difference between them is recorded by reconciliation,
+        # keyed by that member set, and blocks the folded target; unequal members are
+        # never folded, so both stay as they are today.
+        sets = [
+            frozenset(
+                targets[g]
+                for member in ref.value.combination.member_ids
+                for g in resolutions[source_ids[(ref.strategy, member)]].output_group_ids
+            )
+            for ref in inventory.references
+            if ref.kind == "COMBINATION"
+            and isinstance(ref.value, CombinationCandidate)
+            and fold.folds(ref.strategy, ref.owner_id)
+        ]
+        if len(sets) != 2 or sets[0] != sets[1]:
+            fold = None
     result: dict[str, CombinationCandidate] = {}
     lineage: list[CombinationLineageV1] = []
     # ADR-147: the whole-idea combinations to join, where the first stood, and their refs.
