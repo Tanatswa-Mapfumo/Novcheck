@@ -42,9 +42,11 @@ _ESCAPED: Final = (
     | _FORMULA
     | frozenset(
         "p sec title div abstract ul ol li list list-item math mfrac msup msubsup msqrt mroot "
-        "munder munderover mmultiscripts mfenced mtable mtr mtd tex-math annotation".split()
+        "munder munderover mmultiscripts mprescripts none mfenced mtable mtr mtd tex-math "
+        "annotation".split()
     )
 )
+_SCRIPTS: Final = {"msup": 2, "msubsup": 3}  # how many parts each has
 _CLOSING: Final = frozenset(")]}|\u2016\u27e9")
 _HEADING: Final = re.compile(r"(?:abstract|summary)\s?[.:]?", re.IGNORECASE)
 _SIMPLE: Final = re.compile(r"[-+\u2212\u2013]?[\w.,]+")
@@ -54,8 +56,9 @@ _UP: Final = "\ufdd0"
 _DOWN: Final = "\ufdd1"
 _RAISED: Final = re.compile(f"[{_UP}{_DOWN}]")
 # Signs without a width, such as MathML's invisible times.
-_INVISIBLE: Final = re.compile(r"[\u200b-\u200d\u2060-\u2064\ufeff]+")
+_VISIBLE: Final = re.compile(r"[^\s\x00-\x1f\x7f-\x9f\u200b-\u200d\u2060-\u2064\ufeff]")
 _OPEN_END: Final = re.compile(rf"[\u200b-\u200d\u2060-\u2064\ufeff]*(?:[\w{_UP}]|[.,]\w)")
+_CHARGE: Final = re.compile(r"[-+\u2212]\d+|\d*[-+\u2212]")  # no citation reads so
 # Raised by nature, so they read the same without a mark.
 _RAISED_SIGNS: Final = frozenset("\u00b0\u00ba\u00aa\u00ae\u2122\u00a9\u2032\u2033\u2034")
 # One number, letter or sign needs no brackets; "-kt" does, or it could read as "-k" times t.
@@ -94,6 +97,9 @@ def _marked(text: str) -> str:
         elif piece == _DOWN and len(levels) > 1:
             inside = " ".join("".join(levels.pop()).split())
             before = "".join(levels[-1][-2:])[-4:]
+            if not _VISIBLE.search(inside):
+                levels[-1].append(" " if before[-1:].isdigit() else "")
+                continue
             levels[-1].append(_mark(before, inside, _OPEN_END.match(text, start + 1) is not None))
         elif piece != _DOWN:
             levels[-1].append(piece)
@@ -112,7 +118,7 @@ def _pieces(text: str) -> Iterator[tuple[int, str]]:
 
 
 def _mark(before: str, raised: str, open_end: bool) -> str:
-    if not raised or raised in _RAISED_SIGNS or (not open_end and _ordinal(before, raised)):
+    if raised in _RAISED_SIGNS or (not open_end and _ordinal(before, raised)):
         return raised
     closed = raised[0] == "(" and raised.find(")") == len(raised) - 1
     if closed or (_ONE.fullmatch(raised) and not open_end):
@@ -132,8 +138,8 @@ def _ordinal(before: str, raised: str) -> bool:
 
 def _raise(text: str) -> str:
     """The raised text between its two signs; a space at its end stands after it."""
-    if not _INVISIBLE.sub("", text).strip():
-        return text
+    if not _VISIBLE.search(text):
+        return " " if text else ""
     return f"{_UP}{text.strip()}{_DOWN}{' ' if text[-1].isspace() else ''}"
 
 
@@ -162,16 +168,22 @@ def _plain(markup: str, names: frozenset[str] | None) -> str:
     def close(*, forced: bool = False, endless: bool = False) -> None:
         name, pieces = stack.pop()
         open_names[name] -= 1
-        text = _render(name, pieces)
+        rest = ""
+        if forced and name in _SCRIPTS:  # never closed: it may hold the rest of the abstract
+            parts = [at for at, p in enumerate(pieces) if p[0] or p[1].strip()]
+            end = (*parts[_SCRIPTS[name] :], len(pieces))[0]
+            pieces, rest = pieces[:end], _join(pieces[end:])
+        text = _render(name, pieces) + rest
         if name == "sup":
-            if _is_citation("xref", pieces):
+            if _is_citation("xref", pieces) and not _CHARGE.fullmatch(text.strip()):
                 name, text = "", f" {text.strip()}"  # not a power
             elif endless and text.strip():  # never closed: where it ends is unknown
                 text = "^" + text.lstrip()
             elif not endless:
                 text = _raise(text)
         elif name == "xref" and _is_citation("sup", pieces) and text.count(_UP) < 2:
-            text = f" {_RAISED.sub('', text).strip()}"
+            linked = _RAISED.sub("", text).strip()
+            text = text if _CHARGE.fullmatch(linked) else f" {linked}"
         elif forced and name == "tex-math":
             name = ""  # never closed: it may hold the rest of the abstract
         stack[-1][1].append((name, text))
@@ -251,6 +263,8 @@ def _scripts(name: str, parts: Sequence[_Piece]) -> str:
         split = kinds.index("mprescripts") if "mprescripts" in kinds else len(kinds)
         before, after = _pairs(texts[split + 1 :]), _pairs(texts[1:split])
         return _join([*before, ("", "".join(texts[: min(split, 1)])), *after])
+    while len(texts) > _SCRIPTS[name] and not texts[-1]:
+        texts.pop()
     if len(texts) < 2:
         return "".join(texts)
     if name == "msubsup" and len(texts) == 3:
