@@ -1,6 +1,6 @@
 # ADR-139: One retry of an unreadable decomposition answer; identical repeated top-level keys read once
 
-- Status: **Proposed**. Opt-in, reference profile only; with no rule named every request, answer and file is byte-identical. Touches the decomposition path (every verdict depends on it) and the provider's parsing (every model answer): both reviews (cloud adversarial and the Mac) and the owner's card.
+- Status: **Accepted** after the Mac's independent review (CONFORMING WITH FINDINGS, no material finding open) and the owner card cmsg_013vPvbKqECnSwXDG4Wp1Fhm3GfuFcZY3MAbRUWveNg4dv: Tanatswa, 1 Jan 2027 02:27 UTC, option "Yes, the batch and the web checks"; merged on main by fast-forward to d6d6f61c. Earlier: Opt-in, reference profile only; with no rule named every request, answer and file is byte-identical. Touches the decomposition path (every verdict depends on it) and the provider's parsing (every model answer): both reviews (cloud adversarial and the Mac) and the owner's card.
 - Branch: `claude/v11-decompose-retry` (rebased on the merge ref `claude/v11-merge-card` once that exists).
 - Asked by the build thread, 29 Dec 2026 21:2x UTC, after split sample 3 (live-smoke-04) stopped after 5 calls.
 - Date: 29 December 2026.
