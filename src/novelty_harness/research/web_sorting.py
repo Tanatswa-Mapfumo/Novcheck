@@ -58,7 +58,9 @@ _NOT: Final = re.compile(
     r"(?:is|are|was|were|do|does|did|wo|ca|could|would|should|must|need|might|has|have|had)n['\u2019]?t)"
     r"(?:[\W_]+[^\W_]+){0,4}[\W_]*$"
 )
-_NOT_CHINESE: Final = re.compile("[不没沒未無无非].{0,3}$")
+_NOT_CHINESE: Final = re.compile(
+    "(?:不(?![仅僅但只])|[没沒未]|[无無](?![线線])|非(?!常)).{0,3}$"  # not: only, wireless, very
+)
 
 Relation = Literal["SAME_JOB", "RELATED", "NOT_THIS", "CANNOT_TELL"]
 PageKind = Literal["MAKER", "SHOP", "LIST", "NEWS", "OTHER"]
@@ -279,8 +281,10 @@ def passage_stands(
     Signs, capitals and accents make no difference. A "not" just before it, in the same
     clause, turns its meaning round, so then it does not hold. A passage that begins with
     the product's name stands for itself."""
-    words, named = words_of(quote), words_of(name)
-    begins = words[1:] if words[:1] in (["the"], ["a"], ["an"]) else words
+    words = words_of(quote)
+    begins, named = (
+        w[1:] if w[:1] in (["the"], ["a"], ["an"]) else w for w in (words, words_of(name))
+    )
     if not words:
         return "NO"
     wanted = re.compile(f"(?<!{LETTER})" + r"[\W_]+".join(words) + f"(?!{LETTER})")

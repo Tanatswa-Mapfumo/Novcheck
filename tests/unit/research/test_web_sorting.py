@@ -164,6 +164,8 @@ def test_a_passage_cannot_cross_left_out_text():
         ("Halt won awards and stops by itself at pressure", "stops by itself at pressure"),
         ("Without an app Halt stops by itself when full", "Halt stops by itself when full"),
         ("Without an app the Halt stops by itself when full", "the Halt stops by itself when full"),
+        ("Halt无线泵自动停止充气并发出提示音", "自动停止充气并发出提示音"),
+        ("Halt非常安静自动停止充气并发出提示音", "自动停止充气并发出提示音"),
         ("Halt泵达到设定胎压时会自动停止充气非常方便", "达到设定胎压时会自动停止充气"),
         ("Not cheap, but Halt stops by itself when full", "Halt stops by itself when full"),
     ],
@@ -184,6 +186,12 @@ def test_a_passage_cut_from_after_a_not_does_not_hold(no):
     page = read(f"Strada Halt {no} stop by itself, so keep an eye on the gauge.")
     pair = checked(says(quote="stop by itself, so keep an eye on the gauge"), page)
     assert pair.relation == "CANNOT_TELL" and "not" in (pair.lowered or "")
+
+
+def test_a_name_given_with_its_article_stands_for_itself():
+    page = read("Without an app the Halt stops by itself when full")
+    pair = checked(says(name="The Halt", quote="the Halt stops by itself when full"), page)
+    assert pair.relation == "SAME_JOB"
 
 
 def test_a_chinese_not_just_before_the_passage_counts():

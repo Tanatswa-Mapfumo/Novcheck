@@ -247,9 +247,9 @@ def extract(text: str, phrases: Iterable[str], *, limit: int) -> str:
     wanted = {stem(w) for w in asked if len(w) > 2 or not w.isascii()}
     blocks = _blocks(text, max(80, limit // 6))
     held = [wanted & {stem(w) for w in words_of(text[a:b])} for a, b in blocks]
-    # A word that stands all over the page says little about any one place.
+    # A word that stands all over the page says less about any one place.
     spread = Counter(w for words in held for w in words)
-    worth = [round(sum(1 / spread[w] for w in sorted(words)), 9) for words in held]
+    worth = [round(sum(spread[w] ** -0.5 for w in sorted(words)), 9) for words in held]
     best = sorted((n for n in range(len(blocks)) if held[n]), key=lambda n: (-worth[n], n))
     # The start, the best places, what follows each of them, and then the page in order.
     order = [0, 1, *best, *(n + 1 for n in best), *range(len(blocks))]

@@ -219,3 +219,11 @@ def test_blocks_begin_with_a_sentence_so_that_no_not_is_cut_away():
     for part in words.split(GAP)[1:]:
         assert text[text.index(part) - 2] in ".!?"
     assert "does not stop by itself" in words
+
+
+def test_a_rare_word_finds_its_place_among_talk_on_the_same_subject():
+    talk = "A kettle needs cleaning. Water leaves scale in every kettle. "
+    deciding = "The Brimwell holds the chosen temperature for an hour. "
+    text = "Menu. Home. " * 80 + talk * 120 + deciding + talk * 60
+    job = "A kettle that keeps water at a chosen temperature for an hour"
+    assert deciding.strip() in extract(text, [job], limit=2400)
