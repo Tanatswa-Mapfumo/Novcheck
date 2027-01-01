@@ -40,7 +40,7 @@ This form, without the follow-up round, was read once more against the earlier o
 
 The Mac's first read (at bbcd7aa1): CONFORMING WITH FINDINGS, one minor, fixed: a linked folder on the way to the key file, or a file swapped between the look and the read, was not refused.
 
-After both reads the full core tests found one more: the note for the reader report was looked up inside the block that writes the report, so an error there would have cost any run its reader report, also one without this step, and a scoped run or one with a review-failure notice the whole job. No real run is known that could meet it; six tests with a made-up id did. It now has its own guard: without the step nothing is said; with it the report says that the record cannot be read, also where both the settings and the record are lost.
+After both reads the full core tests found one more: the note for the reader report was looked up inside the block that writes the report, so an error there would have cost any run its reader report, also one without this step, and a scoped run or one with a review-failure notice the whole job. No real run is known that could meet it; six tests with a made-up id did. It now has its own guard: a run without the step looks nothing up and says nothing; with it the report says that the record cannot be read, also where both the settings and the record are lost.
 
 ## Limits
 

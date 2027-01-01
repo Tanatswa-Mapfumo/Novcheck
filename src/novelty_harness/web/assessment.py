@@ -1534,16 +1534,17 @@ async def _run_with_clients(
                     )
                 except Exception:  # shown to the reader; the accepted job stays intact
                     background = BackgroundNotice(items=(), unreadable=True)
-                # ADR-152: what the patent step did; None for a run without it. A note that
-                # cannot be looked up costs no run its reader report.
-                try:
-                    patent_notice = load_patent_notice(
-                        data_dir, writer.assessment_dir(result.record.assessment_id)
-                    )
-                except Exception:
-                    patent_notice = None
-                if patent_notice is None and patent_requests is not None:
-                    patent_notice = PatentNotice(status="UNREADABLE")  # never left unsaid
+                # ADR-152: what the patent step did. A run without the step looks nothing up
+                # and says nothing; with it, a note that is lost is never left unsaid.
+                patent_notice = None
+                if patent_requests is not None:
+                    try:
+                        patent_notice = load_patent_notice(
+                            data_dir, writer.assessment_dir(result.record.assessment_id)
+                        )
+                    except Exception:  # costs no run its reader report
+                        patent_notice = None
+                    patent_notice = patent_notice or PatentNotice(status="UNREADABLE")
                 # ADR-121: a run under the scoped rule always names it, even when its
                 # list cannot be read (review M1); the rule comes from this run's own
                 # settings, which also sealed the scope.

@@ -23,18 +23,19 @@ class AcceptedResult(SimpleNamespace):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("step", "lost"), [(False, False), (True, False), (True, True)])
+@pytest.mark.parametrize("step", [False, True])
+@pytest.mark.parametrize("good_id", [False, True])
 async def test_the_reader_report_is_written_without_the_note(
-    tmp_path, monkeypatch, step, lost
+    tmp_path, monkeypatch, step, good_id
 ) -> None:
     async def accepted(**kwargs):
         # "assessment-1" is an id that no job folder can have: the folder's lookup refuses it.
         # With a good id the settings are lost, and the step's own record never was there.
-        if lost:
-            (tmp_path / "run-settings.json").unlink()
+        if good_id:
+            (tmp_path / "run-settings.json").unlink(missing_ok=True)
         return AcceptedResult(
             run_dir=tmp_path,
-            record=SimpleNamespace(assessment_id="asm_" + "1" * 32 if lost else "assessment-1"),
+            record=SimpleNamespace(assessment_id="asm_" + "1" * 32 if good_id else "assessment-1"),
             report=SimpleNamespace(
                 report_id="report-1", scope=SimpleNamespace(adjudication_id="p7frozen_x")
             ),
@@ -54,6 +55,8 @@ async def test_the_reader_report_is_written_without_the_note(
         "export_compiled_report": lambda *a, **k: (tmp_path / "j", tmp_path / "y", tmp_path / "m"),
         "export_reader_report": reader,
         "direct_match_notice": lambda *a: None,
+        # Without the step not even a note that is there reaches the reader.
+        **({} if step else {"load_patent_notice": lambda *a: PatentNotice(status="RAN")}),
     }.items():
         monkeypatch.setattr(assessment, name, stand_in)
     settings = AlphaSettings.model_validate(
