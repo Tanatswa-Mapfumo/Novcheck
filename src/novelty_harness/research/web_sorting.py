@@ -54,9 +54,10 @@ MOST_PRODUCTS: Final = 4  # a page; more are not asked for
 LEAST_QUOTE: Final = 20  # letters that say what the product does; wide ones count twice
 _NOT: Final = re.compile(
     r"(?<![^\W_])(?:not|no|never|nor|without|cannot|"
-    r"(?:is|are|was|were|do|does|did|wo|ca|could|would|should|has|have|had)n['\u2019]?t)"
+    r"(?:is|are|was|were|do|does|did|wo|ca|could|would|should|must|need|might|has|have|had)n['\u2019]?t)"
     r"(?:[\W_]+[^\W_]+){0,4}[\W_]*$"
 )
+_NOT_CHINESE: Final = re.compile("[不没沒未無无非].{0,3}$")
 
 Relation = Literal["SAME_JOB", "RELATED", "NOT_THIS", "CANNOT_TELL"]
 PageKind = Literal["MAKER", "SHOP", "LIST", "NEWS", "OTHER"]
@@ -265,6 +266,7 @@ def passage_stands(
     clause, turns its meaning round, so then it does not hold. A passage that begins with
     the product's name stands for itself."""
     words, named = words_of(quote), words_of(name)
+    begins = words[1:] if words[:1] in (["the"], ["a"], ["an"]) else words
     if not words:
         return "NO"
     wanted = re.compile(f"(?<!{LETTER})" + r"[\W_]+".join(words) + f"(?!{LETTER})")
@@ -273,7 +275,8 @@ def passage_stands(
         text = plain(stretch).casefold()
         for match in wanted.finditer(text):
             clause = re.split(r"[.!?,;:]\s|[。！？，]|\bbut\b", text[: match.start()])[-1]
-            if (named and words[: len(named)] == named) or not _NOT.search(clause):
+            against = _NOT.search(clause) or _NOT_CHINESE.search(clause)
+            if (named and begins[: len(named)] == named) or not against:
                 return "YES"
             answer = "AFTER_A_NOT"
     return answer

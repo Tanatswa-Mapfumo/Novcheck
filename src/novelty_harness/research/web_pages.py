@@ -31,7 +31,8 @@ _DOI: Final = re.compile(
     r"(?:(?:https?://)?(?:dx\.|www\.)?doi\.org/|doi[:\s]*)?(10\.\d{4,9})\s*/\s*(\S+?)(?:(?<=\d)v\d+)?"
 )
 _PATENT_WORDS: Final = re.compile(
-    r"https?://patents\.google\.com/patent/|/en$|\b(?:patent|application|publication|pub|no)\b"
+    r"(?:https?://)?patents\.google\.com/patent/|/[a-z]{2}$|"
+    r"\b(?:patent|pat|application|publication|pub|number|no)\b"
 )
 _PATENT: Final = re.compile(r"([a-z]{2})(d|re|pp|h)?(\d{5,13})(?:[a-z]\d?)?")
 _APART: Final = r"[\s,./'\u2019-]{0,3}"  # what may stand between the digits of a patent
@@ -68,13 +69,16 @@ def stem(word: str) -> str:
 def _number_pattern(listed: str) -> str:
     """How one listed number may stand in a page. Where in doubt it finds too much. An entry
     that is not exactly one known number is refused."""
-    text = decoded(listed).strip()
-    arxiv = _ARXIV.fullmatch(text.removeprefix("https://doi.org/").removeprefix("10.48550/"))
+    text = decoded(listed).strip(" /.,;")
+    doi = _DOI.fullmatch(text)
+    if doi and doi[1] == "10.48550":
+        text, doi = doi[2], None
+    arxiv = _ARXIV.fullmatch(text)
     if arxiv and arxiv[1]:
         return rf"(?<![\d.]){re.escape(arxiv[1])}(?!\d)"
     if arxiv:
         return rf"(?<![a-z-]){re.escape(arxiv[2])}(?:\.[a-z]{{2}})?/{arxiv[3]}(?!\d)"
-    if (doi := _DOI.fullmatch(text)) and not re.search(r"10\.\d{4,9}/", doi[2]):
+    if doi and not re.search(r"10\.\d{4,9}/|,", doi[2]):
         whole = rf"{re.escape(doi[1])}\s*/\s*{re.escape(doi[2])}"
         # Publishers' addresses often hold only the part after the slash.
         alone = len(doi[2]) >= 8 and any(c.isdigit() for c in doi[2])
@@ -87,21 +91,26 @@ def _number_pattern(listed: str) -> str:
 
 
 def _patent_pattern(country: str, kind: str, digits: str) -> str:
+    """The number as printed, and without its leading zeros. A short one could be any price
+    or count, so it needs its country or its zeros in front."""
+
     def spelled(part: str) -> str:
         return _APART.join(part)
 
     year = ""
-    if country == "us" and not kind and len(digits) == 11:
-        year, digits = digits[:4], digits[4:]
-    elif country == "wo" and len(digits) == 10:
+    if country == "wo" and len(digits) == 7:  # as printed before 2002: WO 99/12345
+        digits = ("19" if digits[0] in "789" else "20") + digits
+    if (country, len(digits)) == ("us", 11) or country == "wo" and len(digits) in {9, 10}:
         year, digits = digits[:4], digits[4:]
     short = digits.lstrip("0")
-    number = f"0*{spelled(short)}" if len(short) >= 4 or not year else spelled(digits)
-    if year:
-        early = f"(?:{year[:2]})?" if country == "wo" else year[:2]
-        number = rf"{early}{year[2:]}{_APART}{number}"
-    before = rf"{kind}{_APART}" if kind else r"(?<!\d)"
-    return rf"{before}{number}(?!\d)"
+    named = rf"(?<![a-z]){country}{_APART}{kind}"
+    if kind:
+        return rf"(?:(?<![a-z]){kind}|{named}){_APART}0*{spelled(short)}(?!\d)"
+    early = rf"(?:{year[:2]})?{year[2:]}{_APART}" if year else ""
+    forms = [rf"{named}{_APART}{early}0*{spelled(short)}", rf"(?<!\d){spelled(year + digits)}"]
+    if len(short) >= 6:
+        forms.append(rf"(?<!\d){year}{_APART if year else ''}0*{spelled(short)}")
+    return f"(?:{'|'.join(forms)})(?!\\d)"
 
 
 def _title_words(text: str) -> str:

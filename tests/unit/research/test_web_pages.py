@@ -94,6 +94,7 @@ def test_the_ideas_own_source_is_left_out(more):
         (["US10123456 US10123457"], ["One two three four"]),
         (["10.5555/abc.12, 10.5555/abc.13"], ["One two three four"]),
         (["https://nature.example/articles/s41586"], ["One two three four"]),
+        (["10.5555/abc.12,US10123456"], ["One two three four"]),
         (["W2741809807"], ["One two three four"]),
         ([], ["Smart pump"]),
         ([], [""]),
@@ -162,6 +163,17 @@ def test_a_page_cannot_bring_the_gap_sign_itself():
         ("https://www.arxiv.org/html/2101.01234v2", "arXiv 2101.01234"),
         ("math/0211159", "math.DG/0211159"),
         ("DOI: 10.5555/abc.12", "10.5555 / abc.12"),
+        ("doi:10.48550/arXiv.2101.01234", "arxiv.org/abs/2101.01234"),
+        ("http://dx.doi.org/10.48550/arXiv.2101.01234", "arxiv.org/abs/2101.01234"),
+        ("https://doi.org/10.5555/abc.12/", "10.5555/abc.12"),
+        ("10.5555/abc.12.", "10.5555/abc.12"),
+        ("https://arxiv.org/abs/2101.01234/", "arXiv:2101.01234"),
+        ("patents.google.com/patent/US10123456B2/de", "US10123456"),
+        ("US Pat. number 10,123,456", "US10123456"),
+        ("WO 99/12345", "WO1999012345"),
+        ("WO2000001234", "WO 00/01234"),
+        ("EP0001234", "EP 0 001 234 A1"),
+        ("EP0001234", "EP 1234"),
         ("10.1101/2020.01.02.123456v1", "10.1101/2020.01.02.123456v2.full"),
     ],
 )
@@ -169,6 +181,21 @@ def test_a_listed_number_is_found_in_the_ways_pages_write_it(listed, stands):
     own = Exclusions.of([listed], ["One two three four"])
     assert own.name(f"see {stands} there")
     assert not own.name("see 2101.012345, 12101.01234, US101234567, EP12345678, 10.1038/s41586-0")
+
+
+@pytest.mark.parametrize(
+    ("listed", "ordinary"),
+    [
+        ("EP0001234", "costs 1,234 euros"),
+        ("EP0012345", "zip 12345"),
+        ("USRE45123", "there are 45,123 birds"),
+        ("WO2000001234", "5.00 1234"),
+        ("WO2020001234", "in 2020, 1,234 sold"),
+        ("US20190123456", "sold 123456 in 2019"),
+    ],
+)
+def test_ordinary_pages_do_not_vanish(listed, ordinary):
+    assert not Exclusions.of([listed], ["One two three four"]).name(ordinary)
 
 
 @pytest.mark.parametrize(

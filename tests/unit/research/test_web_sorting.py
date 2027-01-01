@@ -87,6 +87,8 @@ def test_makers_with_the_same_first_word_are_one():
         ("cordless pump", "A cordless pump.", False),
         ("Cordless Pump", "Our cordless pump. Cordless pump!", False),
         ("Cordless pump", "Cordless pump for bikes.", False),
+        ("Cordless pump", "Cordless pump | Cordless pump for bikes.", False),
+        ("The bike pump", "The bike pump is red. The bike pump is light.", False),
         ("Halt", "The new Halt is here.", True),
         ("Gramwood", "Gramwood is a board. Gramwood wipes clean.", True),
         ("Strada Halt", "Strada Halt is here.", True),
@@ -161,6 +163,7 @@ def test_a_passage_cannot_cross_left_out_text():
         ("With Halt you can set it and it stops by itself", "set it and it stops by itself"),
         ("Halt won awards and stops by itself at pressure", "stops by itself at pressure"),
         ("Without an app Halt stops by itself when full", "Halt stops by itself when full"),
+        ("Without an app the Halt stops by itself when full", "the Halt stops by itself when full"),
         ("Halt泵达到设定胎压时会自动停止充气非常方便", "达到设定胎压时会自动停止充气"),
         ("Not cheap, but Halt stops by itself when full", "Halt stops by itself when full"),
     ],
@@ -174,11 +177,20 @@ def test_a_passage_may_stand_in_the_title():
     assert checked(says(quote="the pump that knows when to stop"), read(title=title)).products
 
 
-@pytest.mark.parametrize("no", ["does not", "doesn't", "doesn\u2019t", "can't", "won't", "cannot"])
+@pytest.mark.parametrize(
+    "no", ["does not", "doesn't", "doesn\u2019t", "can't", "won't", "cannot", "mustn't"]
+)
 def test_a_passage_cut_from_after_a_not_does_not_hold(no):
     page = read(f"Strada Halt {no} stop by itself, so keep an eye on the gauge.")
     pair = checked(says(quote="stop by itself, so keep an eye on the gauge"), page)
     assert pair.relation == "CANNOT_TELL" and "not" in (pair.lowered or "")
+
+
+def test_a_chinese_not_just_before_the_passage_counts():
+    page = read("Halt 达到设定胎压时不会自动停止充气并发出提示音")
+    assert (
+        checked(says(name="Halt", quote="自动停止充气并发出提示音"), page).relation == "CANNOT_TELL"
+    )
 
 
 def test_a_shop_given_as_the_maker_is_left_out():

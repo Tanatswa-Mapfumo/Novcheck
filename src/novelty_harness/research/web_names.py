@@ -37,20 +37,21 @@ def is_only(name: str, phrases: Iterable[str]) -> bool:
 
 def looks_like_a_name(name: str, text: str) -> bool:
     """False for common words, as the page writes them: in lower case anywhere, or several
-    words with a capital only where they begin a sentence ("Cordless pump"). Brands written
+    words of which only the first has a capital, and only where it begins a sentence
+    ("Cordless pump"). Brands written
     in lower case are lost to the count, not to the reader. Scripts without capitals pass."""
     parts = [re.escape(word) for word in plain(name).split()]
     page = plain(text)
     found = list(re.finditer(rf"(?<!{LETTER}){' '.join(parts)}(?!{LETTER})", page, re.IGNORECASE))
+    beginnings = 0
     for match in found:
         words = match[0].split()
         if match[0] == match[0].casefold() and match[0] != match[0].upper():
             return False
         if len(words) > 1 and not any(c.isupper() or c.isdigit() for w in words[1:] for c in w):
             begins = re.search(r"(?:^|[.!?:|]\s+)$", page[: match.start()]) is not None
-            if begins and len(found) == 1 and words[0][1:] == words[0][1:].casefold():
-                return False
-    return True
+            beginnings += begins and words[0][1:] == words[0][1:].casefold()
+    return not found or beginnings < len(found)
 
 
 def same_name(one: str, other: str, beside: Iterable[str] = ()) -> bool:

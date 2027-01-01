@@ -36,6 +36,6 @@ The step (`web-step-v1`) with its turns, time and record; the call that writes t
 - A page's claim is not checked. A maker may promise more than the product does.
 - At most 120 pages mean four calls and two more, not the two calls planned on 30 December. 120 pages of 1,200 letters is a guess until the page lengths of the live check are known.
 - A product whose real name is made only of common words of the search is lost.
-- Counting as few as possible can join two different products. And one product or maker with two quite different names ("HP", "Hewlett-Packard"), or a common phrase written in capitals, still counts twice. So the report should say "pages name at least N".
+- Counting as few as possible can join two different products. And one product or maker with two quite different names ("HP" and "Hewlett-Packard", "Märklin" and "Maerklin"), or a common phrase written in capitals, still counts twice. So the report should say "pages name at least N".
 - A "not" inside the passage, further away or in another language is the sorter's to see. In a very long sentence, left-out text can take a "not" away.
-- An error that ends the calls early keeps what was answered and is named in the result.
+- An error that ends the calls early keeps what was answered and is named in the result (`broke_off`). The step must read it: a spent budget ends the calls the same way.
