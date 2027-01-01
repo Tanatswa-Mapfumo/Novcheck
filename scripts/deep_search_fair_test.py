@@ -137,6 +137,7 @@ LOOKUP, MEANING, WORDS, PAGE_CHECK, OWN = (
     "today's arm",
 )
 START = datetime(2027, 1, 1, tzinfo=UTC)  # the arm's clock: no answer depends on the hour
+RULING = "WAITS FOR A RULING"  # this script was changed after the inputs were fixed
 Refused = base.Refused
 
 
@@ -874,15 +875,11 @@ def verdict(
         "marks": marks,
         "mark_2_says_nothing": compared == (0, 0),
         "test_passed": passed,
-        "B1": "WAITS FOR A RULING"
-        if repaired
-        else "HOLDS"
-        if passed and compared[1]
-        else "DOES NOT HOLD",
+        "B1": RULING if repaired else "HOLDS" if passed and compared[1] else "DOES NOT HOLD",
         "k": k,
         "kept_for_k_0_to_4": [sum(row) for row in by_k],
         "compared_for_k_0_to_4": [sum(row) for row in for_each_k("known_compared")],
-        "B2": condition_b2(by_k, today, k),
+        "B2": RULING if repaired else condition_b2(by_k, today, k),
         "B2_waits_for_a_ruling": k > 2,
         "ideas": {
             name: {

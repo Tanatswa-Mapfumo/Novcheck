@@ -469,6 +469,7 @@ def test_a_repaired_script_passes_nothing() -> None:
     rows = made_up([0, 0], [2, 2])
     said = script.verdict(rows, {"D01": 13, "D02": 13}, k=2, repeat=True, repaired=True)
     assert set(said["marks"].values()) == {"PASS"} and said["test_passed"] is False
+    assert said["B1"] == said["B2"] == script.RULING
 
 
 @pytest.mark.parametrize(
