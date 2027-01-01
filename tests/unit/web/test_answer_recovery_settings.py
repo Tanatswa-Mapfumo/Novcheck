@@ -54,3 +54,21 @@ def test_preflight_lists_the_rules_only_when_named(tmp_path):
     assert by_name(checks)["answer_recovery"].ok
     overlay = facts["effective_overlay"]
     assert overlay[live_smoke.ANSWER_RECOVERY_KEY] == ",".join(sorted(ANSWER_RECOVERY_RULES))
+
+
+def test_the_kit_checks_the_decoder_only_under_the_time_limit_rule(tmp_path, monkeypatch):
+    """ADR-145 F3: the pre-flight (the dry run included) checks httpx's decoder."""
+    import httpx
+
+    plain, _ = live_smoke.preflight(namespace(tmp_path))
+    assert "call_time_limit_decoder" not in by_name(plain)
+    other, _ = live_smoke.preflight(
+        namespace(tmp_path, answer_recovery=["duplicate-keys-identical-v1"])
+    )
+    assert "call_time_limit_decoder" not in by_name(other)
+    named = namespace(tmp_path, answer_recovery=["call-time-limit-v1"])
+    checks, _ = live_smoke.preflight(named)
+    assert by_name(checks)["call_time_limit_decoder"].ok
+    monkeypatch.delattr(httpx.Response, "_get_content_decoder")
+    checks, _ = live_smoke.preflight(named)
+    assert not by_name(checks)["call_time_limit_decoder"].ok

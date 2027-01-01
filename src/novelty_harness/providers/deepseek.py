@@ -290,9 +290,10 @@ def _stream_completion(data: bytes, secret: str) -> dict[str, object]:
 # ADR-085: the fixed wait before the one transport resend (reference profile).
 TRANSPORT_RETRY_WAIT_SECONDS = 20.0
 
-# ADR-145 (call-time-limit-v1): the wall-clock limit on one dispatch of a Phase 1 to 6
-# task (1.5 times the slowest recorded success, 395 s). Phase 7 ("phase7_...") and
-# Phase 8 ("phase8-...") tasks are measured, not limited, until their own figure is set.
+# ADR-145 (call-time-limit-v1): the limit on one dispatch of a Phase 1 to 6 task (1.5
+# times the slowest recorded success, 395 s), read on the monotonic clock, so awake time
+# only. Phase 7 ("phase7_...") and Phase 8 ("phase8-...") tasks are measured, not
+# limited, until their own figure is set.
 CALL_TIME_LIMIT_SECONDS = 600.0
 CALL_TIME_LIMIT = "DEEPSEEK_CALL_TIME_LIMIT"
 

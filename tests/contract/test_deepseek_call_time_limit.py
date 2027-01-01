@@ -258,46 +258,118 @@ async def test_another_timeout_error_is_not_a_trip():
         await run(fast, hooks=[hook])
 
 
-# Every task name the code sends, found by reading the source: literal names, and each
-# computed name at the one place that builds it. A new literal, or a name built in a new
-# place, fails this test until its side (limited or timed only) is decided here.
+# Every task name the code sends, found by reading the source: each SemanticTaskSpec
+# name, each task_name= and each generate_structured(task=...). A literal is read as
+# is, a module constant by its value, a local variable by its assignments in the same
+# function, and a function parameter is a name chosen by the caller (whose own call is
+# read in turn). A computed name is accepted only at a place this list knows, so a new
+# task, or a name built in a new way, fails this test until its side is decided here.
 _BUILT_NAMES = {
     "'decompose_' + strategy": {"decompose_a", "decompose_b"},
-    "VERIFIER_TASK": {"verify_support"},
-    "MAPPER_TASK": {"map_evidence"},
     "'phase8-' + configuration.role.value.lower()": {"phase8-<role>"},
     "'phase8-' + role.value.lower()": {"phase8-<role>"},
+    # The Phase 7 batch names come from the method registry's task_name= literals.
+    "batch_method_for(self.role, configuration.prompt_version)": {"phase7_batch_<role>"},
 }
-_PASSED_THROUGH = {"task", "spec.task_name"}  # a name chosen elsewhere and passed on
+_CHOSEN_ELSEWHERE = {"spec.task_name"}  # a spec's own name, read where the spec is built
+
+
+def _task_args(node: ast.Call) -> list[ast.expr]:
+    called = getattr(node.func, "id", getattr(node.func, "attr", ""))
+    found = [k.value for k in node.keywords if k.arg == "task_name"]
+    if called == "SemanticTaskSpec" and node.args:
+        found.append(node.args[0])
+    if called == "generate_structured":
+        found += [k.value for k in node.keywords if k.arg == "task"]
+    return found
+
+
+def _names(expr, func, consts, where) -> set[str]:
+    text = ast.unparse(expr)
+    if isinstance(expr, ast.Constant) and isinstance(expr.value, str):
+        return {expr.value}
+    if isinstance(expr, ast.JoinedStr):  # f-strings: only Phase 8's role names
+        assert text.startswith("f'phase8-"), f"{where} {text}"
+        return {"phase8-<role>"}
+    if text in _BUILT_NAMES:
+        return _BUILT_NAMES[text]
+    if text in _CHOSEN_ELSEWHERE:
+        return set()
+    if isinstance(expr, ast.Name):
+        if func is not None:
+            params = {
+                a.arg for a in (*func.args.posonlyargs, *func.args.args, *func.args.kwonlyargs)
+            }
+            found: set[str] = set()
+            assigned = False
+            for node in ast.walk(func):
+                if not isinstance(node, ast.Assign):
+                    continue
+                for target in node.targets:
+                    if isinstance(target, ast.Name) and target.id == expr.id:
+                        assigned = True
+                        found |= _names(node.value, func, consts, where)
+                    elif isinstance(target, ast.Tuple) and any(
+                        isinstance(e, ast.Name) and e.id == expr.id for e in target.elts
+                    ):
+                        assigned = True
+                        found |= _names(node.value, func, consts, where)
+            if assigned:
+                return found
+            if expr.id in params:
+                return set()  # the caller's name: read at the caller's own call
+        if expr.id in consts:
+            return {consts[expr.id]}
+    raise AssertionError(f"{where} builds a task name ADR-145 has not placed: {text}")
 
 
 def _sent_task_names() -> set[str]:
     root = Path(deepseek.__file__).resolve().parents[1]
     names: set[str] = set()
     for path in sorted(root.rglob("*.py")):
-        for node in ast.walk(ast.parse(path.read_text())):
+        tree = ast.parse(path.read_text())
+        consts = {
+            t.id: n.value.value
+            for n in tree.body
+            if isinstance(n, ast.Assign)
+            and isinstance(n.value, ast.Constant)
+            and isinstance(n.value.value, str)
+            for t in n.targets
+            if isinstance(t, ast.Name)
+        }
+        funcs = [
+            n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+        ]
+        for node in ast.walk(tree):
             if not isinstance(node, ast.Call):
                 continue
-            called = getattr(node.func, "id", getattr(node.func, "attr", ""))
-            arg = next((k.value for k in node.keywords if k.arg == "task_name"), None)
-            if called == "SemanticTaskSpec" and node.args:
-                arg = node.args[0]
-            if arg is None:
-                continue
-            if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
-                names.add(arg.value)
-                continue
-            if isinstance(arg, ast.JoinedStr):  # f-strings: only Phase 8's role names
-                text = ast.unparse(arg)
-                assert text.startswith("f'phase8-"), f"{path}:{node.lineno} {text}"
-                names.add("phase8-<role>")
-                continue
-            text = ast.unparse(arg)
-            assert text in _BUILT_NAMES or text in _PASSED_THROUGH, (
-                f"{path}:{node.lineno} builds a task name ADR-145 has not placed: {text}"
-            )
-            names |= _BUILT_NAMES.get(text, set())
+            for arg in _task_args(node):
+                func = min(
+                    (f for f in funcs if f.lineno <= node.lineno <= (f.end_lineno or f.lineno)),
+                    key=lambda f: (f.end_lineno or f.lineno) - f.lineno,
+                    default=None,
+                )
+                names |= _names(arg, func, consts, f"{path}:{node.lineno}")
+    names.discard("phase7_batch_<role>")  # its real names are task_name= literals
     return names
+
+
+def test_the_task_scan_finds_a_new_name_however_it_is_built(tmp_path, monkeypatch):
+    bad = tmp_path / "novelty_harness" / "providers"
+    bad.mkdir(parents=True)
+    (bad / "deepseek.py").write_text("")
+    cases = [
+        "async def f(p):\n    await p.generate_structured(task='new_step', schema={})\n",
+        "def f():\n    task = 'new_step'\n    return SemanticTaskSpec(task, 'v', M)\n",
+        "NEW = 'new_step'\ndef f():\n    return SemanticTaskSpec(NEW, 'v', M)\n",
+    ]
+    for code in cases:
+        (bad.parent / "m.py").write_text(code)
+        monkeypatch.setattr(deepseek, "__file__", str(bad / "deepseek.py"))
+        assert "new_step" in _sent_task_names()
+    (bad.parent / "m.py").write_text("def f(x):\n    return SemanticTaskSpec(x.name(), 'v', M)\n")
+    with pytest.raises(AssertionError, match="has not placed"):
+        _sent_task_names()
 
 
 def test_every_task_the_code_sends_is_placed_on_one_side():
