@@ -1,6 +1,6 @@
 # ADR-147: The two readings' whole-idea combinations become one target
 
-- Status: **Proposed**. Built at 0 paid calls on the build thread's ruling of 1 January 2027 (about 21:14 UTC, item T1 of the typed batch's findings). A verdict rule, off by default; without it every request and record is byte-identical. It needs the cloud's separate review, the Mac's read and Tanatswa's card before use.
+- Status: **Parked** (build thread ruling, 1 January 2027, about 21:50 UTC): not carried in the next batch; the ref stays. Reasons under "Parked" below. Built at 0 paid calls on the build thread's ruling of 1 January 2027 (about 21:14 UTC, item T1 of the typed batch's findings). A verdict rule, off by default; without it every request and record is byte-identical.
 - Ref: `claude/v11-whole-idea-fold`, on ADR-146's tip `claude/v11-reask-faults` (0316110d).
 - Rule name (verdict rule, named by the approval record under `verdict_rules`): `whole-idea-fold-v1`. It needs `typed-decomposition-v1` (ADR-140); the settings, the disagreement scope and the live-smoke kit refuse it alone.
 - Date: 1 January 2027.
@@ -49,6 +49,17 @@ The rule alone does not bring the two longest samples under the limit of 8 (9 to
 - Limit (finding 3): like `typed-decomposition-v1`, the rule's dependency is refused by the settings, the disagreement scope and the kit, not by the adjudication port's own pair checks; with a decomposition scope other than part-scope-v3 the rule is named but has no effect, as for the typed decomposition itself.
 - The joined combination carries the first reading's wording; the second reading's statement survives as a quote, not as a statement.
 - It touches the verdict path (the construction and the lost-combination check), so it needs both reviews and Tanatswa's card, and a paid batch before it is adopted.
+
+## Parked
+
+Checked before building further, on the build thread's two questions:
+
+1. Which target a recorded combination disagreement blocks: it holds. Reconciliation keys a combination disagreement by the two readings' mapped member set, and the disagreement scope gives it reach over every graph combination with exactly those members; when both whole ideas map to the same members, the folded combination has that set, so the item blocks the folded target, never nothing and never every target.
+2. That no judge or gate reads the union of both readings' links as agreement: it does NOT hold. The folded combination's links are the configuration its comparison profile carries (`build_combination_comparison_profile`), which the evidence mapping, the judges and gate D read. When the two whole ideas map to the same members, a link difference is recorded and blocks the target; but when they map to different members, reconciliation never compares them, and the fold gives one target that asks a source to show every member and link of both readings, with nothing recorded. That makes "exists" harder to reach and leans toward "new".
+
+On the typed batch's pack (Rule 5 on), the two whole ideas map to the same members in 2 samples (links equal in one, 1 against 0 in the other) and to different members in 4 (02, 07, 09, 10); no combination disagreement is recorded in any sample.
+
+Options weighed: recording an item on the folded target whenever the sources' members or links differ is safe, but would hold the whole-idea target in 4 of 5 folded samples, which is worse than today's two decided targets; folding only when members and links are equal is safe but gains nothing on the pack. The rule also rescues no frozen mark: D10 stays above 8 targets, and D02's finish-check refusal is not a mark. The members differ because the readings' parts were not aligned, so the cure is upstream, in the alignment (the next item, T2).
 
 ## Tests
 
