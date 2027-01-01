@@ -57,7 +57,10 @@ def main(argv: list[str]) -> int:
         repo = SqlAlchemyEvidenceGraphRepository(db)
         report = repo.load_compiled_report(assessment_id, report_id=report_id)
         view = repo.load_phase6_assessment(report.scope.assessment_id, snapshot_id=snapshot_id)
-        chart = element_chart_from_view(view)
+        context = repo.load_phase7_context(
+            report.scope.assessment_id, context_id=report.scope.assessment_context_id
+        )
+        chart = element_chart_from_view(view, context.manifest.mcu_graph)
         plain = render_reader_report(report)
         selected_none = render_reader_report(report, element_chart=None)
         with_chart = render_reader_report(report, element_chart=chart)

@@ -17,10 +17,13 @@ from novelty_harness.reporting.element_chart import (
     TargetChart,
     build_element_chart,
     chart_counts,
+    code,
     evidence_lines,
     excerpt,
     finding_sentence,
     inert,
+    names_from_graph,
+    sentences,
     summary_lines,
 )
 from tests.unit.reporting.test_ir import build_ir, compiled_shape
@@ -53,7 +56,10 @@ def _item(
     )
     passages = (
         NS(
-            passage_id=f"psg_{source}", text=f"quote *from* {source}", access_state=NS(value=access)
+            passage_id=f"psg_{source}",
+            text=f"quote *from* {source}",
+            access_state=NS(value=access),
+            attestation=NS(),
         ),
     )
     records = tuple(
@@ -72,7 +78,8 @@ def _item(
         proposition=NS(commitments=commitments),
         bundle=NS(passages=passages),
         verification=verification,
-        source=NS(canonical_title=f"Title {source}"),
+        source=NS(canonical_title=f"Title {source}", source_type="PAPER"),
+        edge=NS(chronology=NS(state="PREDATES_CUTOFF")),
     )
     return NS(
         comparison=NS(comparison=NS(mcu_id=target, source_id=source, chain=chain)),
@@ -121,7 +128,12 @@ def test_not_shown_needs_complete_context_in_every_source():
         _item("mcu_a", "src_1", missing), _item("mcu_a", "src_2", missing, complete=False)
     )
     assert truncated.rows[1].cells[1].state == CellState.CANNOT_TELL
-    assert truncated.finding == Finding.CANNOT_TELL
+    # H3: the truncated source is left out of the finding, and the sentence says so.
+    assert not truncated.columns[1].counted
+    assert truncated.finding == Finding.NOT_SHOWN
+    assert "1 compared source left out of this finding (the compared text is not complete)" in (
+        finding_sentence(truncated)
+    )
 
 
 def test_contradicted_is_its_own_mark_and_counts_as_not_shown():
@@ -151,8 +163,44 @@ def test_repeated_source_is_ordered_and_counted_once():
         item.comparison.comparison.chain.verification.verification_id = vid
     for order in ((first, second), (second, first)):
         chart = _one(*order)
-        assert chart.rows[0].cells[0].state == CellState.SHOWN  # c1 first, whatever the input
-        assert "Across 1 compared source " in finding_sentence(chart)
+        # H2: one column a source; its comparisons disagree on the mechanism.
+        assert len(chart.columns) == 1 and chart.columns[0].comparisons == 2
+        assert chart.rows[0].cells[0].state == CellState.CANNOT_TELL
+        assert chart.rows[1].cells[0].state == CellState.SHOWN
+        assert chart.finding == Finding.CANNOT_TELL
+        assert finding_sentence(chart).startswith("The one compared abstract cannot tell")
+
+
+def test_two_halves_of_one_source_are_not_pieces_spread():
+    first = _item("mcu_a", "src_1", {**ALL, "mech": "NOT_SUPPORTED"})
+    second = _item("mcu_a", "src_1", {**ALL, "feat:1": "NOT_SUPPORTED"})
+    second.comparison.comparison.chain.verification.verification_id = "v2"
+    chart = _one(first, second)
+    assert chart.finding != Finding.PIECES_SPREAD
+    assert "not together" not in finding_sentence(chart)
+
+
+def test_a_late_source_is_left_out_and_named():
+    late = _item("mcu_a", "src_2", ALL)
+    late.comparison.comparison.chain.edge.chronology.state = "POSTDATES_CUTOFF"
+    chart = _one(_item("mcu_a", "src_1", {**ALL, "mech": "NOT_SUPPORTED"}), late)
+    assert chart.shows_all() == ()
+    assert chart.finding == Finding.NOT_SHOWN
+    sentence = finding_sentence(chart)
+    assert sentence.startswith("The one compared abstract does not show every stated element.")
+    assert "left out of this finding (not dated before the cut-off)" in sentence
+    assert "A source left out of this finding shows every stated element." in sentence
+    only_late = _one(late)
+    assert only_late.finding == Finding.CANNOT_TELL
+    assert finding_sentence(only_late).startswith("No compared source can be counted")
+
+
+def test_an_unattested_passage_is_left_out():
+    item = _item("mcu_a", "src_1", ALL)
+    item.comparison.comparison.chain.bundle.passages[0].attestation = None
+    chart = _one(item)
+    assert chart.columns[0].not_counted == "a compared passage is not attested"
+    assert chart.finding == Finding.CANNOT_TELL
 
 
 def test_supported_without_a_passage_cannot_tell():
@@ -234,7 +282,49 @@ def test_excerpt_is_the_sentence_with_most_element_words():
     assert excerpt(passage, "pump") == "A valve closes the pump line."  # earliest on a tie
     assert excerpt(passage, "gear shaft") is None
     assert excerpt(passage, "") is None
-    assert excerpt("No full stop at the end", "full stop") == "No full stop at the end"
+    assert excerpt("The full stop is missing here", "full stop") == "The full stop is missing here"
+
+
+def test_sentences_split_only_at_a_safe_boundary():
+    text = (
+        "Flow rose 3.5 fold with the heated sensor array. We used a valve, e.g. a ball "
+        "valve. See Fig. 2 and U.S. Patent data of Smith et al. Then it worked! Done here."
+    )
+    parts = sentences(text)
+    assert parts[0] == "Flow rose 3.5 fold with the heated sensor array."
+    assert parts[1] == "We used a valve, e.g. a ball valve."
+    assert all(p in text for p in parts)  # exact slices
+    assert not any(p.startswith(("5 fold", "2 and", "Patent")) for p in parts)
+
+
+def test_a_negated_sentence_is_never_quoted():
+    passage = "A heated sensor array was not used. The heated sensor array was cheap."
+    assert excerpt(passage, "heated sensor array") == "The heated sensor array was cheap."
+    assert excerpt("The sensor isn't heated.", "sensor heated") is None
+    assert excerpt("A heated sensor array was not used.", "heated sensor array") is None
+
+
+def test_link_names_resolve_from_the_sealed_decomposition_on_typed_ids():
+    graph = NS(
+        mcus=(
+            NS(
+                mcu_id="mcu_p1",
+                label="Pump",
+                features=(NS(feature_id="behaviour:A:p1:0", concept="runs on demand"),),
+            ),
+        ),
+        combinations=(
+            NS(
+                combination_id="comb_whole_A",
+                label="Whole device",
+                features=(NS(feature_id="wrap:A:link:x:0", concept="valve opens pump line"),),
+            ),
+        ),
+    )
+    names = names_from_graph(graph)
+    assert names["behaviour:A:p1:0"] == "runs on demand"
+    assert names["wrap:A:link:x:0"] == "valve opens pump line"
+    assert names["mcu_p1"] == "Pump"
 
 
 def test_link_rows_name_their_features():
@@ -309,6 +399,11 @@ def test_arrangement_name_once_and_members_nested():
     )
 
 
+def test_ids_cannot_end_their_code_span():
+    assert code("psg_1") == "`psg_1`"
+    assert code("a`b") == "a\\`b"
+
+
 def test_recorded_text_is_inert():
     assert inert("a [link](x) *b* <i>") == r"a \[link\](x) \*b\* \<i\>"
     chart = _one(_item("mcu_a", "src_1", ALL))
@@ -374,7 +469,7 @@ def test_chart_adds_lines_only_and_revalidates(report_shape):
         assert {tag for tag, *_ in ops} <= {"equal", "insert"}
     assert "## What the compared sources show, element by element" in charted.summary
     assert "it does not change any verdict above" in charted.summary
-    assert "Closest compared source: A title (abstract)." in charted.summary
+    assert "  - Compared source: A title (abstract)." in charted.summary
     assert 'mechanism "the mechanism": shown. "The mechanism shown in words."' in charted.summary
     assert "the earliest on a tie, quoted exactly" in charted.summary
     assert 'purpose "the purpose": not shown.' in charted.summary
