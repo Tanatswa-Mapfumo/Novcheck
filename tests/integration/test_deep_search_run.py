@@ -136,12 +136,18 @@ async def test_only_text_searches_take_the_set_size() -> None:
 
 
 async def test_small_pages_and_few_results_keep_all() -> None:
-    result, requests, _ = await deep_run(
-        units=UNITS[:1], families=FAMILIES[:1], deep_search=DeepSearch(results_per_request=5)
+    result, requests, sink = await deep_run(
+        units=UNITS[:1],
+        families=FAMILIES[:1],
+        limits=LIMITS.model_copy(update={"max_retrieved_documents": 1000}),
+        deep_search=DeepSearch(results_per_request=5),
     )
     first = [r for r in requests if "search" in r.url.params or "rows" in r.url.params]
     assert {r.url.params.get("per_page", r.url.params.get("rows")) for r in first} == {"5"}
-    assert not any("kept" in str(s) for s in result.stop_assessments)
+    (chosen,) = [e for e in sink.events if e.reason_code == "DEEP_SEARCH_SELECTION"]
+    record = chosen.data["artifact"]
+    assert record["kept_works"] == record["fetched_works"] > 5
+    assert result.budget_usage.retrieved_documents == record["kept_works"]
 
 
 async def test_it_needs_a_document_limit() -> None:
