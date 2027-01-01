@@ -1129,6 +1129,8 @@ async def _run_with_clients(
             decomposition_unreadable_retry=(
                 "decomposition-unreadable-retry-v1" in settings.answer_recovery_names
             ),
+            # ADR-142 (opt-in): a v4 part-scope re-ask keeps questions and quotes.
+            scope_kept="scope-retention-questions-quotes-v1" in settings.answer_recovery_names,
         )
         runners.append(understanding_runner)
         prepared = await PreparedUnderstanding.prepare(
