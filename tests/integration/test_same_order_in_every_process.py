@@ -6,8 +6,9 @@ order reaches a request on the way makes them differ.
 
 Covered: every request of the recorded reference run, from the first understanding step to
 the last judge, and every search request. Not covered: the report's model steps, retries and
-re-asks the recording does not need, the typed decomposition, follow-up research, and sets
-that hold at most one thing in this recording.
+re-asks the recording does not need, the typed decomposition, follow-up research, the older
+profile legacy-v1 (its judges' packet still shows sets in their own order), and sets that
+hold at most one thing in this recording.
 """
 
 import json
@@ -61,3 +62,12 @@ def test_a_recorded_run_asks_the_same_in_every_process(tmp_path) -> None:
         assert [
             name for name in first["files"] if first["files"][name] != other["files"][name]
         ] == []
+
+
+def test_features_attached_from_context_keep_the_plans_order(tmp_path) -> None:
+    for found in (runs := asked("attached", tmp_path)):
+        assert len(found["attached"]) == 6
+        # The part's own two features first, then the attached ones not already there.
+        own = ["Sensor", "relay"]
+        assert found["features"] == [*own, *(c for c in found["attached"] if c not in own)]
+    assert all(found["requests"] == runs[0]["requests"] for found in runs)

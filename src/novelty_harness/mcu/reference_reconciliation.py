@@ -177,7 +177,8 @@ def construct_reconciliation(
         raise ValueError("context feature requires an exact actual output feature attachment")
     if any(group not in groups for _, group in attachments):
         raise ValueError("context feature attachment has foreign target")
-    for source_id, group in attachments:
+    for attachment in plan.feature_attachments:  # ADR-160: in the plan's order, not the set's
+        source_id, group = attachment.source_ref_id, attachment.group_id
         applicable = [
             binding
             for binding in plan.context_bindings
