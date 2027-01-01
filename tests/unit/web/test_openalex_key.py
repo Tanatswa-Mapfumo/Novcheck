@@ -1,5 +1,6 @@
 """ADR-157 (Proposed): the optional OpenAlex key of a live run. Offline."""
 
+import asyncio
 import json
 import os
 from datetime import date
@@ -153,6 +154,37 @@ async def test_a_refused_key_is_dropped_and_the_search_goes_on(
     kind = "AUTHENTICATION_FAILURE" if status == 401 else "AUTHORIZATION_FAILURE"
     assert told == [(status, kind if limit == "0" else "PARSE_FAILURE")]
     assert SECRET not in notes
+
+
+async def test_tries_of_another_provider_are_not_taken_for_its_own(tmp_path) -> None:
+    def respond(request):
+        if request.url.host != "api.openalex.org":
+            return httpx.Response(200, json={"status": "ok", "message": {"items": []}})
+        refused = "authorization" in request.headers
+        return httpx.Response(403) if refused else httpx.Response(200, json=response())
+
+    intent = (await build())[0].intents[0]
+    ask = {"intent": intent, "as_of": date(2026, 9, 26), "strategy": "LEXICAL"}
+    key = read_openalex_key(key_file(tmp_path / "openalex.env"))
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        runtime = HTTPRuntime(client, sleeper=no_sleep)
+        openalex = OpenAlexRetrievalProvider(runtime, credential=key)
+        seen = []
+        send = openalex.send
+
+        async def watched(**request):
+            seen.append(await send(**request))
+            return seen[-1]
+
+        openalex.send = watched
+        await asyncio.gather(
+            CrossrefRetrievalProvider(runtime).retrieve(**ask), openalex.retrieve(**ask)
+        )
+    (result,) = seen
+    assert [(a.provider_name, a.status_code) for a in result.attempts] == [
+        ("openalex", 403),
+        ("openalex", 200),
+    ]
 
 
 @pytest.mark.parametrize("status", [401, 403])
