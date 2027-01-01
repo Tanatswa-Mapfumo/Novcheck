@@ -39,7 +39,8 @@ class OpenAlexKey:
 
 
 def through_a_link(path: Path) -> bool:
-    """Whether a link stands anywhere on the way, also one that a ".." hides."""
+    """Whether links on the way lead to another place than the path as written, also where
+    a ".." hides the link. The same place without a link on it is no fault."""
     return os.path.realpath(path) != os.path.abspath(path)
 
 
