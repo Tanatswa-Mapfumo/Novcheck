@@ -6,7 +6,9 @@ from typing import Any
 
 import pytest
 
+from novelty_harness.application.element_chart_report import element_chart_for_report
 from novelty_harness.domain.enums import VerdictState
+from novelty_harness.evidence.element_chart import build_element_chart, names_from_graph
 from novelty_harness.reporting import reader
 from novelty_harness.reporting.element_chart import (
     UNNAMED,
@@ -16,15 +18,12 @@ from novelty_harness.reporting.element_chart import (
     Finding,
     Row,
     TargetChart,
-    build_element_chart,
     chart_counts,
     code,
-    element_chart_for_report,
     evidence_lines,
     excerpt,
     finding_sentence,
     inert,
-    names_from_graph,
     rule_lines,
     sentences,
     summary_lines,
@@ -760,8 +759,14 @@ def test_rule_lines_count_distinct_related_works_and_the_unrelated():
     # A decision whose mark is not the recorded one gives no counts.
     other = rule_lines(
         chart, _finding("element_test_not_found_below_floor"), 3, _decision("NOT_FOUND", "", 3)
-    )[0]
-    assert "Not found in the 2 counted sources compared." in other
+    )
+    assert "Not found in the 2 counted sources compared." in other[0]
+    # ...and the reader says the recomputed decision differs from the recorded one.
+    assert "differs from the one recorded; the recorded one is given" in other[1]
+    same = rule_lines(
+        chart, _finding("element_test_not_found_below_floor"), 3, _decision("BELOW_FLOOR", "", 1, 1)
+    )
+    assert not any("differs from the one recorded" in x for x in same)
 
 
 def test_rule_lines_give_each_undecided_reason():
@@ -770,7 +775,9 @@ def test_rule_lines_give_each_undecided_reason():
     guard = rule_lines(shows_all, undecided, 3, _decision("UNDECIDED", "GUARD"))[0]
     assert "One compared source shows every stated element, but its comparison" in guard
     assert "the other checks" not in guard
-    blocked = rule_lines(shows_all, undecided, 3, _decision("EXISTS"))[0]
+    blocked_lines = rule_lines(shows_all, undecided, 3, _decision("EXISTS"))
+    blocked = blocked_lines[0]
+    assert len(blocked_lines) == 1  # an "exists" the other checks held is no difference
     assert "the other checks" in blocked
     opened = rule_lines(_rule_chart(), undecided, 3, _decision("UNDECIDED", "OPEN"))[0]
     assert "could not be assessed, was left unresolved, or contradicts itself" in opened

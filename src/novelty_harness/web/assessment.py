@@ -43,6 +43,7 @@ from novelty_harness.adjudication.step_recovery import (
     REJECTED_RULE_MARKER,
     STEP_RECOVERY_KEY,
 )
+from novelty_harness.application.element_chart_report import element_chart_for_report
 from novelty_harness.application.evidence_phase5 import GRAPH_REF, Phase5EvidenceComponents
 from novelty_harness.application.evidence_phase6 import Phase6EvidenceComponents
 from novelty_harness.application.execution_budget import (
@@ -133,7 +134,6 @@ from novelty_harness.reporting.background_notice import (
     load_background_notice,
 )
 from novelty_harness.reporting.direct_match_notice import direct_match_notice
-from novelty_harness.reporting.element_chart import element_chart_for_report
 from novelty_harness.reporting.models import ReportGenerationLimits, ReportOptions
 from novelty_harness.reporting.prompts import RECOVERY_INSTRUCTION as REPORT_RECOVERY_INSTRUCTION
 from novelty_harness.reporting.reader import ReviewFailureIssue, ReviewFailureNotice

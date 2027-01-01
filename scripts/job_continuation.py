@@ -868,6 +868,7 @@ async def compile_and_export(
 ) -> None:
     """The zero-call report (p8-bundle-v3, p8-fallback-v2, SHORT, 0 report calls) and its
     exports, including the reader report, from a frozen adjudication in ``repository``."""
+    from novelty_harness.application.element_chart_report import element_chart_for_report
     from novelty_harness.application.phase8 import compile_assessment_report
     from novelty_harness.application.phase8_exports import (
         export_compiled_report,
@@ -875,7 +876,6 @@ async def compile_and_export(
     )
     from novelty_harness.ports.reporting import ReportPorts
     from novelty_harness.reporting.background_notice import load_background_notice
-    from novelty_harness.reporting.element_chart import element_chart_for_report
     from novelty_harness.reporting.models import ReportGenerationLimits, ReportOptions
     from novelty_harness.research.review_failure import REVIEW_FAILURE_PATH
     from novelty_harness.runtime.artifacts.writer import RunArtifactWriter

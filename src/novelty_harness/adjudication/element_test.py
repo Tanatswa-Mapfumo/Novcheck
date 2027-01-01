@@ -29,12 +29,54 @@ The debate still runs; where its verdict differs, the finding records it (it is 
 applied). The rule needs typed-parts-v1. No model call.
 """
 
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from typing import Any, Literal
 
 from novelty_harness.adjudication.disagreement_scope import ELEMENT_TEST as ELEMENT_TEST
 from novelty_harness.adjudication.disagreement_scope import TYPED_PARTS
 from novelty_harness.adjudication.packet import AdjudicationCasePacket
+from novelty_harness.domain.element_chart import (
+    DEBATE_DIFFERS_PREFIX as DEBATE_DIFFERS_PREFIX,
+)
+from novelty_harness.domain.element_chart import (
+    ELEMENT_BELOW_FLOOR_LIMIT as ELEMENT_BELOW_FLOOR_LIMIT,
+)
+from novelty_harness.domain.element_chart import (
+    ELEMENT_EXISTS_LIMIT as ELEMENT_EXISTS_LIMIT,
+)
+from novelty_harness.domain.element_chart import (
+    ELEMENT_MARKS as ELEMENT_MARKS,
+)
+from novelty_harness.domain.element_chart import (
+    ELEMENT_NOT_FOUND_LIMIT as ELEMENT_NOT_FOUND_LIMIT,
+)
+from novelty_harness.domain.element_chart import (
+    ELEMENT_UNDECIDED_LIMIT as ELEMENT_UNDECIDED_LIMIT,
+)
+from novelty_harness.domain.element_chart import (
+    FLOOR as FLOOR,
+)
+from novelty_harness.domain.element_chart import (
+    GAP_KINDS as GAP_KINDS,
+)
+from novelty_harness.domain.element_chart import (
+    UNSEARCHED_PREFIX as UNSEARCHED_PREFIX,
+)
+from novelty_harness.domain.element_chart import (
+    DecisionKind as DecisionKind,
+)
+from novelty_harness.domain.element_chart import (
+    ElementDecision as ElementDecision,
+)
+from novelty_harness.domain.element_chart import (
+    FloorWork as FloorWork,
+)
+from novelty_harness.domain.element_chart import (
+    held_by_ruling_10 as held_by_ruling_10,
+)
+from novelty_harness.domain.element_chart import (
+    real_gap as real_gap,
+)
 from novelty_harness.domain.enums import PrecedentState, TraceStatus
 from novelty_harness.evidence.element_chart import (
     CellState,
@@ -47,61 +89,6 @@ from novelty_harness.evidence.graph.assessment_view import CommittedComparisonVi
 from novelty_harness.evidence.mapping.dimensions import build_proposition
 from novelty_harness.evidence.provenance.independence import independent_root_map
 from novelty_harness.evidence.verification.models import SupportVerificationState
-
-FLOOR = 3  # rulings 3, 11 and 12: distinct related works before "not found" can count
-# Gate D marks (one per target under the rule; the policy checks each again).
-ELEMENT_EXISTS_LIMIT = "element_test_one_source_shows_all"
-ELEMENT_NOT_FOUND_LIMIT = "element_test_not_found_floor_met"
-ELEMENT_BELOW_FLOOR_LIMIT = "element_test_not_found_below_floor"
-ELEMENT_UNDECIDED_LIMIT = "element_test_undecided"
-ELEMENT_MARKS = (
-    ELEMENT_EXISTS_LIMIT,
-    ELEMENT_NOT_FOUND_LIMIT,
-    ELEMENT_BELOW_FLOOR_LIMIT,
-    ELEMENT_UNDECIDED_LIMIT,
-)
-# The policy's record that the debate's verdict differs from the chart's (not applied).
-DEBATE_DIFFERS_PREFIX = "element_test_debate_would_say_"
-# Ruling 15 (a): one mark per source family not searched (no registered provider) beside a
-# "potentially new" under the rule; the reader never prints that verdict without them.
-UNSEARCHED_PREFIX = "element_test_not_searched_"
-
-DecisionKind = Literal["EXISTS", "NOT_FOUND", "BELOW_FLOOR", "UNDECIDED"]
-
-
-@dataclass(frozen=True)
-class ElementDecision:
-    kind: DecisionKind
-    # EXISTS: the classification ids of the sources that show every element, and their
-    # cited passage ids; NOT_FOUND / BELOW_FLOOR: every compared classification id.
-    classification_ids: tuple[str, ...]
-    passage_ids: tuple[str, ...]
-    sources: int  # distinct counted sources
-    # Why an UNDECIDED decision is undecided, for the reader's words: "GUARD" (one
-    # source shows every element but its comparison is not decisive or fully supported,
-    # m2), "OPEN" (a counted comparison is unassessable, unresolved or contradictory,
-    # ruling 11 b), "HELD" (ruling 10), or "" (anything else).
-    reason: str = ""
-    floor_works: int = 0  # rulings 11 a, 12 and 13: distinct works on the floor (the target's)
-    unrelated: int = 0  # counted sources with a gap left off the floor (not a near miss)
-    # Ruling 13's record: each floor work of the target, recomputed from the sealed packet
-    # at 0 calls (it is not stored); nothing in the rule reads it.
-    floor: tuple["FloorWork", ...] = ()
-    # Ruling 16: related works with a named gap that the target's own searches (or a
-    # member's) did not find; recorded and counted by the reader, never on the floor.
-    elsewhere: tuple["FloorWork", ...] = ()
-    # Related works some source of which has no recorded routing: never on the floor.
-    unrouted: tuple["FloorWork", ...] = ()
-
-    @property
-    def mark(self) -> str:
-        return {
-            "EXISTS": ELEMENT_EXISTS_LIMIT,
-            "NOT_FOUND": ELEMENT_NOT_FOUND_LIMIT,
-            "BELOW_FLOOR": ELEMENT_BELOW_FLOOR_LIMIT,
-            "UNDECIDED": ELEMENT_UNDECIDED_LIMIT,
-        }[self.kind]
-
 
 # Ruling 11 (a): the relations the ADR-028 classifier gives a source that is related to
 # the target and has a named gap (gates.py: STRONG_PARTIAL needs matched mechanism and
@@ -126,9 +113,6 @@ _OPEN_RELATIONS = frozenset(
         PrecedentState.CONTRADICTORY_EVIDENCE,
     }
 )
-# n3: the kinds of row whose absence is a real gap (mechanism, feature or link).
-GAP_KINDS = frozenset({"MECHANISM", "ARCHITECTURE", "FEATURES", "RELATIONSHIPS", "CONTROL_FLOW"})
-
 _BAD_RELATIONS = frozenset(
     {
         PrecedentState.UNRESOLVED,
@@ -244,15 +228,6 @@ def rule_chart(
         if r.commitment_id in ids
     )
     return replace(chart, columns=tuple(columns), rows=rows)
-
-
-def real_gap(chart: TargetChart, i: int) -> bool:
-    """Column ``i`` does not show (or contradicts) a mechanism, feature or link: an
-    allow-list of kinds (n3), so a problem, constraint or test row is never a gap."""
-    return any(
-        r.kind in GAP_KINDS and r.cells[i].state in {CellState.NOT_SHOWN, CellState.CONTRADICTED}
-        for r in chart.material_rows()
-    )
 
 
 def _exists_guard(packet: AdjudicationCasePacket, item: CommittedComparisonView) -> bool:
@@ -371,18 +346,6 @@ def _floor_columns(packet: AdjudicationCasePacket | Any, chart: TargetChart) -> 
         and (group := _column_items(items, chart.columns[i]))
         and all(related_with_gap(x) for x in group)
     )
-
-
-@dataclass(frozen=True)
-class FloorWork:
-    """One floor work, for scoring a stricter floor at 0 calls (the build thread's
-    addition to ruling 13). Nothing in the rule reads it."""
-
-    work: str
-    source_ids: tuple[str, ...]
-    relations: tuple[str, ...]
-    shows: tuple[str, ...]  # allow-list element ids shown in the work's columns
-    misses: tuple[str, ...]  # allow-list element ids not shown or contradicted
 
 
 def routed_finds(
@@ -609,12 +572,6 @@ def _open(packet: AdjudicationCasePacket | Any, chart: TargetChart) -> bool:
         for i in chart.counted_columns()
         for x in _column_items(items, chart.columns[i])
     )
-
-
-def held_by_ruling_10(chart: TargetChart) -> tuple[int, ...]:
-    """Ruling 10: counted columns whose only elements not shown (or contradicted) are
-    purpose, target, context or outcome, whatever else cannot be told in them."""
-    return tuple(i for i in chart.not_showing_columns() if not real_gap(chart, i))
 
 
 def element_decision(packet: AdjudicationCasePacket, target_id: str) -> ElementDecision:

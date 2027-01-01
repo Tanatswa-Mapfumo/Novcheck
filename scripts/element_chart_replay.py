@@ -24,10 +24,11 @@ import sys
 import tempfile
 from pathlib import Path
 
+from novelty_harness.evidence.element_chart import element_chart_from_view
 from novelty_harness.evidence.graph.sqlalchemy_repository import (
     SqlAlchemyEvidenceGraphRepository,
 )
-from novelty_harness.reporting.element_chart import chart_counts, element_chart_from_view
+from novelty_harness.reporting.element_chart import chart_counts
 from novelty_harness.reporting.reader import render_reader_report
 
 

@@ -1,49 +1,39 @@
 """The element chart's reader lines (ADR-143, element-chart-v1). The chart itself is
 built in ``novelty_harness.evidence.element_chart`` (shared with the element rule,
-ADR-144); this module only renders it."""
+ADR-144) and worked out for a report in ``novelty_harness.application.element_chart_report``;
+this module only renders the plain data of ``novelty_harness.domain.element_chart``."""
 
 import re as _re
 from dataclasses import dataclass
-from types import SimpleNamespace
 from typing import Any
 
-from novelty_harness.adjudication.context import SealedAssessmentContext
-from novelty_harness.adjudication.disagreement_scope import ELEMENT_TEST, TYPED_PARTS
-from novelty_harness.adjudication.element_test import (
+from novelty_harness.domain.element_chart import (
+    CHART_NAME,
     DEBATE_DIFFERS_PREFIX,
     ELEMENT_BELOW_FLOOR_LIMIT,
     ELEMENT_EXISTS_LIMIT,
     ELEMENT_NOT_FOUND_LIMIT,
     ELEMENT_UNDECIDED_LIMIT,
-    UNSEARCHED_PREFIX,
-    ElementDecision,
-    element_decision,
-    held_by_ruling_10,
-    last_round_only,
-    planned_searches,
-    rule_chart,
-)
-from novelty_harness.evidence.element_chart import (
-    CHART_NAME,
+    FLOOR,
     SECONDARY_KINDS,
     UNNAMED,
+    UNSEARCHED_PREFIX,
     Cell,
     CellState,
     Column,
     ElementChartNotice,
+    ElementDecision,
     Finding,
     Row,
     TargetChart,
-    build_element_chart,
-    element_chart_from_view,
     excerpt,
-    names_from_graph,
-    names_from_view,
+    held_by_ruling_10,
     sentences,
 )
 
 __all__ = [
     "CHART_NAME",
+    "FLOOR",
     "EXCERPT_RULE",
     "SECONDARY_KINDS",
     "UNNAMED",
@@ -55,17 +45,12 @@ __all__ = [
     "Row",
     "RuleChartNotice",
     "TargetChart",
-    "build_element_chart",
     "chart_counts",
     "code",
-    "element_chart_for_report",
-    "element_chart_from_view",
     "evidence_lines",
     "excerpt",
     "finding_sentence",
     "inert",
-    "names_from_graph",
-    "names_from_view",
     "rule_lines",
     "rule_scope",
     "sentences",
@@ -325,6 +310,7 @@ class RuleChartNotice(ElementChartNotice):
     # the part or each member of a combination.
     searches: tuple[tuple[str, tuple[tuple[str, int, int], ...]], ...] = ()
     last_round_only: bool = False  # the Mac's M2b: an earlier research round's answers
+    floor: int = FLOOR  # the rule's floor, set by the application that builds the notice
 
     def searches_for(self, target_id: str) -> tuple[tuple[str, int, int], ...]:
         return next((s for t, s in self.searches if t == target_id), ())
@@ -372,6 +358,10 @@ def rule_lines(
         return []
     # Gate D writes "undecided" when its other checks block an "exists" the rule made.
     blocked_exists = decision is not None and decision.kind == "EXISTS" and kind == "UNDECIDED"
+    # The recorded mark decides the words. A recomputed decision that differs from it
+    # (other than an "exists" the other checks held, above) is never shown as the
+    # verdict: its counts are dropped and the reader says that the two differ.
+    differs = decision is not None and decision.kind != kind and not blocked_exists
     if decision is not None and decision.kind != kind:
         decision = None
     n = len(chart.counted_columns())
@@ -513,6 +503,11 @@ def rule_lines(
         None,
     )
     out = [f"  - Element rule: {line}"]
+    if differs:
+        out.append(
+            "  - The element rule's decision, worked out again from the sealed record, "
+            "differs from the one recorded; the recorded one is given, without its counts."
+        )
     if debate is not None:
         words = _DEBATE_WORDS.get(debate, inert(debate))
         out.append(
@@ -577,66 +572,3 @@ def chart_counts(notice: ElementChartNotice) -> list[dict[str, object]]:
             }
         )
     return rows
-
-
-def element_chart_for_report(
-    repository: Any, report: Any, *, required: bool = False
-) -> ElementChartNotice | None:
-    """ADR-144: the chart when the run's sealed rules name element-test-v1, else None
-    (no byte changes). It is the rule's own chart (the same columns left out), so the
-    reader sees what decided. Rules naming element-test-v1 without typed-parts-v1 are
-    refused here too, so no untyped target can reach a reader through the chart."""
-    context: SealedAssessmentContext = repository.load_phase7_context(
-        report.scope.assessment_id, context_id=report.scope.assessment_context_id
-    )
-    scope = context.manifest.disagreement_scope
-    rules: set[str] = set(scope.rules) if scope is not None else set()
-    if ELEMENT_TEST not in rules:
-        if required:  # n4: the run selected the rule, but its sealed rules do not name it
-            raise ValueError("the run selects element-test-v1 but its sealed rules do not")
-        return None
-    if TYPED_PARTS not in rules:
-        raise ValueError("element-test-v1 needs typed-parts-v1")
-    view = repository.load_phase6_assessment(
-        report.scope.assessment_id, snapshot_id=report.scope.phase6_snapshot_id
-    )
-    sealed = SimpleNamespace(
-        comparisons=view.committed_comparisons,
-        target_profiles=view.targets,
-        authorized_relations=view.authorized_graph_relations,
-        phase6_view=view,
-        manifest=context.manifest,
-    )
-    # The reader's anchors (E1, E2, ...) in the report's own order of findings.
-    anchors = {str(f.target_id): f"E{i}" for i, f in enumerate(report.ir.target_findings, 1)}
-    names = anchored_names(names_from_view(view, context.manifest.mcu_graph), anchors)
-    kinds = {
-        str(t.target_id): "COMBINATION" if str(t.target_kind) == "COMBINATION" else "PART"
-        for t in view.targets
-    }
-    target_ids = sorted({str(c.comparison.comparison.mcu_id) for c in view.committed_comparisons})
-    charts = [
-        chart
-        for t in target_ids
-        if (chart := rule_chart(sealed, t, target_kinds=kinds, names=names)) is not None
-    ]
-    if not charts:
-        return None
-    from novelty_harness.adjudication.gates import restates_framing
-
-    return RuleChartNotice(
-        tuple(charts),
-        tuple((c.target_id, element_decision(sealed, c.target_id)) for c in charts),
-        tuple(c.target_id for c in charts if restates_framing(sealed, c.target_id)),  # type: ignore[arg-type]
-        tuple(
-            (
-                c.target_id,
-                tuple(
-                    (names.get(m, m), run, planned)
-                    for m, run, planned in planned_searches(sealed, c.target_id)
-                ),
-            )
-            for c in charts
-        ),
-        last_round_only(sealed),
-    )

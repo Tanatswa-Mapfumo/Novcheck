@@ -17,7 +17,6 @@ from typing import Literal
 from pydantic import JsonValue
 
 from novelty_harness.adjudication.batch_prompts import SCHEMA_RULE, UNNAMED_RULE
-from novelty_harness.adjudication.element_test import FLOOR as RULE_FLOOR
 from novelty_harness.adjudication.frozen import LanguagePermissionClass, TargetFinding
 from novelty_harness.adjudication.judge_no_decision import (
     STEP_FIELD_PATCH_REJECTED,
@@ -32,6 +31,7 @@ from novelty_harness.reporting.citations import ReportCitation
 from novelty_harness.reporting.direct_match_notice import DirectMatchNotice
 from novelty_harness.reporting.element_chart import (
     EXCERPT_RULE,
+    FLOOR,
     ElementChartNotice,
     evidence_lines,
     rule_lines,
@@ -1110,7 +1110,7 @@ def _element_chart_summary(view: _View, chart: ElementChartNotice | None) -> lis
             body += lines[:1] + rule_lines(
                 found,
                 part.finding,
-                RULE_FLOOR,
+                int(getattr(chart, "floor", FLOOR)),
                 decision,
                 framing,
                 searches,
