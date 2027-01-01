@@ -1,7 +1,7 @@
 # ADR-153: A web search source
 
-- Status: **Proposed**. Only two live checks are built (`scripts/web_live_check.py`, `scripts/web_product_check.py`). No adapter, no wiring: no run can search the web. NOT approved.
-- Branch: `claude/v12-search-web`, on `claude/v11-source-guard` (ADR-136 and ADR-137).
+- Status: **Proposed**. Both live checks have run (1 January 2027). The source is built (`providers/deepseek_web.py`, `research/web_pages.py`) and tested with recorded answers only. Nothing calls it: no run can search the web. NOT approved.
+- Branch: the checks `claude/v12-search-web` (run from 433c1918), the source `claude/v12-web-stage-1`.
 - Date: 30 December 2026.
 
 ## Context
@@ -37,6 +37,34 @@ Frozen in the script before any search: ten kinds of product, four well-known na
 - **Cannot tell**, with the reason: an unanswered search could still change the answer; results came but none had page text; or the line is met but more than 4 names turned up in searches for other kinds; those names are shown. One page with text is enough for a no, so read the count of pages with text beside it.
 
 A yes does not show that small or new products are found. Nor does it prove that each name stood for the product: Snark, Lionel, Gerber, Rega, Meade, Oase and Juki are also common words or people's names, so a few could match by chance. Famous ones are the easy case, so a no is the stronger answer. Run the first check before this one: it shows whether page text comes back at all.
+
+## What the checks found (1 January 2027, once each, 19 searches, at most 0.0143 dollars)
+
+Counts as reported by the lead thread from the owner's machine.
+
+| Question | Answer |
+|---|---|
+| `before:` keeps later and undated pages out | Yes: none slipped through, of 26 |
+| `after:` | Cannot tell |
+| `site:` keeps other sites out | Yes |
+| Pages with a date; with page text | 26 of 30; 30 of 30 |
+| Old pages whose text names a later year | 3 of 11 |
+| A search for nothing finds nothing | **No: 10 results**, for a made-up phrase in quotation marks |
+| Finds well-known products | Yes: 32 of 40 names, 9 of 10 kinds with two or more, no names of other kinds |
+
+So neither an empty nor a full answer says anything about what exists, a phrase in quotation marks is not held to, and every page must be sorted before it means anything (ADR-161).
+
+## The source
+
+- **One host, one shape.** `DeepSeekWebSource.ask` sends one phrase, asks for 20 results with page text, which is what the product check measured, and hands on address, title, page text and the stated date. The snippet and the summary are left out.
+- **What may leave the machine:** a plain phrase of at most eight words and 80 characters. Quotation marks, operators and line breaks are refused before sending.
+- **Money:** at most 22 searches. Each is written to a private journal before it is sent, with the highest cost so far; an unknown outcome counts as paid. No retries. A journal that exists is refused, so a second start pays nothing.
+- **Failures:** 401, 402, 403 and 429 stop every later search. Anything else, an answer in another form included, is `FAILED`, never `EMPTY`.
+- **Dates** (`admit`): on a dated test run `before:` is added, and our own guard still checks every page: undated, after the cut-off, or naming a later year in its address, title or text means left out and counted. On an ordinary run undated pages are kept, and a date after today is shown as no date.
+- **The idea's own source** on a dated run: left out by number (DOI, preprint, patent) or title in its address, title or text. A dated run without a list is refused, and so is a title of fewer than four words, because it cannot be looked for safely.
+- **The words that are read** (`extract`): the page's start and the places with most of the searched words, up to a fixed length.
+
+Limits: a page can have been edited in the same year, or without naming a year, so on a dated run no page is proof. News that names neither number nor title gets through; a person reads the kept pages before such a run is scored. A later year can be a forecast, so some good pages are lost.
 
 ## Conditions for building it
 
