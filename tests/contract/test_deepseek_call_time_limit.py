@@ -1,8 +1,10 @@
 """ADR-145 (call-time-limit-v1): a wall-clock limit on each Phase 1 to 6 call."""
 
+import ast
 import asyncio
 import gzip
 import json
+from pathlib import Path
 
 import httpx
 import pytest
@@ -12,7 +14,10 @@ from novelty_harness.providers import deepseek
 from novelty_harness.providers.deepseek import (
     CALL_TIME_LIMIT,
     CALL_TIME_LIMIT_SECONDS,
+    CALL_TIME_LIMITED_TASKS,
+    CALL_TIME_TIMED_ONLY_PREFIXES,
     DeepSeekProvider,
+    call_time_limit_ready,
     call_time_limited,
     observation_record,
 )
@@ -96,6 +101,8 @@ def test_the_figures_and_which_tasks_are_limited():
     assert call_time_limited("decompose_a") and call_time_limited("plan_research")
     assert not call_time_limited("phase7_judge")
     assert not call_time_limited("phase7_batch_prosecution")
+    assert not call_time_limited("phase8-writer") and not call_time_limited("phase8-repair-ab12")
+    assert not call_time_limited("a_task_nobody_named")  # unknown: timed, never limited
     with pytest.raises(ValueError, match="call time limit"):
         DeepSeekProvider(httpx.AsyncClient(), api_key="k", call_time_limit_seconds=0)
 
@@ -147,6 +154,13 @@ async def test_a_call_bound_to_a_batch_dispatch_intent_is_never_resent(monkeypat
 @pytest.mark.asyncio
 async def test_phase_7_is_timed_not_limited():
     result, _, sent, _, observed = await run(slow, task="phase7_judge")
+    assert result.call.failure_code is None and len(sent) == 1
+    assert observed[0].whole_call_seconds >= LIMIT
+
+
+@pytest.mark.asyncio
+async def test_phase_8_is_timed_not_limited():
+    result, _, sent, _, observed = await run(slow, task="phase8-writer-0f3a")
     assert result.call.failure_code is None and len(sent) == 1
     assert observed[0].whole_call_seconds >= LIMIT
 
@@ -242,3 +256,66 @@ async def test_another_timeout_error_is_not_a_trip():
         await run(fast, hooks=[hook], task="phase7_judge")
     with pytest.raises(TimeoutError, match="lock wait"):
         await run(fast, hooks=[hook])
+
+
+# Every task name the code sends, found by reading the source: literal names, and each
+# computed name at the one place that builds it. A new literal, or a name built in a new
+# place, fails this test until its side (limited or timed only) is decided here.
+_BUILT_NAMES = {
+    "'decompose_' + strategy": {"decompose_a", "decompose_b"},
+    "VERIFIER_TASK": {"verify_support"},
+    "MAPPER_TASK": {"map_evidence"},
+    "'phase8-' + configuration.role.value.lower()": {"phase8-<role>"},
+    "'phase8-' + role.value.lower()": {"phase8-<role>"},
+}
+_PASSED_THROUGH = {"task", "spec.task_name"}  # a name chosen elsewhere and passed on
+
+
+def _sent_task_names() -> set[str]:
+    root = Path(deepseek.__file__).resolve().parents[1]
+    names: set[str] = set()
+    for path in sorted(root.rglob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text())):
+            if not isinstance(node, ast.Call):
+                continue
+            called = getattr(node.func, "id", getattr(node.func, "attr", ""))
+            arg = next((k.value for k in node.keywords if k.arg == "task_name"), None)
+            if called == "SemanticTaskSpec" and node.args:
+                arg = node.args[0]
+            if arg is None:
+                continue
+            if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                names.add(arg.value)
+                continue
+            if isinstance(arg, ast.JoinedStr):  # f-strings: only Phase 8's role names
+                text = ast.unparse(arg)
+                assert text.startswith("f'phase8-"), f"{path}:{node.lineno} {text}"
+                names.add("phase8-<role>")
+                continue
+            text = ast.unparse(arg)
+            assert text in _BUILT_NAMES or text in _PASSED_THROUGH, (
+                f"{path}:{node.lineno} builds a task name ADR-145 has not placed: {text}"
+            )
+            names |= _BUILT_NAMES.get(text, set())
+    return names
+
+
+def test_every_task_the_code_sends_is_placed_on_one_side():
+    names = _sent_task_names()
+    timed = {n for n in names if n.startswith(CALL_TIME_TIMED_ONLY_PREFIXES)}
+    limited = names - timed
+    assert limited == set(CALL_TIME_LIMITED_TASKS), limited ^ set(CALL_TIME_LIMITED_TASKS)
+    assert {n for n in timed if n.startswith("phase8-")} == {"phase8-<role>"}
+    assert all(call_time_limited(n) for n in limited)
+    assert not any(call_time_limited(n) for n in timed)
+    assert {"phase7_judge", "phase7_batch_defense", "phase7_rebuttal"} <= timed
+
+
+def test_the_decoder_is_checked_before_any_call(monkeypatch):
+    assert call_time_limit_ready()
+    DeepSeekProvider(httpx.AsyncClient(), api_key="k", call_time_limit_seconds=600.0)
+    monkeypatch.delattr(httpx.Response, "_get_content_decoder")
+    assert not call_time_limit_ready()
+    with pytest.raises(RuntimeError, match="_get_content_decoder"):
+        DeepSeekProvider(httpx.AsyncClient(), api_key="k", call_time_limit_seconds=600.0)
+    DeepSeekProvider(httpx.AsyncClient(), api_key="k")  # without the rule: not needed
