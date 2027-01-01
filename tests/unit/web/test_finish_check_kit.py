@@ -47,6 +47,14 @@ def test_the_overlay_carries_the_finish_check(tmp_path) -> None:
         live_smoke.overrides(
             15, 5400, max_targets=8, stop_after_decomposition=True, probe_full_run_cap=500
         )
+    # ADR-109: the probe's full-run cap has the same bound as the run's cap.
+    live_smoke.overrides(
+        15, 5400, max_targets=8, stop_after_decomposition=True, probe_full_run_cap=100
+    )
+    with pytest.raises(ValueError, match="call cap"):
+        live_smoke.overrides(
+            15, 5400, max_targets=8, stop_after_decomposition=True, probe_full_run_cap=101
+        )
 
 
 def test_the_record_names_a_maximum_other_than_eight_and_the_probe() -> None:
