@@ -40,11 +40,16 @@ The later element rule (a verdict rule, its own ADR, both reviews and a card) wi
 
 - H1, the excerpt. A passage is split only at `.`, `!` or `?` followed by white space and a capital letter, never after a short or dotted word (three letters or fewer, a word holding a full stop such as "U.S." or "e.g.", or a fixed list: al, approx, cf, dept, eq, eqs, etc, fig, figs, inc, ltd, mr, mrs, ms, no, nos, dr, prof, ref, refs, resp, sec, sect, st, vol, vs), and never inside a number; when in doubt it does not split. Every sentence is an exact slice of the stored passage. A sentence holding a negation word (not, no, never, without, neither, nor, none, cannot, nothing, lack, lacks, lacking, absent, fail, fails, failed, unable, or any word ending in "n't") is never quoted; when none is left, the summary gives no quote and points to the evidence appendix.
 - H2, one column a source. Comparisons of one source (for example two commits) are merged into one column; where they disagree on an element, that cell is CANNOT_TELL. The evidence appendix says how many comparisons were merged.
-- H3, counted sources. A column is counted only when every comparison of it is as Gate C counts a source: dated before the cut-off (`PREDATES_CUTOFF`), complete context, and every compared passage attested. Findings are decided on counted columns only. An uncounted column is still shown, with its reason, and the finding sentence names it; when such a source shows every element, a sentence says so. With no counted column the finding is CANNOT_TELL, in words.
+- H3, counted sources. A column is counted only when every comparison of it is as Gate C counts a source: dated before the cut-off (`PREDATES_CUTOFF`), complete context, and every compared passage attested (replaced by J1 below). Findings are decided on counted columns only. An uncounted column is still shown, with its reason, and the finding sentence names it; when such a source shows every element, a sentence says so. With no counted column the finding is CANNOT_TELL, in words.
 - With one counted source the sentence speaks of that one text ("The one compared abstract does not show every stated element."), and the summary says "Compared source".
 - Ids are shown as code spans only when they hold no backtick; otherwise as escaped text, so an id cannot end its span.
 - Link names come first from the sealed decomposition (the Phase 7 context's graph: every part, combination and feature id with its recorded name), so typed ids resolve; then from the reconciliation's own feature ids rebuilt from the view. An end with no recorded name is said so in words, whatever its id form.
 - The chart's data and builder now live in `novelty_harness/evidence/element_chart.py`; `reporting/element_chart.py` renders it and re-exports the names.
+
+## Fixes after the Mac's delta read of 7814f3ef (1 January 2027)
+
+- J1, counted is Gate C's test. H3 counted a column when every bundle passage carried any attestation; Gate C (verification/gates.py, the verified edge) needs a cited passage attested as a complete unit. The chart now reads the stored edge's eligibility, which that code computed and `validate_verified_chain` rebuilds and compares field by field: a column is counted when its chronology is `PREDATES_CUTOFF` and the only reason the eligibility records, if any, is the verification state (a source that does not show an element is still counted). Context not complete and no attested complete unit each have their own words; any other reason leaves the source out as "Gate C does not count it", so a later reason can only narrow the count. The eligibility is read, not copied. A test checks, on the adjudication fixture's real chains (6 counted, 3 late), that the chart counts exactly the sources whose own chain passes Gate C's three tests.
+- J2, more negations. Also never quoted: absence, unlike, instead, rather, avoid, avoids, avoided, omit, omits, omitted, omitting, except, exclude, excludes, excluding, eliminate, eliminates, and "free of". The list is a heuristic: a negation it misses can still be quoted beside "shown". The evidence appendix, which prints every cited passage whole, is the backstop; the SHOWN state itself is Phase 6's.
 
 ## What does not change
 
@@ -65,10 +70,10 @@ From `scripts/element_chart_replay.py` on the official run 15 store (report p8re
 | Target | Kind | Elements | Cells | Finding |
 |---|---|---|---|---|
 | mcu_comb_ab00 | combination | 13 | 3 shown, 10 not shown | NOT_SHOWN |
-| mcu_ref_102b | part | 4 | 4 not shown | NOT_SHOWN |
+| mcu_ref_102b | part | 4 | 4 not shown | CANNOT_TELL (after J1) |
 | mcu_ref_36a1 | part | 2 | 2 shown | ALL_IN_ONE |
 | mcu_ref_98d8 | part | 4 | 2 shown, 2 contradicted | NOT_SHOWN |
 | mcu_ref_e1ab | part | 4 | 4 shown | ALL_IN_ONE |
 | mcu_ref_f9ca | part | 4 | 2 shown, 2 not shown | NOT_SHOWN |
 
-After the layout fixes every link end on run 15 is named, and every shown cell has a matching sentence (E5's link now quotes the sentence that states the link, not the abstract's opening). It agrees with Gate C on all six (the two direct matches are the two ALL_IN_ONE). 36a1 is a constraint that typed-parts-v1 would turn into an attribute. With one abstract a part, a NOT_SHOWN finding says only that this abstract does not show it; the element rule's floor of 3 sources is why no verdict rests on it.
+After the layout fixes every link end on run 15 is named, and every shown cell has a matching sentence (E5's link now quotes the sentence that states the link, not the abstract's opening). It agrees with Gate C on all six (the two direct matches are the two ALL_IN_ONE). After J1, 102b's one source is left out (its cited passage is not attested as a complete unit), so that part reads CANNOT_TELL in words where it read NOT_SHOWN; the other five are unchanged. 36a1 is a constraint that typed-parts-v1 would turn into an attribute. With one abstract a part, a NOT_SHOWN finding says only that this abstract does not show it; the element rule's floor of 3 sources is why no verdict rests on it.

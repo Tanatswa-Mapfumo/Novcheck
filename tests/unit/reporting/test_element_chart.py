@@ -79,7 +79,7 @@ def _item(
         bundle=NS(passages=passages),
         verification=verification,
         source=NS(canonical_title=f"Title {source}", source_type="PAPER"),
-        edge=NS(chronology=NS(state="PREDATES_CUTOFF")),
+        edge=_edge(complete),
     )
     return NS(
         comparison=NS(comparison=NS(mcu_id=target, source_id=source, chain=chain)),
@@ -89,6 +89,17 @@ def _item(
 
 
 ALL = {c: "SUPPORTED" for c, _ in ELEMENTS}
+
+
+def _edge(complete: bool = True, *reasons: str) -> Any:
+    """A stored edge's eligibility as verification/gates.py writes it (J1)."""
+    chronology = NS(state="PREDATES_CUTOFF")
+    written = ["Verification state is NOT_SUPPORTED"]
+    if not complete:
+        written.append("Verification context is TRUNCATED and cannot be decisive")
+    return NS(
+        chronology=chronology, eligibility=NS(chronology=chronology, reasons=(*written, *reasons))
+    )
 
 
 def _one(*items: Any) -> TargetChart:
@@ -195,12 +206,48 @@ def test_a_late_source_is_left_out_and_named():
     assert finding_sentence(only_late).startswith("No compared source can be counted")
 
 
-def test_an_unattested_passage_is_left_out():
+def test_a_source_without_an_attested_complete_unit_is_left_out():
+    # J1: Gate C's own test (verification/gates.py), read from the stored eligibility.
     item = _item("mcu_a", "src_1", ALL)
-    item.comparison.comparison.chain.bundle.passages[0].attestation = None
+    item.comparison.comparison.chain.edge = _edge(
+        True, "Verifier citations do not attest a complete evidence unit"
+    )
     chart = _one(item)
-    assert chart.columns[0].not_counted == "a compared passage is not attested"
+    assert chart.columns[0].not_counted == "no cited passage is attested as a complete unit"
     assert chart.finding == Finding.CANNOT_TELL
+    # An unattested bundle passage that is not cited does not stop the count.
+    other = _item("mcu_a", "src_1", ALL)
+    other.comparison.comparison.chain.bundle.passages[0].attestation = None
+    assert _one(other).columns[0].counted
+    # A reason the chart does not know leaves the source out (the safe side).
+    odd = _item("mcu_a", "src_1", ALL)
+    odd.comparison.comparison.chain.edge = _edge(True, "Some later reason")
+    assert _one(odd).columns[0].not_counted == "Gate C does not count it"
+
+
+def test_counted_sources_equal_gate_c_on_real_chains(tmp_path_factory):
+    # J1: on real fixture chains, the chart counts exactly the sources whose stored edge
+    # Gate C would count, recomputed here from the chain itself.
+    from novelty_harness.evidence.element_chart import not_counted_reason
+    from novelty_harness.evidence.verification.gates import validate_verified_chain
+    from tests.unit.adjudication.test_roles import build_packet
+
+    packet = build_packet(tmp_path_factory.mktemp("j1"))
+    assert packet.comparisons
+    for item in packet.comparisons:
+        chain = item.comparison.comparison.chain
+        cited = validate_verified_chain(chain)
+        expected = (
+            chain.edge.chronology.state == "PREDATES_CUTOFF"
+            and chain.verification.context_completeness == "COMPLETE"
+            and any(
+                p.attestation is not None
+                and p.attestation.unit_start == p.attestation.start_offset
+                and p.attestation.unit_end == p.attestation.end_offset
+                for p in cited
+            )
+        )
+        assert (not_counted_reason(item) == "") == expected
 
 
 def test_supported_without_a_passage_cannot_tell():
@@ -302,6 +349,26 @@ def test_a_negated_sentence_is_never_quoted():
     assert excerpt(passage, "heated sensor array") == "The heated sensor array was cheap."
     assert excerpt("The sensor isn't heated.", "sensor heated") is None
     assert excerpt("A heated sensor array was not used.", "heated sensor array") is None
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "In the absence of a heated array the reading drifts.",
+        "Unlike a heated array, this one is passive.",
+        "Instead of a heated array a cold plate is used.",
+        "Rather than a heated array a plate is used.",
+        "We avoid a heated array here.",
+        "A heated array was omitted.",
+        "The design is free of any heated array.",
+        "All parts except the heated array are shown.",
+        "The design excludes a heated array.",
+        "The design eliminates the heated array.",
+    ],
+)
+def test_more_negations_are_never_quoted(sentence):
+    # J2: a heuristic; the evidence section prints every cited passage whole.
+    assert excerpt(sentence, "heated array") is None
 
 
 def test_link_names_resolve_from_the_sealed_decomposition_on_typed_ids():

@@ -236,15 +236,29 @@ def _merged(items: list[CommittedComparisonView], commitment_id: str) -> Cell:
     return Cell(cells[0].source_id, CellState.CANNOT_TELL, passages, None)
 
 
+# J1: the one reason on a stored edge's eligibility that does not stop a source being
+# counted: its verification state (a source that does not show an element is still
+# counted). The prefix is the one verification/gates.py writes.
+_STATE_REASON = "Verification state is "
+
+
 def not_counted_reason(item: CommittedComparisonView) -> str:
-    """H3: why Gate C would not count this comparison's source; empty when it would."""
-    chain = item.comparison.comparison.chain
-    if chain.edge.chronology.state != "PREDATES_CUTOFF":
+    """H3/J1: why Gate C would not count this comparison's source; empty when it would.
+
+    Read from the stored edge's eligibility, which verification/gates.py computed and
+    validate_verified_chain rebuilds and checks field by field: chronology, complete
+    context, and a cited passage attested as a complete unit. Any other reason it records
+    leaves the source out too (the safe side), so the two cannot drift apart."""
+    eligibility = item.comparison.comparison.chain.edge.eligibility
+    if eligibility.chronology.state != "PREDATES_CUTOFF":
         return "not dated before the cut-off"
-    if chain.verification.context_completeness != "COMPLETE":
+    reasons = [r for r in eligibility.reasons if not r.startswith(_STATE_REASON)]
+    if any(r.startswith("Verification context is ") for r in reasons):
         return "the compared text is not complete"
-    if not chain.bundle.passages or any(p.attestation is None for p in chain.bundle.passages):
-        return "a compared passage is not attested"
+    if any("complete evidence unit" in r for r in reasons):
+        return "no cited passage is attested as a complete unit"
+    if reasons:
+        return "Gate C does not count it"
     return ""
 
 
@@ -350,10 +364,14 @@ _ABBREVIATIONS = frozenset(
     "sec sect st vol vs".split()
 )
 # A sentence holding one of these words is never quoted beside "shown".
+# A heuristic (J2): a sentence holding one of these is never quoted beside "shown"; the
+# evidence section, which prints every cited passage whole, is the backstop.
 NEGATIONS = frozenset(
     "not no never without neither nor none cannot nothing lack lacks lacking absent "
-    "fail fails failed unable".split()
+    "absence fail fails failed unable unlike instead rather avoid avoids avoided omit "
+    "omits omitted omitting except exclude excludes excluding eliminate eliminates".split()
 )
+_FREE_OF = re.compile(r"\bfree\s+of\b", re.IGNORECASE)
 _BOUNDARY = re.compile(r"[.!?]+(?=\s+[A-Z])")
 
 
@@ -384,7 +402,9 @@ def sentences(text: str) -> list[str]:
 
 def _negated(sentence: str) -> bool:
     words = re.findall(r"[a-z']+", sentence.casefold())
-    return any(w in NEGATIONS or w.endswith("n't") for w in words)
+    return bool(_FREE_OF.search(sentence)) or any(
+        w in NEGATIONS or w.endswith("n't") for w in words
+    )
 
 
 def excerpt(passage: str, match_words: str) -> str | None:
