@@ -43,14 +43,19 @@ Nothing sealed is rewritten. Parts are constructed only when a new run is built;
 
 Limits: a set is caught only if it reaches one of these requests and holds two things or more in this recording. Not covered: the report's own model steps, retries and re-asks the recording does not need, the typed decomposition, follow-up research, and the older profile `legacy-v1`.
 
+**The typed decomposition**, which the test above does not reach, was checked once by the first build thread, at 0 calls: its rehearsal with all eleven rules, under three seeds, with ids and clock fixed. Without this change 33 of 38 model requests differed between processes, everything from the structural review on. With 58ccecf4 merged, 0 of 61 differed.
+
+The second reader's read (at 58ccecf4): CONFORMING WITH FINDINGS, nothing blocking. Under six seeds the old code asked in six different ways and the new code in one. Part and feature ids are unchanged; only the order of features and the construction id move. Its one finding is the store hash, named below.
+
 ## The same pattern elsewhere
 
 Looked for in three ways: every file and table of the recorded run compared across three seeds, every place in `src` that walks a set or writes a model in JSON mode, and a separate review. In the reference profile, which the recorded run and the live runs use, nothing else was found that reaches a model request.
 
-**So "every process" holds for the reference profile only.** The places below still write a set in its own order. They are left as they are, for the lead thread to decide:
+**So "every process" holds for the reference profile only.** The places below still write a set in its own order. They are left as they are (the lead thread's ruling of 1 January 2027):
 
-- `application/phase7_model_adapter.py`, `_packet_block`: without the compact display, the advocates' and judges' requests show the packet through a JSON-mode dump. Its planned families, strategies and attempted sources then change order with the process. That is the older profile `legacy-v1`, the web application's default. The comment there keeps those bytes on purpose (ADR-049).
+- `application/phase7_model_adapter.py`, `_packet_block`: without the compact display, the advocates' and judges' requests show the packet through a JSON-mode dump. Its planned families, strategies and attempted sources then change order with the process. That is the older profile `legacy-v1`, the web application's default. The comment there keeps those bytes on purpose (ADR-049). No live run uses this profile. Before the web application's default is ever used for a real run, either the default becomes the reference profile or this path is fixed.
 - `adjudication/batch_prompts.py`, the packet form `legacy-json-v1`: the same dump, kept for stored configurations.
 - `application/phase7_execution.py`, `completed_invocation`: the request hash recorded for a port that is not a model adapter is taken over what the caller hands in, which can be such a dump.
 - `research/adaptive/pipeline.py`, the trace event's `providers_attempted`: only in `trace.jsonl`.
 - `research/screening.py`, the older screening path's `coverage_matrix.json`: the same writer as above, not used by the recorded run.
+- The hash of the evidence store, `frozen_store_sha256`: the store holds clock times, and SQLAlchemy creates the indexes of three tables (`graph_edges`, `verified_edges`, `phase6_assessment_candidates`) in the order of memory addresses, so no hash seed holds it still. Only the separate report step reads the hash, and compares one saved store with what its own paid step printed. It reaches no model request, id, gate or report text.
