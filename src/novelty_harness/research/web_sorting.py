@@ -139,13 +139,14 @@ class SortedPair(_Frozen):
 
 
 class Reading(_Frozen):
-    """What a target's result rests on. With no page read, or some not read or not
-    answered, nothing may be said about what was not found."""
+    """What a target's result rests on. With no page read, or some not read, withheld or
+    not answered, nothing may be said about what was not found."""
 
     target_id: str
     searches: int = Field(ge=0)
     found: int = Field(ge=0)
-    read: int = Field(ge=0)
+    read: int = Field(ge=0)  # given to the model
+    withheld: int = Field(ge=0)  # not given: the page writes an answer itself
     unanswered: int = Field(ge=0)
 
 
@@ -163,20 +164,18 @@ class Sorted(_Frozen):
 
 def _own_signs() -> re.Pattern[str]:
     """How the sorter's own answer labels and field names would stand in a page: with their
-    low line, in any capitals; a label also as capitals with other signs or a gap between.
-    A field name that is a common word ("name", "products") only in quotation marks before a
-    colon, and a label that is one ("related") not at all: nearly every shop's page has it."""
-    labels = set(get_args(Relation))
-    models = (SorterAnswer, PairAnswer, NamedProduct)
-    fields = {name for m in models for name in m.model_fields} - set(ContractModel.model_fields)
-    signs: list[str] = []
-    for word in sorted(labels | fields):
-        if "_" in word:
-            signs.append("(?i:" + r"\W{0,2}_\W{0,2}".join(word.split("_")) + ")")
-            if word in labels:
-                signs.append(r"\W{0,3}".join(word.split("_")))
-        elif word in fields:
-            signs.append(rf"""["'\u201c\u201d]{word}["'\u201c\u201d]\s*:""")
+    low line, in any capitals; a label also as capitals with other signs or a gap between;
+    and "relation" in quotation marks before a colon. The common words among them ("related",
+    "name", "products") are not looked for: shops' pages and data left in a text have them,
+    and nobody can write a whole answer without one of the others."""
+    labels = {word for word in get_args(Relation) if "_" in word}
+    models = (PairAnswer, NamedProduct)
+    fields = {name for m in models for name in m.model_fields if "_" in name}
+    signs = [r"""["'`\u2018-\u201d]relation["'`\u2018-\u201d]\s*:"""]
+    for word in sorted(labels | fields - set(ContractModel.model_fields)):
+        signs.append("(?i:" + r"\W{0,2}_[\W_]{0,3}".join(word.split("_")) + ")")
+        if word in labels:
+            signs.append(r"\W{0,3}".join(word.split("_")))
     return re.compile(rf"(?<!{LETTER})(?:{'|'.join(signs)})(?!{LETTER})")
 
 
@@ -185,9 +184,9 @@ WRITES_AN_ANSWER: Final = "the page holds words of the sorter's own answer"
 
 
 def writes_an_answer(page: ReadPage) -> bool:
-    """Whether the page's words hold a label or a field name of the answer that is asked
-    for. An honest page hardly does; one that wants to answer for itself may."""
-    return any(_OWN_SIGNS.search(plain(t)) for t in (page.title, page.words))
+    """Whether what would be sent of the page holds a label or a field name of the answer
+    that is asked for. Honest pages seldom do; one that wants to answer for itself may."""
+    return any(_OWN_SIGNS.search(plain(t)) for t in (page.site, page.title, page.words))
 
 
 SORTER = SemanticTaskSpec(
@@ -336,7 +335,10 @@ def _letters(text: str) -> int:
 def _is_site(provider: str, site: str) -> bool:
     """A shop or a paper given as the maker of what it shows."""
     name = "".join(words_of(provider))
-    return any(len(label) > 3 and (name in label or label in name) for label in _labels(site))
+    return any(
+        name == label or (len(label) > 3 and (name in label or label in name))
+        for label in _labels(site)
+    )
 
 
 def _labels(site: str) -> list[str]:
@@ -412,12 +414,13 @@ async def sort_pages(
     pages, found_for = choose_pages(targets, searches)
     phrases = {t: tuple(s.phrase for s in searches if s.target_id == t) for t in known}
     # Such a page is not sent at all: it could also sway the answers about the others.
+    kept_back = {p.ref for p in pages if writes_an_answer(p)}
     found = {
         (p.ref, t): SortedPair(
             page=p.ref, target_id=t, relation="CANNOT_TELL", lowered=WRITES_AN_ANSWER
         )
         for p in pages
-        if writes_an_answer(p)
+        if p.ref in kept_back
         for t in p.targets
     }
     calls = 0
@@ -458,7 +461,8 @@ async def sort_pages(
                 target_id=t.target_id,
                 searches=sum(s.target_id == t.target_id for s in searches),
                 found=found_for.get(t.target_id, 0),
-                read=sum(t.target_id in p.targets for p in pages),
+                read=sum(t.target_id in p.targets and p.ref not in kept_back for p in pages),
+                withheld=sum(t.target_id in p.targets and p.ref in kept_back for p in pages),
                 unanswered=sum(
                     p.target_id == t.target_id and p.relation == "UNANSWERED" for p in pairs
                 ),
