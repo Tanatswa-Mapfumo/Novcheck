@@ -68,6 +68,7 @@ from novelty_harness.mcu.prompts import (
     DECOMPOSITION_A_VERSION,
     DECOMPOSITION_B_VERSION,
 )
+from novelty_harness.mcu.scope_kept import KEPT_CATEGORY, KEPT_MESSAGE, KEPT_NOTE, HeldProposal, kept_faults
 from novelty_harness.mcu.reference_critic import (
     merge_structural_verdicts,
     structural_verdict_facts,
@@ -730,12 +731,16 @@ class AlphaSemanticRunner(SemanticRunner):
         recovery_dir: Path,
         step_guards: bool = False,
         decomposition_unreadable_retry: bool = False,
+        scope_kept: bool = False,
     ) -> None:
         self.capture = _Capture(provider)
         # ADR-139 (Proposed, opt-in): one retry of an unreadable decomposition answer
         # (cut off, or not one JSON object), within the loop's three attempts.
         self.decomposition_unreadable_retry = decomposition_unreadable_retry
         self.capture.forward_unreadable = decomposition_unreadable_retry
+        # ADR-142 (Proposed, opt-in): after a v4 part-scope re-ask, the next answer keeps
+        # every open question and input quote of the rejected answers.
+        self.scope_kept = scope_kept
         super().__init__(self.capture, config)
         self.recovery_dir = recovery_dir
         # ADR-056 (reference profile only): a sufficiency re-proposal may not change
@@ -986,6 +991,9 @@ class AlphaSemanticRunner(SemanticRunner):
         last_named: MCUDecomposition | None = None
         # ADR-140: every rejected v5 answer, with the message that refused it.
         typed_held: list[HeldAnswer] = []
+        # ADR-142: every v4 answer a part-scope re-ask named, as held (only when selected).
+        scope_held: list[HeldProposal] = []
+        scope_held_texts: list[str] = []
         if spec.output_model is NormalizationDraft and spec.task_name == "normalize_idea":
             contract = (
                 "\nNative validation contract: "
@@ -1038,6 +1046,8 @@ class AlphaSemanticRunner(SemanticRunner):
             native_notes.extend(note for _, note in _GRAPH_NOTES.values())
             if version == scoped or typed:  # ADR-114; earlier versions keep identical bytes
                 native_notes.extend(note for _, note in _SCOPE_NOTES.values())
+            if version == scoped and not typed and self.scope_kept:  # ADR-142
+                native_notes.append(KEPT_NOTE)
             if typed:  # ADR-140
                 native_notes.extend(note for _, note in _TYPED_NOTES.values())
             contract = "\nNative validation contract: " + " ".join(native_notes)
@@ -1113,6 +1123,10 @@ class AlphaSemanticRunner(SemanticRunner):
                             )
                         except ValueError as error:
                             raise _ScopeRejection(str(error)) from error
+                    if scope_held and kept_faults(
+                        scope_held, flat, _context_idea(context).original_input
+                    ):  # ADR-142: only filled when selected, for v4 answers
+                        raise _ScopeRejection(KEPT_MESSAGE)
                     if isinstance(result, TypedDecomposition) and typed_held:
                         # ADR-140 (the Mac's five points, ruled 30 Dec), after ADR-114's
                         # candidate retention, so a lost part is named as such.
@@ -1184,6 +1198,8 @@ class AlphaSemanticRunner(SemanticRunner):
                 notes = (
                     _GRAPH_NOTES
                     if isinstance(error, _GraphRejection)
+                    else {KEPT_MESSAGE: (KEPT_CATEGORY, KEPT_NOTE)}
+                    if isinstance(error, _ScopeRejection) and str(error) == KEPT_MESSAGE
                     else _SCOPE_NOTES
                     if isinstance(error, _ScopeRejection)
                     else _TYPED_NOTES
@@ -1214,7 +1230,19 @@ class AlphaSemanticRunner(SemanticRunner):
                     try:
                         text = canonical_json(self.capture.result.data)
                         named = _as_decomposition(self.capture.result.data, spec.prompt_version)
-                        if str(error) == RETENTION_MESSAGE:
+                        if str(error) == KEPT_MESSAGE:  # ADR-142
+                            kept = kept_faults(
+                                scope_held, named, _context_idea(context).original_input
+                            )
+                            scope_detail = describe_faults(kept, DECOMPOSITION_RULE, limit=None)
+                            named_blocks = tuple(
+                                ContextBlock(
+                                    label=f"alpha_part_scope_held_proposal_{k}",
+                                    text=t,
+                                )
+                                for k, t in enumerate(scope_held_texts, start=1)
+                            )
+                        elif str(error) == RETENTION_MESSAGE:
                             faults = retention_faults(
                                 flagged,
                                 _for_retention(self.capture.result.data, spec.prompt_version),
@@ -1257,6 +1285,21 @@ class AlphaSemanticRunner(SemanticRunner):
                             if snapshot:
                                 named_proposals.append(text)
                                 flagged.extend(snapshot)
+                            if self.scope_kept and not isinstance(error, _TypedRejection) and (
+                                spec.prompt_version not in {TYPED_A_VERSION, TYPED_B_VERSION}
+                            ):  # ADR-142: held whatever it newly names
+                                scope_held_texts.append(text)
+                                scope_held.append(
+                                    HeldProposal(
+                                        len(scope_held) + 1,
+                                        named,
+                                        frozenset(
+                                            f.mcu_id
+                                            for f in scope_flags(named, idea)
+                                            if f.rule == "framing"
+                                        ),
+                                    )
+                                )
                         last_named = named
                     except ValueError:
                         # Fail closed (minor 8): without its flags the retention check
