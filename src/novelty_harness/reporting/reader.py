@@ -29,6 +29,11 @@ from novelty_harness.domain.part_kinds import PART_KIND_LIMITATION, part_kind_na
 from novelty_harness.reporting.background_notice import BackgroundNotice
 from novelty_harness.reporting.citations import ReportCitation
 from novelty_harness.reporting.direct_match_notice import DirectMatchNotice
+from novelty_harness.reporting.element_chart import (
+    ElementChartNotice,
+    evidence_lines,
+    summary_lines,
+)
 from novelty_harness.reporting.ir import CompiledAssessmentReport
 from novelty_harness.reporting.models import ReportProposalError
 from novelty_harness.reporting.reused_first_pass_notice import (
@@ -1080,11 +1085,36 @@ def _background_lines(notice: BackgroundNotice | None) -> list[str]:
     return lines
 
 
+def _element_chart_summary(view: _View, chart: ElementChartNotice | None) -> list[str]:
+    """element-chart-v1 (report section only): what each compared source shows, per
+    part; nothing when not selected."""
+    if chart is None:
+        return []
+    body: list[str] = []
+    for part in view.parts:
+        found = chart.get(part.finding.target_id)
+        if found is not None:
+            label = f"{_quote(part.finding.claim_scope)} [{part.anchor}]"
+            body += summary_lines(found, label)
+    if not body:
+        return []
+    return [
+        "",
+        "## What the compared sources show, element by element",
+        "",
+        "Each stated element of a part was checked against each compared source. This "
+        "section reports what the check found; it does not change any verdict above.",
+        "",
+        *body,
+    ]
+
+
 def _summary(
     view: _View,
     idea_text: str | None,
     sources_per_unit: int | None = None,
     background: BackgroundNotice | None = None,
+    element_chart: ElementChartNotice | None = None,
 ) -> str:
     ir = view.ir
     overall = ir.overall_finding.verdict
@@ -1155,6 +1185,7 @@ def _summary(
     lines += _typed_lines(background)
     lines += _wording_lines(background)
     lines += _disagreement_lines(background)
+    lines += _element_chart_summary(view, element_chart)
     lines += ["", *_questions(view, sources_per_unit)]
     lines += [
         "",
@@ -1430,7 +1461,18 @@ def _not_checked(view: _View, sources_per_unit: int | None = None) -> list[str]:
     return lines
 
 
-def _evidence(view: _View) -> str:
+def _element_chart_evidence(view: _View, chart: ElementChartNotice | None) -> list[str]:
+    if chart is None:
+        return []
+    body: list[str] = []
+    for part in view.parts:
+        found = chart.get(part.finding.target_id)
+        if found is not None:
+            body += evidence_lines(found, f"{_quote(part.finding.claim_scope)} [{part.anchor}]")
+    return ["## X. Element chart", "", *body] if body else []
+
+
+def _evidence(view: _View, element_chart: ElementChartNotice | None = None) -> str:
     ir = view.ir
     report = view.report
     out: list[str] = [
@@ -1577,6 +1619,7 @@ def _evidence(view: _View) -> str:
             ),
             "",
         ]
+    out += _element_chart_evidence(view, element_chart)
     out += ["## U. Uncertainty", ""]
     for item in ir.uncertainty_summary:
         target = f" ({_text(view.scope_label(item.target.id))})" if item.target is not None else ""
@@ -1605,6 +1648,7 @@ def render_reader_report(
     reused_first_passes: ReusedFirstPassNotice | None = None,
     direct_matches: DirectMatchNotice | None = None,
     background: BackgroundNotice | None = None,
+    element_chart: ElementChartNotice | None = None,
 ) -> ReaderRenditions:
     """Render the reader report and its evidence appendix from one accepted report.
 
@@ -1614,8 +1658,8 @@ def render_reader_report(
     absent the output bytes are unchanged.
     """
     view = _View(report, review_failure, reused_first_passes, direct_matches)
-    summary = _summary(view, idea_text, sources_per_unit, background)
-    evidence = _evidence(view)
+    summary = _summary(view, idea_text, sources_per_unit, background, element_chart)
+    evidence = _evidence(view, element_chart)
     return ReaderRenditions(
         report_id=report.report_id,
         summary=summary,
@@ -1638,6 +1682,7 @@ def validate_reader_renditions(
     reused_first_passes: ReusedFirstPassNotice | None = None,
     direct_matches: DirectMatchNotice | None = None,
     background: BackgroundNotice | None = None,
+    element_chart: ElementChartNotice | None = None,
 ) -> None:
     """Re-render and require identical bytes, and that every summary reference resolves."""
     expected = render_reader_report(
@@ -1648,6 +1693,7 @@ def validate_reader_renditions(
         reused_first_passes=reused_first_passes,
         direct_matches=direct_matches,
         background=background,
+        element_chart=element_chart,
     )
     if expected != renditions:
         raise ReportProposalError("reader rendition differs from its deterministic re-render")
