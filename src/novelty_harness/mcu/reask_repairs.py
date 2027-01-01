@@ -38,14 +38,11 @@ _QUOTES = {
     "\u2019": "'",
     "\u201a": "'",
     "\u201b": "'",
-    "\u2032": "'",
     "`": "'",
-    "\u00b4": "'",
     "\u201c": '"',
     "\u201d": '"',
     "\u201e": '"',
     "\u201f": '"',
-    "\u2033": '"',
 }
 _DASHES = dict.fromkeys("\u2010\u2011\u2012\u2013\u2014\u2015\u2212", "-")
 
@@ -79,7 +76,9 @@ def _uniform(text: str) -> tuple[str, list[tuple[int, int]]]:
             continue
         char = _QUOTES.get(char, _DASHES.get(char, char))
         lowered = char.lower()
-        out.append(lowered if len(lowered) == 1 else char)
+        # Letter case only: a character whose lower case does not map back to it (the
+        # Kelvin or Ohm sign, a compatibility form) or is longer is kept as it is.
+        out.append(lowered if len(lowered) == 1 and lowered.upper() == char else char)
         spans.append((i, i + 1))
         i += 1
     return "".join(out), spans
@@ -158,6 +157,7 @@ def _repair_endpoints(answer: TypedDecomposition, done: list[Repair]) -> TypedDe
     for i, candidate in enumerate(answer.candidates):
         mcu = candidate.mcu
         ids = {f.feature_id for f in mcu.features}
+        folded_ids = {i.casefold() for i in ids}
         by_concept: dict[str, set[str]] = {}
         for feature in mcu.features:
             by_concept.setdefault(feature.concept.strip().casefold(), set()).add(feature.feature_id)
@@ -166,15 +166,20 @@ def _repair_endpoints(answer: TypedDecomposition, done: list[Repair]) -> TypedDe
             update: dict[str, str] = {}
             for end in ("subject", "object"):
                 value: str = getattr(relationship, end)
-                if value in ids:
-                    continue
+                if value in ids or value.strip().casefold() in folded_ids:
+                    continue  # an id (in whatever case) is never read as a concept
                 matches = by_concept.get(value.strip().casefold(), set())
                 if len(matches) == 1:
                     update[end] = next(iter(matches))
                     done.append(
                         Repair(ENDPOINT_CONCEPT, f"candidates[{i}].mcu.relationships[{j}].{end}")
                     )
-            relationships.append(relationship.model_copy(update=update) if update else relationship)
+            changed = relationship.model_copy(update=update) if update else relationship
+            if update and changed.subject == changed.object:
+                # A link from a feature to itself is never made by a repair.
+                del done[len(done) - len(update) :]
+                changed = relationship
+            relationships.append(changed)
         candidates.append(
             candidate.model_copy(
                 update={"mcu": mcu.model_copy(update={"relationships": tuple(relationships)})}

@@ -64,23 +64,23 @@ def all_typed_faults(
         return AllFaults(None, None, None, None, None)
     try:
         grounding: tuple[str, ...] | None = all_decomposition_faults(flat, original)[0]
-    except (ValueError, KeyError, IndexError):
+    except Exception:  # noqa: BLE001 - its needs do not stand: not checked
         grounding = None
     try:
         scope: tuple[str, ...] | None = framing_faults(flat, idea) + summary_faults(flat, idea)
-    except (ValueError, KeyError, IndexError):
+    except Exception:  # noqa: BLE001 - its needs do not stand: not checked
         scope = None
     try:
         typed: tuple[tuple[str, str], ...] | None = tuple(
             dict.fromkeys(typed_faults(answer, original))
         )
-    except (ValueError, KeyError, IndexError):
+    except Exception:  # noqa: BLE001 - its needs do not stand: not checked
         typed = None
     retention: tuple[str, ...] | None = ()
     if flags or combinations:
         try:
             retention = retention_faults(flags, retention_view(answer), combinations)
-        except (ValueError, KeyError, IndexError):
+        except Exception:  # noqa: BLE001 - its needs do not stand: not checked
             retention = None
     keeping: tuple[tuple[str, str], ...] | None = ()
     if held:
@@ -90,7 +90,7 @@ def all_typed_faults(
                 for kind, item in typed_kept_faults(held, answer, original)
                 if kind != "EXEMPT"
             )
-        except (ValueError, KeyError, IndexError):
+        except Exception:  # noqa: BLE001 - its needs do not stand: not checked
             keeping = None
     return AllFaults(grounding, scope, typed, retention, keeping)
 

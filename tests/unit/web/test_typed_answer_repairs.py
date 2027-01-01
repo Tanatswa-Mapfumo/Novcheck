@@ -171,3 +171,50 @@ async def test_on_with_nothing_to_repair_the_request_bytes_equal_off(tmp_path):
         on, default=str, sort_keys=True
     )
     assert "typed_repairs" not in (tmp_path / "on" / "part-scope-v1.json").read_text()
+
+
+def test_an_endpoint_that_is_an_id_in_another_case_is_never_read_as_a_concept():
+    # Review finding 1: features {pump: "water", f_water: "pump"}; "Pump" is the id
+    # pump in another case, so it is not repointed to f_water (which would link
+    # f_water to itself).
+    data = with_draw(answer(), carried_by=("mcu_pump",))
+    data["candidates"][-1]["mcu"]["features"] = [
+        {"feature_id": "pump", "concept": "water"},
+        {"feature_id": "f_water", "concept": "pump"},
+    ]
+    model = typed(_endpoint(data, subject="Pump", obj="f_water"))
+    assert repair_answer(model, TEXT, frozenset({ENDPOINT_CONCEPT})) == (model, ())
+
+
+def test_a_repair_never_makes_a_link_from_a_feature_to_itself():
+    data = with_draw(answer(), carried_by=("mcu_pump",))
+    model = typed(_endpoint(data, subject="draws water", obj="f_draw"))
+    assert repair_answer(model, TEXT, frozenset({ENDPOINT_CONCEPT})) == (model, ())
+
+
+@pytest.mark.parametrize(
+    ("quote", "original"),
+    [
+        ("It is 5' long.", "It is 5\u2032 long."),  # a prime is not a quote mark
+        ("A 5 k part.", "A 5 \u212a part."),  # the Kelvin sign is not a capital k
+        ("A 5 \u03c9 part.", "A 5 \u2126 part."),  # nor the Ohm sign a capital omega
+    ],
+)
+def test_only_quote_marks_dashes_white_space_and_letter_case_are_made_uniform(quote, original):
+    assert uniform_span(quote, original) is None
+
+
+def test_the_fold_refusal_is_still_chained_to_its_cause(monkeypatch):
+    # Review finding 2: FOLD_REFUSED keeps the fold's own refusal as its cause.
+    from novelty_harness.mcu import decomposition
+    from novelty_harness.mcu.typed_decomposition import FOLD_REFUSED, typed_faults, validate_typed
+
+    def refuse(result, original):
+        raise ValueError("the fold's own refusal")
+
+    monkeypatch.setattr(decomposition, "validate_decomposition", refuse)
+    model = typed(answer())
+    assert [m for m, _ in typed_faults(model, TEXT)] == [FOLD_REFUSED]
+    with pytest.raises(ValueError, match=FOLD_REFUSED) as caught:
+        validate_typed(model, TEXT)
+    assert str(caught.value.__cause__) == "the fold's own refusal"

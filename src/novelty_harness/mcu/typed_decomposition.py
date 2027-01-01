@@ -340,6 +340,13 @@ def validate_typed(answer: TypedDecomposition, original: str) -> None:
     ADR-146: the checks are typed_faults, read lazily, so this raises at exactly the
     point it always did and nothing after it runs."""
     for message, _ in typed_faults(answer, original):
+        if message == FOLD_REFUSED:  # chained to the fold's own refusal, as before
+            from novelty_harness.mcu.decomposition import validate_decomposition
+
+            try:
+                validate_decomposition(fold(answer)[0], original)
+            except ValueError as error:
+                raise ValueError(message) from error
         raise ValueError(message)
 
 
