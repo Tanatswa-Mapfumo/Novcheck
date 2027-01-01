@@ -11,6 +11,7 @@ from novelty_harness.research.adaptive.pipeline import ResearchResult, run_adapt
 from novelty_harness.research.adaptive.scheduling import InitialScheduling
 from novelty_harness.research.adaptive.stopping import StoppingPolicy
 from novelty_harness.research.coverage import CoveragePolicy
+from novelty_harness.research.deep_search import DeepSearch
 from novelty_harness.research.models import ResearchPlan
 from novelty_harness.research.review_failure import SearchPlanReviewFailure
 from novelty_harness.runtime.artifacts.writer import RunArtifactWriter
@@ -35,6 +36,7 @@ class Phase4ResearchComponents:
         *,
         initial_scheduling: InitialScheduling | None = None,
         initial_page_floor: int | None = None,
+        deep_search: DeepSearch | None = None,
     ) -> None:
         self.registry, self.coverage_policy = registry, coverage_policy
         self.budget_limits, self.stopping_policy = budget_limits, stopping_policy
@@ -42,6 +44,8 @@ class Phase4ResearchComponents:
         self.initial_scheduling: InitialScheduling | None = initial_scheduling
         # ADR-068: set only with unit-round-robin-v2 (a marked reference live smoke run).
         self.initial_page_floor = initial_page_floor
+        # ADR-158: no run sets it yet.
+        self.deep_search = deep_search
 
     async def execute(
         self,
@@ -70,4 +74,5 @@ class Phase4ResearchComponents:
             initial_scheduling=self.initial_scheduling,
             initial_page_floor=self.initial_page_floor,
             review_failure=review_failure,
+            deep_search=self.deep_search,
         )

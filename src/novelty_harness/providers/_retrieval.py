@@ -34,6 +34,10 @@ class NativeRequests(HTTPSearchAdapter):
     def set_document_limit(self, limit: Callable[[], int | None] | None) -> None:
         self._document_limit = limit
 
+    def set_page_size(self, size: int | None) -> None:
+        """ADR-158: how many results a text request asks for; None keeps the adapter's own."""
+        self._page_size = size
+
     def set_time_limit(self, limit: Callable[[], float | None] | None) -> None:
         if limit is None:
             self.runtime.time_limits.pop(self.name, None)
@@ -73,6 +77,8 @@ class NativeRequests(HTTPSearchAdapter):
                     intent.query_id,
                 )
             params[key] = value
+        if (size := getattr(self, "_page_size", None)) is not None:
+            params |= {k: size for k in ("per_page", "rows", "limit") if k in params}
         self.apply_cursor(params, cursor)
         compiled = CompiledProviderQuery.model_validate({**compiled.model_dump(), "params": params})
         result = await self.native_request(compiled)

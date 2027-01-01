@@ -14,6 +14,7 @@ from novelty_harness.ports.retrieval_audit import (
     BudgetedRetrievalProvider,
     BudgetExhausted,
     RetrievalRequestEvent,
+    SizedRetrievalProvider,
 )
 from novelty_harness.providers.errors import ProviderError
 from novelty_harness.providers.registry import ProviderRegistry
@@ -43,6 +44,7 @@ from novelty_harness.research.coverage import (
     QueryScreeningOutcome,
     evaluate_coverage,
 )
+from novelty_harness.research.deep_search import DeepSearch, Selection, select
 from novelty_harness.research.expansion.chronology import (
     CandidateChronology,
     TemporalAssessment,
@@ -152,7 +154,11 @@ async def run_adaptive_research(
     initial_scheduling: InitialScheduling | None = None,
     initial_page_floor: int | None = None,
     review_failure: SearchPlanReviewFailure | None = None,
+    deep_search: DeepSearch | None = None,
 ) -> ResearchResult:
+    # ADR-158: fetched results are counted apart; the document limit is for what is kept.
+    if deep_search is not None and budget_limits.max_retrieved_documents is None:
+        raise ValueError("Deep search needs a document limit: it is what is kept")
     # ADR-068: a page floor only with unit-round-robin-v2, which requires one.
     if initial_scheduling is None:
         if initial_page_floor is not None:
@@ -240,6 +246,8 @@ async def run_adaptive_research(
     pending_initial: int | None = None
 
     def fair_document_limit() -> int | None:
+        if deep_search is not None:
+            return deep_search.results_per_request
         # Opt-in fair share; outside initial screening it is the plain remainder.
         remaining = documents_remaining()
         if pending_initial is None:
@@ -398,9 +406,12 @@ async def run_adaptive_research(
             ):
                 raise ValueError("Mismatched retrieval branch/path")
             batches.append(batch)
-            usage = usage.model_copy(
-                update={"retrieved_documents": usage.retrieved_documents + len(batch.candidates)}
-            )
+            if deep_search is None:
+                usage = usage.model_copy(
+                    update={
+                        "retrieved_documents": usage.retrieved_documents + len(batch.candidates)
+                    }
+                )
             if batch.complete and not batch.had_failed_attempts:
                 successful.setdefault(key, []).append(batch)
             else:
@@ -539,6 +550,7 @@ async def run_adaptive_research(
 
     cursor_history: set[str] = set()
     installed: list[BudgetedRetrievalProvider] = []
+    sized: list[SizedRetrievalProvider] = []
     try:
         for family in EvidenceFamily:
             for registered in provider_registry.providers_for(family):
@@ -555,9 +567,16 @@ async def run_adaptive_research(
                     p.set_request_guard(guard)
                     installed.append(p)
                     p.set_document_limit(
-                        documents_remaining if initial_scheduling is None else fair_document_limit
+                        documents_remaining
+                        if initial_scheduling is None and deep_search is None
+                        else fair_document_limit
                     )
                     p.set_time_limit(seconds_remaining)
+                if deep_search is not None:
+                    if not isinstance(p, SizedRetrievalProvider):
+                        raise ValueError(f"{p.name} cannot set how many results it asks for")
+                    p.set_page_size(deep_search.results_per_request)
+                    sized.append(p)
         for branch in plan.family_assessments:
             key = (branch.mcu_id, branch.evidence_family)
             cell = next(c for c in preflight if (c.mcu_id, c.evidence_family) == key)
@@ -630,7 +649,9 @@ async def run_adaptive_research(
                 "RESEARCH_SCHEDULING",
                 InitialScreeningSchedule(
                     scheduling=initial_scheduling,
-                    page_rule=page_rule_text(initial_scheduling, initial_page_floor),
+                    page_rule=page_rule_text(initial_scheduling, initial_page_floor)
+                    if deep_search is None
+                    else f"page = {deep_search.results_per_request} (deep search)",
                     unit_order=tuple(
                         dict.fromkeys(
                             m for m in plan.mcu_ids if any(a.mcu_id == m for a in initial)
@@ -669,6 +690,27 @@ async def run_adaptive_research(
             queues[key].remove(next(a for a in queues[key] if action_key(a) == action_key(action)))
             await execute(action, screening=False)
         cells = coverage()
+        selection: Selection | None = None
+        signals: dict[tuple[str, EvidenceFamily], ConvergenceSignals] = {}
+        if deep_search is not None:
+            assert budget_limits.max_retrieved_documents is not None
+            # How the search went is judged on all it fetched, before the rest goes.
+            signals = {key: convergence(key) for key in states}
+            words = {m.mcu_id: f"{m.label} {m.statement}" for m in mcus}
+            selection = select(
+                deep_search,
+                batches,
+                [(m, words[m]) for m in plan.mcu_ids],
+                {
+                    (c.provider_name, c.source.provider_source_id): cluster.candidate_key
+                    for cluster in cluster_candidates([c for b in batches for c in b.candidates])
+                    for c in cluster.discoveries
+                },
+                budget_limits.max_retrieved_documents,
+            )
+            batches[:] = selection.batches
+            usage = usage.model_copy(update={"retrieved_documents": selection.record.kept_works})
+            emit("DEEP_SEARCH_SELECTION", selection.record)
         stops: list[StopAssessment] = []
         adaptive_cells: list[AdaptiveCoverageCell] = []
         fused_all: list[FusedCandidate] = []
@@ -676,7 +718,9 @@ async def run_adaptive_research(
         for cell in cells:
             key = (cell.mcu_id, cell.evidence_family)
             state = states[key]
-            stop = terminal.get(key) or assess_stop(state, convergence(key), stopping_policy)
+            stop = terminal.get(key) or assess_stop(
+                state, signals.get(key) or convergence(key), stopping_policy
+            )
             if state.depth == ResearchDepth.INACTIVE:
                 stop = StopAssessment(
                     reason=StopReason.CONTINUE,
@@ -745,15 +789,37 @@ async def run_adaptive_research(
                 *(
                     ()
                     if initial_scheduling is None
-                    else (schedule_limitation(initial_scheduling, initial_page_floor),)
+                    else (
+                        schedule_limitation(initial_scheduling, initial_page_floor)
+                        if deep_search is None
+                        else f"Initial screening scheduling {initial_scheduling}: units "
+                        "interleaved round-robin by query",
+                    )
+                ),
+                *(
+                    ()
+                    if selection is None
+                    else (
+                        f"Deep search: {selection.record.fetched_works} works were fetched and "
+                        f"ranked by words and places, {selection.record.kept_works} were kept; "
+                        "the others were not read (phase4/deep_search_pool.jsonl)",
+                    )
                 ),
             ),
         )
         if artifact_writer is not None:
             write_research_artifacts(artifact_writer, assessment, result)
+            if selection is not None:
+                identity = assessment.assessment_id
+                artifact_writer.write_json(identity, "phase4/deep_search.json", selection.record)
+                artifact_writer.write_jsonl(
+                    identity, "phase4/deep_search_pool.jsonl", selection.pool
+                )
         return result
     finally:
         for p in installed:
             p.set_request_guard(None)
             p.set_document_limit(None)
             p.set_time_limit(None)
+        for p in sized:
+            p.set_page_size(None)
