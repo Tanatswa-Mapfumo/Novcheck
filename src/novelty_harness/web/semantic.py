@@ -1631,7 +1631,7 @@ def _listed_verdict_facts(
 ) -> Callable[[Any], list[tuple[str, bool | None, str]] | None] | None:
     """ADR-148's reader for its own answer shape, else None. Imported only when a review
     is asked for (review finding 5: the version is the module's own constant)."""
-    if not version.startswith("mcu-structural-review"):
+    if version != "mcu-structural-review-lists-v1":  # checked again against the constant
         return None
     from novelty_harness.mcu.review_lists import REVIEW_LISTS_VERSION, listed_verdict_facts
 

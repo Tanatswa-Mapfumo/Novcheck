@@ -28,7 +28,7 @@ The native view (`StructuralReviewListedV1`) is a `StructuralReviewV2` with the 
 
 ### After the separate review (CONFORMING WITH FINDINGS)
 
-- A re-ask may not move a failed test onto other parts: the verdict pinned by the step guard and by the ADR-053 guard is the test's judged state, its severity AND its own list as a set (under this rule the list is the judgment).
+- A re-ask may not move a failed test onto other parts: the ADR-053 guard pins each test's judged state, its severity AND the set of construction parts its own list names (under this rule the list is the judgment). An id that is no part of the construction is not pinned, so the REVIEW_TEST_REFERENCE re-ask can still correct it (the confirmation review's finding). Across schema re-asks, the web runner's step guard pins the derived verdict and severity only, as for the old shape, so a malformed id can be corrected there too; the list is pinned once an answer is readable.
 - The re-ask notes speak the lists shape (`REVIEW_LISTS_NOTES`: the same messages and categories as the review's notes, in terms of `judged` and each entry's own list, never `passed` or `mcu_ids`), and the instruction says "Unknown is judged false" instead of the old "Unknown is null".
 - A test that is not judged lists the parts its undecided question concerns, not parts it finds; the prompt says so.
 - The pipeline refuses the rule without the structural scope as well as without the reference profile; the web runner takes the lists version from the rule's own module.

@@ -179,24 +179,38 @@ def listed_verdict_facts(data: Any) -> list[StructuralVerdict] | None:
         ids = cast(list[Any], listed)
         if not all(isinstance(i, str) for i in ids):
             raise FactsUnreadable()
-        # Review finding 2: the list is the judgment, so it is pinned with the severity
-        # (a retry may not move a failed test onto other parts).
-        pinned = severity + " listing " + json.dumps(sorted(set(cast(list[str], ids))))
-        fact: StructuralVerdict = (name, None if not judged else not ids, pinned)
+        # The derived verdict only, as for the old shape: across schema re-asks an id
+        # may still be corrected. The list itself is pinned by preserve_listed_verdicts.
+        fact: StructuralVerdict = (name, None if not judged else not ids, severity)
         if seen.setdefault(name, fact) != fact:
             raise FactsUnreadable()
         facts.append(fact)
     return facts
 
 
+def _pinned(answer: StructuralReviewListsV1, known: frozenset[str]) -> list[StructuralVerdict]:
+    """Each test's derived verdict, with its severity and the set of its listed ids that
+    are parts of the construction (review finding 2, and its confirmation: an id that
+    is no part, what REVIEW_TEST_REFERENCE asks to correct, is not pinned)."""
+    return [
+        (
+            t.test_name,
+            t.as_result().passed,
+            t.severity + " listing " + json.dumps(sorted(set(t.listed) & known)),
+        )
+        for t in answer.test_lists
+    ]
+
+
 def preserve_listed_verdicts(
-    first: StructuralReviewListsV1, retry: StructuralReviewListsV1
+    first: StructuralReviewListsV1,
+    retry: StructuralReviewListsV1,
+    known: frozenset[str],
 ) -> None:
-    """ADR-053 option (a) for the lists shape: a re-ask may add support, never change a
-    test's judged state, its list (as a set) or its severity."""
-    before = listed_verdict_facts(first.model_dump(mode="json")) or []
-    after = listed_verdict_facts(retry.model_dump(mode="json")) or []
-    if not structural_verdicts_kept(before, after):
+    """ADR-053 option (a) for the lists shape: a re-ask may add support or correct an id
+    that is no part of the construction, never change a test's judged state, its
+    severity or which construction parts it lists."""
+    if not structural_verdicts_kept(_pinned(first, known), _pinned(retry, known)):
         raise ValueError(VERDICT_CHANGED)
 
 

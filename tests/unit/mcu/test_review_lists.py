@@ -98,9 +98,9 @@ def test_verdict_facts_are_read_from_the_lists():
         ]
     }
     assert listed_verdict_facts(data) == [
-        ("REMOVAL", True, "MATERIAL listing []"),
-        ("MERGE", False, 'MATERIAL listing ["mcu_a"]'),
-        ("SPECIFICITY", None, "MATERIAL listing []"),
+        ("REMOVAL", True, "MATERIAL"),
+        ("MERGE", False, "MATERIAL"),
+        ("SPECIFICITY", None, "MATERIAL"),
     ]
     assert listed_verdict_facts({"structural_tests": []}) is None
     for broken in (
@@ -247,21 +247,8 @@ def test_the_pinned_facts_carry_the_list_and_the_notes_speak_the_lists_shape():
     from novelty_harness.mcu.review_lists import (
         REFERENCE_REVIEW_LISTS_INSTRUCTION,
         REVIEW_LISTS_NOTES,
-        listed_verdict_facts,
     )
 
-    row = {
-        "test_name": "REMOVAL",
-        "judged": True,
-        "removable_without_loss_mcu_ids": ["mcu_b", "mcu_a"],
-        "severity": "MATERIAL",
-    }
-    [fact] = listed_verdict_facts({"test_lists": [row]}) or []
-    [other] = (
-        listed_verdict_facts({"test_lists": [dict(row, removable_without_loss_mcu_ids=["mcu_a"])]})
-        or []
-    )
-    assert fact[:2] == ("REMOVAL", False) and fact != other
     assert set(REVIEW_LISTS_NOTES) == set(REVIEW_NOTES)
     assert all(REVIEW_LISTS_NOTES[m][0] == REVIEW_NOTES[m][0] for m in REVIEW_NOTES)
     assert not any("passed" in note or "mcu_ids" in note for _, note in REVIEW_LISTS_NOTES.values())
@@ -277,3 +264,24 @@ def test_the_pipeline_needs_the_structural_scope_for_the_listed_review():
             reconciliation_profile="mcu-reference-plan-v1",
             review_lists=True,
         )
+
+
+@pytest.mark.asyncio
+async def test_a_reask_may_correct_an_id_that_is_no_part(tmp_path):
+    # Confirmation finding: REVIEW_TEST_REFERENCE asks to correct an id; that passes.
+    parts: list[str] = []
+
+    def bad(data):
+        parts[:] = sorted(data["structural_tests"][0]["mcu_ids"])
+        to_lists(data)
+        data["test_lists"][0]["removable_without_loss_mcu_ids"] = [parts[0], "mcu_zz_no_part"]
+
+    def corrected(data):
+        to_lists(data)
+        data["test_lists"][0]["removable_without_loss_mcu_ids"] = [parts[0]]
+
+    provider = ReferenceLLM(review_change=review_sequence(bad, corrected))
+    result, _ = await _reconcile(provider, alpha(provider, tmp_path), review_lists=True)
+    removal = next(t for t in result.structural_tests if t.test_name == "REMOVAL")
+    assert removal.passed is False and removal.mcu_ids == (parts[0],)
+    assert len(calls(provider, "review_mcu_structure")) == 2

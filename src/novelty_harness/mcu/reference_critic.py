@@ -535,7 +535,9 @@ async def _review_with_lists(
         notes=REVIEW_LISTS_NOTES,
         judge="validator",
         on_proposal=lambda value, final: sink(listed_view(value), final),
-        guard=preserve_listed_verdicts,
+        guard=lambda first, retry: preserve_listed_verdicts(
+            first, retry, frozenset(c.mcu.mcu_id for c in construction.candidates)
+        ),
         guard_categories=frozenset(category for category, _ in REVIEW_NOTES.values()),
         detail=lambda proposal, message: detail(listed_view(proposal), message),
     )
