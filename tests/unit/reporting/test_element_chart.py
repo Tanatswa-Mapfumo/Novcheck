@@ -8,6 +8,7 @@ import pytest
 
 from novelty_harness.reporting import reader
 from novelty_harness.reporting.element_chart import (
+    UNNAMED,
     CellState,
     Column,
     ElementChartNotice,
@@ -17,6 +18,7 @@ from novelty_harness.reporting.element_chart import (
     build_element_chart,
     chart_counts,
     evidence_lines,
+    excerpt,
     finding_sentence,
     inert,
     summary_lines,
@@ -46,7 +48,8 @@ def _item(
     material: tuple[str, ...] | None = None,
 ) -> Any:
     commitments = tuple(
-        NS(commitment_id=c, dimension=NS(value=d), text=f"element {c}") for c, d in ELEMENTS
+        NS(commitment_id=c, dimension=NS(value=d), text=f"element {c}", relationship=None)
+        for c, d in ELEMENTS
     )
     passages = (
         NS(
@@ -218,11 +221,92 @@ def test_counts_hold_ids_and_numbers_only():
     assert counts[0]["finding"] == "NOT_SHOWN"
 
 
-def test_a_passage_is_quoted_once_in_the_summary():
+def test_no_matching_sentence_gives_no_quote_in_the_summary():
     chart = _one(_item("mcu_a", "src_1", ALL))
     text = "\n".join(summary_lines(chart, "L"))
-    assert text.count("Passage: ") == 1
-    assert text.count("(Same passage as above.)") == 3
+    assert text.count("The passage as a whole was cited (evidence appendix") == 4
+    assert "quote" not in text
+
+
+def test_excerpt_is_the_sentence_with_most_element_words():
+    passage = "Engines burn fuel. A valve closes the pump line. The pump runs."
+    assert excerpt(passage, "valve pump") == "A valve closes the pump line."
+    assert excerpt(passage, "pump") == "A valve closes the pump line."  # earliest on a tie
+    assert excerpt(passage, "gear shaft") is None
+    assert excerpt(passage, "") is None
+    assert excerpt("No full stop at the end", "full stop") == "No full stop at the end"
+
+
+def test_link_rows_name_their_features():
+    item = _item("mcu_a", "src_1", ALL)
+    rel = NS(
+        subject="ref_feature_aaaaaaaaaaaaaaaaaaaaaaaa",
+        relation="controls",
+        object="ref_feature_bbbbbbbbbbbbbbbbbbbbbbbb",
+    )
+    commitments = list(item.comparison.comparison.chain.proposition.commitments)
+    commitments[2] = NS(
+        commitment_id="rel:1",
+        dimension=NS(value="CONTROL_FLOW"),
+        text=f"{rel.subject} controls {rel.object}",
+        relationship=rel,
+    )
+    item.comparison.comparison.chain.proposition.commitments = tuple(commitments)
+    named = build_element_chart([item], names={rel.subject: "Valve"})
+    assert named is not None
+    row = named.targets[0].rows[2]
+    assert row.display == f"Valve controls {UNNAMED}"
+    assert row.match_words == "Valve"
+    text = "\n".join(summary_lines(named.targets[0], "L"))
+    assert "ref_feature_" not in text
+    assert 'control link "Valve controls a feature whose name is not in the record"' in text
+    evidence = "\n".join(evidence_lines(named.targets[0], "L"))
+    assert "`rel:1`" in evidence
+
+
+def test_arrangement_name_once_and_members_nested():
+    item = _item("mcu_comb_x", "src_1", {})
+    made = [
+        NS(
+            commitment_id="cfg",
+            dimension=NS(value="ARCHITECTURE"),
+            text="the whole",
+            relationship=None,
+        ),
+        NS(
+            commitment_id="member:m1",
+            dimension=NS(value="ARCHITECTURE"),
+            text="Valve: valve.",
+            relationship=None,
+        ),
+        NS(
+            commitment_id="member:m1:feat:0",
+            dimension=NS(value="FEATURES"),
+            text="counts down",
+            relationship=None,
+        ),
+        NS(
+            commitment_id="member:m2",
+            dimension=NS(value="ARCHITECTURE"),
+            text="Pump: a pump that runs",
+            relationship=None,
+        ),
+    ]
+    item.comparison.comparison.chain.proposition.commitments = tuple(made)
+    item.comparison.comparison.chain.verification.commitment_states = tuple(
+        NS(commitment_id=c.commitment_id, state="NOT_SUPPORTED", passage_ids=()) for c in made
+    )
+    item.comparison.comparison.chain.verification.material_commitment_ids = tuple(
+        c.commitment_id for c in made
+    )
+    chart = _one(item)
+    lines = summary_lines(chart, "L")
+    assert '  - arrangement "Valve": not shown.' in lines
+    assert '    - feature "counts down": not shown.' in lines
+    assert '  - arrangement "Pump: a pump that runs": not shown.' in lines
+    assert lines.index('    - feature "counts down": not shown.') == (
+        lines.index('  - arrangement "Valve": not shown.') + 1
+    )
 
 
 def test_recorded_text_is_inert():
@@ -255,9 +339,10 @@ def _notice_for(report: Any) -> ElementChartNotice:
                         source_id="src_1",
                         state=CellState.SHOWN,
                         passage_ids=("psg_1",),
-                        quote="shown words",
+                        quote="Other text here. The mechanism shown in words. More.",
                     ),
                 ),
+                match_words="the mechanism",
             ),
             Row(
                 "purpose",
@@ -290,7 +375,8 @@ def test_chart_adds_lines_only_and_revalidates(report_shape):
     assert "## What the compared sources show, element by element" in charted.summary
     assert "it does not change any verdict above" in charted.summary
     assert "Closest compared source: A title (abstract)." in charted.summary
-    assert 'mechanism "the mechanism": shown. Passage: "shown words"' in charted.summary
+    assert 'mechanism "the mechanism": shown. "The mechanism shown in words."' in charted.summary
+    assert "the earliest on a tie, quoted exactly" in charted.summary
     assert 'purpose "the purpose": not shown.' in charted.summary
     assert "only the stated purpose, target, context or outcome is not shown" in charted.summary
     assert "## X. Element chart" in charted.evidence

@@ -38,6 +38,7 @@ from novelty_harness.evidence.graph.assessment_view import (
     Phase6AssessmentView,
 )
 from novelty_harness.evidence.mapping.models import PropositionCommitment
+from novelty_harness.runtime.tracing.hashing import canonical_hash
 
 CHART_NAME = "element-chart-v1"
 # Kinds a finding names apart: when they are the only elements a source does not show,
@@ -76,6 +77,12 @@ class Row:
     text: str
     material: bool
     cells: tuple[Cell, ...]  # one per compared source, in the chart's source order
+    # Reader layout (summary only): the element in words (a link's features by name,
+    # an arrangement's name once), the words an excerpt is matched on, and the
+    # arrangement a member's feature or link sits under in a combination.
+    display: str = ""
+    match_words: str = ""
+    parent: str | None = None
 
     @property
     def shown_anywhere(self) -> bool:
@@ -195,8 +202,97 @@ def _order(item: CommittedComparisonView) -> tuple[str, str, str]:
     )
 
 
+_ID_LIKE = re.compile(r"^[a-z]+(?:_[a-z]+)*_[0-9a-f]{12,}$")
+UNNAMED = "a feature whose name is not in the record"
+
+
+def _name(value: str, names: dict[str, str]) -> tuple[str, str]:
+    """(shown words, matched words) for one end of a link."""
+    if value in names:
+        return names[value], names[value]
+    if _ID_LIKE.match(value):
+        return UNNAMED, ""
+    return value, value
+
+
+def _same_words(a: str, b: str) -> bool:
+    def norm(x: str) -> str:
+        return " ".join(re.findall(r"[a-z0-9]+", x.casefold()))
+
+    return norm(a) == norm(b)
+
+
+def _layout(c: PropositionCommitment, names: dict[str, str]) -> tuple[str, str, str | None]:
+    """L1, L3 and L4 of the build thread's layout ruling (1 Jan 2027)."""
+    parent = None
+    parts = c.commitment_id.split(":")
+    if parts[0] == "member" and len(parts) > 2:
+        parent = f"member:{parts[1]}"
+    if c.relationship is not None:
+        subject, subject_words = _name(c.relationship.subject, names)
+        obj, obj_words = _name(c.relationship.object, names)
+        words = " ".join(w for w in (subject_words, obj_words) if w)
+        return f"{subject} {c.relationship.relation} {obj}", words, parent
+    if parts[0] == "member" and len(parts) == 2 and ": " in c.text:
+        label, detail = c.text.split(": ", 1)
+        if _same_words(label, detail):
+            return label, label, parent
+    return c.text, c.text, parent
+
+
+def _feature_id(owner: str, concept: str) -> str:
+    # The reconciliation's own feature id (mcu/reference_reconciliation.py).
+    return "ref_feature_" + canonical_hash([owner, concept])[:24]
+
+
+def names_from_view(view: Phase6AssessmentView) -> dict[str, str]:
+    """Ids a link may name, with their recorded names: parts, members, features."""
+    names: dict[str, str] = {}
+    for t in view.targets:
+        names.setdefault(str(t.target_id), t.label)
+        for concept in t.features:
+            names.setdefault(_feature_id(str(t.target_id), concept), concept)
+        for m in t.member_contributions:
+            names.setdefault(str(m.mcu_id), m.label)
+            for concept in m.features:
+                names.setdefault(_feature_id(str(m.mcu_id), concept), concept)
+    return names
+
+
+_STOP = frozenset(
+    "the a an and or of to in on for with by from as at is are be its it this that "
+    "which when into than then each per via not no".split()
+)
+
+
+def _words(text: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z0-9]+", text.casefold()) if len(w) > 2 and w not in _STOP}
+
+
+def _sentences(text: str) -> list[str]:
+    return [
+        m.group(0).strip() for m in re.finditer(r"[^.!?]+(?:[.!?]+|$)", text) if m.group(0).strip()
+    ]
+
+
+def excerpt(passage: str, match_words: str) -> str | None:
+    """The sentence of the cited passage that holds the most of the element's own words,
+    the earliest on a tie; None when no sentence holds any. Exact text of the passage."""
+    wanted = _words(match_words)
+    if not wanted:
+        return None
+    best: tuple[int, str] | None = None
+    for sentence in _sentences(passage):
+        score = len(wanted & _words(sentence))
+        if score and (best is None or score > best[0]):
+            best = (score, sentence)
+    return None if best is None else best[1]
+
+
 def build_element_chart(
-    comparisons: Iterable[CommittedComparisonView], target_kinds: dict[str, str] | None = None
+    comparisons: Iterable[CommittedComparisonView],
+    target_kinds: dict[str, str] | None = None,
+    names: dict[str, str] | None = None,
 ) -> ElementChartNotice | None:
     """One chart per target that has at least one committed comparison; None when there
     is none. Sources are ordered by source id, targets by target id (replays match)."""
@@ -224,20 +320,25 @@ def build_element_chart(
             )
             for i in items
         )
-        rows = tuple(
-            Row(
-                commitment_id=c.commitment_id,
-                kind=c.dimension.value,
-                text=c.text,
-                material=c.commitment_id in material,
-                cells=tuple(_cell(i, c.commitment_id) for i in items),
+        rows: list[Row] = []
+        for c in commitments.values():
+            display, words, parent = _layout(c, names or {})
+            rows.append(
+                Row(
+                    commitment_id=c.commitment_id,
+                    kind=c.dimension.value,
+                    text=c.text,
+                    material=c.commitment_id in material,
+                    cells=tuple(_cell(i, c.commitment_id) for i in items),
+                    display=display,
+                    match_words=words,
+                    parent=parent,
+                )
             )
-            for c in commitments.values()
-        )
         kind = (target_kinds or {}).get(target_id) or (
             "COMBINATION" if target_id.startswith("mcu_comb_") else "PART"
         )
-        charts.append(TargetChart(target_id, kind, columns, rows))
+        charts.append(TargetChart(target_id, kind, columns, tuple(rows)))
     return ElementChartNotice(tuple(charts)) if charts else None
 
 
@@ -246,7 +347,7 @@ def element_chart_from_view(view: Phase6AssessmentView) -> ElementChartNotice | 
         str(t.target_id): "COMBINATION" if str(t.target_kind) == "COMBINATION" else "PART"
         for t in view.targets
     }
-    return build_element_chart(view.committed_comparisons, kinds)
+    return build_element_chart(view.committed_comparisons, kinds, names_from_view(view))
 
 
 def inert(value: str) -> str:
@@ -318,9 +419,36 @@ def finding_sentence(chart: TargetChart) -> str:
     return sentence
 
 
+EXCERPT_RULE = (
+    "Where an element is shown, the excerpt is the sentence of the cited passage that "
+    "holds the most of the element's own words (for a link, its features' names), the "
+    "earliest on a tie, quoted exactly; when no sentence holds any of them, the passage "
+    "as a whole was cited and is given in the evidence appendix."
+)
+
+
+def _row_line(row: Row, cell: Cell, indent: str, source_number: int, said: set[str]) -> str:
+    line = f'{indent}- {_kind(row)} "{_element(row.display or row.text)}": '
+    line += f"{_STATE_WORDS[cell.state]}."
+    if cell.state == CellState.SHOWN and cell.quote:
+        sentence = excerpt(cell.quote, row.match_words)
+        if sentence is None:
+            line += (
+                f" The passage as a whole was cited (evidence appendix, element chart, "
+                f"source {source_number})."
+            )
+        elif sentence in said:
+            line += " (Same sentence as above.)"
+        else:
+            said.add(sentence)
+            line += f' "{_short(sentence)}"'
+    return line
+
+
 def summary_lines(chart: TargetChart, label: str) -> list[str]:
-    """The reader's section: the finding and, for the closest compared source (the first source
-    showing every element, else the one showing the most), one quote per element."""
+    """The reader's section: the finding and, for the closest compared source (the first
+    source showing every element, else the one showing the most), one line per element;
+    in a combination each arrangement's features and links sit under it."""
     out = [f"- **{label}**: {finding_sentence(chart)}"]
     if not chart.columns:
         return out
@@ -331,17 +459,18 @@ def summary_lines(chart: TargetChart, label: str) -> list[str]:
     )
     col = chart.columns[best]
     out.append(f"  - Closest compared source: {inert(col.title)} ({col.text_compared}).")
-    quoted: set[str] = set()
+    said: set[str] = set()
+    heads = {r.commitment_id for r in material}
+    children: dict[str, list[Row]] = {}
     for row in material:
-        cell = row.cells[best]
-        line = f'  - {_kind(row)} "{_element(row.text)}": {_STATE_WORDS[cell.state]}.'
-        if cell.state == CellState.SHOWN and cell.quote:
-            if cell.passage_ids[0] in quoted:
-                line += " (Same passage as above.)"
-            else:
-                quoted.add(cell.passage_ids[0])
-                line += f' Passage: "{_short(cell.quote)}"'
-        out.append(line)
+        if row.parent is not None and row.parent in heads:
+            children.setdefault(row.parent, []).append(row)
+    for row in material:
+        if row.parent is not None and row.parent in heads:
+            continue
+        out.append(_row_line(row, row.cells[best], "  ", best + 1, said))
+        for child in children.get(row.commitment_id, []):
+            out.append(_row_line(child, child.cells[best], "    ", best + 1, said))
     return out
 
 
@@ -358,7 +487,8 @@ def evidence_lines(chart: TargetChart, label: str) -> list[str]:
     for row in chart.rows:
         tag = "" if row.material else " (not material)"
         shown = "shown somewhere" if row.shown_anywhere else "shown nowhere"
-        out.append(f"- {_kind(row)} `{row.commitment_id}`{tag}, {shown}: {inert(row.text)}")
+        words = row.display or row.text
+        out.append(f"- {_kind(row)} `{row.commitment_id}`{tag}, {shown}: {inert(words)}")
         for i, cell in enumerate(row.cells, 1):
             line = f"  - source {i}: {_STATE_WORDS[cell.state]}"
             if cell.quote:

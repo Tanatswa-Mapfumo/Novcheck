@@ -30,6 +30,7 @@ from novelty_harness.reporting.background_notice import BackgroundNotice
 from novelty_harness.reporting.citations import ReportCitation
 from novelty_harness.reporting.direct_match_notice import DirectMatchNotice
 from novelty_harness.reporting.element_chart import (
+    EXCERPT_RULE,
     ElementChartNotice,
     evidence_lines,
     summary_lines,
@@ -1103,7 +1104,8 @@ def _element_chart_summary(view: _View, chart: ElementChartNotice | None) -> lis
         "## What the compared sources show, element by element",
         "",
         "Each stated element of a part was checked against each compared source. This "
-        "section reports what the check found; it does not change any verdict above.",
+        "section reports what the check found; it does not change any verdict above. "
+        + EXCERPT_RULE,
         "",
         *body,
     ]
