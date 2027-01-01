@@ -7,7 +7,11 @@ from pydantic import ValidationError
 from novelty_harness.domain.enums import EvidenceFamily, TraceStatus
 from novelty_harness.domain.ids import MCUId, QueryId
 from novelty_harness.ports.models import SearchPage, SourceRef
-from novelty_harness.ports.retrieval_audit import BudgetExhausted, RetrievalRequestEvent
+from novelty_harness.ports.retrieval_audit import (
+    BudgetExhausted,
+    KeptBackUsed,
+    RetrievalRequestEvent,
+)
 from novelty_harness.providers._base import HTTPSearchAdapter
 from novelty_harness.providers.errors import FailureCategory, ProviderError, provider_error
 from novelty_harness.providers.http import HTTPResult
@@ -143,6 +147,9 @@ class NativeRequests(HTTPSearchAdapter):
             return result
         except ProviderError as error:
             call, failure = error.failure.call, error.failure.category.value
+            raise
+        except KeptBackUsed:  # ADR-159
+            failure = str(self.runtime.attempts[-1].failure)
             raise
         except BudgetExhausted:
             failure = "BUDGET_STOPPED"

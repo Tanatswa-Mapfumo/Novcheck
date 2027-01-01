@@ -72,6 +72,7 @@ from novelty_harness.application.phase8_exports import (
 from novelty_harness.application.phase8_model_adapter import ReportModelAdapter
 from novelty_harness.application.research import Phase3ResearchComponents
 from novelty_harness.application.research_phase4 import Phase4ResearchComponents
+from novelty_harness.application.search_share import search_share_notice
 from novelty_harness.application.understanding import UnderstandingUpdate
 from novelty_harness.application.vertical_slice import (
     Phase7VerticalSliceResult,
@@ -1041,6 +1042,12 @@ async def _run_with_clients(
             "crossref_abstracts": True,
             "crossref_abstracts_source": "live-smoke per-run owner approval (ADR-156)",
         }
+    guaranteed_searches = settings.guaranteed_searches if openalex_first else None
+    if guaranteed_searches is not None:  # ADR-159
+        run_settings |= {
+            "guaranteed_searches": guaranteed_searches,
+            "guaranteed_searches_source": "live-smoke per-run owner approval (ADR-159)",
+        }
     if run_settings:
         (data_dir / "run-settings.json").write_text(json.dumps(run_settings) + "\n")
     repeats_read_once = "duplicate-keys-identical-v1" in settings.answer_recovery_names
@@ -1378,6 +1385,7 @@ async def _run_with_clients(
                 initial_page_floor=search_page_floor,
                 first_source=openalex.name if openalex_first else None,  # ADR-155
                 first_source_needs_text=openalex_first and crossref_abstracts,
+                guaranteed_searches=guaranteed_searches,  # ADR-159
             ),
             evidence=Phase5EvidenceComponents(copy_with_text=copy_with_text),
             phase6=Phase6EvidenceComponents(
@@ -1510,6 +1518,16 @@ async def _run_with_clients(
                         review_failure=notice,
                         direct_matches=direct_matches,
                         background=background,
+                        # ADR-159: a run without the setting looks nothing up.
+                        search_share=None
+                        if guaranteed_searches is None
+                        else search_share_notice(
+                            repository,
+                            result.record.assessment_id,
+                            result.report.scope.assessment_context_id,
+                            setting=guaranteed_searches,
+                            asm_dir=result.run_dir,
+                        ),
                     )
                 except Exception as error:
                     if scoped:

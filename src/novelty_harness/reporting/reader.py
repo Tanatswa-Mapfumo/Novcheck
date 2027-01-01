@@ -47,6 +47,7 @@ from novelty_harness.reporting.review_failure_notice import (
     ReviewFailureNotice,
     statement_lines,
 )
+from novelty_harness.reporting.search_share_notice import SearchShareNotice, ShareCounts, ShareRow
 from novelty_harness.reporting.uncertainty import UncertaintyItem
 from novelty_harness.runtime.semantic.reask import STEP_VERDICT_CHANGED
 
@@ -1085,6 +1086,7 @@ def _summary(
     idea_text: str | None,
     sources_per_unit: int | None = None,
     background: BackgroundNotice | None = None,
+    search_share: SearchShareNotice | None = None,
 ) -> str:
     ir = view.ir
     overall = ir.overall_finding.verdict
@@ -1155,7 +1157,7 @@ def _summary(
     lines += _typed_lines(background)
     lines += _wording_lines(background)
     lines += _disagreement_lines(background)
-    lines += ["", *_questions(view, sources_per_unit)]
+    lines += ["", *_questions(view, sources_per_unit, search_share)]
     lines += [
         "",
         "---",
@@ -1196,7 +1198,11 @@ def _review_failure_appendix(notice: ReviewFailureNotice) -> list[str]:
     return out
 
 
-def _questions(view: _View, sources_per_unit: int | None = None) -> list[str]:
+def _questions(
+    view: _View,
+    sources_per_unit: int | None = None,
+    search_share: SearchShareNotice | None = None,
+) -> list[str]:
     ir = view.ir
     out: list[str] = []
 
@@ -1352,14 +1358,152 @@ def _questions(view: _View, sources_per_unit: int | None = None) -> list[str]:
         )
     section(8, "What you can say today", say)
 
-    section(9, "What was not checked", _not_checked(view, sources_per_unit))
+    section(9, "What was not checked", _not_checked(view, sources_per_unit, search_share))
     return out
 
 
 _SOURCE_COUNT_WORDS = {1: ("One source", "was"), 2: ("Two sources", "were")}
 
 
-def _not_checked(view: _View, sources_per_unit: int | None = None) -> list[str]:
+def _share_rows(view: _View, notice: SearchShareNotice) -> tuple[ShareRow, ...]:
+    """The targets' rows, if they are about this report's own parts."""
+    about = {row.target_id for row in notice.rows}
+    return notice.rows if set(view.part_by_id) <= about else ()
+
+
+def _share_lines(view: _View, notice: SearchShareNotice) -> list[str]:
+    """ADR-159: the guaranteed searches, and what was planned beyond them and not run."""
+    rows = _share_rows(view, notice)
+    if not rows:
+        return [
+            "- What became of each part's guaranteed searches cannot be worked out. Treat the "
+            "search of every part as cut short. [C]"
+        ]
+    searches = [s for t in rows for s in t.searches]
+    answered = sum(s.state in {"ANSWERED", "EMPTY"} for s in searches)
+    lines = [
+        f"- {notice.part_searches} searches were guaranteed for each part"
+        + (
+            f" and {notice.combination_searches} for each combination"
+            if any(t.combination for t in rows)
+            else ""
+        )
+        + f". {answered} of {_count(sum(t.required for t in rows), 'search', 'searches')} "
+        "were run and answered. [C]"
+    ]
+    fewest: dict[str, list[str]] = {}
+    for row in rows:
+        sent = [s for s in row.searches if s.state != "NOT_SENT"]
+        known = [s.asked for s in sent if s.asked is not None]
+        if sent:
+            least = (str(min(known)) if known else "") + (
+                ""
+                if len(known) == len(sent)
+                else f" ({len(sent) - len(known)} not known)"
+                if known
+                else "not known"
+            )
+            fewest.setdefault(least, []).append(_quote(view.scope_label(row.target_id)))
+    if fewest:
+        lines.append(
+            "- An answered search is not a full search: each reads only the first results. The "
+            "fewest results that one of these searches was allowed: "
+            + "; ".join(
+                f"{number} for {', '.join(fewest[number])}"
+                for number in sorted(fewest, key=lambda n: (len(n.split(" ")[0]), n))
+            )
+            + ". [C]"
+        )
+    if not notice.fits:
+        lines.append(
+            "- The limits of this run were too small for these searches and a reserve for "
+            "failed ones. [C]"
+        )
+    for names, words in (
+        ([t.target_id for t in rows if t.cut_short], "The guaranteed searches are cut short for"),
+        (
+            [t.target_id for t in rows if t.nothing_found],
+            "The guaranteed searches that were answered found nothing, which can also be due to "
+            "their wording, for",
+        ),
+    ):
+        if names:
+            lines.append(f"- {words}: {', '.join(_quote(view.scope_label(n)) for n in names)}. [C]")
+    extras = sum(t.extras.not_run for t in rows)
+    later = notice.later_steps.not_run
+    lines.append(
+        f"- Beyond these, {_count(extras, 'planned search', 'planned searches')} and "
+        f"{_count(later, 'later step', 'later steps')} (more results, citations, searches by "
+        "meaning) were not run. [C]"
+    )
+    failed = sum(t.extras.failed for t in rows), notice.later_steps.failed
+    if any(failed):
+        lines.append(
+            f"- Of those that were run, {_count(failed[0], 'planned search', 'planned searches')} "
+            f"and {_count(failed[1], 'later step', 'later steps')} failed or came back "
+            "incomplete. [C]"
+        )
+    if not notice.confirmed:
+        lines.append(
+            "- The run's own record of these searches is missing or says something else. What "
+            "stands here is worked out from the sealed search result. [C]"
+        )
+    return lines
+
+
+_SEARCH_STATE = {
+    "ANSWERED": "answered",
+    "EMPTY": "answered, nothing found",
+    "INCOMPLETE": "incomplete",
+    "FAILED": "failed",
+    "NOT_SENT": "not run",
+}
+_NOT_SENT = {
+    "DOCUMENTS": "no documents left",
+    "REQUESTS": "no requests left",
+    "TIME": "no time left",
+    "NOT_ACCEPTED": "the source could not take it",
+}
+
+
+def _share_table(view: _View, notice: SearchShareNotice) -> list[str]:
+    rows = _share_rows(view, notice)
+    if not rows:
+        return ["", "What became of the guaranteed searches cannot be worked out."]
+    out = [
+        "",
+        "| Part or combination | Guaranteed searches | Planned beyond these |",
+        "| --- | --- | --- |",
+    ]
+    for row in rows:
+        cells = [
+            _SEARCH_STATE[s.state]
+            + (
+                f" ({_NOT_SENT[s.reason]})"
+                if s.reason
+                else f" ({s.kept} kept of {s.asked or 'an unknown number'} allowed)"
+            )
+            for s in row.searches
+        ]
+        cells += ["not planned"] * (row.required - len(cells))
+        out.append(
+            f"| {_cell(view.scope_label(row.target_id))} | {'; '.join(cells)} | "
+            f"{_tally(row.extras)} |"
+        )
+    return [*out, "", f"Later steps of the whole run: {_tally(notice.later_steps)}."]
+
+
+def _tally(tally: ShareCounts) -> str:
+    return (
+        f"{tally.answered} answered, {tally.failed} failed or incomplete, {tally.not_run} not run"
+    )
+
+
+def _not_checked(
+    view: _View,
+    sources_per_unit: int | None = None,
+    search_share: SearchShareNotice | None = None,
+) -> list[str]:
     lines: list[str] = []
     if sources_per_unit is not None:
         # ADR-059: stated only when a per-run limit below the default was applied.
@@ -1370,6 +1514,8 @@ def _not_checked(view: _View, sources_per_unit: int | None = None) -> list[str]:
     codes = view.all_codes()
     if "budget_stopped" in codes:
         lines.append(f"- {LIMITATION_WORDS['budget_stopped']} [U]")
+    if search_share is not None:  # ADR-159
+        lines += _share_lines(view, search_share)
     cells = view.coverage_cells()
     blocked = sorted(
         {str(c.get("evidence_family")) for c in cells if c["_state"] == "BLOCKED_NO_PROVIDER"}
@@ -1430,7 +1576,7 @@ def _not_checked(view: _View, sources_per_unit: int | None = None) -> list[str]:
     return lines
 
 
-def _evidence(view: _View) -> str:
+def _evidence(view: _View, search_share: SearchShareNotice | None = None) -> str:
     ir = view.ir
     report = view.report
     out: list[str] = [
@@ -1532,6 +1678,8 @@ def _evidence(view: _View) -> str:
             )
     else:
         out.append("No coverage cells recorded.")
+    if search_share is not None:  # ADR-159
+        out += _share_table(view, search_share)
     out += ["", "## V. Value", ""]
     for projection in ir.value_availability:
         label = projection.attributed_maturity_label
@@ -1605,17 +1753,19 @@ def render_reader_report(
     reused_first_passes: ReusedFirstPassNotice | None = None,
     direct_matches: DirectMatchNotice | None = None,
     background: BackgroundNotice | None = None,
+    search_share: SearchShareNotice | None = None,
 ) -> ReaderRenditions:
     """Render the reader report and its evidence appendix from one accepted report.
 
     ``sources_per_unit`` (ADR-059) is set only for a run whose Phase 6 compared fewer
     sources per unit than the default; when absent the output bytes are unchanged.
     ``background`` (ADR-115) is set only for a run made with the part-scope check; when
-    absent the output bytes are unchanged.
+    absent the output bytes are unchanged. The same holds for ``search_share`` (ADR-159),
+    set only for a run that guaranteed every target a share of the searches.
     """
     view = _View(report, review_failure, reused_first_passes, direct_matches)
-    summary = _summary(view, idea_text, sources_per_unit, background)
-    evidence = _evidence(view)
+    summary = _summary(view, idea_text, sources_per_unit, background, search_share)
+    evidence = _evidence(view, search_share)
     return ReaderRenditions(
         report_id=report.report_id,
         summary=summary,
@@ -1638,6 +1788,7 @@ def validate_reader_renditions(
     reused_first_passes: ReusedFirstPassNotice | None = None,
     direct_matches: DirectMatchNotice | None = None,
     background: BackgroundNotice | None = None,
+    search_share: SearchShareNotice | None = None,
 ) -> None:
     """Re-render and require identical bytes, and that every summary reference resolves."""
     expected = render_reader_report(
@@ -1648,6 +1799,7 @@ def validate_reader_renditions(
         reused_first_passes=reused_first_passes,
         direct_matches=direct_matches,
         background=background,
+        search_share=search_share,
     )
     if expected != renditions:
         raise ReportProposalError("reader rendition differs from its deterministic re-render")

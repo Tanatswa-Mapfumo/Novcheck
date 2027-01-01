@@ -246,6 +246,20 @@ def validate_search_documents(documents: int | None, page_floor: int | None) -> 
         raise ValueError(f"search page floor must be within {low}..{high}")
 
 
+def guaranteed_searches_ok(searches: int, openalex_first: bool) -> bool:
+    """ADR-159: 2 to 4 searches a part, and only with OpenAlex first."""
+    from novelty_harness.research.adaptive.guaranteed_share import (
+        MAX_PART_SEARCHES,
+        MIN_PART_SEARCHES,
+    )
+
+    return (
+        type(searches) is int
+        and MIN_PART_SEARCHES <= searches <= MAX_PART_SEARCHES
+        and openalex_first
+    )
+
+
 def validate_search_review_permission(value: str) -> None:
     """ADR-062: a short non-secret permission identity, matched exactly everywhere."""
     from novelty_harness.research.review_failure import (
@@ -282,6 +296,7 @@ def overrides(
     copy_with_text: bool = False,
     openalex_first: bool = False,
     crossref_abstracts: bool = False,
+    guaranteed_searches: int | None = None,
 ) -> dict[str, str]:
     validate_run_bounds(cap, deadline)
     if model not in MODEL_PRICES:
@@ -364,6 +379,10 @@ def overrides(
         values["NOVCHECK_ALPHA_OPENALEX_FIRST"] = "true"
     if crossref_abstracts:  # ADR-156; absent by default
         values["NOVCHECK_ALPHA_CROSSREF_ABSTRACTS"] = "true"
+    if guaranteed_searches is not None:  # ADR-159; absent by default
+        if not guaranteed_searches_ok(guaranteed_searches, openalex_first):
+            raise ValueError("guaranteed searches are 2 to 4 a part and need openalex-first")
+        values["NOVCHECK_ALPHA_GUARANTEED_SEARCHES"] = str(guaranteed_searches)
     return values
 
 
@@ -498,6 +517,7 @@ def validate_approval(
     copy_with_text: bool = False,
     openalex_first: bool = False,
     crossref_abstracts: bool = False,
+    guaranteed_searches: int | None = None,
 ) -> list[str]:
     """Return every mismatch between the owner approval record and this run."""
     expected: dict[str, Any] = {
@@ -619,6 +639,10 @@ def validate_approval(
             f"crossref_abstracts: expected {crossref_abstracts!r}, "
             f"found {record.get('crossref_abstracts')!r}"
         )
+    # ADR-159: named with its number when chosen; absent otherwise.
+    share = record.get("guaranteed_searches")
+    if share != guaranteed_searches or type(share) is not type(guaranteed_searches):
+        problems.append(f"guaranteed_searches: expected {guaranteed_searches!r}, found {share!r}")
     found_rules = record.get("verdict_rules", [])
     if found_rules != sorted(set(verdict_rules)):
         problems.append(
@@ -964,6 +988,19 @@ def preflight(
                 "answer recovery rules: " + ", ".join(sorted(set(recovery))),
             )
         )
+    share, first = (
+        getattr(args, "guaranteed_searches", None),
+        getattr(args, "openalex_first", False),
+    )
+    share_ok = share is not None and guaranteed_searches_ok(share, first)
+    if share is not None:  # ADR-159; no check line by default, so the preflight is unchanged
+        checks.append(
+            Check(
+                "guaranteed_searches",
+                share_ok,
+                f"{share} guaranteed searches a part (2 to 4, with --openalex-first)",
+            )
+        )
     if rules:  # ADR-125 onward; no check line by default, so the preflight is unchanged
         checks.append(
             Check(
@@ -1015,6 +1052,7 @@ def preflight(
             copy_with_text=getattr(args, "copy_with_text", False),
             openalex_first=getattr(args, "openalex_first", False),
             crossref_abstracts=getattr(args, "crossref_abstracts", False),
+            guaranteed_searches=share if share_ok else None,
         ).items()
     }
     checks.append(
@@ -1178,6 +1216,7 @@ def preflight(
                 copy_with_text=getattr(args, "copy_with_text", False),
                 openalex_first=getattr(args, "openalex_first", False),
                 crossref_abstracts=getattr(args, "crossref_abstracts", False),
+                guaranteed_searches=getattr(args, "guaranteed_searches", None),
             )
             consumed = consumed_approvals(args.evidence_root)
             digest = hashlib.sha256(args.approval_record.read_bytes()).hexdigest()
@@ -1300,6 +1339,8 @@ def summarize_job(job: Path) -> dict[str, Any]:
             summary["openalex_first"] = recorded["openalex_first"]
         if "crossref_abstracts" in recorded:  # ADR-156
             summary["crossref_abstracts"] = recorded["crossref_abstracts"]
+        if "guaranteed_searches" in recorded:  # ADR-159
+            summary["guaranteed_searches"] = recorded["guaranteed_searches"]
         if "search_review_failure_permission" in recorded:
             summary["search_review_failure_permission"] = recorded[
                 "search_review_failure_permission"
@@ -1429,6 +1470,7 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
         copy_with_text=getattr(args, "copy_with_text", False),
         openalex_first=getattr(args, "openalex_first", False),
         crossref_abstracts=getattr(args, "crossref_abstracts", False),
+        guaranteed_searches=getattr(args, "guaranteed_searches", None),
     )
     write_smoke_overlay(args.config, derived, values)
     settings = read_private_settings(derived)
@@ -1467,6 +1509,8 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
         effective["openalex_first"] = True
     if settings.crossref_abstracts:  # ADR-156; absent by default
         effective["crossref_abstracts"] = True
+    if settings.guaranteed_searches is not None:  # ADR-159; absent by default
+        effective["guaranteed_searches"] = settings.guaranteed_searches
     if settings.verdict_rule_names:  # ADR-125 onward; absent by default
         effective["verdict_rules"] = list(settings.verdict_rule_names)
     if settings.answer_recovery_names:  # ADR-139; absent by default
@@ -1509,6 +1553,7 @@ def paid_run(args: argparse.Namespace, checks: list[Check], facts: dict[str, Any
         or settings.copy_with_text is not getattr(args, "copy_with_text", False)
         or settings.openalex_first is not getattr(args, "openalex_first", False)
         or settings.crossref_abstracts is not getattr(args, "crossref_abstracts", False)
+        or settings.guaranteed_searches != getattr(args, "guaranteed_searches", None)
         or settings.disagreement_scope
         != getattr(args, "disagreement_scope", DEFAULT_DISAGREEMENT_SCOPE)
         or settings.verdict_rule_names
@@ -1646,6 +1691,9 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     # ADR-156 (Proposed): a Crossref record keeps its abstract; the record must say
     # crossref_abstracts.
     parser.add_argument("--crossref-abstracts", action="store_true")
+    # ADR-159 (Proposed): this many searches for every part, and one for every combination,
+    # before any other; the record must name the number under guaranteed_searches.
+    parser.add_argument("--guaranteed-searches", type=int)
     parser.add_argument("--native-guard-dir", type=Path)
     # The owner-approved overall ledger ceiling; the approval record must name it.
     parser.add_argument("--overall-cap", type=int, default=OVERALL_CALL_CAP)

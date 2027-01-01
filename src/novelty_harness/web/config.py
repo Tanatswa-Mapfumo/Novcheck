@@ -7,6 +7,10 @@ from typing import Literal
 from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, DotEnvSettingsSource, SettingsConfigDict
 
+from novelty_harness.research.adaptive.guaranteed_share import (
+    MAX_PART_SEARCHES,
+    MIN_PART_SEARCHES,
+)
 from novelty_harness.research.review_failure import PERMISSION_ID_PATTERN
 
 ORDINARY_MAX_DEADLINE_SECONDS = 1800
@@ -129,6 +133,12 @@ class AlphaSettings(BaseSettings):
     # ADR-156 (Proposed): a Crossref record keeps its abstract when it has one. Off (the
     # default) drops it. Marked reference-profile live smoke runs only.
     crossref_abstracts: bool = False
+    # ADR-159 (Proposed): this many searches for every part, and one for every combination,
+    # before any other. None (the default) guarantees none. It needs OpenAlex first. Marked
+    # reference-profile live smoke runs only.
+    guaranteed_searches: int | None = Field(
+        default=None, ge=MIN_PART_SEARCHES, le=MAX_PART_SEARCHES
+    )
 
     @property
     def verdict_rule_names(self) -> tuple[str, ...]:
@@ -278,6 +288,13 @@ class AlphaSettings(BaseSettings):
         return self
 
     @model_validator(mode="after")
+    def bound_guaranteed_searches(self) -> "AlphaSettings":
+        # openalex_first is itself bound to a marked reference-profile live smoke run.
+        if self.guaranteed_searches is not None and not self.openalex_first:
+            raise ValueError("guaranteed searches need openalex-first")
+        return self
+
+    @model_validator(mode="after")
     def bound_source_guard(self) -> "AlphaSettings":
         if self.excluded_sources.strip() and self.source_guard == "off":
             raise ValueError("excluded sources need source-guard-v1")
@@ -392,6 +409,7 @@ _OVERLAY_FIELDS = frozenset(
         "copy_with_text",
         "openalex_first",
         "crossref_abstracts",
+        "guaranteed_searches",
     }
 )
 

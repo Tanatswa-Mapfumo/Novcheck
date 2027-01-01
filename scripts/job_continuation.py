@@ -873,6 +873,7 @@ async def compile_and_export(
         export_compiled_report,
         export_reader_report,
     )
+    from novelty_harness.application.search_share import search_share_notice
     from novelty_harness.ports.reporting import ReportPorts
     from novelty_harness.reporting.background_notice import load_background_notice
     from novelty_harness.reporting.models import ReportGenerationLimits, ReportOptions
@@ -940,6 +941,13 @@ async def compile_and_export(
             repository, assessment_id, report.scope.adjudication_id
         ),  # ADR-115: the frozen run's own part-scope record, when it was made with one.
         background=load_background_notice(job.path, job.asm_dir),
+        search_share=search_share_notice(  # ADR-159
+            repository,
+            assessment_id,
+            report.scope.assessment_context_id,
+            setting=job.settings.get("guaranteed_searches"),
+            asm_dir=job.asm_dir,
+        ),
     )
     outputs |= {"summary.md": summary_path, "evidence.md": evidence_path}
     result.outputs = {k: str(v) for k, v in outputs.items()}

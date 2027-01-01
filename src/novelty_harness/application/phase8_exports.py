@@ -22,6 +22,7 @@ from novelty_harness.reporting.rendering import (
     with_review_failure,
 )
 from novelty_harness.reporting.repository import ReportRepository
+from novelty_harness.reporting.search_share_notice import SearchShareNotice
 from novelty_harness.runtime.artifacts.writer import RunArtifactWriter
 from novelty_harness.runtime.tracing.hashing import canonical_hash
 from novelty_harness.runtime.tracing.models import TraceEvent
@@ -81,6 +82,7 @@ def export_reader_report(
     reused_first_passes: ReusedFirstPassNotice | None = None,
     direct_matches: DirectMatchNotice | None = None,
     background: BackgroundNotice | None = None,
+    search_share: SearchShareNotice | None = None,
 ) -> tuple[Path, Path]:
     """ADR-051: write the reader report and evidence appendix beside the full exports.
 
@@ -96,6 +98,7 @@ def export_reader_report(
         reused_first_passes=reused_first_passes,
         direct_matches=direct_matches,
         background=background,
+        search_share=search_share,
     )
     validate_reader_renditions(
         report,
@@ -106,6 +109,7 @@ def export_reader_report(
         reused_first_passes=reused_first_passes,
         direct_matches=direct_matches,
         background=background,
+        search_share=search_share,
     )
     directory = f"reports/{report.report_id}"
     summary = artifact_writer.write_text(

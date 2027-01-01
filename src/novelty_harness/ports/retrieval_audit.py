@@ -12,6 +12,11 @@ class BudgetExhausted(RuntimeError):
     pass
 
 
+class KeptBackUsed(BudgetExhausted):
+    """ADR-159: a retry was refused to keep the other guaranteed searches safe. The search
+    failed for its source's own reason; no limit of the run was reached."""
+
+
 class RetrievalRequestEvent(ContractModel):
     model_config = ConfigDict(frozen=True)
     contract_kind: Literal["retrieval-request-event-v1"] = "retrieval-request-event-v1"
