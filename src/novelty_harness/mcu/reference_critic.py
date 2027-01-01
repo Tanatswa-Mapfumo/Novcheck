@@ -42,6 +42,7 @@ from novelty_harness.mcu.reference_reask import (
 )
 from novelty_harness.mcu.reference_reconciliation import construct_reconciliation
 from novelty_harness.mcu.source_inventory import MCUSourceInventoryV1, build_source_inventory
+from novelty_harness.mcu.whole_idea_fold import WholeIdeaIds, whole_idea_fold
 from novelty_harness.ports.models import ContextBlock
 from novelty_harness.runtime.semantic.fault_text import describe as describe_faults
 from novelty_harness.runtime.semantic.reask import FactsUnreadable, json_rows, json_text
@@ -352,6 +353,7 @@ def _validate_review(
     right: MCUDecomposition,
     construction: ReconciliationConstructionV1,
     review: StructuralReviewV2,
+    whole_idea: WholeIdeaIds | None = None,
 ) -> ReconciliationProposal:
     if (
         review.inventory_digest != construction.inventory_digest
@@ -390,7 +392,12 @@ def _validate_review(
             )
         ),
     )
-    validate_criticism(proposal, idea, left, right)
+    if whole_idea is None:
+        validate_criticism(proposal, idea, left, right)
+    else:  # ADR-147
+        validate_criticism(
+            proposal, idea, left, right, whole_idea=whole_idea_fold(left, right, whole_idea)
+        )
     return proposal
 
 
@@ -403,6 +410,7 @@ async def reconcile_reference_decompositions(
     runner: SemanticRunner,
     on_artifact: Callable[[str, ContractModel], None] | None = None,
     combination_links_rule5: bool = False,
+    whole_idea: WholeIdeaIds | None = None,
 ) -> ReconciliationResultV2:
     """Build mechanically first, then independently review with no gate waiver.
 
@@ -434,7 +442,14 @@ async def reconcile_reference_decompositions(
         _PLAN_SPEC,
         REFERENCE_PLAN_INSTRUCTION,
         reference_plan_context(inventory, alignment_json=alignment.model_dump_json()),
-        check=lambda proposal: construct_reconciliation(idea, inventory, proposal),
+        # ADR-147: called exactly as before unless the fold is selected.
+        check=(lambda proposal: construct_reconciliation(idea, inventory, proposal))
+        if whole_idea is None
+        else (
+            lambda proposal: construct_reconciliation(
+                idea, inventory, proposal, whole_idea=whole_idea
+            )
+        ),
         notes=PLAN_NOTES,
         judge="constructor",
         on_proposal=emitter("mcu_reconciliation_plan_v1.json"),
@@ -449,7 +464,11 @@ async def reconcile_reference_decompositions(
         _REVIEW_SPEC,
         REFERENCE_REVIEW_INSTRUCTION,
         reference_review_context(idea, left, right, alignment, plan, construction),
-        check=lambda proposal: _validate_review(idea, left, right, construction, proposal),
+        check=(lambda proposal: _validate_review(idea, left, right, construction, proposal))
+        if whole_idea is None
+        else (
+            lambda proposal: _validate_review(idea, left, right, construction, proposal, whole_idea)
+        ),
         notes=REVIEW_NOTES,
         judge="validator",
         on_proposal=emitter("mcu_structural_review_v2.json"),

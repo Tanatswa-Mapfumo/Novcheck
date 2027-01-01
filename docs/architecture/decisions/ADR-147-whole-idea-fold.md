@@ -1,0 +1,51 @@
+# ADR-147: The two readings' whole-idea combinations become one target
+
+- Status: **Proposed**. Built at 0 paid calls on the build thread's ruling of 1 January 2027 (about 21:14 UTC, item T1 of the typed batch's findings). A verdict rule, off by default; without it every request and record is byte-identical. It needs the cloud's separate review, the Mac's read and Tanatswa's card before use.
+- Ref: `claude/v11-whole-idea-fold`, on ADR-146's tip `claude/v11-reask-faults` (0316110d).
+- Rule name (verdict rule, named by the approval record under `verdict_rules`): `whole-idea-fold-v1`. It needs `typed-decomposition-v1` (ADR-140); the settings, the disagreement scope and the live-smoke kit refuse it alone.
+- Date: 1 January 2027.
+
+## Context
+
+Under the typed decomposition each reading gives exactly one whole-idea combination (`whole_idea` set). Both stand for the same idea, but their statements are worded differently, so the reference construction keeps them as two combination targets. In the typed batch of 1 January this happened in 5 of the 6 samples that reached the construction. Targets are parts plus combinations, and the finish check (ADR-113) allows at most 8, so the doubled whole idea costs one target on every idea and, on long ideas, is one of the reasons the finish check refused the split.
+
+## Decision
+
+With `whole-idea-fold-v1`, when each reading has exactly one whole-idea combination among the combinations the construction sees, the construction builds ONE combination from both:
+
+- the first reading's statement and label;
+- every member and every link of both, mapped to targets as before (sorted, duplicates removed);
+- the carried features of both (duplicates removed, re-validated);
+- both readings' source quotes, the first reading's first (duplicates removed);
+- an id derived from the rule name, the statement, the members and the links.
+
+Both source combinations lead to it in the combination lineage. The native check that no meaningful combination is lost (`validate_criticism`) accepts the joined combination for either source combination only when it holds that combination's members, links, features and quotes, and that combination's statement lies inside one of its quotes; so nothing of either reading is lost, and a fold that drops anything is refused. The structure review is checked the same way. A fold that would give an id equal to another combination's is an internal fault and is never re-asked.
+
+Nothing is folded when the rule is not named, when either reading has no whole-idea combination or more than one, or for any other combination (a combination with the same members that is not a whole-idea combination stays separate). In those cases the code paths and calls are the same as without the rule.
+
+## Measure (0 calls, on the typed batch's pack)
+
+The construction was rebuilt from each sample's saved inventory, plan and whole-idea ids, with the rule off and on (targets = parts + combinations):
+
+| Sample | Off | On |
+|---|---|---|
+| 02 | 8 | 7 |
+| 06 | 7 | 7 (one whole-idea combination already) |
+| 07 | 9 | 8 |
+| 08 | 7 | 6 |
+| 09 | 11 | 10 |
+| 10 | 8 | 7 |
+
+With the rule off, the rebuilt construction equals the saved one in 5 of 6; sample 10 differs only in the order of its output, which is the known hash-seed order noise of the construction on main (the same difference appears on main itself with other seeds; ADR-160 fixes it). The counts are stable.
+
+The rule alone does not bring the two longest samples under the limit of 8 (9 to 8 fits; 11 to 10 does not).
+
+## Consequences
+
+- One target fewer for the same idea in most typed runs, and a single whole-idea verdict instead of two that can disagree.
+- The joined combination carries the first reading's wording; the second reading's statement survives as a quote, not as a statement.
+- It touches the verdict path (the construction and the lost-combination check), so it needs both reviews and Tanatswa's card, and a paid batch before it is adopted.
+
+## Tests
+
+`tests/unit/mcu/test_whole_idea_fold.py`: off gives two combinations and is byte-identical; on gives one combination holding both; two named ids in one reading or none fold nothing; another combination is never folded; the native check refuses a dropped quote and refuses the joined combination without the fold; the rule needs the typed decomposition in the scope, the kit and the pipeline. The message classification test covers the new internal fault.

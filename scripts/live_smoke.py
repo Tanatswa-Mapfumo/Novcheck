@@ -159,6 +159,7 @@ VERDICT_RULES = (
     "structural-scope-v2",
     "typed-decomposition-v1",
     "typed-parts-v1",
+    "whole-idea-fold-v1",  # ADR-147
 )
 GENERAL_NOTE_RULES = ("general-note-new-only-v1", "general-note-new-only-v2")  # one at most
 STATED_UNKNOWN_RULES = ("stated-unknown-limits-v1", "stated-unknown-limits-v2")  # one at most
@@ -168,6 +169,8 @@ LINK_RULE_NEEDS = ("link-differences-to-combination-v1", "combination-statement-
 THIN_RULE_NEEDS = ("direct-match-thin-description-v1", "typed-parts-v1")
 # ADR-132: the settled-partner guard needs the ADR-120 amendment's pairing.
 SEPARATE_RULE_NEEDS = ("settled-partner-separate-v1", "call-confirmed-v2")
+# ADR-147: the whole-idea fold needs the typed decomposition (it names the combinations).
+FOLD_RULE_NEEDS = ("whole-idea-fold-v1", "typed-decomposition-v1")
 
 
 def _rules_conflict(rules: tuple[str, ...] | list[str]) -> bool:
@@ -178,6 +181,7 @@ def _rules_conflict(rules: tuple[str, ...] | list[str]) -> bool:
         or (LINK_RULE_NEEDS[0] in rules and LINK_RULE_NEEDS[1] not in rules)
         or (THIN_RULE_NEEDS[0] in rules and THIN_RULE_NEEDS[1] not in rules)
         or (SEPARATE_RULE_NEEDS[0] in rules and SEPARATE_RULE_NEEDS[1] not in rules)
+        or (FOLD_RULE_NEEDS[0] in rules and FOLD_RULE_NEEDS[1] not in rules)
     )
 
 

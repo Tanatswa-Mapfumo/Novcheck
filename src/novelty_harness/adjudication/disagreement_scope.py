@@ -128,6 +128,9 @@ SETTLED_SEPARATE = "settled-partner-separate-v1"
 #   carried as features, at most 8 top-level parts with sub-parts beyond). Folded into
 #   v4's form at 0 calls. Needs part-scope-v3. Applied at decomposition.
 TYPED_DECOMPOSITION = "typed-decomposition-v1"
+# - whole-idea-fold-v1 (ADR-147): the two readings' whole-idea combinations become one
+#   combination target. Needs typed-decomposition-v1. Applied at reconciliation.
+WHOLE_IDEA_FOLD = "whole-idea-fold-v1"
 DIRECT_MATCH_THIN_LIMIT = "phase2_insufficient_direct_match_only"
 VERDICT_RULES = (
     CALL_CONFIRMED_V2,
@@ -144,6 +147,7 @@ VERDICT_RULES = (
     STRUCTURAL_SCOPE_V2,
     TYPED_DECOMPOSITION,
     TYPED_PARTS,
+    WHOLE_IDEA_FOLD,
 )
 VerdictRule = Literal[
     "call-confirmed-v2",
@@ -160,6 +164,7 @@ VerdictRule = Literal[
     "structural-scope-v2",
     "typed-decomposition-v1",
     "typed-parts-v1",
+    "whole-idea-fold-v1",
 ]
 STATED_UNKNOWN_LIMIT = "stated_unknown_new_verdict_withheld"
 EXISTENCE_ONLY_LIMIT = "mechanism_unstated_existence_only"
@@ -339,6 +344,8 @@ class DisagreementScope(ContractModel):
             raise ValueError("direct-match-thin-description-v1 needs typed-parts-v1")
         if SETTLED_SEPARATE in value and CALL_CONFIRMED_V2 not in value:
             raise ValueError("settled-partner-separate-v1 needs call-confirmed-v2")
+        if WHOLE_IDEA_FOLD in value and TYPED_DECOMPOSITION not in value:  # ADR-147
+            raise ValueError("whole-idea-fold-v1 needs typed-decomposition-v1")
         return value
 
     @model_serializer(mode="wrap")

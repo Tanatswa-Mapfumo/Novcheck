@@ -231,6 +231,8 @@ PLAN_TERMINAL = frozenset(
         "cannot discard mechanism/relationships as context",
         "contribution cannot disappear during reconciliation",
         "unbound reconciled contribution",
+        # ADR-147: an internal consistency proof, reachable only with the fold selected.
+        "folded whole-idea combination collides with another combination",
     }
 )
 

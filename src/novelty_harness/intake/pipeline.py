@@ -33,6 +33,7 @@ from novelty_harness.mcu.reference_models import ReconciliationConstructionV1
 from novelty_harness.mcu.structural_scope import apply_structural_scope
 from novelty_harness.mcu.typed_decomposition import typed_record
 from novelty_harness.mcu.typed_parts import apply_typed_parts
+from novelty_harness.mcu.whole_idea_fold import whole_idea_ids
 from novelty_harness.runtime.artifacts.writer import RunArtifactWriter
 from novelty_harness.runtime.semantic.structured import SemanticRunner
 from novelty_harness.runtime.tracing.hashing import canonical_hash
@@ -92,6 +93,7 @@ class UnderstandingComponents:
         separate_settled: bool = False,
         on_typed_attributes: Callable[[list[dict[str, object]]], None] | None = None,
         on_typed_decomposition: Callable[[str, dict[str, object]], None] | None = None,
+        whole_idea_fold: bool = False,
     ) -> None:
         if reconciliation_profile not in {"legacy-v1", "mcu-reference-plan-v1"}:
             raise ValueError("unsupported reconciliation profile")
@@ -156,6 +158,12 @@ class UnderstandingComponents:
         if on_typed_decomposition is not None and not structural_scope:
             raise ValueError("the typed decomposition needs the structural scope")
         self.on_typed_decomposition = on_typed_decomposition
+        # ADR-147 (research rule whole-idea-fold-v1): the two readings' whole-idea
+        # combinations become one target. Only the typed answer names them.
+        if whole_idea_fold and on_typed_decomposition is None:
+            raise ValueError("the whole-idea fold needs the typed decomposition")
+        self.whole_idea_fold = whole_idea_fold
+        self.whole_idea_ids: list[frozenset[str]] = []
         if intake_prompts not in INTAKE_PROMPTS:
             raise ValueError("unsupported intake prompts")
         # ADR-071: web/assessment.py selects intake-v2 on the reference profile only.
@@ -232,6 +240,7 @@ class UnderstandingComponents:
                 self.on_typed_decomposition(
                     "decompose_a", typed_record(reading_a.typed_answer, reading_a.typed_rows)
                 )
+                self.whole_idea_ids.append(whole_idea_ids(reading_a.typed_answer))
         else:
             self.decomposition_a = await decomposer_a(self.runner).decompose_result(
                 idea.model_copy(deep=True)
@@ -246,6 +255,7 @@ class UnderstandingComponents:
                 self.on_typed_decomposition(
                     "decompose_b", typed_record(reading_b.typed_answer, reading_b.typed_rows)
                 )
+                self.whole_idea_ids.append(whole_idea_ids(reading_b.typed_answer))
         else:
             self.decomposition_b = await decomposer_b(self.runner).decompose_result(
                 idea.model_copy(deep=True)
@@ -300,6 +310,9 @@ class UnderstandingComponents:
                 runner=self.runner,
                 on_artifact=record_reference,
                 combination_links_rule5=self.combination_links_rule5,
+                whole_idea=(self.whole_idea_ids[0], self.whole_idea_ids[1])
+                if self.whole_idea_fold and len(self.whole_idea_ids) == 2
+                else None,
             )
         else:
             reconciled = await reconcile_decompositions(

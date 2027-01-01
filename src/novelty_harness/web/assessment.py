@@ -31,6 +31,7 @@ from novelty_harness.adjudication.disagreement_scope import (
     STRUCTURAL_SCOPE_V2,
     TYPED_DECOMPOSITION,
     TYPED_PARTS,
+    WHOLE_IDEA_FOLD,
 )
 from novelty_harness.adjudication.judge_no_decision import JUDGE_NO_DECISION_KEY, RECORD_NOTE
 from novelty_harness.adjudication.packet import AdjudicationCasePacket
@@ -1203,6 +1204,11 @@ async def _run_with_clients(
                 and settings.decomposition_scope == "part-scope-v3"
                 and TYPED_DECOMPOSITION in settings.verdict_rule_names
                 else None,
+                # ADR-147 (research rule whole-idea-fold-v1 only; needs ADR-140).
+                whole_idea_fold=reference_profile
+                and settings.decomposition_scope == "part-scope-v3"
+                and TYPED_DECOMPOSITION in settings.verdict_rule_names
+                and WHOLE_IDEA_FOLD in settings.verdict_rule_names,
             ),
             failure_dir=data_dir / "preparation",
         )

@@ -41,6 +41,12 @@ from novelty_harness.mcu.reference_models import (
     TargetDestinationV1,
 )
 from novelty_harness.mcu.source_inventory import build_source_inventory
+from novelty_harness.mcu.whole_idea_fold import (
+    WHOLE_IDEA_FOLD,
+    WholeIdeaFold,
+    WholeIdeaIds,
+    whole_idea_fold,
+)
 from novelty_harness.runtime.tracing.hashing import canonical_hash
 
 
@@ -83,8 +89,14 @@ def _routes(
 
 
 def construct_reconciliation(
-    idea: CanonicalIdeaRepresentation, inventory: MCUSourceInventoryV1, plan: ReconciliationPlanV1
+    idea: CanonicalIdeaRepresentation,
+    inventory: MCUSourceInventoryV1,
+    plan: ReconciliationPlanV1,
+    *,
+    whole_idea: WholeIdeaIds | None = None,
 ) -> ReconciliationConstructionV1:
+    """``whole_idea`` (ADR-147, research rule whole-idea-fold-v1 only): each reading's
+    whole-idea combination ids; the two become one combination (whole_idea_fold.py)."""
     inventory = MCUSourceInventoryV1.model_validate_json(inventory.model_dump_json(), strict=True)
     fresh = build_source_inventory(idea, inventory.left, inventory.right)
     if fresh != inventory:
@@ -306,7 +318,10 @@ def construct_reconciliation(
             raise ValueError(
                 "split material or shared qualifier is not retained by its routed outputs"
             )
-    combinations, combination_lineage = _combinations(inventory, resolutions, targets, provenance)
+    fold = whole_idea_fold(inventory.left, inventory.right, whole_idea)  # ADR-147
+    combinations, combination_lineage = _combinations(
+        inventory, resolutions, targets, provenance, fold
+    )
     native_resolutions = tuple(
         CandidateResolution(
             strategy=sources[r.source_ref_id].strategy,
@@ -336,7 +351,10 @@ def construct_reconciliation(
         ),
         unresolved_disagreements=plan.unresolved_disagreements,
     )
-    validate_criticism(view, idea, inventory.left, inventory.right)
+    if fold is None:
+        validate_criticism(view, idea, inventory.left, inventory.right)
+    else:  # ADR-147
+        validate_criticism(view, idea, inventory.left, inventory.right, whole_idea=fold)
     graph = MCUGraph(
         idea_id=idea.idea_id,
         mcus=tuple(c.mcu for c in candidates),
@@ -408,12 +426,17 @@ def _combinations(
     resolutions: dict[str, ReferenceResolutionV1],
     targets: dict[str, str],
     provenance: ArtifactProvenance,
+    fold: WholeIdeaFold | None = None,
 ) -> tuple[tuple[CombinationCandidate, ...], tuple[CombinationLineageV1, ...]]:
     source_ids = {
         (r.strategy, r.owner_id): r.ref_id for r in inventory.references if r.kind == "CANDIDATE"
     }
     result: dict[str, CombinationCandidate] = {}
     lineage: list[CombinationLineageV1] = []
+    # ADR-147: the whole-idea combinations to join, where the first stood, and their refs.
+    folded: list[tuple[CombinationCandidate, tuple[str, ...], list[tuple[str, str, str]]]] = []
+    order: list[str] = []
+    lineage_fold: list[str] = []
     for ref in inventory.references:
         if ref.kind != "COMBINATION" or not isinstance(ref.value, CombinationCandidate):
             continue
@@ -440,8 +463,17 @@ def _combinations(
         )
         if any(s == o for s, _, o in links):
             raise ValueError("combination relationship member collapse is unrepresentable")
+        if fold is not None and fold.folds(ref.strategy, ref.owner_id):
+            # ADR-147: both readings' whole-idea combinations, joined in one place.
+            folded.append((original, members, links))
+            if len(folded) == 1:
+                order.append(FOLDED)
+            lineage_fold.append(ref.ref_id)
+            continue
         key = canonical_hash([combo.statement, [*members], [[s, r, o] for s, r, o in links]])
         identity = "comb_ref_" + key[:32]
+        if key not in result:
+            order.append(key)
         if key in result:
             old = result[key]
             update: dict[str, object] = {
@@ -477,4 +509,54 @@ def _combinations(
                 source_support=original.source_support,
             )
         lineage.append(CombinationLineageV1(source_ref_id=ref.ref_id, combination_id=identity))
-    return tuple(result.values()), tuple(lineage)
+    if not folded:
+        return tuple(result.values()), tuple(lineage)
+    joined = _joined(folded, provenance)
+    if joined.combination.combination_id in {c.combination.combination_id for c in result.values()}:
+        raise ValueError("folded whole-idea combination collides with another combination")
+    result[FOLDED] = joined
+    lineage.extend(
+        CombinationLineageV1(source_ref_id=r, combination_id=joined.combination.combination_id)
+        for r in lineage_fold
+    )
+    return tuple(result[k] for k in order), tuple(lineage)
+
+
+FOLDED = "whole-idea-fold"  # ADR-147: never a canonical hash, so never another key
+
+
+def _joined(
+    folded: list[tuple[CombinationCandidate, tuple[str, ...], list[tuple[str, str, str]]]],
+    provenance: ArtifactProvenance,
+) -> CombinationCandidate:
+    """ADR-147: one combination holding everything of each folded whole-idea combination:
+    the first one's statement and label, every member and link, all quotes (the first
+    one's first) and every carried feature (re-validated: two features under one id are
+    refused, never one dropped)."""
+    first = folded[0][0].combination
+    members = tuple(sorted({m for _, ms, _ in folded for m in ms}))
+    links = sorted({link for _, _, ls in folded for link in ls})
+    key = canonical_hash(
+        [WHOLE_IDEA_FOLD, first.statement, [*members], [[s, r, o] for s, r, o in links]]
+    )
+    combination = MCUCombination.model_validate(
+        {
+            "combination_id": "comb_ref_" + key[:32],
+            "label": first.label,
+            "statement": first.statement,
+            "member_ids": members,
+            "relationships": tuple(
+                MCURelationship(subject=s, relation=r, object=o) for s, r, o in links
+            ),
+            "provenance": provenance,
+            "features": tuple(
+                dict.fromkeys(f for original, _, _ in folded for f in original.combination.features)
+            ),
+        }
+    )
+    return CombinationCandidate(
+        combination=combination,
+        source_support=tuple(
+            dict.fromkeys(q for original, _, _ in folded for q in original.source_support)
+        ),
+    )

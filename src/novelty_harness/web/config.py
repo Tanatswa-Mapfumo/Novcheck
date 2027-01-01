@@ -197,8 +197,10 @@ class AlphaSettings(BaseSettings):
             LINKS_TO_COMBINATION,
             SETTLED_SEPARATE,
             STATED_UNKNOWN_RULES,
+            TYPED_DECOMPOSITION,
             TYPED_PARTS,
             VERDICT_RULES,
+            WHOLE_IDEA_FOLD,
         )
 
         if self.verdict_rule_names and (
@@ -217,6 +219,10 @@ class AlphaSettings(BaseSettings):
             or (  # ADR-132 needs the ADR-120 amendment
                 SETTLED_SEPARATE in self.verdict_rule_names
                 and CALL_CONFIRMED_V2 not in self.verdict_rule_names
+            )
+            or (  # ADR-147 needs ADR-140 (the typed answer names the combinations)
+                WHOLE_IDEA_FOLD in self.verdict_rule_names
+                and TYPED_DECOMPOSITION not in self.verdict_rule_names
             )
         ):
             raise ValueError("research verdict rules need scoped-v1 and known rule names")

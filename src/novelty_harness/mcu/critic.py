@@ -12,6 +12,7 @@ from novelty_harness.mcu.decomposition import (
 )
 from novelty_harness.mcu.models import CombinationCandidate, MCUCandidate, MCUDecomposition
 from novelty_harness.mcu.prompts import CRITIC_INSTRUCTION, CRITIC_VERSION
+from novelty_harness.mcu.whole_idea_fold import WholeIdeaFold, holds
 from novelty_harness.ports.models import ContextBlock
 from novelty_harness.runtime.semantic.structured import SemanticRunner, SemanticTaskSpec
 
@@ -66,6 +67,8 @@ def validate_criticism(
     idea: CanonicalIdeaRepresentation,
     left: MCUDecomposition,
     right: MCUDecomposition,
+    *,
+    whole_idea: WholeIdeaFold | None = None,
 ) -> None:
     if proposal.prompt_version != CRITIC_VERSION:
         raise ValueError("critic prompt version mismatch")
@@ -153,6 +156,13 @@ def validate_criticism(
                 for subject in mappings[r.subject]
                 for obj in mappings[r.object]
             }
+            if whole_idea is not None and whole_idea.folds(
+                decomposition.strategy, original.combination.combination_id
+            ):
+                # ADR-147: a folded whole-idea combination is kept when one combination
+                # holds all of it (members, links, features, quotes and its statement).
+                if any(holds(c, original, members, expected_links) for c in proposal.combinations):
+                    continue
             if not any(
                 set(c.combination.member_ids) == members
                 and c.combination.statement == original.combination.statement
