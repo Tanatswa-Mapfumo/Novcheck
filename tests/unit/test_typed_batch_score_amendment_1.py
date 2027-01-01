@@ -17,17 +17,19 @@ def _d05(items, third=None):
     return d05, labels, third
 
 
-def test_mark_3_leaves_the_long_idea_out_and_reports_it_as_3l(capsys):
+def test_mark_3_leaves_the_long_idea_out_and_reports_it_as_3l():
     samples = [sample(f"r{i}", 6) for i in range(5)] + [sample(n, 8) for n in ("d02", "d05", "d07")]
     long_idea = sample("d10", 11, ["TARGETS_ABOVE_MAXIMUM"])
     marks = score.count_marks([*samples, long_idea], {}, IDEAS)
     assert marks[score.MARKS[2]][0]
     assert "D10" not in marks[score.MARKS[2]][1]
-    out = capsys.readouterr().out
-    assert "reported 3L (not a mark)" in out
-    assert "not held: [(11, ['TARGETS_ABOVE_MAXIMUM'])]" in out
-    marks = score.count_marks([*samples, sample("d10", 8)], {}, IDEAS)
-    assert "held: [(8, [])]" in capsys.readouterr().out
+    (line,) = score.long_idea_lines([*samples, long_idea], {}, IDEAS)
+    assert line.startswith("reported 3L (not a mark) d10:")
+    assert "not held (targets 11, refusals ['TARGETS_ABOVE_MAXIMUM'])" in line
+    (line,) = score.long_idea_lines([*samples, sample("d10", 8)], {}, IDEAS)
+    assert " held (targets 8, refusals [])" in line and "not held" not in line
+    (line,) = score.long_idea_lines(samples, {"d10": "stopped early (X)"}, IDEAS)
+    assert "d10: not held (failed sample: stopped early (X))" in line
 
 
 def test_framing_or_partlist_on_a_top_level_part_fails_mark_12_and_core_does_not():
@@ -98,3 +100,38 @@ def test_the_review_is_read_as_adr_148s_view_only_when_that_rule_is_selected(tmp
     score._review(path, ("structural-scope-v2",))
     score._review(path, ("structural-scope-v2", "review-failed-parts-v1"))
     assert seen == ["plain", "listed"]
+
+
+def _files(a, b):
+    return [{"samples": {"d05": {"idea": "D05", "items": x}}} for x in (a, b)]
+
+
+def test_the_third_reader_may_label_only_items_the_two_files_differ_on():
+    files = _files({"A:mcu_a": "P1+FRAMING"}, {"A:mcu_a": "P1+FRAMING"})
+    third = {"samples": {"d05": {"items": {"A:mcu_a": ""}}}}
+    kept, outside = score.disputed_third(files, third)
+    assert outside == ["d05:A:mcu_a"] and kept == {"samples": {}}
+    files = _files({"A:mcu_a": "P1+FRAMING"}, {"A:mcu_a": "P1"})
+    kept, outside = score.disputed_third(files, third)
+    assert outside == [] and kept == {"samples": {"d05": {"items": {"A:mcu_a": ""}}}}
+    assert score.disputed_third(files, None) == (None, [])
+
+
+def test_a_word_that_is_not_allowed_is_refused_so_a_misspelt_tag_is_never_no_tag():
+    for label in ("P1+framing", "P1 + FRAMING", "P1+FRAMING ", "Framing", "whole", "P9", "P1+"):
+        assert score.bad_labels(_files({"A:mcu_a": label}, {})), label
+    for label in ("P1+CORE", "CORE+P2", "STEP+CORE", "PARTLIST", "", "P1+P2"):
+        assert not score.bad_labels(_files({"A:mcu_a": label}, {})), label
+    assert score.bad_labels(_files({"C:x": "P1"}, {}))
+    assert score.bad_labels(_files({"": "P1"}, {}))
+    for word in ("WHOLE", "P1", "STEP"):
+        third = {"samples": {"d05": {"items": {"A:mcu_a": word}}}}
+        assert score.bad_labels(_files({}, {}), third) == [f"third:d05:A:mcu_a={word!r}"]
+    third = {"samples": {"d05": {"items": {"A:mcu_a": "CORE", "B:mcu_b": ""}}}}
+    assert not score.bad_labels(_files({}, {}), third)
+
+
+def test_a_label_without_a_tag_is_read_exactly_as_before():
+    assert score._split("P1+") == ("P1+", frozenset())
+    assert score._split("+") == ("+", frozenset())
+    assert score._split("P1+P2+PARTLIST") == ("P1+P2", frozenset({"PARTLIST"}))

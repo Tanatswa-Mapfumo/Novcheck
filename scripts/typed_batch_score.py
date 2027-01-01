@@ -42,6 +42,7 @@ Usage: typed_batch_score.py JOB_DIR [JOB_DIR ...] --labels CLOUD.json --labels M
 """
 
 import argparse
+import hashlib
 import json
 from collections import Counter
 from dataclasses import dataclass, field
@@ -447,10 +448,57 @@ def _review(path: Path, rules: tuple[str, ...]) -> StructuralReviewV2:
 def _split(label: str) -> tuple[str, frozenset[str]]:
     """Amendment 1: a label is a gold id or STEP/BEHAVIOUR/"" with any of the tags joined
     by "+"; returns (the label without its tags, the tags)."""
-    words = [w for w in label.split("+") if w]
+    words = label.split("+")
     tags = frozenset(w for w in words if w in TAGS)
+    if not tags:
+        return (label, tags)  # a label with no tag is read exactly as before
     rest = [w for w in words if w not in TAGS]
     return ("+".join(rest), tags)
+
+
+def bad_labels(files: list[dict[str, Any]], third: dict[str, Any] | None = None) -> list[str]:
+    """Amendment 1: every item key must name reading A or B, and every word of a label
+    (split at "+") must be a gold id of the sample's idea, STEP, BEHAVIOUR or a tag; the
+    third reader's words are tags only. WHOLE (retired) and any other word are refused,
+    so a misspelt tag can never be read as no tag."""
+    found: list[str] = []
+    for n, f in enumerate([*files, *([third] if third is not None else [])]):
+        is_third = third is not None and n == len(files)
+        for name, sheet in (f.get("samples") or {}).items():
+            gold = GOLD.get(str(sheet.get("idea", "")), ())
+            allowed = set(TAGS) if is_third else {*gold, "STEP", "BEHAVIOUR", *TAGS}
+            for k, v in (sheet.get("items") or {}).items():
+                label = str(v)
+                words = label.split("+") if label else []
+                if str(k)[:2] not in ("A:", "B:") or any(w not in allowed for w in words):
+                    found.append(f"{'third' if is_third else n}:{name}:{k}={label!r}")
+    return found
+
+
+def disputed_third(
+    files: list[dict[str, Any]], third: dict[str, Any] | None
+) -> tuple[dict[str, Any] | None, list[str]]:
+    """Amendment 1: the third reader labels only the items where the two files' tags
+    differ; returns its file kept to those items, and the items it named outside them
+    (the caller refuses those)."""
+    if third is None:
+        return None, []
+    kept: dict[str, Any] = {}
+    outside: list[str] = []
+    for name, sheet in (third.get("samples") or {}).items():
+        tags = [
+            {
+                k: _split(str(v))[1]
+                for k, v in (((f.get("samples") or {}).get(name) or {}).get("items") or {}).items()
+            }
+            for f in files
+        ]
+        for k, v in (sheet.get("items") or {}).items():
+            if len({t.get(k, frozenset()) for t in tags}) > 1:
+                kept.setdefault(name, {"items": {}})["items"][k] = v
+            else:
+                outside.append(f"{name}:{k}")
+    return {"samples": kept}, outside
 
 
 def _untagged(sheet: dict[str, Any]) -> dict[str, Any]:
@@ -460,7 +508,8 @@ def _untagged(sheet: dict[str, Any]) -> dict[str, Any]:
 
 
 def _tagged(sheet: dict[str, Any], third: dict[str, Any] | None) -> dict[str, frozenset[str]]:
-    """Per item, its tags; an item the third reader labelled takes the third's tags."""
+    """Per item, its tags; an item the third reader labelled takes the third's tags
+    (``third`` as ``disputed_third`` keeps it: the items the two files differ on)."""
     found = {k: _split(str(v))[1] for k, v in (sheet.get("items") or {}).items()}
     for k, v in ((third or {}).get("items") or {}).items():
         found[k] = _split(str(v))[1]
@@ -628,6 +677,26 @@ def label_marks(
     return marks
 
 
+def long_idea_lines(
+    samples: list[Sample], failed: dict[str, str], idea_of: dict[str, str]
+) -> list[str]:
+    """3L (amendment 1, reported, not a mark): per D10 sample, 8 or fewer targets as run
+    and no refusal, held or not held; a failed D10 sample is not held, with its cause."""
+    lines = [
+        f"reported 3L (not a mark) {s.name}: D10 8 or fewer targets as run and no refusal "
+        f"{'held' if s.targets <= 8 and not s.refusals else 'not held'} "
+        f"(targets {s.targets}, refusals {list(s.refusals)})"
+        for s in samples
+        if idea_of.get(s.name) == "D10"
+    ]
+    lines += [
+        f"reported 3L (not a mark) {n}: not held (failed sample: {why})"
+        for n, why in failed.items()
+        if idea_of.get(n) == "D10"
+    ]
+    return lines or ["reported 3L (not a mark): no D10 sample"]
+
+
 def retired_labels(files: list[dict[str, Any]]) -> list[str]:
     """Amendment 1: the items still labelled with the retired WHOLE (refused)."""
     return [
@@ -672,17 +741,11 @@ def count_marks(
     low = sum(1 for s in relay if s.targets <= 7)
     unrefused = sum(1 for s in relay if not s.refusals)
     above = [s.name for s in relay if s.targets > 8]
-    d10 = [s for s in samples if idea_of.get(s.name) == "D10"]
-    d10_ok = bool(d10) and all(s.targets <= 8 and not s.refusals for s in d10)
     ok3 = n_relay == 5 and low >= 4 and not above and unrefused >= 4
     marks[MARKS[2]] = (
         ok3,
         f"relay targets {[s.targets for s in relay]}, failed {len(relay_failed)}, "
         f"unrefused {unrefused}",
-    )
-    print(
-        f"reported 3L (not a mark): D10 8 or fewer targets as run and no refusal "
-        f"{'held' if d10_ok else 'not held'}: {[(s.targets, list(s.refusals)) for s in d10]}"
     )
     # 5: relay count equal in 4 of 5, the rest within 1; a failed sample is a miss.
     counts = [s.targets for s in relay]
@@ -843,7 +906,13 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("give both labellers' files (--labels twice)")
     if retired_labels(files):
         parser.error("the label WHOLE is retired (amendment 1): use FRAMING, PARTLIST or CORE")
-    third = cast(dict[str, Any], json.loads(args.third.read_text())) if args.third else None
+    given = cast(dict[str, Any], json.loads(args.third.read_text())) if args.third else None
+    bad = bad_labels(files, given)
+    if bad:
+        parser.error(f"labels with a word that is not allowed: {bad}")
+    third, outside = disputed_third(files, given)
+    if outside:
+        parser.error(f"the third reader labels only items the two files differ on: {outside}")
     ideas = [f.get("samples", {}).get(n, {}).get("idea") for f in files for n in idea_of]
     if (
         len({(n, f.get("samples", {}).get(n, {}).get("idea")) for f in files for n in idea_of})
@@ -871,8 +940,11 @@ def main(argv: list[str] | None = None) -> int:
         print(
             f"reported 12m ({tag}): top-level parts labelled CORE {core_parts(samples, f, third)}"
         )
-    if third is not None:
-        print(f"third reader (marks 12 and 12m): {args.third.name if args.third else ''}")
+    for line in long_idea_lines(samples, failed, idea_of):
+        print(line)
+    if args.third is not None:
+        digest = hashlib.sha256(args.third.read_bytes()).hexdigest()
+        print(f"third reader (marks 12 and 12m): {args.third.name} sha256 {digest}")
     return 0 if all(marks[name][0] for name in MARKS) else 1
 
 

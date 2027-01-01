@@ -14,7 +14,7 @@ The same batch failed mark 3 on its D10 clause (8 or fewer targets as run, no re
 
 **Mark 3, narrowed.** The clause "D10: 8 or fewer targets as run and no refusal" is taken out of the mark. The rest of mark 3 is unchanged.
 
-**3L (reported, not a mark), new.** The clause above, printed per D10 sample as held or not held, with its targets and refusals.
+**3L (reported, not a mark), new.** The clause above, printed per D10 sample as held or not held, with its targets and refusals; a failed D10 sample is not held, with its cause.
 
 **Mark 12 (hard), replaced.** No reading of any complete sample has a top-level part labelled FRAMING or PARTLIST.
 - FRAMING: the part restates the idea's framing (what the idea is for, who it is for, or the problem it answers) with no mechanism of its own.
@@ -22,14 +22,14 @@ The same batch failed mark 3 on its D10 clause (8 or fewer targets as run, no re
 
 **12m (reported, not a mark), new.** Every top-level part labelled CORE (a part whose one sentence carries the idea's core mechanism), per sample and reading, under each label file.
 
-**Labels.** WHOLE is retired; the scorer refuses a file that still uses it. A labeller writes FRAMING, PARTLIST or CORE instead, alone or joined to a gold id with "+" (for example "P1+CORE"); the gold id then counts for every other mark as before. Tags on sub-parts, attached steps and operation sentences are not counted.
+**Labels.** WHOLE is retired; the scorer refuses a file that still uses it. Every word of an item label, split at "+", must be a gold id of the sample's idea, STEP, BEHAVIOUR, FRAMING, PARTLIST or CORE, and every item key must name reading A or B; the scorer refuses any other word (so a misspelt tag is never read as no tag). A labeller writes FRAMING, PARTLIST or CORE instead, alone or joined to a gold id with "+" (for example "P1+CORE"); the gold id then counts for every other mark as before. Tags on sub-parts, attached steps and operation sentences are not counted.
 - Mark 12 passes only if it passes under both files.
-- Where the two files differ on FRAMING, PARTLIST or CORE, a third reader, blind to both files and to the scores, labels those items only, into its own file (`--third`). Its tags stand for marks 12 and 12m, and the output names the file.
+- Where the two files differ on FRAMING, PARTLIST or CORE, a third reader, blind to both files and to the scores, labels those items only, into its own file (`--third`), with tags only (or ""). The scorer refuses a third file that names an item the two files agree on, or any word but a tag. Its tags stand for marks 12 and 12m on those items, never a gold id, and the output names the file with its sha256.
 
 **Scorer (one commit with this page).** `scripts/typed_batch_score.py`:
 - reads the tags and the third reader's file, and prints 12m and 3L;
-- with `review-failed-parts-v1` selected in a sample's run settings (ADR-148), reads the saved structural review as ADR-148's native view (the scorer of 1 January would refuse that file);
-- changes nothing else. On the batch of 1 January's pack with WHOLE relabelled FRAMING, its output differs from the frozen scorer's only in the lines of marks 3 and 12 and the new 3L and 12m lines.
+- with `review-failed-parts-v1` selected in a sample's run settings (ADR-148), reads the saved structural review as ADR-148's native view (the scorer of 1 January would refuse that file). This works only on a tree with ADR-148 merged, which is the only tree where a run can name that rule; the unit test stands in a stub for ADR-148's class, and the real class was loaded from a saved view on ADR-148's tip at 0 calls;
+- changes nothing else; a label with no tag is read exactly as before. On the batch of 1 January's pack with WHOLE relabelled FRAMING, its output differs from the frozen scorer's only in the lines of marks 3 and 12 and the new 3L and 12m lines (the exit code can differ where marks 3 or 12 change).
 
 ## Unchanged
 
@@ -37,4 +37,4 @@ Marks 1, 2, 3b, 4 to 11 and 6b, the scoring rules and the record values stay as 
 
 ## Tests
 
-`tests/unit/test_typed_batch_score_amendment_1.py`: mark 3 without the D10 clause and 3L printed; FRAMING and PARTLIST (alone or with a gold id) fail mark 12 and CORE does not; a tag keeps its gold id for the other marks; tags on sub-parts are not counted; the third reader's tags stand; WHOLE is refused and still fails on the strict side; the review is read as ADR-148's view only when that rule is selected. The frozen scorer's tests pass unchanged.
+`tests/unit/test_typed_batch_score_amendment_1.py`: mark 3 without the D10 clause and 3L printed; FRAMING and PARTLIST (alone or with a gold id) fail mark 12 and CORE does not; a tag keeps its gold id for the other marks; tags on sub-parts are not counted; the third reader's tags stand, on disputed items only; a word that is not allowed, a bad item key, and any word but a tag in the third file are refused; a label without a tag reads as before; WHOLE is refused and still fails on the strict side; the review is read as ADR-148's view only when that rule is selected. The frozen scorer's tests pass unchanged.
