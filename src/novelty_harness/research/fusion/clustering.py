@@ -105,6 +105,10 @@ def cluster_candidates(candidates: Sequence[RetrievalCandidate]) -> list[Candida
     }
     rows = [observations[h] for h in sorted(observations)]
     parent = list(range(len(rows)))
+    # Read once for each row: with some hundred rows the pairs below are many.
+    dois_of = [_dois(r) for r in rows]
+    urls = [_url(r.source.canonical_url) for r in rows]
+    bibliographies = [_bibliography(r) for r in rows]
 
     def root(index: int) -> int:
         while parent[index] != index:
@@ -115,12 +119,12 @@ def cluster_candidates(candidates: Sequence[RetrievalCandidate]) -> list[Candida
         ra, rb = root(a), root(b)
         if ra == rb:
             return
-        members = [r for i, r in enumerate(rows) if root(i) in {ra, rb}]
         if weak:
-            if len({doi for r in members for doi in _dois(r)}) > 1:
+            members = [i for i in range(len(rows)) if root(i) in {ra, rb}]
+            if len({doi for i in members for doi in dois_of[i]}) > 1:
                 return
             identities: dict[str, set[str]] = {}
-            for r in members:
+            for r in (rows[i] for i in members):
                 identities.setdefault(r.provider_name, set()).add(r.source.provider_source_id)
             if any(len(ids) > 1 for ids in identities.values()):
                 return
@@ -133,16 +137,12 @@ def cluster_candidates(candidates: Sequence[RetrievalCandidate]) -> list[Candida
             if (a.provider_name, a.source.provider_source_id) == (
                 b.provider_name,
                 b.source.provider_source_id,
-            ) or _dois(a) & _dois(b):
+            ) or dois_of[i] & dois_of[j]:
                 join(i, j, weak=False)
-    for i, a in enumerate(rows):
+    for i in range(len(rows)):
         for j in range(i):
-            b = rows[j]
-            if (
-                (u := _url(a.source.canonical_url)) is not None
-                and u == _url(b.source.canonical_url)
-                or (bib := _bibliography(a)) is not None
-                and bib == _bibliography(b)
+            if (urls[i] is not None and urls[i] == urls[j]) or (
+                bibliographies[i] is not None and bibliographies[i] == bibliographies[j]
             ):
                 join(i, j, weak=True)
     groups: dict[int, list[RetrievalCandidate]] = {}
