@@ -166,7 +166,7 @@ from novelty_harness.runtime.wire_records import parse_wire_rows
 from novelty_harness.web.config import PHASE6_DEFAULT_MAX_SOURCES_PER_MCU, AlphaSettings
 from novelty_harness.web.jobs import atomic_json
 from novelty_harness.web.openalex_key import KEY_FILE as OPENALEX_KEY_FILE
-from novelty_harness.web.openalex_key import read_openalex_key
+from novelty_harness.web.openalex_key import REFUSED_FILE, read_openalex_key
 from novelty_harness.web.semantic import AlphaSemanticRunner
 
 
@@ -946,7 +946,11 @@ async def _run_with_clients(
         else None
     )
     if openalex_key is not None:
-        run_settings |= {"openalex_key": "sent"}
+        run_settings |= {"openalex_key": "present"}
+        openalex_key.on_refused = lambda category: atomic_json(
+            data_dir / REFUSED_FILE,
+            {"failure": category, "then": "the run went on without the key"},
+        )
     if reference_profile and settings.max_targets is not None:  # ADR-113
         run_settings |= {
             "max_targets": settings.max_targets,

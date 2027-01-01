@@ -1,9 +1,10 @@
-"""ADR-157: does OpenAlex accept the key? One free request, before a run relies on it.
+"""ADR-157: does OpenAlex take the key? One free request, before a run relies on it.
 
     python scripts/openalex_key_check.py KEY_FILE
 
 Asks OpenAlex for the limits of the key. It prints the status and the numbers of the answer
-(the daily allowance among them), never its text and never the key. Exit 0: accepted.
+(the daily allowance among them), never its text and never the key. Exit 0: not refused. That the
+key counts shows in the daily allowance: 1 dollar with a free key, 0.10 without one.
 """
 
 from __future__ import annotations
@@ -46,6 +47,7 @@ def check(path: Path, client: httpx.Client) -> tuple[bool, str]:
     except (httpx.HTTPError, ValueError, RecursionError) as error:
         return False, f"no readable answer ({type(error).__name__})"
     lines = [f"status {answer.status_code}", *(f"{k}: {v}" for k, v in found.items())]
+    lines = [line for line in lines if key.resolve() not in line]
     return answer.status_code == 200 and bool(found), "\n".join(lines)
 
 
@@ -58,7 +60,7 @@ def main(argv: list[str]) -> int:
             accepted, said = check(Path(argv[0]), client)
     except BadKeyFile as error:
         accepted, said = False, str(error)
-    print(said + ("\naccepted" if accepted else "\nNOT accepted"))
+    print(said + ("\nnot refused" if accepted else "\nREFUSED or no answer"))
     return 0 if accepted else 1
 
 

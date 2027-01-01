@@ -10,9 +10,9 @@ from novelty_harness.ports.models import (
     SearchQuery,
 )
 from novelty_harness.ports.search_audit import ScreeningDiagnostics
-from novelty_harness.providers.errors import FailureCategory, provider_error
+from novelty_harness.providers.errors import FailureCategory, ProviderError, provider_error
 from novelty_harness.providers.http import HTTPResult, HTTPRuntime
-from novelty_harness.providers.registry import Credential, ProviderDescriptor
+from novelty_harness.providers.registry import Credential, ProviderDescriptor, RefusableCredential
 from novelty_harness.research.models import SearchIntent
 from novelty_harness.research.provider_queries import ProviderQueryCompiler, compile_intent
 from novelty_harness.research.query_taxonomy import QueryFamily
@@ -89,6 +89,48 @@ class HTTPSearchAdapter(ABC):
             headers["Authorization"] = "Bearer " + token
         return headers
 
+    async def send(
+        self,
+        *,
+        query_id: str,
+        method: str,
+        endpoint: str,
+        params: dict[str, str | int | float | bool],
+        min_interval: float,
+    ) -> HTTPResult:
+        """One request; once more without the credential if the service refuses it
+        (ADR-157). Only a credential that can be refused is ever dropped."""
+
+        async def request() -> HTTPResult:
+            return await self.runtime.request(
+                provider=self.name,
+                query_id=query_id,
+                method=method,
+                endpoint=endpoint,
+                params=self.request_params(params),
+                headers=headers,
+                min_interval=min_interval,
+            )
+
+        headers = self.headers()
+        try:
+            return await request()
+        except ProviderError as error:
+            category = error.failure.category
+            if (
+                "Authorization" not in headers
+                or not isinstance(self.credential, RefusableCredential)
+                or category
+                not in {
+                    FailureCategory.AUTHENTICATION_FAILURE,
+                    FailureCategory.AUTHORIZATION_FAILURE,
+                }
+            ):
+                raise
+            self.credential.refuse(category.value)
+        headers = self.headers()
+        return await request()
+
     def min_interval(self) -> float:
         return 0.1
 
@@ -136,13 +178,11 @@ class HTTPSearchAdapter(ABC):
         start = len(self.runtime.attempts)
         notes: tuple[str, ...] = ()
         try:
-            result = await self.runtime.request(
-                provider=self.name,
+            result = await self.send(
                 query_id=query.query_id,
                 method=compiled.method,
                 endpoint=compiled.endpoint,
-                params=self.request_params(params),
-                headers=self.headers(),
+                params=params,
                 min_interval=self.min_interval(),
             )
             data = self.runtime.parse_json(
