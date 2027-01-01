@@ -70,7 +70,7 @@ async def test_requests_go_on_when_far_more_is_fetched_than_kept(tmp_path) -> No
     assert {s[1] for row in pool if row["kept"] for s in row["sources"]} == kept
     assert len({row["candidate_key"] for row in pool}) == record["fetched_works"]
     assert not any("matter" in json.dumps(row) or "Work" in json.dumps(row) for row in pool)
-    assert sum("36 were kept" in line for line in result.limitations) == 1
+    assert sum("the best 36 kept" in line for line in result.limitations) == 1
     assert not any("fair document share" in line for line in result.limitations)
     assert {c.mcu_id for b in result.batches for c in b.candidates} == set(UNITS)
     # The deep on-topic works are kept; no work without text is, while others have it.
@@ -97,12 +97,51 @@ async def test_a_search_by_meaning_asks_for_no_more_than_its_own_limit() -> None
     assert len(by_meaning) == 1 and result.budget_usage.deep_search_rounds == 1
 
 
+async def test_only_text_searches_take_the_set_size() -> None:
+    """A search by meaning, citing works and references keep their own, also below it."""
+    references = [f"https://openalex.org/W{n}" for n in range(1000, 1150)]
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.host != "api.openalex.org":
+            return library(request)
+        if request.url.path != "/works":
+            name = "https://openalex.org/" + request.url.path.rsplit("/", 1)[1]
+            return httpx.Response(200, json={"id": name, "referenced_works": references})
+        asked = request.url.params.get("filter", "")
+        if asked.startswith("openalex:"):
+            names = asked.removeprefix("openalex:").split(",")[0].split("|")
+            rows = [{"id": f"https://openalex.org/{n}", "title": n} for n in names]
+            rows = rows[: int(request.url.params["per_page"])]
+            return httpx.Response(
+                200, json={"meta": {"count": len(names), "next_cursor": None}, "results": rows}
+            )
+        return library(request)
+
+    result, requests, _ = await deep_run(
+        units=UNITS[:1],
+        families=FAMILIES[:1],
+        respond=respond,
+        limits=LIMITS.model_copy(update={"max_deep_search_rounds": 30}),
+        deep_search=DeepSearch(results_per_request=5),
+    )
+    sizes: dict[str, set[str]] = {}
+    for request in requests:
+        asked = request.url.params
+        if request.url.host == "api.openalex.org" and "per_page" in asked:
+            kind = "text" if "search" in asked else asked.get("filter", "").split(":")[0]
+            kind = "meaning" if "search.semantic" in asked else kind
+            sizes.setdefault(kind, set()).add(asked["per_page"])
+    assert sizes == {"text": {"5"}, "meaning": {"50"}, "cites": {"25"}, "openalex": {"100"}}
+    assert result.budget_usage.retrieved_documents == 36
+
+
 async def test_small_pages_and_few_results_keep_all() -> None:
     result, requests, _ = await deep_run(
         units=UNITS[:1], families=FAMILIES[:1], deep_search=DeepSearch(results_per_request=5)
     )
-    assert {r.url.params.get("per_page", r.url.params.get("rows")) for r in requests} == {"5"}
-    assert result.budget_usage.retrieved_documents <= 10
+    first = [r for r in requests if "search" in r.url.params or "rows" in r.url.params]
+    assert {r.url.params.get("per_page", r.url.params.get("rows")) for r in first} == {"5"}
+    assert not any("kept" in str(s) for s in result.stop_assessments)
 
 
 async def test_it_needs_a_document_limit() -> None:

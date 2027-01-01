@@ -246,8 +246,8 @@ async def run_adaptive_research(
     pending_initial: int | None = None
 
     def fair_document_limit() -> int | None:
-        if deep_search is not None:
-            return deep_search.results_per_request
+        if deep_search is not None:  # each request keeps its own size
+            return None
         # Opt-in fair share; outside initial screening it is the plain remainder.
         remaining = documents_remaining()
         if pending_initial is None:
@@ -801,8 +801,9 @@ async def run_adaptive_research(
                     if selection is None
                     else (
                         f"Deep search: {selection.record.fetched_works} works were fetched and "
-                        f"ranked by words and places, {selection.record.kept_works} were kept; "
-                        "the others were not read (phase4/deep_search_pool.jsonl)",
+                        f"ranked by words and places, and the best {selection.record.kept_works} "
+                        "kept; no other was read. Counts for each part are of fetched works "
+                        "(phase4/deep_search_pool.jsonl)",
                     )
                 ),
             ),
