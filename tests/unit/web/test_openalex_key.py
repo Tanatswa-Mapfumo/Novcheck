@@ -15,6 +15,7 @@ from novelty_harness.providers.openalex_semantic import OpenAlexRetrievalProvide
 from novelty_harness.web import assessment
 from novelty_harness.web.config import AlphaSettings
 from novelty_harness.web.openalex_key import BadKeyFile, read_openalex_key
+from scripts import live_smoke
 from tests.unit.providers.test_openalex import no_sleep, query, response
 from tests.unit.research.test_strategist import build
 from tests.unit.web.test_reference_composition import _phase6_composition
@@ -71,6 +72,22 @@ def test_a_link_a_folder_and_a_pipe_are_refused(tmp_path) -> None:
     for name in ("link", "gone", "folder", "pipe", "way/real.env"):
         with pytest.raises(BadKeyFile):
             read_openalex_key(tmp_path / name)
+
+
+def test_a_link_that_two_dots_hide_is_refused_by_the_run_and_the_kit(tmp_path) -> None:
+    (tmp_path / "real" / "inner").mkdir(parents=True)
+    (tmp_path / "safe").mkdir()
+    key_file(tmp_path / "real" / "openalex.env")
+    (tmp_path / "safe" / "link").symlink_to(tmp_path / "real" / "inner")
+    for way in ("safe/link/..", "safe/link/../../real"):
+        folder = tmp_path / way
+        assert (folder / "openalex.env").read_text()  # the system does find it
+        with pytest.raises(BadKeyFile):
+            read_openalex_key(folder / "openalex.env")
+        check = live_smoke.openalex_key_presence(folder / "alpha.env")
+        assert check is not None and not check.ok
+    plain = tmp_path / "safe" / ".." / "real"  # two dots without a link are no fault
+    assert read_openalex_key(plain / "openalex.env") is not None
 
 
 async def test_the_key_goes_to_openalex_alone_and_into_no_record(tmp_path) -> None:
