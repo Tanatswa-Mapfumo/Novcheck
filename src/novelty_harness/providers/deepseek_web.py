@@ -146,9 +146,10 @@ class DeepSeekWebSource:
                 FailureCategory.SERVER_FAILURE if status >= 500 else FailureCategory.BAD_REQUEST,
                 status,
             )
-        answer = self._read(body)
-        if answer is None:
+        read = self._read(body)
+        if read is None:
             return self._failed(number, FailureCategory.PARSE_FAILURE, status)
+        answer, scores = read
         self._note(
             number,
             state=answer.state,
@@ -157,6 +158,9 @@ class DeepSeekWebSource:
             pages=len(answer.pages),
             without_address=answer.without_address,
             without_text=answer.without_text,
+            # For later study only. Nothing reads them: one search scores its pages alike.
+            lowest_score=min(scores, default=None),
+            highest_score=max(scores, default=None),
         )
         return answer
 
@@ -183,9 +187,9 @@ class DeepSeekWebSource:
         self._note(number, state="FAILED", failure=category.value, status=status)
         return WebAnswer(state="FAILED", failure=category.value)
 
-    def _read(self, body: bytes | None) -> WebAnswer | None:
-        """None when the answer has another form than expected: that is a failure, never
-        "found nothing"."""
+    def _read(self, body: bytes | None) -> tuple[WebAnswer, list[float]] | None:
+        """The answer, and the service's scores for the journal. None when it has another
+        form than expected: that is a failure, never "found nothing"."""
         try:
             data = TypeAdapter[JsonValue](JsonValue).validate_json(body or b"")
         except ValueError:
@@ -216,13 +220,17 @@ class DeepSeekWebSource:
                         stated_date=self._words(row.get("date"))[:40] or None,
                     )
                 )
-        return WebAnswer(
+        answer = WebAnswer(
             state="ANSWERED" if rows else "EMPTY",
             results=len(rows),
             pages=tuple(pages),
             without_address=no_address,
             without_text=no_text,
         )
+        scores = [row.get("rerank_score") for row in cast(list[dict[str, JsonValue]], rows)]
+        return answer, [
+            float(s) for s in scores if isinstance(s, int | float) and not isinstance(s, bool)
+        ]
 
     def _address(self, value: JsonValue) -> str:
         """As it is: an address must still open the page."""

@@ -172,7 +172,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.step == "show":
         targets, searches = asked()
-        pages, _ = choose_pages(searches)
+        pages, _ = choose_pages(targets, searches)
         blocks = sorter_context(targets, pages)
         print(
             json.dumps(

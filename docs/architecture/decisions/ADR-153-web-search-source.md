@@ -44,25 +44,28 @@ Counts as reported by the lead thread from the owner's machine.
 
 | Question | Answer |
 |---|---|
-| `before:` keeps later and undated pages out | Yes: none slipped through, of 26 |
+| `before:` keeps later and undated pages out | Yes, on thin evidence: the three dated searches brought back only 11 pages (1, 0 and 10), all early enough. The plain searches had 26 dated pages that had to be kept out |
 | `after:` | Cannot tell |
 | `site:` keeps other sites out | Yes |
 | Pages with a date; with page text | 26 of 30; 30 of 30 |
 | Old pages whose text names a later year | 3 of 11 |
+| Length of a page's text, plain searches | 263 to 25,077 letters, half above 3,290 |
+| Scores | 1.7 to 2.3 in the three plain searches, nearly alike within each; 0.5 to 0.6 for the made-up phrase |
 | A search for nothing finds nothing | **No: 10 results**, for a made-up phrase in quotation marks |
 | Finds well-known products | Yes: 32 of 40 names, 9 of 10 kinds with two or more, no names of other kinds |
 
-So neither an empty nor a full answer says anything about what exists, a phrase in quotation marks is not held to, and every page must be sorted before it means anything (ADR-161).
+Without a date every phrase was answered; with one, a search came back empty. So neither an empty nor a full answer says anything about what exists, a phrase in quotation marks is not held to, and every page must be sorted before it means anything (ADR-161).
 
 ## The source
 
 - **One host, one shape.** `DeepSeekWebSource.ask` sends one phrase, asks for 20 results with page text, which is what the product check measured, and hands on address, title, page text and the stated date. The snippet and the summary are left out.
 - **What may leave the machine:** a plain phrase of at most eight words and 80 characters. Quotation marks, operators, addresses, line breaks and long numbers are refused before sending. Code cannot tell a short sentence of the idea from the name of a kind of product: the later step must compare each phrase with the idea's text, and on a dated run with the exclusions (`Exclusions.name` takes any text).
 - **Money:** at most 22 searches. Each is written to a private journal before it is sent, with the highest cost so far; an unknown outcome counts as paid. No retries. A journal that exists is refused, so a second start pays nothing.
+- **Scores** go to the journal, the lowest and the highest of each search, for later study. Nothing reads them: they are alike within a search, so they cannot tell a good page from a bad one, and one made-up phrase cannot set a floor.
 - **Failures:** 401, 402, 403 and 429 stop every later search. Anything else is `FAILED`, never `EMPTY`: an answer in another form, an empty list beside an error, or a search that is not finished when its time is up.
 - **Dates** (`admit`): on a dated test run `before:` is added, and our own guard still checks every page: undated, after the cut-off, or naming a later year in its address, title or text means left out and counted. On an ordinary run undated pages are kept, and a date after today is shown as no date.
 - **The idea's own source** on a dated run: left out by number (DOI, preprint, patent) or title in its address, title or text. Numbers are found in the ways pages write them: any version of a preprint, a patent with or without signs and kind code, the publisher's part of a DOI alone. An entry that is not exactly one DOI, arXiv number or patent number with its country is refused, also an OpenAlex number, which the other exclusion list takes: the step must sort them out first. A short old patent number is found only with its country or its zeros. A title is also found by its first six words. Where in doubt it leaves out too much. A dated run without a title on its list is refused, and so is a title of fewer than four words.
-- **The words that are read** (`extract`): the page's start and the places with most of the searched words, up to a fixed length. Places begin and end with a sentence where they can.
+- **The words that are read** (`extract`): the page's start and the places with most of the searched words, up to a fixed length. The words looked for are those of the page's title, of the searches and of the targets' jobs, without common words; a word that stands all over the page counts for less. Places begin and end with a sentence where they can.
 
 Limits: a page can have been edited in the same year, without naming a year, or naming it in a short form ("05/03/24"), so on a dated run no page is proof. News that names neither number nor title gets through; a person reads the kept pages before such a run is scored. A later year can be a forecast, so some good pages are lost.
 

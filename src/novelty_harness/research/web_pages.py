@@ -10,6 +10,7 @@ from __future__ import annotations
 import html
 import re
 import unicodedata
+from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date
@@ -227,6 +228,11 @@ def same_address(address: str) -> str:
     return f"{site_of(address)}{port}{path}" + (f"?{urlencode(sorted(asked))}" if asked else "")
 
 
+_COMMON: Final = frozenset(
+    "the and for with from that this these those you your our its are was were has have had can "
+    "will not all any how what when where who why which into out new best buy home shop we it "
+    "than then them they their there here more most about".split()
+)
 GAP: Final = " […] "
 
 
@@ -237,10 +243,14 @@ def extract(text: str, phrases: Iterable[str], *, limit: int) -> str:
     text = text.replace(GAP.strip(), "...")
     if len(text) <= limit:
         return text
-    wanted = {stem(w) for phrase in phrases for w in words_of(phrase) if len(w) > 2}
+    asked = {w for phrase in phrases for w in words_of(phrase)} - _COMMON
+    wanted = {stem(w) for w in asked if len(w) > 2 or not w.isascii()}
     blocks = _blocks(text, max(80, limit // 6))
-    hits = [len(wanted & {stem(w) for w in words_of(text[a:b])}) for a, b in blocks]
-    best = sorted((n for n, hit in enumerate(hits) if hit), key=lambda n: (-hits[n], n))
+    held = [wanted & {stem(w) for w in words_of(text[a:b])} for a, b in blocks]
+    # A word that stands all over the page says little about any one place.
+    spread = Counter(w for words in held for w in words)
+    worth = [round(sum(1 / spread[w] for w in sorted(words)), 9) for words in held]
+    best = sorted((n for n in range(len(blocks)) if held[n]), key=lambda n: (-worth[n], n))
     # The start, the best places, what follows each of them, and then the page in order.
     order = [0, 1, *best, *(n + 1 for n in best), *range(len(blocks))]
     chosen: set[int] = set()

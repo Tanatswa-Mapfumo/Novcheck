@@ -122,6 +122,14 @@ def test_the_journal_has_the_search_before_it_is_sent(tmp_path):
     assert KEY not in path.read_text() and "It stops" not in path.read_text()
 
 
+def test_scores_go_to_the_journal_and_nowhere_else(tmp_path):
+    rows = [ROW | {"rerank_score": 2.3}, ROW | {"rerank_score": 1}, ROW | {"rerank_score": True}]
+    answer = ask(source(tmp_path, Service({"results": rows})))
+    line = journal(tmp_path)[1]
+    assert (line["lowest_score"], line["highest_score"]) == (1, 2.3)
+    assert "score" not in answer.model_dump_json()
+
+
 def test_a_second_start_pays_nothing(tmp_path):
     source(tmp_path, Service())
     with pytest.raises(FileExistsError):

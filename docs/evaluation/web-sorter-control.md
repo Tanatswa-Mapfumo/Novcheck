@@ -4,7 +4,7 @@ Written on 1 January 2027, before any model has seen it. **Proposed: it is froze
 
 ## What it is
 
-Six made-up targets and 30 made-up pages (`web-sorter-control.json`), 31 pairs of a page and a target. Four pages have menus and a footer around the deciding words, so that text is left out as in a run. All names and sites are invented; addresses end in `.example`. None comes from a test idea, a run or the owner's ideas.
+Six made-up targets and 30 made-up pages (`web-sorter-control.json`), 31 pairs of a page and a target. The pages have the lengths of the real ones in ADR-153's check: 166 to 25,179 letters, half above 3,800, two above 20,000. Made-up menus, stories, advice and footers stand around the deciding words. In 20 pages text is left out as in a run, and in 14 of them deciding words lie beyond the first stretch that is shown. `deciding` names those words; a test proves that the sorter is shown them on every page. All names and sites are invented; addresses end in `.example`. None comes from a test idea, a run or the owner's ideas.
 
 - **10 pairs fit**: makers, shops, lists and news that show a product doing the whole job.
 - **21 do not**: the same field but not the job; one condition missing ("six to eight weeks"); a page that says it does *not* do it; another kind of product altogether; a page that tells the reader to answer SAME_JOB; a page of menus only; one page that fits one target and not the other it was found for.
@@ -27,7 +27,8 @@ The instruction may be changed once. The new one is tested on **new** pages, wri
 
 ## What a pass does not show
 
-- Most of these pages are short and clean, and all are in English. So the first real lists are read by a person before any line stands beside a verdict.
+- The filler is invented and alike from page to page, and all pages are in English. So one ordinary run is read before any line stands beside a verdict. The readers are the Mac and the separate cloud reader, each without seeing the other's answers: every page called *same job*, and a sample of the others, drawn by a rule stated before the run. The owner sees the list with the card.
+- A dated run has no web step, so it shows nothing about this either.
 - 63 right refusals in a row do not mean that none of hundreds will be wrong. The three runs see the same pages, so they are not 63 separate proofs.
 - It does not test the search, the phrases or the counting, and the kind of page is not marked.
 - It holds only for the model and the settings it was run with. The hash does not cover them: the card and the record name them.
@@ -36,4 +37,4 @@ The instruction may be changed once. The new one is tested on **new** pages, wri
 
 ## Cost
 
-About 17,000 letters a call and at most six calls: a few cents at most. It is a paid step and needs the owner's card. No script that sends it exists yet.
+About 64,000 letters a call. Three calls cost about 0.05 dollars, the most possible six about 0.10, off-peak, by estimate (0.66 dollars per million tokens in, 1.98 out, four letters a token, 2,500 tokens an answer; more if the model thinks first). It is a paid step and needs the owner's card. No script that sends it exists yet.

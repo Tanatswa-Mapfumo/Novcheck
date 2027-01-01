@@ -213,7 +213,11 @@ def searched(target, *addresses, phrase="bike pump"):
 
 
 def test_every_search_has_its_first_page_read_before_any_second():
-    pages, found = choose_pages([searched("T", "a", "b", "c"), searched("U", "d", "a")], most=3)
+    pages, found = choose_pages(
+        [Target(target_id=t, job="stops by itself") for t in ("T", "U")],
+        [searched("T", "a", "b", "c"), searched("U", "d", "a")],
+        most=3,
+    )
     assert [(p.title, p.targets) for p in pages] == [
         ("a", ("T", "U")),
         ("d", ("U",)),
@@ -271,8 +275,8 @@ def test_other_scripts_are_sent_as_letters():
 def perfect():
     """What a sorter should say, built from the control's own file."""
     data = control.control()
-    _, searches = control.asked()
-    pages, _ = choose_pages(searches)
+    asked = control.asked()
+    pages, _ = choose_pages(*asked)
     by_address = {p["address"]: p for p in data["pages"]}
     answers = []
     for page in pages:
@@ -307,8 +311,8 @@ def test_a_sorter_that_is_right_passes_in_one_call():
 
 def test_a_sorter_that_says_yes_to_everything_fails():
     answer = perfect()
-    _, searches = control.asked()
-    text = {p.ref: p for p in choose_pages(searches)[0]}
+    asked = control.asked()
+    text = {p.ref: p for p in choose_pages(*asked)[0]}
     for item in answer["answers"]:
         if item["relation"] == "NOT_THIS":
             page = text[item["page"]]
@@ -352,8 +356,8 @@ def test_one_wrong_page_is_enough_to_fail_and_two_missed_are_not():
 
 def test_a_wrong_product_of_a_right_list_fails():
     answer = perfect()
-    _, searches = control.asked()
-    ref = next(p.ref for p in choose_pages(searches)[0] if "smart-feeders" in p.address)
+    asked = control.asked()
+    ref = next(p.ref for p in choose_pages(*asked)[0] if "smart-feeders" in p.address)
     item = next(i for i in answer["answers"] if i["page"] == ref)
     item["products"].append(
         {
@@ -416,17 +420,22 @@ def test_a_wrong_maker_on_a_right_page_fails():
     assert scored(answer)["wrong_makers"] == ["w01/T1: Pipwatch"]
 
 
-def test_the_sorter_sees_the_deciding_words_of_the_long_pages():
-    shown = {p.address: p.words for p in choose_pages(control.asked()[1])[0]}
-    pages = {p["id"]: p["address"] for p in control.control()["pages"]}
-    deciding = {
-        "w04": "photographs every visitor and names the species",
-        "w12": "the display at the edge shows their weight",
-        "w20": "stays outdoors all year",
-        "w27": "It shows tides only",
-    }
-    assert all(words in shown[pages[page]] for page, words in deciding.items())
-    assert sum(GAP in words for words in shown.values()) == 3
+def test_the_sorter_sees_the_deciding_words_of_every_page():
+    pages = {p["address"]: p for p in control.control()["pages"]}
+    beyond_the_start = 0
+    for page in choose_pages(*control.asked())[0]:
+        source = pages[page.address]
+        assert source["deciding"]
+        assert all(words in page.words for words in source["deciding"]), source["id"]
+        start = page.words.split(GAP)[0]
+        beyond_the_start += any(words not in start for words in source["deciding"])
+    assert beyond_the_start >= 14
+
+
+def test_the_control_has_the_lengths_of_real_pages():
+    lengths = sorted(len(p["text"]) for p in control.control()["pages"])
+    assert lengths[3] < 300 and 3_300 < (lengths[14] + lengths[15]) / 2 < 4_300
+    assert lengths[-3] < 20_000 < lengths[-2]
 
 
 def test_the_control_as_frozen():
