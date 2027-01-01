@@ -36,6 +36,8 @@ Results pass the run's source guard (ADR-137) before anything is counted. A plac
 
 Words are compared after one simple cut of common endings, cruder than OpenAlex's own. Measure 3 can therefore miss a match, and it does not see the full text that OpenAlex searches for some works.
 
+Shown beside measures 2 and 4, deciding nothing: each known work's best place in a part by the joined order, by list (a) alone and by list (b) alone. They show whether the order, not the fetching, loses a work. A better order found this way would be a new design, and needs the other ideas to test it.
+
 ## Stop rule
 
 If the whole design keeps fewer than **4 of the 19** known works among the 36 documents of their idea, deep search is not built. If an answer the design needs is missing, the result is "cannot tell", not no. Nothing else decides.
