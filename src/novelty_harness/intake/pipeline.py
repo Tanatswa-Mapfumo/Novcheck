@@ -161,6 +161,8 @@ class UnderstandingComponents:
         # parts it finds and "passed" is derived from the list.
         if review_lists and reconciliation_profile != "mcu-reference-plan-v1":
             raise ValueError("the listed review needs the reference reconciliation profile")
+        if review_lists and not structural_scope:  # review finding 6
+            raise ValueError("the listed review needs the structural scope")
         self.review_lists = review_lists
         if intake_prompts not in INTAKE_PROMPTS:
             raise ValueError("unsupported intake prompts")

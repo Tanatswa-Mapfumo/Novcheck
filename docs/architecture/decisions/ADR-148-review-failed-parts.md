@@ -26,6 +26,14 @@ The answer has no `passed` field. The native view derives it: not judged gives n
 
 The native view (`StructuralReviewListedV1`) is a `StructuralReviewV2` with the derived tests and the model's own lists kept beside them. Validation, the fixed-note re-ask and its notes, the ADR-056 guard that a re-ask may not change a verdict (now the derived verdict, read from the lists also for schema-rejected answers), the reconciliation result, the disagreement scope and the question tracing all read it exactly as they read a review today. The result's `prompt_version` is the lists version, and the stored `mcu_structural_review_v2.json` is the native view.
 
+### After the separate review (CONFORMING WITH FINDINGS)
+
+- A re-ask may not move a failed test onto other parts: the verdict pinned by the step guard and by the ADR-053 guard is the test's judged state, its severity AND its own list as a set (under this rule the list is the judgment).
+- The re-ask notes speak the lists shape (`REVIEW_LISTS_NOTES`: the same messages and categories as the review's notes, in terms of `judged` and each entry's own list, never `passed` or `mcu_ids`), and the instruction says "Unknown is judged false" instead of the old "Unknown is null".
+- A test that is not judged lists the parts its undecided question concerns, not parts it finds; the prompt says so.
+- The pipeline refuses the rule without the structural scope as well as without the reference profile; the web runner takes the lists version from the rule's own module.
+- Not done: the report has no sentence of its own for the rule (the generic "Research rule ... was in use" line stands, as for typed-decomposition-v1), and the fault paths still name `structural_tests[k].mcu_ids[j]` of the derived view.
+
 ## Consequences and limits
 
 - A test that fails names the parts it finds, so only those parts are blocked; a test the model reasons through to "nothing fails" passes.

@@ -1230,11 +1230,7 @@ class AlphaSemanticRunner(SemanticRunner):
         guard_review = self.step_guards and spec.task_name == "review_mcu_structure"
         review_pinned: dict[str, tuple[bool | None, str]] = {}
         # ADR-148: a lists answer's verdicts are derived from its lists.
-        verdict_facts = (
-            _listed_verdict_facts()
-            if spec.prompt_version == "mcu-structural-review-lists-v1"
-            else structural_verdict_facts
-        )
+        verdict_facts = _listed_verdict_facts(spec.prompt_version) or structural_verdict_facts
         last_attempt = 3
         unreadable_retried = False  # ADR-139: at most one per step
         repair_typed = bool(self.answer_repairs) and spec.output_model is TypedDecomposition
@@ -1630,8 +1626,13 @@ class AlphaSemanticRunner(SemanticRunner):
         raise AssertionError("finite recovery loop must return or fail")
 
 
-def _listed_verdict_facts() -> Callable[[Any], list[tuple[str, bool | None, str]] | None]:
-    """ADR-148's reader, imported only when its answer shape is asked for."""
-    from novelty_harness.mcu.review_lists import listed_verdict_facts
+def _listed_verdict_facts(
+    version: str,
+) -> Callable[[Any], list[tuple[str, bool | None, str]] | None] | None:
+    """ADR-148's reader for its own answer shape, else None. Imported only when a review
+    is asked for (review finding 5: the version is the module's own constant)."""
+    if not version.startswith("mcu-structural-review"):
+        return None
+    from novelty_harness.mcu.review_lists import REVIEW_LISTS_VERSION, listed_verdict_facts
 
-    return listed_verdict_facts
+    return listed_verdict_facts if version == REVIEW_LISTS_VERSION else None

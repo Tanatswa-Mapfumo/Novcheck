@@ -514,9 +514,11 @@ async def _review_with_lists(
     and record reads the native view with ``passed`` derived from the lists."""
     from novelty_harness.mcu.review_lists import (
         REFERENCE_REVIEW_LISTS_INSTRUCTION,
+        REVIEW_LISTS_NOTES,
         REVIEW_LISTS_VERSION,
         StructuralReviewListsV1,
         listed_view,
+        preserve_listed_verdicts,
     )
 
     spec = SemanticTaskSpec("review_mcu_structure", REVIEW_LISTS_VERSION, StructuralReviewListsV1)
@@ -530,12 +532,10 @@ async def _review_with_lists(
         check=lambda proposal: _validate_review(
             idea, left, right, construction, listed_view(proposal)
         ),
-        notes=REVIEW_NOTES,
+        notes=REVIEW_LISTS_NOTES,
         judge="validator",
         on_proposal=lambda value, final: sink(listed_view(value), final),
-        guard=lambda first, retry: preserve_structural_verdicts(
-            listed_view(first), listed_view(retry)
-        ),
+        guard=preserve_listed_verdicts,
         guard_categories=frozenset(category for category, _ in REVIEW_NOTES.values()),
         detail=lambda proposal, message: detail(listed_view(proposal), message),
     )

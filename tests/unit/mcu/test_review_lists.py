@@ -98,9 +98,9 @@ def test_verdict_facts_are_read_from_the_lists():
         ]
     }
     assert listed_verdict_facts(data) == [
-        ("REMOVAL", True, "MATERIAL"),
-        ("MERGE", False, "MATERIAL"),
-        ("SPECIFICITY", None, "MATERIAL"),
+        ("REMOVAL", True, "MATERIAL listing []"),
+        ("MERGE", False, 'MATERIAL listing ["mcu_a"]'),
+        ("SPECIFICITY", None, "MATERIAL listing []"),
     ]
     assert listed_verdict_facts({"structural_tests": []}) is None
     for broken in (
@@ -217,3 +217,63 @@ def test_the_rule_is_a_known_verdict_rule_everywhere():
     DisagreementScope(graph_digest="0" * 64, items=(), rules=(REVIEW_FAILED_PARTS,))
     with pytest.raises(ValueError, match="reference reconciliation profile"):
         UnderstandingComponents(None, review_lists=True)  # type: ignore[arg-type]
+
+
+@pytest.mark.asyncio
+async def test_a_reask_may_not_move_a_failed_test_onto_other_parts(tmp_path):
+    # Review finding 2: the list is pinned with the verdict.
+    parts: list[str] = []
+
+    def first(data):
+        parts[:] = sorted(data["structural_tests"][0]["mcu_ids"])
+        to_lists(data)
+        data["test_lists"][0]["removable_without_loss_mcu_ids"] = [parts[0]]
+        for t in data["test_lists"]:
+            t["source_support"] = []
+
+    def moved(data):
+        to_lists(data)
+        data["test_lists"][0]["removable_without_loss_mcu_ids"] = [parts[1]]
+
+    provider = ReferenceLLM(review_change=review_sequence(first, moved))
+    with pytest.raises(ValueError) as caught:
+        await _reconcile(provider, alpha(provider, tmp_path), review_lists=True)
+    assert str(caught.value) == reask().VERDICT_CHANGED
+    assert len(calls(provider, "review_mcu_structure")) == 2
+
+
+def test_the_pinned_facts_carry_the_list_and_the_notes_speak_the_lists_shape():
+    from novelty_harness.mcu.reference_reask import REVIEW_NOTES
+    from novelty_harness.mcu.review_lists import (
+        REFERENCE_REVIEW_LISTS_INSTRUCTION,
+        REVIEW_LISTS_NOTES,
+        listed_verdict_facts,
+    )
+
+    row = {
+        "test_name": "REMOVAL",
+        "judged": True,
+        "removable_without_loss_mcu_ids": ["mcu_b", "mcu_a"],
+        "severity": "MATERIAL",
+    }
+    [fact] = listed_verdict_facts({"test_lists": [row]}) or []
+    [other] = (
+        listed_verdict_facts({"test_lists": [dict(row, removable_without_loss_mcu_ids=["mcu_a"])]})
+        or []
+    )
+    assert fact[:2] == ("REMOVAL", False) and fact != other
+    assert set(REVIEW_LISTS_NOTES) == set(REVIEW_NOTES)
+    assert all(REVIEW_LISTS_NOTES[m][0] == REVIEW_NOTES[m][0] for m in REVIEW_NOTES)
+    assert not any("passed" in note or "mcu_ids" in note for _, note in REVIEW_LISTS_NOTES.values())
+    assert "Unknown is null" not in REFERENCE_REVIEW_LISTS_INSTRUCTION
+
+
+def test_the_pipeline_needs_the_structural_scope_for_the_listed_review():
+    from novelty_harness.intake.pipeline import UnderstandingComponents
+
+    with pytest.raises(ValueError, match="structural scope"):
+        UnderstandingComponents(
+            None,  # type: ignore[arg-type]
+            reconciliation_profile="mcu-reference-plan-v1",
+            review_lists=True,
+        )

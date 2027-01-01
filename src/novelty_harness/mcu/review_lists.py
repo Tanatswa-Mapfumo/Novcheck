@@ -22,7 +22,9 @@ it reads a review today. Without the rule nothing changes (byte-identical).
 
 from __future__ import annotations
 
-from typing import Any, Literal
+import json
+from collections.abc import Mapping
+from typing import Any, Literal, cast
 
 from pydantic import ConfigDict, model_validator
 
@@ -36,9 +38,11 @@ from novelty_harness.mcu.reference_critic import (
     ContextScopeJudgmentV1,
     StructuralReviewV2,
     StructuralVerdict,
+    structural_verdicts_kept,
 )
 from novelty_harness.mcu.reference_models import ReferenceContract
 from novelty_harness.mcu.reference_prompts import REFERENCE_REVIEW_INSTRUCTION
+from novelty_harness.mcu.reference_reask import REVIEW_NOTES, VERDICT_CHANGED
 from novelty_harness.runtime.semantic.reask import FactsUnreadable, json_rows, json_text
 
 REVIEW_FAILED_PARTS = "review-failed-parts-v1"
@@ -172,18 +176,57 @@ def listed_verdict_facts(data: Any) -> list[StructuralVerdict] | None:
         listed: Any = row.get(LIST_FIELDS[name])
         if not isinstance(judged, bool) or not isinstance(listed, list):
             raise FactsUnreadable()
-        fact: StructuralVerdict = (name, None if not judged else not listed, severity)
+        ids = cast(list[Any], listed)
+        if not all(isinstance(i, str) for i in ids):
+            raise FactsUnreadable()
+        # Review finding 2: the list is the judgment, so it is pinned with the severity
+        # (a retry may not move a failed test onto other parts).
+        pinned = severity + " listing " + json.dumps(sorted(set(cast(list[str], ids))))
+        fact: StructuralVerdict = (name, None if not judged else not ids, pinned)
         if seen.setdefault(name, fact) != fact:
             raise FactsUnreadable()
         facts.append(fact)
     return facts
 
 
+def preserve_listed_verdicts(
+    first: StructuralReviewListsV1, retry: StructuralReviewListsV1
+) -> None:
+    """ADR-053 option (a) for the lists shape: a re-ask may add support, never change a
+    test's judged state, its list (as a set) or its severity."""
+    before = listed_verdict_facts(first.model_dump(mode="json")) or []
+    after = listed_verdict_facts(retry.model_dump(mode="json")) or []
+    if not structural_verdicts_kept(before, after):
+        raise ValueError(VERDICT_CHANGED)
+
+
+# The fixed re-ask notes in the lists shape's own words (review finding 1): the same
+# messages and categories as REVIEW_NOTES, never "passed" or "mcu_ids".
+REVIEW_LISTS_NOTES: Mapping[str, tuple[str, str]] = {
+    **REVIEW_NOTES,
+    "invalid structural test MCU reference": (
+        "REVIEW_TEST_REFERENCE",
+        "Each test_lists entry's own list names distinct MCU IDs of the actual construction.",
+    ),
+    "meaning-level structural judgment requires input support": (
+        "REVIEW_STRUCTURAL_SUPPORT",
+        "Every test_lists entry whose judged is true must carry source_support excerpts "
+        "copied character-for-character from the original_input context block. Keep every "
+        "entry's judged value, its own list and its severity exactly as in the rejected "
+        "proposal and change only source_support: remove or replace every excerpt that is "
+        "not one unbroken span of original_input, and add one where an entry has none.",
+    ),
+}
+
+
 _SHAPE_START = "Evidence rule (native validation rejects the whole review otherwise):"
+_UNKNOWN_NULL = "Unknown is null, never pass."
 
 
 def _lists_instruction() -> str:
     head = REFERENCE_REVIEW_INSTRUCTION[: REFERENCE_REVIEW_INSTRUCTION.index(_SHAPE_START)]
+    # Review finding 3: the lists shape has no null and no passed.
+    head = head.replace(_UNKNOWN_NULL, "Unknown is judged false, never an empty judged list.")
     lists = "\n".join(
         f"- {name}: {field}, {LIST_MEANINGS[name]}." for name, field in LIST_FIELDS.items()
     )
@@ -192,7 +235,8 @@ def _lists_instruction() -> str:
         + """Answer shape (rule review-failed-parts-v1): instead of passed, every test gives
 one list, named for what it lists, and says whether it could judge. judged is false only
 when the test cannot be decided from the context (unknown); then its list names the
-parts it concerns, or is empty. When judged is true, the list names exactly the actual
+parts the undecided question concerns (not parts it finds), or is empty.
+When judged is true, the list names exactly the actual
 output MCU IDs the test finds, and an empty list means the test finds nothing. A test
 is failed exactly when it is judged and its list is not empty; never list a part the
 explanation does not find. Each test gives its own list and no other:
