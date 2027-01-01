@@ -2,7 +2,7 @@
 
 - Status: **Proposed**. Built at 0 paid calls on the build thread's ruling of 1 January 2027 (19:52 UTC), from the code reading in `next-card/later/TYPED-EARLY-ENDS-NOTE.md`. Each piece is its own answer-recovery rule, off by default; without them every request and record is byte-identical. It needs the cloud's review, the Mac's read and Tanatswa's card before use.
 - Ref: `claude/v11-reask-faults`, on the card line's step 7.
-- Rule names (answer-recovery rules, reference profile only, named by the approval record under `answer_recovery`): `reask-all-faults-v1` (piece 1), `reask-baseline-shown-v1` (piece 2), `grounding-notes-combinations-v1` (piece 4), `repair-uniform-span-v1` (piece 3a), `repair-endpoint-concept-v1` (piece 3b).
+- Rule names (answer-recovery rules, reference profile only, named by the approval record under `answer_recovery`): `reask-all-faults-v1` (piece 1), `reask-baseline-shown-v1` (piece 2), `grounding-notes-combinations-v1` (piece 4), `repair-uniform-span-v1` (piece 3a), `repair-endpoint-concept-v1` (piece 3b); after the rulings of 1 January (about 20:53 UTC), `repair-combination-endpoint-v1` (3c), `keep-longer-quote-v1` and `contract-combination-relation-v1` (the fifth piece).
 - Date: 1 January 2027.
 
 ## Context
@@ -24,9 +24,15 @@ Only for typed (v5) decomposition answers, each under its own rule:
 
 Repair 3 of the note (a wider rewording repair) is not built.
 
+### Added on the build thread's rulings of 1 January (each its own rule, off by default)
+
+5. **Repair 3c** (`repair-combination-endpoint-v1`). In a combination's relationships, an endpoint that is not a member id but is exactly a feature id declared by one part of the answer, where that part is a member of the combination, is replaced by that member's id. It is recorded like 3a and 3b under `typed_repairs`. An id declared by no part, by two or more parts, or by a part that is not a member is left as it is, and the check refuses it as before. No repair links a member to itself. The repaired relation then meets every check, its own support check included.
+6. **A longer quote keeps a quote** (`keep-longer-quote-v1`). In the typed keeping check (ADR-140), a baseline quote that no candidate now holds counts as kept when the same candidate now holds an exact input span that contains it, and that span stays inside the input sentences the baseline quote lies in. It is then listed as LONGER, not lost, and the candidate ids are recorded under `typed_longer_quotes` in `part-scope-v1.json`. The sentences come from part scope's own split (a space after ".", "!" or "?"), and a line break also ends a sentence, which is stricter. A span that reaches into any other sentence is lost, as today, and so is a longer quote held only by another candidate. Only QUOTE items change: ids, sentences, questions, kinds, ties and parents are held as before.
+7. **The combination relation rule in the first request** (`contract-combination-relation-v1`). The first request's contract carries the re-ask's COMBINATION_RELATION_RULE word for word, not only the shorter sentence of the part-scope instruction.
+
 ## How it meets "a retry never changes a verdict"
 
-The pieces change what a re-ask says and, for 3a and 3b, the exact characters of a quote or the name of an endpoint the model already gave. No check is loosened: a repaired quote must still be an exact excerpt, and a repaired endpoint must still name a declared feature. The refusal order, the number of attempts and the keeping rule are unchanged; `validate_typed` still raises the first typed fault, read lazily from `typed_faults`, so nothing after it runs; the fold's refusal is still chained to the fold's own error.
+The pieces change what a re-ask says and, for 3a and 3b, the exact characters of a quote or the name of an endpoint the model already gave. No check is loosened by pieces 1 to 4: a repaired quote must still be an exact excerpt, and a repaired endpoint must still name a declared feature or member. The refusal order and the number of attempts are unchanged. `keep-longer-quote-v1` is the one bounded loosening, of the keeping rule only: the words of the lost quote still stand, in the same candidate, inside the same sentences; `validate_typed` still raises the first typed fault, read lazily from `typed_faults`, so nothing after it runs; the fold's refusal is still chained to the fold's own error.
 
 ## Limits
 
@@ -34,8 +40,10 @@ The pieces change what a re-ask says and, for 3a and 3b, the exact characters of
 - 3a never picks between two matching spans; 3b never picks between two features with the same concept.
 - A check in piece 1 that fails in any way on a malformed answer is listed as not checked; it never ends the step.
 - Piece 1 lists part-scope faults even when grounding refused first; the runner checks part scope only once grounding passes, so the list may name more than the next refusal would.
+- The bound of `keep-longer-quote-v1` is the sentence. On the two batches (1 January and 29 December) every seen swap of a quote for a longer one added the preceding sentence, so none falls inside the bound (measure in the project folder).
+- 3c reads only exact feature ids, never a concept or another letter case.
 - Ids in the lists are the answer's own ids; they are shown as ids, as the ADR-074 details already do.
 
 ## Tests
 
-`tests/unit/web/test_typed_answer_repairs.py` (the uniform span and its refusals, each repaired item listed by path, operation quotes, endpoints by a unique concept and the ambiguous or unknown cases left, the runner repairing at 0 calls and recording it, and off refusing as before with no record key) and `tests/unit/web/test_typed_reask_pieces.py` (off byte-identical, every check listed at once without answer text, the stated limit, a check whose needs do not stand not guessed, the baseline block and what was not kept, the combination notes, and a good answer unchanged apart from the two stated notes).
+`tests/unit/web/test_typed_answer_repairs.py` (the uniform span and its refusals, each repaired item listed by path, operation quotes, endpoints by a unique concept and the ambiguous or unknown cases left, the runner repairing at 0 calls and recording it, and off refusing as before with no record key) and `tests/unit/web/test_typed_reask_pieces.py` (off byte-identical, every check listed at once without answer text, the stated limit, a check whose needs do not stand not guessed, the baseline block and what was not kept, the combination notes, and a good answer unchanged apart from the two stated notes); `tests/unit/web/test_typed_reask_rulings.py` (3c and the cases it leaves, the sentence bound, a longer quote of another candidate, keeping off and on through the runner with the record, and the rule in the first request only when named).

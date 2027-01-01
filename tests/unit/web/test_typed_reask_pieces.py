@@ -23,7 +23,6 @@ from novelty_harness.web.semantic import (
     ALL_FAULTS,
     BASELINE_SHOWN,
     COMBINATION_NOTES,
-    REASK_RULES,
     AlphaSemanticRunner,
 )
 from tests.unit.mcu.test_typed_decomposition import answer, idea, typed, with_draw
@@ -160,7 +159,9 @@ async def test_piece_4_names_the_combination_grounding_message(tmp_path):
 @pytest.mark.asyncio
 async def test_all_three_together_and_a_good_answer_costs_nothing_more(tmp_path):
     _, off = await run(tmp_path / "off", [answer()])
-    _, on = await run(tmp_path / "on", [answer()], frozenset(REASK_RULES))
+    _, on = await run(
+        tmp_path / "on", [answer()], frozenset({ALL_FAULTS, BASELINE_SHOWN, COMBINATION_NOTES})
+    )
     assert len(on) == 1
     # On a first request the two combination notes, at the contract's end, are the
     # only difference.

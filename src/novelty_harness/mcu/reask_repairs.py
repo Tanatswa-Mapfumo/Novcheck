@@ -11,6 +11,12 @@ is byte-identical.
 - ``repair-endpoint-concept-v1``: a relationship endpoint of a part that names no
   feature id of that part, but equals (letter case aside) the concept of exactly one of
   its features, is replaced by that feature's id. Ambiguous or unknown: left as it is.
+- ``repair-combination-endpoint-v1`` (the build thread's ruling of 1 Jan, "3c"): a
+  combination relationship endpoint that is no member id but is, exactly, a feature id
+  declared by one part of the answer and that part is a member of the combination, is
+  replaced by that member's id. A feature id declared by no part, by two or more parts,
+  or by a part that is not a member is left as it is (the check refuses it as before),
+  and no repair makes a link from a member to itself.
 
 A repaired answer then passes every check as any other answer. Each repair is recorded
 by kind and JSON path only (never text), so the report can list it. The repairs work on
@@ -31,7 +37,8 @@ from novelty_harness.mcu.typed_decomposition import (
 
 UNIFORM_SPAN = "repair-uniform-span-v1"
 ENDPOINT_CONCEPT = "repair-endpoint-concept-v1"
-REPAIR_RULES = (UNIFORM_SPAN, ENDPOINT_CONCEPT)
+COMBINATION_ENDPOINT = "repair-combination-endpoint-v1"
+REPAIR_RULES = (UNIFORM_SPAN, ENDPOINT_CONCEPT, COMBINATION_ENDPOINT)
 
 _QUOTES = {
     "\u2018": "'",
@@ -188,6 +195,51 @@ def _repair_endpoints(answer: TypedDecomposition, done: list[Repair]) -> TypedDe
     return answer.model_copy(update={"candidates": tuple(candidates)})
 
 
+def _repair_combination_endpoints(
+    answer: TypedDecomposition, done: list[Repair]
+) -> TypedDecomposition:
+    owners: dict[str, set[str]] = {}
+    for candidate in answer.candidates:
+        for feature in candidate.mcu.features:
+            owners.setdefault(feature.feature_id, set()).add(candidate.mcu.mcu_id)
+    combinations: list[TypedCombination] = []
+    for k, typed in enumerate(answer.combinations):
+        combination = typed.combination
+        members = set(combination.member_ids)
+        relationships: list[MCURelationship] = []
+        for j, relationship in enumerate(combination.relationships):
+            update: dict[str, str] = {}
+            for end in ("subject", "object"):
+                value: str = getattr(relationship, end)
+                if value in members:
+                    continue
+                declared = owners.get(value, set())
+                if len(declared) == 1 and declared <= members:
+                    update[end] = next(iter(declared))
+            changed = relationship.model_copy(update=update) if update else relationship
+            if update and changed.subject == changed.object:
+                changed = relationship  # a link from a member to itself is never made
+                update = {}
+            for end in update:
+                done.append(
+                    Repair(
+                        COMBINATION_ENDPOINT,
+                        f"combinations[{k}].combination.relationships[{j}].{end}",
+                    )
+                )
+            relationships.append(changed)
+        combinations.append(
+            typed.model_copy(
+                update={
+                    "combination": combination.model_copy(
+                        update={"relationships": tuple(relationships)}
+                    )
+                }
+            )
+        )
+    return answer.model_copy(update={"combinations": tuple(combinations)})
+
+
 def repair_answer(
     answer: TypedDecomposition, original: str, rules: frozenset[str]
 ) -> tuple[TypedDecomposition, tuple[Repair, ...]]:
@@ -200,4 +252,6 @@ def repair_answer(
         repaired = _repair_spans(repaired, original, done)
     if ENDPOINT_CONCEPT in rules:
         repaired = _repair_endpoints(repaired, done)
+    if COMBINATION_ENDPOINT in rules:
+        repaired = _repair_combination_endpoints(repaired, done)
     return (repaired, tuple(done)) if done else (answer, ())

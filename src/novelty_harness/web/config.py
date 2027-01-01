@@ -47,6 +47,9 @@ ANSWER_RECOVERY_RULES = (
     "call-time-limit-v1",
     "repair-uniform-span-v1",  # ADR-146
     "repair-endpoint-concept-v1",  # ADR-146
+    "repair-combination-endpoint-v1",  # ADR-146 (3c)
+    "keep-longer-quote-v1",  # ADR-146
+    "contract-combination-relation-v1",  # ADR-146 fifth piece
     "reask-all-faults-v1",  # ADR-146
     "reask-baseline-shown-v1",  # ADR-146
     "grounding-notes-combinations-v1",  # ADR-146

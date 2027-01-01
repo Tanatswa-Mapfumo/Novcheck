@@ -13,6 +13,7 @@ contract, so every later step reads what it reads today.
 Without the rule nothing here runs (decomposition-a/b-v4 stay byte-identical).
 """
 
+import re
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Literal
@@ -999,10 +1000,63 @@ def parent_findings(answer: TypedDecomposition) -> tuple[bool, frozenset[str]]:
     return nesting, bad
 
 
+# ADR-146 (opt-in rule keep-longer-quote-v1, the build thread's ruling of 1 Jan): a
+# baseline quote counts as kept when the SAME candidate now quotes an exact input span
+# that contains it and stays inside the input sentence or sentences the baseline quote
+# lies in. Sentences are part scope's own split (a space after ".", "!" or "?"), and a
+# line break also ends one (stricter). Such a quote is reported as LONGER, never lost.
+KEPT_AS_LONGER = "LONGER"
+NOT_LOST = frozenset({"EXEMPT", KEPT_AS_LONGER})
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+|\n")
+
+
+def _sentence_spans(original: str) -> list[tuple[int, int]]:
+    spans: list[tuple[int, int]] = []
+    start = 0
+    for end in _SENTENCE_END.finditer(original):
+        spans.append((start, end.start()))
+        start = end.end()
+    spans.append((start, len(original)))
+    return spans
+
+
+def _occurrences(needle: str, text: str) -> Iterator[int]:
+    at = text.find(needle)
+    while at != -1:
+        yield at
+        at = text.find(needle, at + 1)
+
+
+def longer_within_sentences(quote: str, longer: str, original: str) -> bool:
+    """True when ``longer`` is an exact span of ``original`` holding ``quote`` and, for
+    some place of ``longer`` in the input and of ``quote`` inside it, ``longer`` does not
+    reach past the sentence where ``quote`` starts or the sentence where it ends."""
+    if not quote or quote == longer or quote not in longer:
+        return False
+    spans = _sentence_spans(original)
+
+    def sentence_of(at: int) -> tuple[int, int]:
+        for first, last in spans:
+            if first <= at < last or (at == last and first == last):
+                return first, last
+        return at, at  # inside a sentence break: no sentence holds it
+
+    for at in _occurrences(longer, original):
+        for inner in _occurrences(quote, longer):
+            begin, end = at + inner, at + inner + len(quote)
+            low = sentence_of(begin)[0]
+            high = sentence_of(end - 1)[1]
+            if low <= at and at + len(longer) <= high:
+                return True
+    return False
+
+
 def typed_kept_faults(
     rejected: Sequence[HeldAnswer],
     answer: TypedDecomposition,
     original: str,
+    *,
+    longer_quote: bool = False,
 ) -> tuple[tuple[str, str], ...]:
     """What a later answer lost of the rejected v5 answers before it, beyond ADR-114's
     candidate retention: the Mac's five points and the build thread's rulings of 30 Dec
@@ -1054,7 +1108,15 @@ def typed_kept_faults(
                 if q not in original:
                     faults.append(("EXEMPT", cid))
                 elif q not in quotes:
-                    faults.append(("QUOTE", cid))
+                    now_quotes = by_id[cid].source_support if cid in by_id else ()
+                    if longer_quote and any(
+                        longer_within_sentences(q, longer, original)
+                        for longer in now_quotes
+                        if longer in original
+                    ):
+                        faults.append((KEPT_AS_LONGER, cid))
+                    else:
+                        faults.append(("QUOTE", cid))
         for k in held.answer.combinations:
             for step in k.operation:
                 if step.quote not in original:

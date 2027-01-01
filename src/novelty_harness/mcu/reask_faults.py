@@ -25,6 +25,7 @@ from novelty_harness.mcu.part_scope import (
     summary_faults,
 )
 from novelty_harness.mcu.typed_decomposition import (
+    NOT_LOST,
     HeldAnswer,
     TypedDecomposition,
     plain,
@@ -46,7 +47,7 @@ class AllFaults:
     scope: tuple[str, ...] | None
     typed: tuple[tuple[str, str], ...] | None  # (message, where)
     retention: tuple[str, ...] | None
-    keeping: tuple[tuple[str, str], ...] | None  # (kind, id), EXEMPT left out
+    keeping: tuple[tuple[str, str], ...] | None  # (kind, id), EXEMPT and LONGER left out
 
 
 def all_typed_faults(
@@ -56,6 +57,7 @@ def all_typed_faults(
     flags: Sequence[ScopeFlag] = (),
     combinations: Sequence[ScopeCombination] = (),
     held: Sequence[HeldAnswer] = (),
+    longer_quote: bool = False,
 ) -> AllFaults:
     original = idea.original_input
     try:
@@ -87,8 +89,10 @@ def all_typed_faults(
         try:
             keeping = tuple(
                 (kind, item)
-                for kind, item in typed_kept_faults(held, answer, original)
-                if kind != "EXEMPT"
+                for kind, item in typed_kept_faults(
+                    held, answer, original, longer_quote=longer_quote
+                )
+                if kind not in NOT_LOST
             )
         except Exception:  # noqa: BLE001 - its needs do not stand: not checked
             keeping = None
