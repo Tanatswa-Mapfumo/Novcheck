@@ -38,7 +38,8 @@ RECORD_PATH: Final = "phase4/guaranteed_share.json"
 PAGE_SIZE_KEYS: Final = ("per_page", "rows", "limit")  # of the sources that have a page size
 
 SearchKind = Literal["WORDS"]  # a search by meaning can later be a kind of its own
-SearchState = Literal["ANSWERED", "EMPTY", "FAILED", "NOT_SENT"]
+# INCOMPLETE: an answer came, but not the whole of it, with or without results.
+SearchState = Literal["ANSWERED", "EMPTY", "INCOMPLETE", "FAILED", "NOT_SENT"]
 NotSentReason = Literal["DOCUMENTS", "REQUESTS", "TIME", "NOT_ACCEPTED"]
 
 
@@ -64,7 +65,7 @@ class ShareRule(ContractModel):
 
 
 class Tally(ContractModel):
-    """``sent`` counts the failed ones too."""
+    """``sent`` counts the failed ones too, and those include the incomplete ones."""
 
     model_config = ConfigDict(frozen=True)
     sent: int = Field(default=0, ge=0)
@@ -104,7 +105,7 @@ class GuaranteedSearch(ContractModel):
         ):
             raise ValueError("a search that was not sent, and only that, has a reason")
         if (self.state == "ANSWERED" and not self.results_kept) or (
-            self.state in {"EMPTY", "NOT_SENT"} and self.results_kept
+            self.state in {"EMPTY", "FAILED", "NOT_SENT"} and self.results_kept
         ):
             raise ValueError("a search's results do not agree with its state")
         return self
@@ -151,14 +152,16 @@ def share_state(searches: Sequence[GuaranteedSearch], needed: int) -> tuple[bool
     """(cut short, nothing found) of one target."""
     states = {s.state for s in searches}
     return (
-        len(searches) < needed or bool(states & {"FAILED", "NOT_SENT"}),
-        "EMPTY" in states and "ANSWERED" not in states,
+        len(searches) < needed or bool(states & {"INCOMPLETE", "FAILED", "NOT_SENT"}),
+        "EMPTY" in states and not any(s.results_kept for s in searches),
     )
 
 
 class Answer(NamedTuple):
-    """One answer to a query's own search; the best of several is the largest."""
+    """One answer to a query's own search; the best of several is the largest. One that kept
+    results goes before one that did not, so an empty one never hides results."""
 
+    any_kept: bool
     complete: bool
     kept: int
     asked: int  # 0 when the request does not say
@@ -285,14 +288,19 @@ def share_record(
             ):
                 first.add((batch.provider_name, query.query_id))
                 answers.setdefault(query.query_id, []).append(
-                    Answer(batch.complete, len(batch.candidates), results_asked(compiled))
+                    Answer(
+                        bool(batch.candidates),
+                        batch.complete,
+                        len(batch.candidates),
+                        results_asked(compiled),
+                    )
                 )
     reason = _reason(usage, limits)
 
     def state(query_id: str) -> SearchState:
         best = max(answers.get(query_id, ()), default=None)
-        if best is not None and best.complete:
-            return "ANSWERED" if best.kept else "EMPTY"
+        if best is not None:
+            return "INCOMPLETE" if not best.complete else "ANSWERED" if best.kept else "EMPTY"
         return "FAILED" if query_id in sent else "NOT_SENT"
 
     def depth(query_id: str) -> tuple[int | None, int]:
@@ -330,7 +338,7 @@ def share_record(
             guaranteed=searches,
             extras=Tally(
                 sent=len(extras) - extras.count("NOT_SENT"),
-                failed=extras.count("FAILED"),
+                failed=extras.count("FAILED") + extras.count("INCOMPLETE"),
                 not_run=extras.count("NOT_SENT"),
             ),
             cut_short=cut_short,

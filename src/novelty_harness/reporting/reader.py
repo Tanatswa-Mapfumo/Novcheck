@@ -1397,7 +1397,11 @@ def _share_lines(view: _View, notice: SearchShareNotice) -> list[str]:
         known = [s.asked for s in sent if s.asked is not None]
         if sent:
             least = (str(min(known)) if known else "") + (
-                "" if len(known) == len(sent) else " (one not known)" if known else "not known"
+                ""
+                if len(known) == len(sent)
+                else f" ({len(sent) - len(known)} not known)"
+                if known
+                else "not known"
             )
             fewest.setdefault(least, []).append(_quote(view.scope_label(row.target_id)))
     if fewest:
@@ -1416,7 +1420,7 @@ def _share_lines(view: _View, notice: SearchShareNotice) -> list[str]:
             "failed ones. [C]"
         )
     for names, words in (
-        ([t.target_id for t in rows if t.cut_short], "The guaranteed searches are incomplete for"),
+        ([t.target_id for t in rows if t.cut_short], "The guaranteed searches are cut short for"),
         (
             [t.target_id for t in rows if t.nothing_found],
             "The guaranteed searches that were answered found nothing, which can also be due to "
@@ -1436,7 +1440,8 @@ def _share_lines(view: _View, notice: SearchShareNotice) -> list[str]:
     if any(failed):
         lines.append(
             f"- Of those that were run, {_count(failed[0], 'planned search', 'planned searches')} "
-            f"and {_count(failed[1], 'later step', 'later steps')} failed. [C]"
+            f"and {_count(failed[1], 'later step', 'later steps')} failed or came back "
+            "incomplete. [C]"
         )
     if not notice.confirmed:
         lines.append(
@@ -1449,6 +1454,7 @@ def _share_lines(view: _View, notice: SearchShareNotice) -> list[str]:
 _SEARCH_STATE = {
     "ANSWERED": "answered",
     "EMPTY": "answered, nothing found",
+    "INCOMPLETE": "incomplete",
     "FAILED": "failed",
     "NOT_SENT": "not run",
 }
@@ -1471,7 +1477,7 @@ def _share_table(view: _View, notice: SearchShareNotice) -> list[str]:
     ]
     for row in rows:
         cells = [
-            ("incomplete" if s.state == "FAILED" and s.kept else _SEARCH_STATE[s.state])
+            _SEARCH_STATE[s.state]
             + (
                 f" ({_NOT_SENT[s.reason]})"
                 if s.reason
@@ -1488,7 +1494,9 @@ def _share_table(view: _View, notice: SearchShareNotice) -> list[str]:
 
 
 def _tally(tally: ShareCounts) -> str:
-    return f"{tally.answered} answered, {tally.failed} failed, {tally.not_run} not run"
+    return (
+        f"{tally.answered} answered, {tally.failed} failed or incomplete, {tally.not_run} not run"
+    )
 
 
 def _not_checked(

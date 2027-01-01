@@ -31,7 +31,7 @@ def report_shape(report_case, ir_case):
     return compiled_shape(build_ir(report_case, ir_case), ir_case)
 
 
-def search(number, state, asked=4):
+def search(number, state, asked=4, kept=0):
     return GuaranteedSearch(
         kind="WORDS",
         query_id=f"qry_{number}",
@@ -39,7 +39,7 @@ def search(number, state, asked=4):
         state=state,
         not_sent_reason="DOCUMENTS" if state == "NOT_SENT" else None,
         results_asked=None if state == "NOT_SENT" else asked,
-        results_kept=3 if state == "ANSWERED" else 0,
+        results_kept=3 if state == "ANSWERED" else kept,
     )
 
 
@@ -99,14 +99,17 @@ def test_the_exact_sentences(report_shape) -> None:
         'their wording, for: "combox". [C]',
         f"- Beyond these, {3 * len(ids)} planned searches and 9 later steps (more results, "
         "citations, searches by meaning) were not run. [C]",
-        "- Of those that were run, 0 planned searches and 1 later step failed. [C]",
+        "- Of those that were run, 0 planned searches and 1 later step failed or came "
+        "back incomplete. [C]",
     ]
     assert any(
         "| answered (3 kept of 4 allowed); answered (3 kept of 3 allowed) |" in x for x in evidence
     )
     nothing = "answered, nothing found (0 kept of 1 allowed)"
-    assert f"| combox | {nothing} | 0 answered, 0 failed, 0 not run |" in evidence
-    assert "Later steps of the whole run: 0 answered, 1 failed, 9 not run." in evidence
+    assert f"| combox | {nothing} | 0 answered, 0 failed or incomplete, 0 not run |" in evidence
+    assert (
+        "Later steps of the whole run: 0 answered, 1 failed or incomplete, 9 not run." in evidence
+    )
 
 
 def test_what_went_wrong_is_named(report_shape) -> None:
@@ -122,7 +125,7 @@ def test_what_went_wrong_is_named(report_shape) -> None:
     text = "\n".join(summary)
     assert f"{2 * len(ids) - 2} of {2 * len(ids) + 1} searches were run and answered" in text
     assert "too small for these searches" in text
-    (line,) = [x for x in summary if "incomplete for" in x]
+    (line,) = [x for x in summary if "cut short for" in x]
     assert '"combox"' in line and line.count('"') == 4
     assert "missing or says something else" in summary[-1]
     assert any(
@@ -135,22 +138,38 @@ def test_a_depth_nothing_tells_is_called_unknown(report_shape) -> None:
     ids = [f.target_id for f in report_shape.ir.target_findings]
     rows = [target(i, "ANSWERED", "ANSWERED", asked=(None, 5)) for i in ids]
     summary, evidence = told(report_shape, reader_notice(record(*rows), {}, confirmed=True))
-    assert any("was allowed: 5 (one not known) for " in x for x in summary)
+    assert any("was allowed: 5 (1 not known) for " in x for x in summary)
+    searches = tuple(search(i, "ANSWERED", n) for i, n in enumerate((None, 5, None)))
+    row = rows[0].model_copy(update={"guaranteed": searches})
+    (line,) = [
+        x
+        for x in told(report_shape, reader_notice(record(row, *rows[1:]), {}, confirmed=True))[0]
+        if "fewest results" in x
+    ]
+    assert "5 (2 not known) for " in line and "(1 not known)" in line
     rows = [target(i, "ANSWERED", "ANSWERED", asked=(None, None)) for i in ids]
     found, _ = told(report_shape, reader_notice(record(*rows), {}, confirmed=True))
     assert any("was allowed: not known for " in x for x in found)
     assert any("answered (3 kept of an unknown number allowed)" in x for x in evidence)
 
 
-def test_an_incomplete_answer_is_called_that(report_shape) -> None:
+@pytest.mark.parametrize(("state", "kept"), [("INCOMPLETE", 2), ("INCOMPLETE", 0), ("FAILED", 0)])
+def test_incomplete_is_said_of_an_incomplete_answer_alone(report_shape, state, kept) -> None:
     ids = [f.target_id for f in report_shape.ir.target_findings]
     rows = [target(i, "ANSWERED", "ANSWERED") for i in ids]
     part = rows[0].model_dump()
-    first, second = part["guaranteed"]
-    cut = ({**first, "state": "FAILED", "results_kept": 2}, second)
+    cut = (search(0, state, kept=kept).model_dump(), part["guaranteed"][1])
     rows[0] = TargetShare.model_validate({**part, "guaranteed": cut, "cut_short": True})
-    _, evidence = told(report_shape, reader_notice(record(*rows), {}, confirmed=True))
-    assert any("| incomplete (2 kept of 4 allowed); answered" in x for x in evidence)
+    summary, evidence = told(report_shape, reader_notice(record(*rows), {}, confirmed=True))
+    word = "failed" if state == "FAILED" else "incomplete"
+    assert any(f"| {word} ({kept} kept of 4 allowed); answered" in x for x in evidence)
+    assert any("searches are cut short for" in x for x in summary)
+
+
+def test_a_failed_search_kept_nothing() -> None:
+    for state in ("FAILED", "EMPTY"):
+        with pytest.raises(ValueError):
+            search(0, state, kept=1)
 
 
 def test_a_lost_record_or_one_of_other_parts_is_never_left_unsaid(report_shape) -> None:

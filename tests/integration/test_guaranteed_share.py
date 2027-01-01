@@ -505,6 +505,21 @@ async def test_a_later_step_lost_at_the_last_request_counts_as_failed(tmp_path) 
         assert (record.later_steps.sent, record.later_steps.failed) == (1, 1)
 
 
+async def test_incomplete_extras_and_later_steps_count_as_failed(tmp_path, monkeypatch) -> None:
+    for cls in (OpenAlexRetrievalProvider, CrossrefRetrievalProvider):
+        whole = cls.retrieve
+
+        async def partly(self, *args, whole=whole, **kwargs):
+            return (await whole(self, *args, **kwargs)).model_copy(update={"complete": False})
+
+        monkeypatch.setattr(cls, "retrieve", partly)
+    _, record, _ = await search(tmp_path, make_plan([3] * 2), documents=500)
+    for target in record.targets:
+        assert {s.state for s in target.guaranteed} == {"INCOMPLETE"}
+        assert target.extras.sent == target.extras.failed > 0
+    assert record.later_steps.sent == record.later_steps.failed > 0
+
+
 async def test_a_query_no_source_takes_is_not_blamed_on_a_limit(tmp_path, monkeypatch) -> None:
     for cls in (OpenAlexRetrievalProvider, CrossrefRetrievalProvider):
         real = cls.text_retrieve
@@ -544,29 +559,52 @@ async def test_what_counts_as_the_answer_of_a_search(tmp_path) -> None:
     events = [e for e in result.request_events if e.compiled_query.query_id == query]
     others = [e for e in result.request_events if e.compiled_query.query_id != query]
 
-    def state(*batches, events=tuple(events)) -> str:
-        record = share_record(
+    def first(*batches, events=tuple(events)):
+        target = share_record(
             share=result.equal_share,
             plan=plan,
             batches=[*rest, *batches],
             request_events=[*others, *events],
             usage=result.budget_usage,
             limits=REFERENCE_LIMITS,
-        )
-        return record.targets[0].guaranteed[0].state
+        ).targets[0]
+        return target, target.guaranteed[0]
+
+    def state(*batches, events=tuple(events)) -> str:
+        return first(*batches, events=events)[1].state
 
     empty = own.model_copy(update={"candidates": ()})
     partial = own.model_copy(update={"complete": False})
     elsewhere = {"provider_name": "crossref"}
     assert (state(own), state(empty), state(partial), state()) == (
-        *("ANSWERED", "EMPTY", "FAILED", "FAILED"),
+        *("ANSWERED", "EMPTY", "INCOMPLETE", "FAILED"),
     )
     # Only the first answer of a source counts; what follows is a further page.
-    assert state(empty, own) == "EMPTY" and state(partial, own) == "FAILED"
+    assert state(empty, own) == "EMPTY" and state(partial, own) == "INCOMPLETE"
     # One good answer of any source is enough, whatever the other one said.
     assert state(own, empty.model_copy(update=elsewhere)) == "ANSWERED"
     assert state(empty, own.model_copy(update=elsewhere)) == "ANSWERED"
     assert state(partial, own.model_copy(update=elsewhere)) == "ANSWERED"
+    # A whole answer without results never hides the results of an incomplete one.
+    for answers in ((empty, partial), (partial, empty)):
+        a, b = answers[0], answers[1].model_copy(update=elsewhere)
+        _, found = first(a, b)
+        assert (found.state, found.results_kept) == ("INCOMPLETE", len(own.candidates))
+    nothing = partial.model_copy(update={"candidates": ()})
+    assert state(nothing) == "INCOMPLETE" and first(nothing)[0].cut_short
+    assert state(nothing, empty.model_copy(update=elsewhere)) == "EMPTY"
+    # Nor does a target found nothing where another of its searches kept something.
+    empties = [b.model_copy(update={"candidates": ()}) for b in rest]
+    for other, found_nothing in ((partial, False), (nothing, True)):
+        target = share_record(
+            share=result.equal_share,
+            plan=plan,
+            batches=[*empties, other],
+            request_events=result.request_events,
+            usage=result.budget_usage,
+            limits=REFERENCE_LIMITS,
+        ).targets[0]
+        assert (target.cut_short, target.nothing_found) == (True, found_nothing)
     # A search by meaning made from the same query is a later step.
     meaning = own.model_copy(update={"strategy": RetrievalStrategy.SEMANTIC})
     compiled = events[0].compiled_query
