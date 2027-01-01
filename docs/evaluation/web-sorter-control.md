@@ -29,6 +29,7 @@ The instruction may be changed once. The new one is tested on **new** pages, wri
 
 - The filler is invented and alike from page to page, and all pages are in English. So one ordinary run is read before any line stands beside a verdict. The readers are the Mac and the separate cloud reader, each without seeing the other's answers: every page called *same job*, and a sample of the others, drawn by a rule stated before the run. The owner sees the list with the card.
 - The filler never speaks of products, so the product talk stands out. The control tests judging, hardly finding. Only three right pages show a second product, and none has a shop's "you may also like".
+- On every page the deciding words are shown. So it does not test a page whose limiting sentence was left out (ADR-161, limits). The readers of the ordinary run open the whole page.
 - A dated run has no web step, so it shows nothing about this either.
 - 63 right refusals in a row do not mean that none of hundreds will be wrong. The three runs see the same pages, so they are not 63 separate proofs.
 - It does not test the search, the phrases or the counting, and the kind of page is not marked.
