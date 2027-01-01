@@ -285,3 +285,30 @@ async def test_a_reask_may_correct_an_id_that_is_no_part(tmp_path):
     removal = next(t for t in result.structural_tests if t.test_name == "REMOVAL")
     assert removal.passed is False and removal.mcu_ids == (parts[0],)
     assert len(calls(provider, "review_mcu_structure")) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_lone_wrong_id_may_be_replaced_but_not_dropped(tmp_path):
+    parts: list[str] = []
+
+    def bad(data):
+        parts[:] = sorted(data["structural_tests"][0]["mcu_ids"])
+        to_lists(data)
+        data["test_lists"][0]["removable_without_loss_mcu_ids"] = ["mcu_zz_no_part"]
+
+    def replaced(data):
+        to_lists(data)
+        data["test_lists"][0]["removable_without_loss_mcu_ids"] = [parts[1]]
+
+    def emptied(data):
+        to_lists(data)
+        data["test_lists"][0]["removable_without_loss_mcu_ids"] = []
+
+    provider = ReferenceLLM(review_change=review_sequence(bad, replaced))
+    result, _ = await _reconcile(provider, alpha(provider, tmp_path / "a"), review_lists=True)
+    removal = next(t for t in result.structural_tests if t.test_name == "REMOVAL")
+    assert removal.passed is False and removal.mcu_ids == (parts[1],)
+    provider = ReferenceLLM(review_change=review_sequence(bad, emptied))
+    with pytest.raises(ValueError) as caught:  # failed to passed is a verdict change
+        await _reconcile(provider, alpha(provider, tmp_path / "b"), review_lists=True)
+    assert str(caught.value) == reask().VERDICT_CHANGED

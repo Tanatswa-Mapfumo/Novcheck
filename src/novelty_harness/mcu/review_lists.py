@@ -188,15 +188,24 @@ def listed_verdict_facts(data: Any) -> list[StructuralVerdict] | None:
     return facts
 
 
-def _pinned(answer: StructuralReviewListsV1, known: frozenset[str]) -> list[StructuralVerdict]:
+def _pinned(
+    answer: StructuralReviewListsV1, known: frozenset[str], loose: frozenset[str]
+) -> list[StructuralVerdict]:
     """Each test's derived verdict, with its severity and the set of its listed ids that
     are parts of the construction (review finding 2, and its confirmation: an id that
-    is no part, what REVIEW_TEST_REFERENCE asks to correct, is not pinned)."""
+    is no part, what REVIEW_TEST_REFERENCE asks to correct, is not pinned). For a test
+    in ``loose`` (the first answer listed ids but no construction part) the set is not
+    pinned, so a lone misspelled id can be replaced."""
     return [
         (
             t.test_name,
             t.as_result().passed,
-            t.severity + " listing " + json.dumps(sorted(set(t.listed) & known)),
+            t.severity
+            + (
+                ""
+                if t.test_name in loose
+                else " listing " + json.dumps(sorted(set(t.listed) & known))
+            ),
         )
         for t in answer.test_lists
     ]
@@ -210,7 +219,10 @@ def preserve_listed_verdicts(
     """ADR-053 option (a) for the lists shape: a re-ask may add support or correct an id
     that is no part of the construction, never change a test's judged state, its
     severity or which construction parts it lists."""
-    if not structural_verdicts_kept(_pinned(first, known), _pinned(retry, known)):
+    loose = frozenset(
+        t.test_name for t in first.test_lists if t.listed and not set(t.listed) & known
+    )
+    if not structural_verdicts_kept(_pinned(first, known, loose), _pinned(retry, known, loose)):
         raise ValueError(VERDICT_CHANGED)
 
 
