@@ -155,6 +155,7 @@ class AlphaSettings(BaseSettings):
             CALL_CONFIRMED_V2,
             COMBINATION_STATEMENT,
             DIRECT_MATCH_THIN,
+            ELEMENT_TEST,
             GENERAL_NOTE_RULES,
             LINKS_TO_COMBINATION,
             SETTLED_SEPARATE,
@@ -174,6 +175,10 @@ class AlphaSettings(BaseSettings):
             )
             or (  # ADR-131 needs ADR-130
                 DIRECT_MATCH_THIN in self.verdict_rule_names
+                and TYPED_PARTS not in self.verdict_rule_names
+            )
+            or (  # ADR-144 needs ADR-130
+                ELEMENT_TEST in self.verdict_rule_names
                 and TYPED_PARTS not in self.verdict_rule_names
             )
             or (  # ADR-132 needs the ADR-120 amendment

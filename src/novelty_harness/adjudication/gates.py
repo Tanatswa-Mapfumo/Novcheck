@@ -18,6 +18,7 @@ from novelty_harness.adjudication.disagreement_scope import (
     COMBINATION_STATEMENT,
     DIRECT_MATCH_THIN,
     DIRECT_MATCH_THIN_LIMIT,
+    ELEMENT_TEST,
     EXISTENCE_ONLY_LIMIT,
     EXISTENCE_ONLY_MECHANISM,
     G1_LIMIT,
@@ -28,6 +29,13 @@ from novelty_harness.adjudication.disagreement_scope import (
     DisagreementScope,
     check_scope_binding,
     parts_overlapped_v2,
+)
+from novelty_harness.adjudication.element_test import (
+    ELEMENT_BELOW_FLOOR_LIMIT,
+    ELEMENT_EXISTS_LIMIT,
+    ELEMENT_NOT_FOUND_LIMIT,
+    ELEMENT_UNDECIDED_LIMIT,
+    element_decision,
 )
 from novelty_harness.adjudication.models import TargetRef, TargetScoped
 from novelty_harness.adjudication.needs import (
@@ -279,7 +287,10 @@ def _evaluate_gate_a_json(
         ):
             missing.append("relationship_direction")
             limits.append("unresolved_relationship_direction")
-        if blocked and (not missing or (scope is not None and DIRECT_MATCH_THIN in scope.rules)):
+        if blocked and (
+            not missing
+            or (scope is not None and {DIRECT_MATCH_THIN, ELEMENT_TEST} & set(scope.rules))
+        ):
             # ADR-131 (selected runs only): a disagreement reaching the part is kept
             # even beside a missing field, so a thin-description direct match sees it.
             limits.append("unresolved_graph_decomposition")
@@ -618,6 +629,9 @@ def _authorized_gate_c_relations(
     return tuple(sorted(relation.edge.edge_id for relation in relations))
 
 
+# ADR-144: the element rule applies Gate C's own join to a source it finds decisive.
+authorized_gate_c_relations = _authorized_gate_c_relations
+
 JUDGE_GATE_C_UNPROVED = "judge_gate_c_claim_unproved"
 # ADR-078: a judge's NOT_APPLICABLE_TO_DIRECT on a part whose Gate C is not
 # DIRECT_ESTABLISHED claims direct applicability the checked evidence does not show.
@@ -897,8 +911,12 @@ def evaluate_gate_d(
     *,
     disagreement_scope: DisagreementScope | None = None,
     proposed_needs: tuple[InputClarificationNeed, ...] = (),
+    element_rule: bool = True,
 ) -> GateDFinding:
-    """Localize the surviving claim difference without using value claims."""
+    """Localize the surviving claim difference without using value claims.
+
+    ``element_rule=False`` (ADR-144): Gate D as without element-test-v1, for the dispute
+    impact check, so the debate runs exactly as it would without the rule."""
 
     from novelty_harness.adjudication.judge import JudgeFinding
 
@@ -913,7 +931,30 @@ def evaluate_gate_d(
     differentiator: str | None = None
     judge_accepted = False
     scope = disagreement_scope or packet.manifest.disagreement_scope
+    element_marks: list[str] = []
+    element = (
+        element_decision(packet, target.id)
+        if element_rule and scope is not None and ELEMENT_TEST in scope.rules
+        else None
+    )
     if (
+        element is not None
+        and element.kind == "EXISTS"
+        # ADR-144: Gate A may block it only for what ADR-131 keeps: the idea-wide
+        # sufficiency check alone does not; any input need, a role's or judge's request,
+        # a disagreement reaching the part, or a framing-only part does.
+        and all(n.missing_input_fields == ("phase2_sufficiency",) for n in input_needs)
+        and not proposed_needs
+        and set(gate_a.missing_fields) <= {"phase2_sufficiency"}
+        and "unresolved_graph_decomposition" not in gate_a.limiting_factors
+        and not restates_framing(packet, target.id)
+    ):
+        # ADR-144 (element-test-v1 only): one compared source shows every material
+        # element, so the target already exists as described; the policy checks it again.
+        state = "NOT_APPLICABLE_TO_DIRECT"
+        nearest = element.classification_ids
+        element_marks.append(ELEMENT_EXISTS_LIMIT)
+    elif (
         scope is not None
         and DIRECT_MATCH_THIN in scope.rules
         # Gate A's own need for the sufficiency check is the only need here; a role's
@@ -990,7 +1031,17 @@ def evaluate_gate_d(
     if gate_c.state in {"UNASSESSABLE", "DISPUTED"} and state != "NOT_APPLICABLE_TO_DIRECT":
         state = "UNRESOLVED"
         limits.append("closest_phase6_comparison_unresolved")
-    limiting_factors = tuple(dict.fromkeys(limits))
+    if element is not None and not element_marks:
+        # ADR-144: every target under the rule carries exactly one element mark.
+        kind = "UNDECIDED" if element.kind == "EXISTS" else element.kind
+        element_marks.append(
+            {
+                "NOT_FOUND": ELEMENT_NOT_FOUND_LIMIT,
+                "BELOW_FLOOR": ELEMENT_BELOW_FLOOR_LIMIT,
+                "UNDECIDED": ELEMENT_UNDECIDED_LIMIT,
+            }[kind]
+        )
+    limiting_factors = tuple(dict.fromkeys([*limits, *element_marks]))
     gate_id = "p7gate_" + canonical_hash(
         cast(
             JsonValue,

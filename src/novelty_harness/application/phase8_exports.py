@@ -9,6 +9,7 @@ from novelty_harness.domain.enums import AssessmentStage, TraceStatus
 from novelty_harness.domain.ids import AssessmentId
 from novelty_harness.reporting.background_notice import BackgroundNotice
 from novelty_harness.reporting.direct_match_notice import DirectMatchNotice
+from novelty_harness.reporting.element_chart import ElementChartNotice
 from novelty_harness.reporting.ir import CompiledAssessmentReport
 from novelty_harness.reporting.reader import (
     ReusedFirstPassNotice,
@@ -81,6 +82,7 @@ def export_reader_report(
     reused_first_passes: ReusedFirstPassNotice | None = None,
     direct_matches: DirectMatchNotice | None = None,
     background: BackgroundNotice | None = None,
+    element_chart: ElementChartNotice | None = None,
 ) -> tuple[Path, Path]:
     """ADR-051: write the reader report and evidence appendix beside the full exports.
 
@@ -96,6 +98,7 @@ def export_reader_report(
         reused_first_passes=reused_first_passes,
         direct_matches=direct_matches,
         background=background,
+        element_chart=element_chart,
     )
     validate_reader_renditions(
         report,
@@ -106,6 +109,7 @@ def export_reader_report(
         reused_first_passes=reused_first_passes,
         direct_matches=direct_matches,
         background=background,
+        element_chart=element_chart,
     )
     directory = f"reports/{report.report_id}"
     summary = artifact_writer.write_text(

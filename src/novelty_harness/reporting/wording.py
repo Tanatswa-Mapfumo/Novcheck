@@ -1,5 +1,6 @@
 """Target-specific wording records carry no independent language permission."""
 
+from types import SimpleNamespace
 from typing import Literal
 
 from pydantic import Field
@@ -8,6 +9,7 @@ from novelty_harness.adjudication.frozen import LanguagePermissionClass
 from novelty_harness.adjudication.models import TargetRef
 from novelty_harness.domain.enums import VerdictState
 from novelty_harness.reporting.bundle import ReportBundle, native_ref
+from novelty_harness.reporting.element_chart import rule_scope
 from novelty_harness.reporting.models import (
     AuthorityKind,
     AuthorityRef,
@@ -81,6 +83,15 @@ def safe_claim_wording(bundle: ReportBundle) -> tuple[ClaimWording, ...]:
         elif envelope.verdict == VerdictState.POTENTIALLY_NOVEL:
             language = LanguagePermissionClass.SCOPED_POTENTIAL
             meaning = "remains potentially novel within the accepted scope and qualifications"
+            # ADR-144 ruling 15 (a): under the element rule the record itself names the
+            # families that were never searched (None without the rule's marks).
+            scope = rule_scope(
+                SimpleNamespace(
+                    limiting_factors=envelope.required_limitations, verdict=envelope.verdict
+                )
+            )
+            if scope:
+                meaning += f" ({scope})"
         elif envelope.verdict == VerdictState.STRONG_EVIDENCE_OF_NOVELTY:
             language = LanguagePermissionClass.QUALIFIED_STRONG_POSITIVE
             meaning = "has the accepted qualified strong-positive finding within its exact scope"

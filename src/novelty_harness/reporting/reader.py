@@ -17,6 +17,7 @@ from typing import Literal
 from pydantic import JsonValue
 
 from novelty_harness.adjudication.batch_prompts import SCHEMA_RULE, UNNAMED_RULE
+from novelty_harness.adjudication.element_test import FLOOR as RULE_FLOOR
 from novelty_harness.adjudication.frozen import LanguagePermissionClass, TargetFinding
 from novelty_harness.adjudication.judge_no_decision import (
     STEP_FIELD_PATCH_REJECTED,
@@ -29,6 +30,14 @@ from novelty_harness.domain.part_kinds import PART_KIND_LIMITATION, part_kind_na
 from novelty_harness.reporting.background_notice import BackgroundNotice
 from novelty_harness.reporting.citations import ReportCitation
 from novelty_harness.reporting.direct_match_notice import DirectMatchNotice
+from novelty_harness.reporting.element_chart import (
+    EXCERPT_RULE,
+    ElementChartNotice,
+    evidence_lines,
+    rule_lines,
+    rule_scope,
+    summary_lines,
+)
 from novelty_harness.reporting.ir import CompiledAssessmentReport
 from novelty_harness.reporting.models import ReportProposalError
 from novelty_harness.reporting.reused_first_pass_notice import (
@@ -1080,11 +1089,54 @@ def _background_lines(notice: BackgroundNotice | None) -> list[str]:
     return lines
 
 
+def _element_chart_summary(view: _View, chart: ElementChartNotice | None) -> list[str]:
+    """element-chart-v1 (report section only): what each compared source shows, per
+    part; nothing when not selected."""
+    if chart is None:
+        return []
+    body: list[str] = []
+    for part in view.parts:
+        found = chart.get(part.finding.target_id)
+        if found is not None:
+            label = f"{_quote(part.finding.claim_scope)} [{part.anchor}]"
+            lines = summary_lines(found, label)
+            # ADR-144: under the element rule, the decision it made, from the finding.
+            decide = getattr(chart, "decision", None)
+            decision = decide(part.finding.target_id) if decide is not None else None
+            framed = getattr(chart, "restates_framing", None)
+            framing = bool(framed(part.finding.target_id)) if framed is not None else False
+            searched = getattr(chart, "searches_for", None)
+            searches = searched(part.finding.target_id) if searched is not None else ()
+            body += lines[:1] + rule_lines(
+                found,
+                part.finding,
+                RULE_FLOOR,
+                decision,
+                framing,
+                searches,
+                bool(getattr(chart, "last_round_only", False)),
+            )
+            body += lines[1:]
+    if not body:
+        return []
+    return [
+        "",
+        "## What the compared sources show, element by element",
+        "",
+        "Each stated element of a part was checked against each compared source. This "
+        "section reports what the check found; it does not change any verdict above. "
+        + EXCERPT_RULE,
+        "",
+        *body,
+    ]
+
+
 def _summary(
     view: _View,
     idea_text: str | None,
     sources_per_unit: int | None = None,
     background: BackgroundNotice | None = None,
+    element_chart: ElementChartNotice | None = None,
 ) -> str:
     ir = view.ir
     overall = ir.overall_finding.verdict
@@ -1115,13 +1167,14 @@ def _summary(
         "",
         "## The answer",
         "",
-        f"**{VERDICT_SHORT[overall]}.** {VERDICT_SENTENCE[overall].format(as_of=view.as_of)}",
+        f"**{VERDICT_SHORT[overall]}{_overall_scope(view, overall)}.** "
+        f"{VERDICT_SENTENCE[overall].format(as_of=view.as_of)}",
         "",
     ]
     for part in view.parts:
         f = part.finding
         lines.append(
-            f"- {_quote(f.claim_scope)}: {VERDICT_SHORT[f.verdict].lower()}. "
+            f"- {_quote(f.claim_scope)}: {VERDICT_SHORT[f.verdict].lower()}{_scoped(f)}. "
             f"{VERDICT_SENTENCE[f.verdict].format(as_of=view.as_of)} [{part.anchor}]"
         )
     lines += [
@@ -1144,7 +1197,7 @@ def _summary(
         )
         lines.append(
             f"| {_cell(f.claim_scope.strip().rstrip('.'))}{kind} | "
-            f"{VERDICT_SHORT[f.verdict]} | {closest} | "
+            f"{VERDICT_SHORT[f.verdict]}{_scoped(f)} | {closest} | "
             f"{_main_reason(view, part)} [{part.anchor}] |"
         )
     lines += _direct_match_lines(view)
@@ -1155,6 +1208,7 @@ def _summary(
     lines += _typed_lines(background)
     lines += _wording_lines(background)
     lines += _disagreement_lines(background)
+    lines += _element_chart_summary(view, element_chart)
     lines += ["", *_questions(view, sources_per_unit)]
     lines += [
         "",
@@ -1266,7 +1320,7 @@ def _questions(view: _View, sources_per_unit: int | None = None) -> list[str]:
     undecided = [p for p in view.parts if p.finding.verdict == VerdictState.UNASSESSABLE]
     body = [
         f"- {_quote(p.finding.claim_scope)}: "
-        f"{VERDICT_SHORT[p.finding.verdict].lower()}. [{p.anchor}]"
+        f"{VERDICT_SHORT[p.finding.verdict].lower()}{_scoped(p.finding)}. [{p.anchor}]"
         for p in candidates
     ]
     if not candidates:
@@ -1343,6 +1397,13 @@ def _questions(view: _View, sources_per_unit: int | None = None) -> list[str]:
         phrase = PERMISSION_WORDING[wording.language_class].format(
             scope=_quote(wording.claim_scope), as_of=view.as_of
         )
+        ruled = next((p for p in view.parts if p.finding.target_id == wording.target.id), None)
+        scope = rule_scope(ruled.finding) if ruled is not None else None
+        if scope and wording.language_class == LanguagePermissionClass.SCOPED_POTENTIAL:
+            # ADR-144 ruling 15 (a): the sentence the reader is told to repeat names the
+            # families that were never searched.
+            head, cut, tail = phrase.rpartition(f" as of {view.as_of};")
+            phrase = head + f" as of {view.as_of} ({scope});" + tail if cut else phrase
         say.append(f"- Say: {phrase} [W{number}]")
     if any(p.finding.verdict != VerdictState.STRONG_EVIDENCE_OF_NOVELTY for p in view.parts):
         say.append("- Avoid: saying the whole idea is new, or that nobody has done it.")
@@ -1430,7 +1491,18 @@ def _not_checked(view: _View, sources_per_unit: int | None = None) -> list[str]:
     return lines
 
 
-def _evidence(view: _View) -> str:
+def _element_chart_evidence(view: _View, chart: ElementChartNotice | None) -> list[str]:
+    if chart is None:
+        return []
+    body: list[str] = []
+    for part in view.parts:
+        found = chart.get(part.finding.target_id)
+        if found is not None:
+            body += evidence_lines(found, f"{_quote(part.finding.claim_scope)} [{part.anchor}]")
+    return ["## X. Element chart", "", *body] if body else []
+
+
+def _evidence(view: _View, element_chart: ElementChartNotice | None = None) -> str:
     ir = view.ir
     report = view.report
     out: list[str] = [
@@ -1451,7 +1523,8 @@ def _evidence(view: _View) -> str:
         "## E. Findings by part",
         "",
         f"Overall: {ir.overall_finding.verdict.value} "
-        f"({VERDICT_SHORT[ir.overall_finding.verdict]}).",
+        f"({VERDICT_SHORT[ir.overall_finding.verdict]}"
+        f"{_overall_scope(view, ir.overall_finding.verdict)}).",
         "",
     ]
     for part in view.parts:
@@ -1462,7 +1535,7 @@ def _evidence(view: _View) -> str:
             f"- Target: {_text(f.target_id)} ({_text(str(f.target_kind))}"
             + (", whole configuration" if f.whole_configuration else "")
             + ")",
-            f"- Verdict: {f.verdict.value} ({VERDICT_SHORT[f.verdict]})",
+            f"- Verdict: {f.verdict.value} ({VERDICT_SHORT[f.verdict]}{_scoped(f)})",
             "- Permitted language: " + ", ".join(c.value for c in f.language_permission),
             "- Gates: "
             + ", ".join(_text(g) for g in (f.gate_a_id, f.gate_b_id, f.gate_c_id, f.gate_d_id)),
@@ -1577,6 +1650,7 @@ def _evidence(view: _View) -> str:
             ),
             "",
         ]
+    out += _element_chart_evidence(view, element_chart)
     out += ["## U. Uncertainty", ""]
     for item in ir.uncertainty_summary:
         target = f" ({_text(view.scope_label(item.target.id))})" if item.target is not None else ""
@@ -1596,6 +1670,110 @@ def _evidence(view: _View) -> str:
     return "\n".join(out)
 
 
+def _scoped(finding: TargetFinding) -> str:
+    """Ruling 15 (a): a "potentially new" under the element rule never stands bare."""
+    scope = rule_scope(finding)
+    return f" ({scope})" if scope else ""
+
+
+def _overall_scope(view: "_View", overall: VerdictState) -> str:
+    scopes = {s for p in view.parts if (s := rule_scope(p.finding))}
+    if overall != VerdictState.POTENTIALLY_NOVEL or not scopes:
+        return ""
+    return f" ({next(iter(scopes))})" if len(scopes) == 1 else " (each part names its sources)"
+
+
+_VERDICT_WORDS = re.compile(
+    r"possibly new|may be new|potentially new|potentially novel|POTENTIALLY_NOVEL", re.I
+)
+
+
+def _rendered(line: str, scope: str, user: list[str]) -> bool:
+    """n1: ``scope`` occurs in ``line`` at least once outside every span of the idea's
+    own words (so a claim quoting the scope never stands for it, and a claim word that
+    happens to lie inside the rendered scope never hides it)."""
+    spans = [(m.start(), m.start() + len(t)) for t in user for m in re.finditer(re.escape(t), line)]
+    start = line.find(scope)
+    while start != -1:
+        end = start + len(scope)
+        if not any(a <= start and end <= b for a, b in spans):
+            return True
+        start = line.find(scope, start + 1)
+    return False
+
+
+def _check_rule_scope(view: "_View", summary: str, evidence: str) -> None:
+    """Ruling 15 (a): refuse a reader report that prints a part's "potentially new" under
+    the element rule without the scope that goes with it.
+
+    The lines checked are the ones the renderer itself writes with a verdict: every line
+    carrying a part's anchor ([E#]) or wording number ([W#], "- W# ("), a part's evidence
+    "- Verdict:" line, the element rule's line under a part's chart entry, and the overall
+    lines. Such a line holding the verdict's words (the idea's own wording of its parts
+    set aside) must carry the scope of each ruled part it belongs to; an overall line
+    must carry a scope. Recorded text that the renderer only passes through (source
+    titles, element text, reasons) is not read on lines of its own."""
+    scoped = {p.finding.target_id: scope for p in view.parts if (scope := rule_scope(p.finding))}
+    if not scoped:
+        return
+    anchors = {p.anchor: p.finding.target_id for p in view.parts}
+    numbers = {
+        f"W{n}": w.target.id for n, w in enumerate(view.ir.supported_and_qualified_wording, 1)
+    }
+    user = sorted(
+        {
+            t
+            for p in view.parts
+            for t in (
+                _quote(p.finding.claim_scope),
+                _text(p.finding.claim_scope),
+                p.finding.claim_scope,
+            )
+            if t.strip()
+        },
+        key=len,
+        reverse=True,
+    )
+    general = (*scoped.values(), "each part names its sources")
+    for text in (summary, evidence):
+        block: str | None = None  # the "### X#." block a line is in
+        item: str | None = None  # the chart entry ("- **name** [E#]") a line is under
+        for line in text.splitlines():
+            heading = re.match(r"###\s+([A-Z]+\d+)\.", line)
+            if heading:
+                block = heading.group(1)
+            elif line.startswith("#"):
+                block = None
+            entry = re.match(r"- \*\*.*\[(E\d+)\]", line)
+            if entry:
+                item = entry.group(1)
+            elif not line.startswith("  "):
+                item = None
+            bare = line
+            for t in user:
+                bare = bare.replace(t, "")
+            if not _VERDICT_WORDS.search(bare):
+                continue
+            ids = {anchors[a] for a in re.findall(r"\[(E\d+)\]", line) if a in anchors}
+            ids |= {numbers[w] for w in re.findall(r"\[(W\d+)\]", line) if w in numbers}
+            own = re.match(r"- (W\d+) \(", line)
+            if own and own.group(1) in numbers:
+                ids.add(numbers[own.group(1)])
+            if line.startswith("- Verdict:") and block in anchors:
+                ids.add(anchors[block])
+            if line.startswith("  - Element rule:") and item in anchors:
+                ids.add(anchors[item])
+            overall = line.startswith(("**", "Overall:"))
+            if ids:  # the scope must be the renderer's, not the idea's own words (n1)
+                missing = any(not _rendered(line, scoped[i], user) for i in ids if i in scoped)
+            elif overall:
+                missing = not any(_rendered(line, g, user) for g in general)
+            else:
+                continue
+            if missing:
+                raise ValueError("a potentially new part under the element rule lacks its scope")
+
+
 def render_reader_report(
     report: CompiledAssessmentReport,
     *,
@@ -1605,6 +1783,7 @@ def render_reader_report(
     reused_first_passes: ReusedFirstPassNotice | None = None,
     direct_matches: DirectMatchNotice | None = None,
     background: BackgroundNotice | None = None,
+    element_chart: ElementChartNotice | None = None,
 ) -> ReaderRenditions:
     """Render the reader report and its evidence appendix from one accepted report.
 
@@ -1614,8 +1793,9 @@ def render_reader_report(
     absent the output bytes are unchanged.
     """
     view = _View(report, review_failure, reused_first_passes, direct_matches)
-    summary = _summary(view, idea_text, sources_per_unit, background)
-    evidence = _evidence(view)
+    summary = _summary(view, idea_text, sources_per_unit, background, element_chart)
+    evidence = _evidence(view, element_chart)
+    _check_rule_scope(view, summary, evidence)
     return ReaderRenditions(
         report_id=report.report_id,
         summary=summary,
@@ -1638,6 +1818,7 @@ def validate_reader_renditions(
     reused_first_passes: ReusedFirstPassNotice | None = None,
     direct_matches: DirectMatchNotice | None = None,
     background: BackgroundNotice | None = None,
+    element_chart: ElementChartNotice | None = None,
 ) -> None:
     """Re-render and require identical bytes, and that every summary reference resolves."""
     expected = render_reader_report(
@@ -1648,6 +1829,7 @@ def validate_reader_renditions(
         reused_first_passes=reused_first_passes,
         direct_matches=direct_matches,
         background=background,
+        element_chart=element_chart,
     )
     if expected != renditions:
         raise ReportProposalError("reader rendition differs from its deterministic re-render")

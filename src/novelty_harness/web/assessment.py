@@ -25,6 +25,7 @@ from novelty_harness.adjudication.compact_display import (
 from novelty_harness.adjudication.disagreement_scope import (
     CALL_CONFIRMED_V2,
     COMBINATION_STATEMENT,
+    ELEMENT_TEST,
     LINKS_TO_COMBINATION,
     SET_ASIDE_FEATURES,
     SETTLED_SEPARATE,
@@ -131,6 +132,7 @@ from novelty_harness.reporting.background_notice import (
     load_background_notice,
 )
 from novelty_harness.reporting.direct_match_notice import direct_match_notice
+from novelty_harness.reporting.element_chart import element_chart_for_report
 from novelty_harness.reporting.models import ReportGenerationLimits, ReportOptions
 from novelty_harness.reporting.prompts import RECOVERY_INSTRUCTION as REPORT_RECOVERY_INSTRUCTION
 from novelty_harness.reporting.reader import ReviewFailureIssue, ReviewFailureNotice
@@ -1008,6 +1010,11 @@ async def _run_with_clients(
         }
     if settings.answer_recovery_names:  # ADR-139: never omitted when selected
         run_settings["answer_recovery"] = list(settings.answer_recovery_names)
+    if ELEMENT_TEST in settings.verdict_rule_names:
+        # ADR-144 (n4'): a report-only continuation reads the rule from here, so it
+        # loads the sealed context only when the run selected the rule. Written only
+        # under the rule, so no other run's settings change.
+        run_settings["verdict_rules"] = list(settings.verdict_rule_names)
     if run_settings:
         (data_dir / "run-settings.json").write_text(json.dumps(run_settings) + "\n")
     repeats_read_once = "duplicate-keys-identical-v1" in settings.answer_recovery_names
@@ -1473,6 +1480,14 @@ async def _run_with_clients(
                         review_failure=notice,
                         direct_matches=direct_matches,
                         background=background,
+                        # ADR-144: selecting the element rule selects its chart; a run
+                        # under it (always scoped) fails here rather than omit it. A run
+                        # without it never loads the sealed context here (n4).
+                        element_chart=(
+                            element_chart_for_report(repository, result.report, required=True)
+                            if ELEMENT_TEST in settings.verdict_rule_names
+                            else None
+                        ),
                     )
                 except Exception as error:
                     if scoped:

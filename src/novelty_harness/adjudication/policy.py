@@ -6,6 +6,17 @@ from novelty_harness.adjudication.disagreement_scope import (
     EXISTENCE_ONLY_LIMIT,
     G1_LIMIT,
     STATED_UNKNOWN_LIMIT,
+    DisagreementScope,
+)
+from novelty_harness.adjudication.element_test import (
+    DEBATE_DIFFERS_PREFIX,
+    ELEMENT_EXISTS_LIMIT,
+    ELEMENT_MARKS,
+    ELEMENT_NOT_FOUND_LIMIT,
+    UNSEARCHED_PREFIX,
+    element_decision,
+    rule_selected,
+    unsearched_only,
 )
 from novelty_harness.adjudication.frozen import LanguagePermissionClass, TargetFinding
 from novelty_harness.adjudication.gates import (
@@ -38,7 +49,10 @@ class VerdictPermissionPolicy:
         stability: JudgeStability,
         robustness: RobustnessQualification,
         domain: DomainQualification,
+        disagreement_scope: DisagreementScope | None = None,
     ) -> TargetFinding:
+        """``disagreement_scope``: the rules in force when they are not the packet's
+        sealed ones (a rescope); only the element rule's check reads it (ADR-144, m1)."""
         packet = AdjudicationCasePacket.model_validate_json(packet.model_dump_json())
         gate_a = GateAFinding.model_validate_json(gate_a.model_dump_json())
         gate_b = GateBFinding.model_validate_json(gate_b.model_dump_json())
@@ -184,6 +198,62 @@ class VerdictPermissionPolicy:
             language = (LanguagePermissionClass.ABSTENTION,)
             decisive = ()
             supporting = ()
+        marks = [m for m in ELEMENT_MARKS if m in gate_d.limiting_factors]
+        if marks and rule_selected(packet, disagreement_scope):
+            # ADR-144 (element-test-v1 only): the element chart decides; the verdict the
+            # gates and the debate would give is recorded beside it when it differs. The
+            # policy reads the sealed rules itself (m1): a mark without them is ignored.
+            element = element_decision(packet, target_id)
+            unsearched = unsearched_only(packet, target_id)
+            gates_verdict = verdict
+            element_exists = (
+                marks == [ELEMENT_EXISTS_LIMIT]
+                and element.kind == "EXISTS"  # checked again, never trusted
+                and gate_d.state == "NOT_APPLICABLE_TO_DIRECT"
+                and gate_d.nearest_comparison_ids == element.classification_ids
+                and set(gate_a.missing_fields) <= {"phase2_sufficiency"}
+                and "unresolved_graph_decomposition" not in gate_a.limiting_factors
+                and "role_or_judge_input_clarification_required" not in gate_a.limiting_factors
+                and not restates_framing(packet, target_id)
+            )
+            element_new = (
+                marks == [ELEMENT_NOT_FOUND_LIMIT]
+                and element.kind == "NOT_FOUND"  # floor included, checked again
+                and input_ready
+                and bounded_permission
+                and "budget_stopped" not in gate_b.limiting_factors
+                # Ruling 15 (a): a family with no registered provider does not block;
+                # any other provider or access limit still does.
+                and (
+                    "provider_or_access_blocked" not in gate_b.limiting_factors
+                    or unsearched is not None
+                )
+                and G1_LIMIT not in gate_a.limiting_factors
+                and STATED_UNKNOWN_LIMIT not in gate_a.limiting_factors
+                and not existence_only
+            )
+            if element_exists:
+                verdict = VerdictState.NOT_NOVEL_AT_CLAIMED_LEVEL
+                language = (LanguagePermissionClass.CLAIM_SPECIFIC_NEGATIVE,)
+                decisive = element.classification_ids
+                supporting = element.passage_ids
+            elif element_new:
+                verdict = VerdictState.POTENTIALLY_NOVEL  # never strong under the rule
+                language = (LanguagePermissionClass.SCOPED_POTENTIAL,)
+                decisive = ()
+                supporting = element.classification_ids
+                # Ruling 15 (a): the families never searched stand beside the verdict.
+                limitations = (
+                    *limitations,
+                    *(UNSEARCHED_PREFIX + f.lower() for f in unsearched or ()),
+                )
+            else:
+                verdict = VerdictState.UNASSESSABLE
+                language = (LanguagePermissionClass.ABSTENTION,)
+                decisive = ()
+                supporting = ()
+            if gates_verdict != verdict:
+                limitations = (*limitations, DEBATE_DIFFERS_PREFIX + gates_verdict.value.lower())
         if limitations and verdict != VerdictState.UNASSESSABLE:
             language = (*language, LanguagePermissionClass.COVERAGE_LIMITATION)
         return TargetFinding(

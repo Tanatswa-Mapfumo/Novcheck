@@ -146,6 +146,8 @@ class Phase7Ports:
             and "typed-parts-v1" not in self.verdict_rules
         ):
             raise ValueError("direct-match-thin-description-v1 needs typed-parts-v1")
+        if "element-test-v1" in self.verdict_rules and "typed-parts-v1" not in self.verdict_rules:
+            raise ValueError("element-test-v1 needs typed-parts-v1")
         if (
             "settled-partner-separate-v1" in self.verdict_rules
             and "call-confirmed-v2" not in self.verdict_rules
