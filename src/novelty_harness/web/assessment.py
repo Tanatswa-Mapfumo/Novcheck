@@ -26,6 +26,7 @@ from novelty_harness.adjudication.disagreement_scope import (
     CALL_CONFIRMED_V2,
     COMBINATION_STATEMENT,
     LINKS_TO_COMBINATION,
+    PLAN_NAMED_SUBSUMES,
     SET_ASIDE_FEATURES,
     SETTLED_SEPARATE,
     STRUCTURAL_SCOPE_V2,
@@ -1203,6 +1204,10 @@ async def _run_with_clients(
                 and settings.decomposition_scope == "part-scope-v3"
                 and TYPED_DECOMPOSITION in settings.verdict_rule_names
                 else None,
+                # ADR-170 (research rule plan-named-subsumes-v1 only).
+                plan_pairs=reference_profile
+                and settings.decomposition_scope == "part-scope-v3"
+                and PLAN_NAMED_SUBSUMES in settings.verdict_rule_names,
             ),
             failure_dir=data_dir / "preparation",
         )

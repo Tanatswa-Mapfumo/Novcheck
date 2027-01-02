@@ -202,6 +202,7 @@ class AlphaSettings(BaseSettings):
             DIRECT_MATCH_THIN,
             GENERAL_NOTE_RULES,
             LINKS_TO_COMBINATION,
+            PLAN_NAMED_SUBSUMES,
             SETTLED_SEPARATE,
             STATED_UNKNOWN_RULES,
             TYPED_PARTS,
@@ -223,6 +224,10 @@ class AlphaSettings(BaseSettings):
             )
             or (  # ADR-132 needs the ADR-120 amendment
                 SETTLED_SEPARATE in self.verdict_rule_names
+                and CALL_CONFIRMED_V2 not in self.verdict_rule_names
+            )
+            or (  # ADR-170 names call-confirmed pairs (the ADR-120 amendment)
+                PLAN_NAMED_SUBSUMES in self.verdict_rule_names
                 and CALL_CONFIRMED_V2 not in self.verdict_rule_names
             )
         ):

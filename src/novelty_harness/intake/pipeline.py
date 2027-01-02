@@ -92,6 +92,7 @@ class UnderstandingComponents:
         separate_settled: bool = False,
         on_typed_attributes: Callable[[list[dict[str, object]]], None] | None = None,
         on_typed_decomposition: Callable[[str, dict[str, object]], None] | None = None,
+        plan_pairs: bool = False,
     ) -> None:
         if reconciliation_profile not in {"legacy-v1", "mcu-reference-plan-v1"}:
             raise ValueError("unsupported reconciliation profile")
@@ -156,6 +157,13 @@ class UnderstandingComponents:
         if on_typed_decomposition is not None and not structural_scope:
             raise ValueError("the typed decomposition needs the structural scope")
         self.on_typed_decomposition = on_typed_decomposition
+        # ADR-170 (research rule plan-named-subsumes-v1): one plan re-ask naming the
+        # call-confirmed one-to-one SUBSUMES pairs left in two groups.
+        if plan_pairs and reconciliation_profile != "mcu-reference-plan-v1":
+            raise ValueError("naming pairs to the plan needs the reference profile")
+        if plan_pairs and alignment_rule != "call-confirmed-v2":
+            raise ValueError("naming pairs to the plan needs call-confirmed-v2 alignment")
+        self.plan_pairs = plan_pairs
         if intake_prompts not in INTAKE_PROMPTS:
             raise ValueError("unsupported intake prompts")
         # ADR-071: web/assessment.py selects intake-v2 on the reference profile only.
@@ -300,6 +308,8 @@ class UnderstandingComponents:
                 runner=self.runner,
                 on_artifact=record_reference,
                 combination_links_rule5=self.combination_links_rule5,
+                # ADR-170: passed only when selected, so the call is otherwise unchanged.
+                **({"plan_pairs": True} if self.plan_pairs else {}),
             )
         else:
             reconciled = await reconcile_decompositions(
