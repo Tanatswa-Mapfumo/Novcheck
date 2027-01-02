@@ -50,9 +50,9 @@ The rule does not reach the other doubles of the batch (02's time-counting part,
 
 - A wrong pairing needs the model to map a pair of different parts one to one and the pair to pass ADR-120's score and tie rules; the score above shows the tie rule refusing run 16's four one-to-many candidates. A one-to-many case with a single contained part would rest on the model and the score rule alone.
 - The projection assumes the second call answers as the gold says; only a paid run shows what the model does.
-- A refused second call leaves no trace in the alignment record: its pairs are dropped and the result equals the rule off; the refusal is in the runner's recovery journal only.
+- A refused second call settles none of its pairs (they are dropped and the pairs equal the rule off's). After the Mac's read A9-F1 the alignment record says so in its own field, `contained_call_refused`: "The contained-quote call's answer was refused (reason); none of its pairs was settled", the reason being one of the fixed refusal texts. The field is left out when unset, so every other alignment record stays byte-identical.
 - The added pairs' parts have no other pair, so the rule cannot change how any other pair is judged (checked on every sample: all other pairs equal).
 
 ## Tests
 
-`tests/unit/mcu/test_alignment_contained.py`: off, contained parts stay unmatched and no call is made; on, a mapped pair is settled with its note; an unmapped pair is dropped (alignment equal to off); a part mapped to two parts settles neither; a refused answer settles nothing; the first call is unchanged and the added pairs get their own; the rule needs call-confirmed alignment everywhere.
+`tests/unit/mcu/test_alignment_contained.py`: off, contained parts stay unmatched and no call is made; on, a mapped pair is settled with its note; an unmapped pair is dropped (alignment equal to off); a part mapped to two parts settles neither; a refused answer settles nothing and the record says so with a fixed reason (both runners); the first call is unchanged and the added pairs get their own; the rule needs call-confirmed alignment everywhere.

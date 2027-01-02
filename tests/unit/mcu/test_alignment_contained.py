@@ -9,7 +9,12 @@ from novelty_harness.adjudication.disagreement_scope import (
     ALIGN_CONTAINED,
     DisagreementScope,
 )
-from novelty_harness.mcu.alignment import CONTAINED_KEPT, CONTAINED_NOTE, align_decompositions
+from novelty_harness.mcu.alignment import (
+    CONTAINED_CALL_REFUSED_NOTE,
+    CONTAINED_KEPT,
+    CONTAINED_NOTE,
+    align_decompositions,
+)
 from novelty_harness.runtime.semantic.structured import SemanticRunner
 from scripts import live_smoke
 from tests.fixtures.phase2 import RecordedLLM
@@ -104,7 +109,14 @@ async def test_a_refused_answer_settles_nothing():
     left, right = _readings()
     llm = Answers(call(("mcu_hinge", "mcu_nowhere")))
     found = await _align(left, right, llm, on=True)
-    assert found == await _align(left, right, Answers(), on=False)
+    # the Mac's read A9-F1: the record says the second call was refused, and why
+    assert found.contained_call_refused == CONTAINED_CALL_REFUSED_NOTE.format(
+        reason="invalid semantic alignment references"
+    )
+    assert found.call_refused is None and "contained_call_refused" in found.model_dump_json()
+    off = await _align(left, right, Answers(), on=False)
+    assert found.model_copy(update={"contained_call_refused": None}) == off
+    assert "contained_call_refused" not in off.model_dump_json()
 
 
 async def test_the_first_call_is_unchanged_and_the_added_pairs_get_their_own():
@@ -163,7 +175,9 @@ async def test_the_guarded_runner_still_refuses_a_pair_outside_the_list(tmp_path
         rule="call-confirmed-v2",
         contained_unmatched=True,
     )
-    assert found == await _align(left, right, Answers(), on=False)
+    assert found.contained_call_refused is not None
+    off = await _align(left, right, Answers(), on=False)
+    assert found.model_copy(update={"contained_call_refused": None}) == off
 
 
 def test_guard_pairs_are_candidate_pairs_unless_the_contained_pairs_are_listed():
