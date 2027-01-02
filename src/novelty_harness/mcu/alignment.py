@@ -124,6 +124,9 @@ class DecompositionAlignment(ContractModel):
     # refused after its re-ask, so the run went on with no mapping. Left out when unset,
     # so every other alignment record stays byte-identical.
     call_refused: NonBlankText | None = None
+    # ADR-149 (the Mac's read A9-F1): set when the contained-quote call's answer was
+    # refused, so none of its pairs was settled. Left out when unset, as above.
+    contained_call_refused: NonBlankText | None = None
 
     @model_serializer(mode="wrap")
     def _omit_unset_refusal(
@@ -132,6 +135,8 @@ class DecompositionAlignment(ContractModel):
         data = handler(self)
         if self.call_refused is None:
             data.pop("call_refused", None)
+        if self.contained_call_refused is None:
+            data.pop("contained_call_refused", None)
         return data
 
 
@@ -180,6 +185,9 @@ ALIGNMENT_TERMINAL = frozenset(
 CALL_REFUSALS = frozenset({"invalid semantic alignment references", "alignment version mismatch"})
 CALL_REFUSED_NOTE = (
     "The alignment call's answer was refused ({reason}); no pair was settled by the call"
+)
+CONTAINED_CALL_REFUSED_NOTE = (
+    "The contained-quote call's answer was refused ({reason}); none of its pairs was settled"
 )
 
 
@@ -1037,6 +1045,7 @@ async def align_decompositions(
         (p.left_mcu_id, p.right_mcu_id) for p in pairs if p.relation in listed_relations(version)
     ]
     refused: str | None = None
+    contained_refused: str | None = None
     if runner is not None and unresolved:
         try:
             mappings = await _call(runner, left, right, pairs, unresolved, version, confirmed)
@@ -1063,11 +1072,12 @@ async def align_decompositions(
                     confirmed,
                 )
             )
-        except StepVerdictChanged:
-            pass
+        except StepVerdictChanged as error:
+            contained_refused = str(error)
         except ValueError as error:
             if str(error) not in CALL_REFUSALS:
                 raise
+            contained_refused = str(error)
         pairs = [*pairs, *added]
     if runner is not None and (unresolved or added):
         for index, pair in enumerate(pairs):
@@ -1115,6 +1125,11 @@ async def align_decompositions(
     return DecompositionAlignment(
         prompt_version=version,
         call_refused=None if refused is None else CALL_REFUSED_NOTE.format(reason=refused),
+        contained_call_refused=(
+            None
+            if contained_refused is None
+            else CONTAINED_CALL_REFUSED_NOTE.format(reason=contained_refused)
+        ),
         pairs=tuple(pairs),
         unmatched_left=tuple(
             c.mcu.mcu_id
