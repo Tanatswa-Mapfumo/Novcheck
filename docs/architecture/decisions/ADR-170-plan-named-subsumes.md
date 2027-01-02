@@ -44,6 +44,7 @@ So on this data the rule can take at most one target off in two runs, and only b
 ## Limits
 
 - ONE re-ask is one request to the plan, asked once; the web runner's own schema and grounding recovery applies to it as to every step, so it can spend up to 3 calls (typically 1). A refused or unreadable answer costs those calls and changes nothing. Its recovery rows carry the plan task's name; the pairs record tells the two plan requests apart.
+- The PROVIDER_FAILURE record is written only when the failure comes as a failed call (a failure status the runner reports); an exception raised by the provider itself (or a cancellation by the run's deadline) ends the step with no pairs record (the Mac's read L-F3).
 - The second plan is checked against the first exactly; an answer that joins the pair correctly but also rewords another resolution's reason is refused, and the first plan stands.
 - A joined group keeps one material per field (the constructor allows one), taken from either group; the other reading's wording for that field stays in the record (`not_carried` in the pairs record, the first plan kept as `before-pairs`, and both decompositions), not in the target. The report does not show it: showing it as ADR-118 shows paired parts' wording would touch the report, so it is left for later (the Mac's read A10-F2). Every feature, edge and material route of both parts reaches the joined group.
 - The pair's confirmation is the alignment call's; the rule adds no judgment of its own beyond the one-to-one and single-reading tests.
