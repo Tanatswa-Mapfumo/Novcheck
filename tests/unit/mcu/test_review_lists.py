@@ -422,7 +422,9 @@ def test_the_lone_mark_matches_exactly_one_part_and_a_replacing_part_is_pinned()
     pinned: dict = {}
     assert merge_listed_verdicts(pinned, [lone]) and merge_listed_verdicts(pinned, [one_a])
     assert not merge_listed_verdicts(pinned, [one_b])  # the replacing part is pinned
-    assert merge_listed_verdicts(pinned, [lone]) and pinned["REMOVAL"] == one_a[1:]
+    # never the reverse (review of the A8 fix): a listed part may not become a wrong id
+    assert not listed_verdicts_kept([one_a], [lone])
+    assert not merge_listed_verdicts(pinned, [lone]) and pinned["REMOVAL"] == one_a[1:]
 
 
 @pytest.mark.asyncio
@@ -439,3 +441,37 @@ async def test_an_answer_whose_lists_cannot_be_read_is_recorded_as_unpinned(tmp_
     plain = ReferenceLLM(review_change=review_sequence(lambda d: d.update(structural_tests=1)))
     await _reconcile(plain, _guarded(plain, tmp_path / "off"))
     assert all("review_lists_unpinned" not in r for r in rows(tmp_path / "off"))
+
+
+@pytest.mark.asyncio
+async def test_a_listed_part_may_not_be_swapped_for_a_wrong_id(tmp_path):
+    # Review of the A8 fix (high): the one-for-one exception works forwards only.
+    provider = ReferenceLLM(
+        review_change=review_sequence(
+            unsupported_one(),
+            _answer(lambda p: ["mcu_zz_no_part"]),
+        )
+    )
+    with pytest.raises(ValueError) as caught:
+        await _reconcile(provider, alpha(provider, tmp_path / "a"), review_lists=True)
+    assert str(caught.value) == reask().VERDICT_CHANGED
+    provider = ReferenceLLM(
+        review_change=review_sequence(
+            _schema_fault(lambda p: [p[0]]), _answer(lambda p: ["mcu_zz_no_part"])
+        )
+    )
+    with pytest.raises(ValueError):
+        await _reconcile(provider, _guarded(provider, tmp_path / "b"), review_lists=True)
+
+
+def unsupported_one():
+    """REMOVAL lists one part and every support is removed (a validator re-ask)."""
+
+    def change(data):
+        parts = sorted(data["structural_tests"][0]["mcu_ids"])
+        to_lists(data)
+        data["test_lists"][0]["removable_without_loss_mcu_ids"] = [parts[0]]
+        for t in data["test_lists"]:
+            t["source_support"] = []
+
+    return change

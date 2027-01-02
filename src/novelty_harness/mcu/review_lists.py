@@ -211,23 +211,22 @@ def listed_verdict_facts(
 
 
 def _same(pinned: tuple[bool | None, str], fact: tuple[bool | None, str]) -> bool:
-    """Equal, or one side the lone-wrong-id mark and the other exactly one part."""
+    """Equal, or the PINNED side is the lone-wrong-id mark and the later answer lists
+    exactly one part (never the reverse: a part, once listed, may not become a wrong id
+    again, which would drop it; the separate review of the A8 fix)."""
     if pinned == fact:
         return True
     (p_passed, p_mark), (f_passed, f_mark) = pinned, fact
-    if p_passed != f_passed:
+    if p_passed != f_passed or not p_mark.endswith(LONE_WRONG_ID):
         return False
-    for lone, other in ((p_mark, f_mark), (f_mark, p_mark)):
-        if lone.endswith(LONE_WRONG_ID):
-            base = lone[: -len(LONE_WRONG_ID)]
-            tail = other.removeprefix(base + " listing ")
-            if tail != other:
-                try:
-                    parts: Any = json.loads(tail)
-                except ValueError:
-                    return False
-                return isinstance(parts, list) and len(cast(list[Any], parts)) == 1
-    return False
+    tail = f_mark.removeprefix(p_mark[: -len(LONE_WRONG_ID)] + " listing ")
+    if tail == f_mark:
+        return False
+    try:
+        parts: Any = json.loads(tail)
+    except ValueError:
+        return False
+    return isinstance(parts, list) and len(cast(list[Any], parts)) == 1
 
 
 def listed_verdicts_kept(
@@ -252,8 +251,7 @@ def merge_listed_verdicts(
         if name in pinned and not _same(pinned[name], (passed, mark)):
             return False
     for name, passed, mark in facts:
-        if name not in pinned or not mark.endswith(LONE_WRONG_ID):
-            pinned[name] = (passed, mark)
+        pinned[name] = (passed, mark)
     return True
 
 
