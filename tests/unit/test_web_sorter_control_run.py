@@ -1,6 +1,7 @@
 """ADR-161: the paid sending of the frozen control. Offline, with made-up answers."""
 
 import asyncio
+import fcntl
 import json
 import os
 from argparse import Namespace
@@ -162,12 +163,37 @@ def test_an_unreadable_answer_is_the_sorters_own_fault(go):
     assert json.loads(kept[0])["kind"] == "OUTPUT_LIMIT"
 
 
+def test_a_finished_answer_that_is_no_json_is_the_sorters_own_fault(go):
+    broken = {"finish_reason": "stop", "message": {"content": '{"answers": ['}}
+    summary = go(
+        service([], httpx.Response(200, json={"model": live_smoke.MODEL, "choices": [broken]}))
+    )
+    assert summary["passed"] is False and summary["runs"][0]["of_these_the_services"] == []
+
+
+def test_the_lock_is_held_while_it_sends(go):
+    tried = []
+
+    def respond(_):
+        with (go.jobs / lock_name(go)).open() as handle, pytest.raises(BlockingIOError):
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        tried.append(1)
+        return answer(perfect())
+
+    assert go(httpx.MockTransport(respond))["passed"] is True and len(tried) == 3
+
+
+def lock_name(go):
+    return next(p.name for p in go.jobs.iterdir() if p.is_file())
+
+
 def test_the_money_stops_it_before_a_call_that_could_pass_the_ceiling(go):
     """Calls whose cost is not known count at their worst."""
     calls = []
     late = httpx.ReadTimeout("late")
     summary = go(service(calls, late, perfect(), late, perfect(), late, perfect()))
     assert summary["passed"] is None and summary["runs"][-1]["broke_off"] == "ProbeSpendStop"
+    assert sum(r["calls"] for r in summary["runs"]) == len(calls) + 1  # the refused one
     spend = summary["spend"]
     assert spend["committed_cost_bound"] <= script.MAX_USD < spend["projected_with_next_call"]
     assert len(calls) == len(sent_rows(go)) < script.MAX_CALLS
