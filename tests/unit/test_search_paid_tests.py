@@ -298,6 +298,40 @@ def test_an_answer_that_the_service_broke_is_no_answer(go, finish) -> None:
     assert said["passed"] is None and not said["every_call_answered"]
 
 
+@pytest.mark.parametrize(
+    ("asked", "name", "same"),
+    [
+        (FLASH, "deepseek-flash", True),
+        (FLASH, "deepseek-flash-1214", True),
+        (FLASH, "deepseek-flash-v4.1", True),
+        (FLASH, "deepseek-flash-2026-12-14", True),
+        (FLASH, "DeepSeek-V4.1-Flash-1214", True),
+        (FLASH, "deepseek-v4-flash", True),
+        (FLASH, "deepseek-flash-lite", False),
+        (FLASH, "deepseek-flash2", False),
+        (FLASH, "my-deepseek-flash", False),
+        (FLASH, PRO, False),
+        (FLASH, "unknown", False),
+        (PRO, "DeepSeek-V4-Pro-0813", True),
+        (PRO, "deepseek-v4-pro-lite", False),
+        (PRO, FLASH, False),
+        (PRO, "deepseek-v4-flash", False),
+    ],
+)
+def test_which_reported_names_are_the_asked_model(asked, name, same) -> None:
+    assert script.strangers(asked, [asked, name]) == ([] if same else [name])
+
+
+def test_a_versioned_name_is_accepted_recorded_and_lets_pro_follow(go) -> None:
+    served = "DeepSeek-V4.1-Flash-1214"
+    model = Model(lambda q: lambda _: finds("Known one", "Known two")(q)(served))
+    said = go("1b-flash", model)
+    assert said["every_call_answered"] and said["answered_by"] == [served]
+    assert said["calls"][0]["model"] == served
+    pro = Model(lambda q: lambda _: finds(*ALL)(q)("DeepSeek-V4-Pro-0813"))
+    assert go("1b-pro", pro, after=go.folder(said))["passed"] is True
+
+
 def test_another_model_decides_nothing(go) -> None:
     def last_by_pro(request):
         given = finds(*ALL)(request)

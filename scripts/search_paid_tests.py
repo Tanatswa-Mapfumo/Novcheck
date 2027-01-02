@@ -80,6 +80,9 @@ RESEND_AFTER = 20.0
 EXPECTED_OUT = 3_000
 DEADLINE_SECONDS = live_smoke.MAX_DEADLINE_SECONDS
 FLASH = "deepseek-flash"
+# Other names that DeepSeek's price page gives the model behind "deepseek-flash" (read on
+# 2 January 2027): the version now served, and the old name that leads to it.
+ALSO_FLASH = frozenset({"deepseek-v4.1-flash-1214", "deepseek-v4-flash"})
 # An answer that the model finished, or wrote too long, but that cannot be read is the
 # model's fault. With any other ending the same code speaks of the service.
 UNREADABLE = "DEEPSEEK_INVALID_RESPONSE"
@@ -341,9 +344,19 @@ async def ask_all(
         else:
             answers[ask.name] = said.model_dump()
         keep()
-        if models - {plan.model}:
+        if strangers(plan.model, models):
             return "another model answered"  # the test can decide nothing any more
     return None
+
+
+def strangers(asked: str, names: Iterable[str]) -> list[str]:
+    """The reported names that are not the asked model: neither its name, nor its name with
+    a version or date behind it, nor a name that DeepSeek gives the same model."""
+    own = re.compile(re.escape(asked) + r"(-v?\d[\d.-]*)?")
+    also = ALSO_FLASH if asked == FLASH else frozenset[str]()
+    return sorted(
+        n for n in names if own.fullmatch(n.casefold()) is None and n.casefold() not in also
+    )
 
 
 def requests(plan: Plan, asks: Sequence[Ask]) -> list[bytes]:
@@ -457,7 +470,7 @@ def terms(test: str, after: Path | None, asks: Sequence[Ask], bodies: Sequence[b
         if after is None:
             raise Refused("1b-pro needs --after, the evidence folder of 1b-flash")
         flash, _ = evidence_of(after, "1b-flash")
-        if set(flash["answered_by"]) - {FLASH} or flash["lists_sha256"] != lists_digest(asks):
+        if strangers(FLASH, flash["answered_by"]) or flash["lists_sha256"] != lists_digest(asks):
             raise Refused("another model answered, or Flash was asked other lists")
         if flash["passed"] is True:
             raise Refused("Flash passed, so Pro is not asked")
@@ -634,7 +647,7 @@ def run(
             runs = [one_run(args, ideas, asks, answers, n) for n in RUNS]
             said = {"runs": runs, "lists_hold": sum(titles.held(args.saved, i) for i in ideas)}
             passed = verdict_1b(runs)
-        if models - {plan.model}:
+        if strangers(plan.model, models):
             passed = None
         summary = {
             "test": args.test,
@@ -644,7 +657,7 @@ def run(
             "every_call_answered": len(answers) == len(asks),
             "answers_that_cannot_be_used": sum(a is None for a in answers.values()),
             "failed_calls": failures,
-            "answered_by": sorted(models),
+            "answered_by": sorted(models),  # as reported, word for word
             "model": plan.model,
             "model_settings": plan.settings.metadata,
             "calls": each_call(journal, price_in, price_out),
@@ -760,7 +773,7 @@ def lookups(
     nowhere = {i.name: in_no_list(args.saved, i) for i in ideas}
     if sum(map(len, nowhere.values())) != NOWHERE:
         raise Refused("the works in no list are not the ones of the marks")
-    if not paid["every_call_answered"] or paid["answered_by"] != [PLANS["3"].model]:
+    if not paid["every_call_answered"] or strangers(PLANS["3"].model, paid["answered_by"]):
         return {"test 3": titles.CANNOT, "left": 0}
     day = (today or datetime.now(UTC).date()).isoformat()
     place = args.out / "named"
