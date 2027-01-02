@@ -23,7 +23,7 @@ it reads a review today. Without the rule nothing changes (byte-identical).
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any, Literal, cast
 
 from pydantic import ConfigDict, model_validator
@@ -38,7 +38,6 @@ from novelty_harness.mcu.reference_critic import (
     ContextScopeJudgmentV1,
     StructuralReviewV2,
     StructuralVerdict,
-    structural_verdicts_kept,
 )
 from novelty_harness.mcu.reference_models import ReferenceContract
 from novelty_harness.mcu.reference_prompts import REFERENCE_REVIEW_INSTRUCTION
@@ -155,13 +154,34 @@ def listed_view(answer: StructuralReviewListsV1) -> StructuralReviewListedV1:
     )
 
 
-def listed_verdict_facts(data: Any) -> list[StructuralVerdict] | None:
+# The Mac's read A8-F2: a test whose list names exactly one id, and that id is no part of
+# the construction, is pinned by this mark instead of its (empty) set of parts, so a
+# re-ask may replace that one id by exactly one part, and by nothing else.
+LONE_WRONG_ID = " listing one id that is no part"
+
+
+def _listing(ids: Sequence[str], known: frozenset[str] | None) -> str:
+    """What is pinned of a test's list: the set of its ids that are construction parts
+    (every id when the parts are not known), or the lone-wrong-id mark."""
+    if known is None:
+        return " listing " + json.dumps(sorted(set(ids)))
+    parts = sorted(set(ids) & known)
+    if not parts and len(set(ids)) == 1:
+        return LONE_WRONG_ID
+    return " listing " + json.dumps(parts)
+
+
+def listed_verdict_facts(
+    data: Any, known: frozenset[str] | None = None
+) -> list[StructuralVerdict] | None:
     """The derived verdicts of a lists answer, read from plain JSON (ADR-056 guard).
 
     As ``structural_verdict_facts``: ``None`` for a wrong top-level shape;
     ``FactsUnreadable`` when a verdict cannot be read (a row that is not an object, an
     unknown test name or severity, ``judged`` not a boolean, its own list missing or not
-    a list, or one test judged two different ways)."""
+    a list, or one test judged two different ways). The Mac's read A8-F1: the severity
+    carries what is pinned of the list (``_listing``), so across schema re-asks a test
+    keeps the construction parts it names, as across grounding re-asks."""
     rows = json_rows(data, "test_lists")
     if rows is None:
         return None
@@ -179,34 +199,71 @@ def listed_verdict_facts(data: Any) -> list[StructuralVerdict] | None:
         ids = cast(list[Any], listed)
         if not all(isinstance(i, str) for i in ids):
             raise FactsUnreadable()
-        # The derived verdict only, as for the old shape: across schema re-asks an id
-        # may still be corrected. The list itself is pinned by preserve_listed_verdicts.
-        fact: StructuralVerdict = (name, None if not judged else not ids, severity)
+        fact: StructuralVerdict = (
+            name,
+            None if not judged else not ids,
+            severity + _listing(cast(list[str], ids), known),
+        )
         if seen.setdefault(name, fact) != fact:
             raise FactsUnreadable()
         facts.append(fact)
     return facts
 
 
-def _pinned(
-    answer: StructuralReviewListsV1, known: frozenset[str], loose: frozenset[str]
-) -> list[StructuralVerdict]:
-    """Each test's derived verdict, with its severity and the set of its listed ids that
-    are parts of the construction (review finding 2, and its confirmation: an id that
-    is no part, what REVIEW_TEST_REFERENCE asks to correct, is not pinned). For a test
-    in ``loose`` (the first answer listed ids but no construction part) the set is not
-    pinned, so a lone misspelled id can be replaced."""
+def _same(pinned: tuple[bool | None, str], fact: tuple[bool | None, str]) -> bool:
+    """Equal, or one side the lone-wrong-id mark and the other exactly one part."""
+    if pinned == fact:
+        return True
+    (p_passed, p_mark), (f_passed, f_mark) = pinned, fact
+    if p_passed != f_passed:
+        return False
+    for lone, other in ((p_mark, f_mark), (f_mark, p_mark)):
+        if lone.endswith(LONE_WRONG_ID):
+            base = lone[: -len(LONE_WRONG_ID)]
+            tail = other.removeprefix(base + " listing ")
+            if tail != other:
+                try:
+                    parts: Any = json.loads(tail)
+                except ValueError:
+                    return False
+                return isinstance(parts, list) and len(cast(list[Any], parts)) == 1
+    return False
+
+
+def listed_verdicts_kept(
+    first: Sequence[StructuralVerdict], retry: Sequence[StructuralVerdict]
+) -> bool:
+    """As ``structural_verdicts_kept``, with the lone-wrong-id mark (``_same``)."""
+    again: dict[str, list[tuple[bool | None, str]]] = {}
+    for name, passed, mark in retry:
+        again.setdefault(name, []).append((passed, mark))
+    return all(
+        len(again.get(name, [])) == 1 and _same((passed, mark), again[name][0])
+        for name, passed, mark in first
+    )
+
+
+def merge_listed_verdicts(
+    pinned: dict[str, tuple[bool | None, str]], facts: Sequence[StructuralVerdict]
+) -> bool:
+    """As ``merge_structural_verdicts``, with the lone-wrong-id mark: a part that
+    replaced the lone id is pinned from then on."""
+    for name, passed, mark in facts:
+        if name in pinned and not _same(pinned[name], (passed, mark)):
+            return False
+    for name, passed, mark in facts:
+        if name not in pinned or not mark.endswith(LONE_WRONG_ID):
+            pinned[name] = (passed, mark)
+    return True
+
+
+def _pinned(answer: StructuralReviewListsV1, known: frozenset[str]) -> list[StructuralVerdict]:
+    """Each test's derived verdict, with its severity and what is pinned of its list:
+    the set of its ids that are construction parts (review finding 2, and its
+    confirmation: an id that is no part, what REVIEW_TEST_REFERENCE asks to correct, is
+    not pinned), or the lone-wrong-id mark (the Mac's read A8-F2)."""
     return [
-        (
-            t.test_name,
-            t.as_result().passed,
-            t.severity
-            + (
-                ""
-                if t.test_name in loose
-                else " listing " + json.dumps(sorted(set(t.listed) & known))
-            ),
-        )
+        (t.test_name, t.as_result().passed, t.severity + _listing(t.listed, known))
         for t in answer.test_lists
     ]
 
@@ -218,11 +275,9 @@ def preserve_listed_verdicts(
 ) -> None:
     """ADR-053 option (a) for the lists shape: a re-ask may add support or correct an id
     that is no part of the construction, never change a test's judged state, its
-    severity or which construction parts it lists."""
-    loose = frozenset(
-        t.test_name for t in first.test_lists if t.listed and not set(t.listed) & known
-    )
-    if not structural_verdicts_kept(_pinned(first, known, loose), _pinned(retry, known, loose)):
+    severity or which construction parts it lists; a lone id that is no part may be
+    replaced by exactly one part."""
+    if not listed_verdicts_kept(_pinned(first, known), _pinned(retry, known)):
         raise ValueError(VERDICT_CHANGED)
 
 

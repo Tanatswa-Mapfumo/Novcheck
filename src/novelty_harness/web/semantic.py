@@ -1229,8 +1229,14 @@ class AlphaSemanticRunner(SemanticRunner):
         # that contradicts them stops the step; the accepted answer must keep them all.
         guard_review = self.step_guards and spec.task_name == "review_mcu_structure"
         review_pinned: dict[str, tuple[bool | None, str]] = {}
-        # ADR-148: a lists answer's verdicts are derived from its lists.
-        verdict_facts = _listed_verdict_facts(spec.prompt_version) or structural_verdict_facts
+        # ADR-148: a lists answer's verdicts are derived from its lists, and pin the
+        # construction parts each test names (the Mac's read A8-F1).
+        listed_guard = _listed_verdict_facts(spec.prompt_version, context)
+        verdict_facts, merge_verdicts, verdicts_kept = listed_guard or (
+            structural_verdict_facts,
+            merge_structural_verdicts,
+            structural_verdicts_kept,
+        )
         last_attempt = 3
         unreadable_retried = False  # ADR-139: at most one per step
         repair_typed = bool(self.answer_repairs) and spec.output_model is TypedDecomposition
@@ -1271,7 +1277,7 @@ class AlphaSemanticRunner(SemanticRunner):
                     except FactsUnreadable:
                         after = None
                     pinned = [(name, *verdict) for name, verdict in review_pinned.items()]
-                    if after is None or not structural_verdicts_kept(pinned, after):
+                    if after is None or not verdicts_kept(pinned, after):
                         self._verdict_changed(spec.task_name, attempt, last_attempt)
                 _check_native_grounding(
                     spec.task_name,
@@ -1506,16 +1512,15 @@ class AlphaSemanticRunner(SemanticRunner):
                             stopped=True,
                         )
                         raise error from None
-                unreadable = conflict = False
+                unreadable = conflict = unpinned = False
                 if guard_review and isinstance(error, SemanticOutputValidationError):
                     try:
                         facts = verdict_facts(self.capture.result.data)
                     except FactsUnreadable:  # a verdict may exist but cannot be read
                         unreadable = True
                     else:
-                        conflict = facts is not None and not merge_structural_verdicts(
-                            review_pinned, facts
-                        )
+                        unpinned = facts is None
+                        conflict = facts is not None and not merge_verdicts(review_pinned, facts)
                 category, note = notes.get(
                     str(error),
                     (
@@ -1539,6 +1544,10 @@ class AlphaSemanticRunner(SemanticRunner):
                     "provider_request_hash": audit.call.request_hash,
                     "response_hash": audit.response_hash,
                 }
+                if listed_guard is not None and unpinned:
+                    # ADR-148 (the Mac's read A8-F1): this answer's lists could not be
+                    # read at all, so nothing of it is pinned; the record says so.
+                    row["review_lists_unpinned"] = True
                 self._append_recovery_row(row)
                 if conflict:  # a rejected answer changed an earlier verdict: stop here
                     self._verdict_changed(spec.task_name, attempt, last_attempt)
@@ -1626,13 +1635,44 @@ class AlphaSemanticRunner(SemanticRunner):
         raise AssertionError("finite recovery loop must return or fail")
 
 
+_Verdicts = list[tuple[str, bool | None, str]]
+
+
 def _listed_verdict_facts(
-    version: str,
-) -> Callable[[Any], list[tuple[str, bool | None, str]] | None] | None:
-    """ADR-148's reader for its own answer shape, else None. Imported only when a review
-    is asked for (review finding 5: the version is the module's own constant)."""
+    version: str, context: Sequence[ContextBlock]
+) -> (
+    tuple[
+        Callable[[Any], _Verdicts | None],
+        Callable[[dict[str, tuple[bool | None, str]], _Verdicts], bool],
+        Callable[[_Verdicts, _Verdicts], bool],
+    ]
+    | None
+):
+    """ADR-148's reader, merge and comparison for its own answer shape, else None.
+    Imported only when a review is asked for (review finding 5: the version is the
+    module's own constant). The construction's parts come from its context block; when
+    that cannot be read, every listed id is pinned."""
     if version != "mcu-structural-review-lists-v1":  # checked again against the constant
         return None
-    from novelty_harness.mcu.review_lists import REVIEW_LISTS_VERSION, listed_verdict_facts
+    from novelty_harness.mcu.review_lists import (
+        REVIEW_LISTS_VERSION,
+        listed_verdict_facts,
+        listed_verdicts_kept,
+        merge_listed_verdicts,
+    )
 
-    return listed_verdict_facts if version == REVIEW_LISTS_VERSION else None
+    if version != REVIEW_LISTS_VERSION:
+        return None
+    known: frozenset[str] | None = None
+    blocks = [b.text for b in context if b.label == "construction"]
+    if len(blocks) == 1:
+        try:
+            data: Any = json.loads(blocks[0])
+            known = frozenset(str(c["mcu"]["mcu_id"]) for c in data["candidates"])
+        except (ValueError, TypeError, KeyError):
+            known = None
+    return (
+        lambda data: listed_verdict_facts(data, known),
+        merge_listed_verdicts,
+        listed_verdicts_kept,
+    )
