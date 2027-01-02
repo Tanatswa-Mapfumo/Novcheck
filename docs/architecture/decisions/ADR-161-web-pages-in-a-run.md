@@ -23,6 +23,8 @@ Stage 1 lists the products found and counts them, beside the verdict. It changes
 
 Code cannot prove that the job is the same. **The control** is there for that: `docs/evaluation/web-sorter-control.md`.
 
+**Sending the control** (`scripts/web_sorter_control_run.py`, paid, needs the owner's card). Three runs through the code a run would use: at most six calls, in the ledger before they are sent, and 0.40 dollars at the worst price. About 0.05 to 0.10 is expected, more if the model thinks at length. Model and settings stand in the script and in the record: `deepseek-v4-pro`, thinking first with low effort, as in the run's first step. A pass holds for these only, so the step must use the same. The record's digest covers the frozen control, the script and the first request to the letter. There is no resend. When the service and not the sorter leaves a run without answers, the result is "cannot tell".
+
 **No web step on dated runs.** A dated test run uses the dated-source guard. There a page is never proof and stage 1 changes no verdict, so nothing would be gained, and dated searches brought back 1, 0 and 10 pages. The kit refuses the two together in plain words, and the report of a dated run says in one line that no web search was made because the run is dated. The refusal and the line come with the step. The date and exclusion code stays, tested and unused.
 
 ## Still to build, after the next merge
