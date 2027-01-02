@@ -29,20 +29,22 @@ import asyncio
 import fcntl
 import gzip
 import hashlib
+import html
 import json
 import math
 import os
 import re
 import sys
 import time
+import unicodedata
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 import httpx
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, WithJsonSchema
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:  # run as a file
@@ -75,6 +77,7 @@ KEPT, AMONG_THREE, NOT_KEPT = 5, 3, 3  # 1b: passed from 5 and 3 on, failed at 3
 FOUND, NEW, NOWHERE = 3, 1, 7  # 3: 3 found, 1 of them from the 7 that are in no list
 NAMES = 20
 RESEND_AFTER = 20.0
+EXPECTED_OUT = 3_000
 DEADLINE_SECONDS = live_smoke.MAX_DEADLINE_SECONDS
 FLASH = "deepseek-flash"
 # An answer that the model finished, or wrote too long, but that cannot be read is the
@@ -112,18 +115,20 @@ subject.
 Answer with {{"titles": ["...", "..."]}}, the most fitting work first."""
 
 
-class Answer(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+def many(kind: str) -> Any:
+    """The model is asked for one kind of entry. Code drops what is of another kind, one by
+    one, as the marks say, so the form alone never throws an answer away."""
+    return WithJsonSchema({"type": "array", "items": {"type": kind}})
 
 
-class ReaderAnswer(Answer):
-    sheet: str
-    last: int
-    best: list[int]
+class ReaderAnswer(BaseModel):
+    sheet: Annotated[Any, WithJsonSchema({"type": "string"})] = None
+    last: Annotated[Any, WithJsonSchema({"type": "integer"})] = None
+    best: Annotated[list[Any], many("integer")]
 
 
-class NamerAnswer(Answer):
-    titles: list[str]
+class NamerAnswer(BaseModel):
+    titles: Annotated[list[Any], many("string")]
 
 
 @dataclass(frozen=True)
@@ -152,15 +157,22 @@ class Plan:
             metadata={"deepseek_thinking": "enabled", "deepseek_reasoning_effort": "low"},
         )
 
-    def worst(self, size: int) -> float:
-        """No text has more tokens than bytes."""
+    def cost(self, tokens_in: float, tokens_out: float) -> float:
         price_in, price_out = live_smoke.MODEL_PRICES[self.model]["off_peak"]
-        return (size * price_in + self.max_output_tokens * price_out) / 1_000_000
+        return (tokens_in * price_in + tokens_out * price_out) / 1_000_000
+
+    def worst(self, bodies: Sequence[bytes]) -> float:
+        """No text has more tokens than bytes."""
+        return self.cost(max(map(len, bodies)), self.max_output_tokens)
+
+    def expected(self, bodies: Sequence[bytes]) -> float:
+        """Of all calls: four bytes a token, and what thinking briefly may take."""
+        return sum(self.cost(len(b) / 4, EXPECTED_OUT) for b in bodies)
 
 
 PLANS = {
-    "1b-flash": Plan("search-read-flash-v1", FLASH, 30, 4, 0.40, 32_768),
-    "1b-pro": Plan("search-read-pro-v1", live_smoke.MODEL, 30, 4, ALL_1B_USD, 32_768),
+    "1b-flash": Plan("search-read-flash-v1", FLASH, 30, 4, 0.40, 16_384),
+    "1b-pro": Plan("search-read-pro-v1", live_smoke.MODEL, 30, 4, ALL_1B_USD, 16_384),
     "3": Plan("search-name-v1", live_smoke.MODEL, 6, 2, 0.10, 12_000),
 }
 
@@ -232,12 +244,20 @@ def in_no_list(saved: Path, idea: base.Idea) -> list[set[str]]:
     return [k for k in titles.known_works(saved, idea) if not titles.hits([k], there)]
 
 
+def passed_1a(args: argparse.Namespace, ideas: Sequence[base.Idea]) -> bool:
+    """Counted again from the answers of 1a, which lie in --out."""
+    given = argparse.Namespace(saved=args.saved, out=args.out, order=0)
+    return titles.score(given, [i for i in ideas if i.name == "D06"])["test 1a"] == "passed"
+
+
 def prepared(test: str, args: argparse.Namespace, ideas: Sequence[base.Idea]) -> list[Ask]:
     """The calls of a test, once the marks can say something about it."""
     if test == "3":
         if (found := sum(len(in_no_list(args.saved, i)) for i in ideas)) != NOWHERE:
             raise Refused(f"{found} known works are in no list, not the {NOWHERE} of the marks")
         return naming(ideas)
+    if not passed_1a(args, ideas):
+        raise Refused("1b is asked for only after 1a has passed")
     if sum(titles.held(args.saved, i) for i in ideas) < KEPT:
         raise Refused("cannot tell: the lists hold too few known works")
     return reading(args, ideas)
@@ -344,6 +364,11 @@ def requests(plan: Plan, asks: Sequence[Ask]) -> list[bytes]:
     return caught
 
 
+def lists_digest(asks: Sequence[Ask]) -> str:
+    """Of what is asked, whichever model is asked."""
+    return hashlib.sha256(json.dumps([[a.instruction, a.text] for a in asks]).encode()).hexdigest()
+
+
 def packet_digest(bodies: Iterable[bytes]) -> str:
     files = [(ROOT / name).read_bytes() for name in COVERED]
     parts = [hashlib.sha256(p).digest() for p in (*files, *bodies)]
@@ -413,26 +438,43 @@ def evidence_of(folder: Path, test: str) -> tuple[dict[str, Any], Answers]:
     return summary, json.loads(data)
 
 
-def ceiling(test: str, after: Path | None) -> float:
-    """Pro gets what Flash left of 1.20 dollars, and only if Flash, asked in full, did not
-    pass."""
+@dataclass(frozen=True)
+class Terms:
+    """What a test may cost, and for Pro the Flash test that this rests on."""
+
+    usd: float
+    after: dict[str, Any]
+
+
+def terms(test: str, after: Path | None, asks: Sequence[Ask], bodies: Sequence[bytes]) -> Terms:
+    """Pro gets what Flash left of 1.20 dollars, and only if Flash itself, asked the same in
+    full, did not pass."""
     plan = PLANS[test]
-    if test != "1b-pro":
-        if after is not None:
-            raise Refused("--after belongs to 1b-pro")
-        return plan.usd
-    if after is None:
-        raise Refused("1b-pro needs --after, the evidence folder of 1b-flash")
-    flash, _ = evidence_of(after, "1b-flash")
-    if flash["passed"] is True:
-        raise Refused("Flash passed, so Pro is not asked")
-    if flash["passed"] is None and not flash["every_call_answered"]:
-        raise Refused("Flash was not asked in full, so nothing is known about it")
-    left = ALL_1B_USD - flash["spend"]["committed_cost_bound"]
-    return math.floor(left * 100) / 100
+    found = Terms(plan.usd, {})
+    if test == "1b-pro":
+        if after is None:
+            raise Refused("1b-pro needs --after, the evidence folder of 1b-flash")
+        flash, _ = evidence_of(after, "1b-flash")
+        if set(flash["answered_by"]) - {FLASH} or flash["lists_sha256"] != lists_digest(asks):
+            raise Refused("another model answered, or Flash was asked other lists")
+        if flash["passed"] is True:
+            raise Refused("Flash passed, so Pro is not asked")
+        if flash["passed"] is None and not flash["every_call_answered"]:
+            raise Refused("Flash was not asked in full, so nothing is known about it")
+        left = ALL_1B_USD - flash["spend"]["committed_cost_bound"]
+        digest = hashlib.sha256((after / "summary.json").read_bytes()).hexdigest()
+        found = Terms(math.floor(left * 100) / 100, {"flash_summary_sha256": digest})
+    elif after is not None:
+        raise Refused("--after belongs to 1b-pro")
+    # The last call must still fit when one before it failed with an unknown cost.
+    share = (plan.calls - 1) / plan.calls
+    needed = plan.expected(bodies) * share + 2 * plan.worst(bodies)
+    if needed > found.usd:
+        raise Refused(f"{found.usd:.2f} dollars may not reach to the end: {needed:.2f} are needed")
+    return found
 
 
-def template(args: argparse.Namespace, bodies: Sequence[bytes], most_usd: float) -> dict[str, Any]:
+def template(args: argparse.Namespace, bodies: Sequence[bytes], agreed: Terms) -> dict[str, Any]:
     """The record to fill in after the owner's card: status, permission and card id."""
     plan = PLANS[args.test]
     price_in, price_out = live_smoke.MODEL_PRICES[plan.model]["off_peak"]
@@ -450,9 +492,12 @@ def template(args: argparse.Namespace, bodies: Sequence[bytes], most_usd: float)
         "overall_cap": args.overall_cap,
         "automatic_resubmission": False,
         "probe_call_cap": plan.most_calls,
-        "probe_max_spend_usd": most_usd,
+        "transport_resends": plan.resends,
+        "probe_max_spend_usd": agreed.usd,
+        "expected_usd": round(plan.expected(bodies), 2),
         "price_input_per_mtok": price_in,
         "price_output_per_mtok": price_out,
+        **agreed.after,
     }
 
 
@@ -489,9 +534,9 @@ def run(
     if not args.i_approve_paid_test:
         raise Refused("the test is paid: it needs --i-approve-paid-test")
     plan = PLANS[args.test]
-    most_usd = ceiling(args.test, args.after)
     asks = prepared(args.test, args, ideas)
     bodies = requests(plan, asks)
+    agreed = terms(args.test, args.after, asks, bodies)
     args.deadline_seconds = DEADLINE_SECONDS
     args.assumed_input_tokens_per_call = fsp.DEFAULT_ASSUMED_INPUT_TOKENS  # the gates' floor
 
@@ -503,7 +548,7 @@ def run(
         if found is None:
             failed = "; ".join(f"{c.name}: {c.detail}" for c in checks if not c.ok)
             raise Refused("pre-flight failed: " + failed)
-        filled = template(args, bodies, most_usd) | {
+        filled = template(args, bodies, agreed) | {
             "status": "EXPLICITLY_APPROVED",
             "probe_permission": args.probe_permission,
             "owner_card_id": found.record.get("owner_card_id"),
@@ -527,12 +572,12 @@ def run(
         ledger_dir = args.jobs_dir / f"probe-{args.probe_permission}"
         ledger_dir.mkdir(mode=0o700)
         price_in, price_out = live_smoke.MODEL_PRICES[plan.model]["off_peak"]
-        worst = plan.worst(max(map(len, bodies)))
+        worst = plan.worst(bodies)
         guard = fsp.ProbeLedger(
             directory=ledger_dir,
             permission=args.probe_permission,
             cap=plan.most_calls,
-            max_spend=most_usd,
+            max_spend=agreed.usd,
             worst_call=worst,
             price_in=price_in,
             price_out=price_out,
@@ -569,6 +614,7 @@ def run(
                     keep=lambda: live_smoke.dump(folder / "answers.json", answers),
                     settled=lambda: (
                         args.test != "3"
+                        and models == {plan.model}
                         and verdict_1b([one_run(args, ideas, asks, answers, RUNS[0])]) is False
                     ),
                     observed=LiveUsageJournal(journal),
@@ -604,7 +650,8 @@ def run(
             "spend": live_smoke.running_spend(
                 ledger_dir, price_in=price_in, price_out=price_out, worst_call=worst
             ),
-            "ceiling_usd": most_usd,
+            "ceiling_usd": agreed.usd,
+            "lists_sha256": lists_digest(asks),
             "packet_digest": first.record["packet_digest"],
             "owner_card_id": first.record["owner_card_id"],
             "approval_sha256": hashlib.sha256(first.data).hexdigest(),
@@ -623,23 +670,41 @@ def run(
 # --- 3: are the named works there? --------------------------------------------------------------
 
 
-def words(title: str) -> list[str]:
-    return re.findall(r"[^\W_]+", re.sub(r"['\u2019]s\b", "", title.casefold()))
+def plain(title: str) -> str:
+    """Without tags and codes, which catalogues may hold."""
+    return re.sub(r"</?[A-Za-z][^<>]*>", "", html.unescape(title)).casefold()
+
+
+def words(text: str) -> list[str]:
+    return re.findall(r"[^\W_]+", re.sub(r"['\u2019]s\b", "", text))
+
+
+def main_part(title: str) -> str:
+    """Up to the sign that begins a subtitle."""
+    return re.split(r":|[.?!]\s|\s[-\u2013\u2014]\s", title.strip(), maxsplit=1)[0]
 
 
 def same_title(one: str, other: str) -> bool:
-    """The same words in the same order. A subtitle may be missing on one side, if what is
-    left has four words or more."""
-    a, b = words(one), words(other)
-    if a == b:
-        return bool(a)
-    short = [words(t.split(":")[0]) for t in (one, other)]
-    return (len(short[0]) >= 4 and short[0] == b) or (len(short[1]) >= 4 and short[1] == a)
+    """The same words in the same order, whatever their accents and hyphens. A subtitle may
+    be missing on one side, if what is left has four words or more."""
+
+    def joined(text: str) -> str:
+        letters = unicodedata.normalize("NFKD", text.replace("&", " and "))
+        return "".join(words("".join(c for c in letters if not unicodedata.combining(c))))
+
+    a, b = plain(one), plain(other)
+    if joined(a) == joined(b):
+        return bool(joined(a))
+    return any(
+        len(words(main_part(x))) >= 4 and joined(main_part(x)) == joined(y)
+        for x, y in ((a, b), (b, a))
+    )
 
 
 def lookup(title: str, cutoff: date) -> base.Request | None:
     """A title may hold any sign, so only its words are sent, in small letters."""
-    found = words(title.split(":")[0])
+    title = plain(title)
+    found = words(main_part(title))
     found = found if len(found) >= 4 else words(title)
     if len(found) < 2:
         return None
@@ -653,49 +718,68 @@ def lookups(
     *,
     transport: httpx.BaseTransport | None = None,
     sleep: Callable[[float], None] = time.sleep,
+    today: date | None = None,
 ) -> dict[str, Any]:
-    """Looks every named title up once, then counts. Exit 3 while some are left."""
+    """Looks every named title up, then counts. Exit 3 while some are left. A title that
+    OpenAlex refuses, or answers with a fault on two days, is open: then the test can still
+    pass, but not fail."""
     paid, answers = evidence_of(args.evidence, "3")
-    if not paid["every_call_answered"] or set(paid["answered_by"]) - {PLANS["3"].model}:
+    nowhere = {i.name: in_no_list(args.saved, i) for i in ideas}
+    if sum(map(len, nowhere.values())) != NOWHERE:
+        raise Refused("the works in no list are not the ones of the marks")
+    if not paid["every_call_answered"] or paid["answered_by"] != [PLANS["3"].model]:
         return {"test 3": titles.CANNOT, "left": 0}
+    day = (today or datetime.now(UTC).date()).isoformat()
     place = args.out / "named"
     named = {
         (run, idea.name): [
             (title, lookup(title, idea.cutoff))
             for title in (answers[f"{run}-{idea.name}-all"] or {"titles": []})["titles"][:NAMES]
+            if isinstance(title, str)
         ]
         for run in RUNS
         for idea in ideas
     }
-    every = [r for rows in named.values() for _, r in rows if r is not None]
+    every = list(dict.fromkeys(r for rows in named.values() for _, r in rows if r is not None))
+
+    def is_open(request: base.Request) -> bool:
+        return base.saved(place, request) is None and titles.given_up(place, request)
+
     headers = {}
     if args.credentials is not None:
         headers["Authorization"] = "Bearer " + base.read_key(args.credentials)
     stop: str | None = None
-    refused = lost = 0
+    in_a_row = 0
     with httpx.Client(
         transport=transport, headers=headers, timeout=httpx.Timeout(60), follow_redirects=False
     ) as client:
-        for request in dict.fromkeys(every):
-            if base.saved(place, request) is not None:
+        for request in every:
+            if base.saved(place, request) is not None or is_open(request):
                 continue
             try:
                 answer = base.ask(client, request, sleep)
             except base.Stop as error:
                 stop = str(error)
                 break
-            if isinstance(answer, str) and not answer.startswith(titles.REFUSALS):
-                lost += 1  # no answer from OpenAlex itself: asked again next time
-                if lost == base.TRIES:
-                    stop = "three lost calls"
+            if isinstance(answer, str):
+                # OpenAlex said something: twice on two days is enough. A lost connection or
+                # a time-out says nothing, however often.
+                if answer.startswith(("HTTP ", *titles.REFUSALS)):
+                    days = json.dumps(sorted({*titles.failed_days(place, request), day}))
+                    base.write(place / "failed" / f"{request.name}.json", days.encode())
+                in_a_row += 1
+                if in_a_row == base.TRIES:
+                    stop = "three faults in a row"
                     break
                 continue
-            if isinstance(answer, str):  # refused: a title that cannot be looked up
-                answer = {"results": [], "refused": answer}
-            row = {"params": request.params, "answer": answer}
-            data = gzip.compress(json.dumps(row, ensure_ascii=False).encode(), mtime=0)
-            base.write(place / "answers" / f"{request.name}.json.gz", data)
-    left = sum(base.saved(place, r) is None for r in dict.fromkeys(every))
+            in_a_row = 0
+            data = json.dumps({"params": request.params, "answer": answer}, ensure_ascii=False)
+            base.write(
+                place / "answers" / f"{request.name}.json.gz",
+                gzip.compress(data.encode(), mtime=0),
+            )
+    still = sum(is_open(r) for r in every)
+    left = sum(base.saved(place, r) is None for r in every) - still
     if left:
         return {"left": left, "stopped": stop}
     runs: list[dict[str, int]] = []
@@ -705,10 +789,10 @@ def lookups(
             works: list[base.Work] = []
             for title, request in named[run, idea.name]:
                 row["named"] += 1
-                results = base.saved(place, request)["results"] if request is not None else []
+                answer = base.saved(place, request) if request is not None else None
                 same = [
                     work
-                    for r in results
+                    for r in (answer or {"results": []})["results"]
                     if same_title(title, r.get("title") or r.get("display_name") or "")
                     and (work := base.work_of(r, idea)).refused is None
                     and work.has_text
@@ -716,15 +800,15 @@ def lookups(
                 row["there"] += bool(same)
                 works += same
             row["found"] += titles.hits(titles.known_works(args.saved, idea), works)
-            row["of_these_in_no_list"] += titles.hits(in_no_list(args.saved, idea), works)
+            row["of_these_in_no_list"] += titles.hits(nowhere[idea.name], works)
         runs.append(row)
-    for request in every:
-        refused += "refused" in base.saved(place, request)
     passed = verdict_3(runs)
+    if passed is False and still:
+        passed = None
     return {
         "left": 0,
         "runs": runs,
-        "lookups_refused": refused,
+        "lookups_without_an_answer": still,
         "test 3": titles.CANNOT if passed is None else "passed" if passed else "failed",
     }
 
@@ -760,8 +844,10 @@ def main(argv: list[str] | None = None) -> int:
             raise Refused("--out must be a folder of its own, apart from the three others")
         ideas = base.read_ideas(args, args.saved)
         if args.step == "template":
-            bodies = requests(PLANS[args.test], prepared(args.test, args, ideas))
-            print(json.dumps(template(args, bodies, ceiling(args.test, args.after)), indent=1))
+            asks = prepared(args.test, args, ideas)
+            bodies = requests(PLANS[args.test], asks)
+            agreed = terms(args.test, args.after, asks, bodies)
+            print(json.dumps(template(args, bodies, agreed), indent=1))
             return 0
         said = run(args, ideas) if paid else lookups(args, ideas)
     except (Refused, fsp.ProbeRefused) as error:

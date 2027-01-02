@@ -1,11 +1,15 @@
 """The two paid tests of a better search, offline. Everything here is made up."""
 
+import asyncio
 import fcntl
+import gzip
+import hashlib
 import json
+import math
 import re
 from argparse import Namespace
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 
 import httpx
 import pytest
@@ -83,6 +87,7 @@ def go(ready, tmp_path, monkeypatch):  # noqa: F811
         monkeypatch.setitem(script.PLANS, name, replace(script.PLANS[name], calls=calls))
     for name, value in {"KEPT": 3, "AMONG_THREE": 3, "NOT_KEPT": 1, "NOWHERE": 3}.items():
         monkeypatch.setattr(script, name, value)
+    monkeypatch.setattr(script, "passed_1a", lambda *_: True)
     jobs, evidence, record = tmp_path / "jobs", tmp_path / "evidence", tmp_path / "record.json"
     for folder in (jobs, evidence):
         folder.mkdir()
@@ -106,7 +111,8 @@ def go(ready, tmp_path, monkeypatch):  # noqa: F811
         )
         asks = script.prepared(test, given, ideas)
         bodies = script.requests(script.PLANS[test], asks)
-        filled = script.template(given, bodies, script.ceiling(test, given.after)) | {
+        agreed = script.terms(test, given.after, asks, bodies)
+        filled = script.template(given, bodies, agreed) | {
             "status": "EXPLICITLY_APPROVED",
             "probe_permission": given.probe_permission,
             "owner_card_id": "cmsg_madeup0001",
@@ -151,7 +157,7 @@ def test_a_reader_that_finds_them_passes_and_every_call_is_recorded(go) -> None:
         FLASH,
         {"type": "enabled"},
         "low",
-        32_768,
+        16_384,
     )
 
 
@@ -232,6 +238,7 @@ def test_the_marks_are_those_of_the_page() -> None:
     "bad",
     [
         answer({"sheet": "s", "last": 1, "best": ["a"]}),
+        answer({"sheet": "s", "last": 1, "best": 3}),
         answer({"sheet": "s", "last": 1, "best": [0, 999]}),
         answer({"more": 1}),
         answer({}, text="no json"),
@@ -243,6 +250,33 @@ def test_an_answer_that_cannot_be_used_names_nothing_and_is_not_asked_again(go, 
     said = go("1b-flash", model)
     assert len(model.sent) == 12 and said["runs"][0]["unusable_answers"] == 1
     assert said["passed"] is True  # the first list is D04's and holds no known work
+
+
+@pytest.mark.parametrize("defect", ["text", "float", "no last", "no sheet", "more"])
+def test_a_flaw_in_the_form_costs_one_entry_at_most(go, defect) -> None:
+    def read(request):
+        row = json.loads(finds(*ALL)(request)("x").json()["choices"][0]["message"]["content"])
+        row["best"] = row["best"][:9]
+        if defect == "text":
+            row["best"].append("7")
+        elif defect == "float":
+            row["best"].append(7.0)
+        elif defect == "more":
+            row["why"] = "because"
+        else:
+            del row[defect.split()[1]]
+        return answer(row)
+
+    said = go("1b-flash", Model(read))
+    assert said["passed"] is True and said["runs"][0]["unusable_answers"] == 0
+
+
+def test_the_model_is_still_asked_for_numbers(go) -> None:
+    model = Model(finds(*ALL))
+    go("1b-flash", model)
+    rules, _ = shown(model.sent[0].content)
+    schema = json.loads(rules.split("JSON schema:\n")[1])
+    assert schema["properties"]["best"]["items"] == {"type": "integer"}
 
 
 @pytest.mark.parametrize(
@@ -265,17 +299,29 @@ def test_an_answer_that_the_service_broke_is_no_answer(go, finish) -> None:
 
 
 def test_another_model_decides_nothing(go) -> None:
-    other = Model(finds(*ALL), odd={12: answer({"sheet": "", "last": 1, "best": [1]}, model=PRO)})
-    said = go("1b-flash", other)
+    def first_by_pro(request):
+        given = finds(*ALL)(request)
+        return lambda asked: given(PRO if len(model.sent) == 1 else asked)
+
+    model = Model(first_by_pro)
+    said = go("1b-flash", model)
+    assert all(r["kept"] == 3 for r in said["runs"])
     assert said["passed"] is None and said["answered_by"] == [FLASH, PRO]
+    with pytest.raises(script.Refused, match="another model answered"):
+        go("1b-pro", Model(finds(*ALL)), after=go.folder(said))
+    wrong = Model(lambda q: lambda _: finds("Known one")(q)(PRO))
+    said = go("1b-flash", wrong, permission="again")
+    assert said["passed"] is None and len(wrong.sent) == 12  # nothing was settled
 
 
-def test_the_money_stops_it_and_calls_without_usage_count_at_their_worst(go) -> None:
-    plenty = Model(finds(*ALL, tokens=(9, 90_000)))
+def test_the_money_stops_it_before_the_ceiling(go, monkeypatch) -> None:
+    plan = replace(script.PLANS["1b-flash"], usd=0.10)
+    monkeypatch.setitem(script.PLANS, "1b-flash", plan)
+    plenty = Model(finds(*ALL, tokens=(9, 16_000)))
     said = go("1b-flash", plenty)
     assert said["passed"] is None and said["ended_early"] == "ProbeSpendStop"
     assert (
-        said["spend"]["committed_cost_bound"] <= 0.40 < (said["spend"]["projected_with_next_call"])
+        said["spend"]["committed_cost_bound"] <= 0.10 < (said["spend"]["projected_with_next_call"])
     )
 
 
@@ -294,6 +340,9 @@ def test_pro_is_asked_only_after_a_whole_flash_that_did_not_pass(go) -> None:
     assert {json.loads(r.content)["model"] for r in model.sent} == {PRO}
     with pytest.raises(script.Refused, match="--after"):
         go("1b-flash", Model(finds(*ALL)), after=go.folder(between), permission="four")
+    record = json.loads((go.folder(said) / "probe-approval.json").read_text())
+    digest = hashlib.sha256((go.folder(between) / "summary.json").read_bytes()).hexdigest()
+    assert record["flash_summary_sha256"] == digest and record["transport_resends"] == 4
     (go.folder(between) / "answers.json").write_text("{}")
     with pytest.raises(script.Refused, match="not the evidence"):
         go("1b-pro", model, after=go.folder(between), permission="five")
@@ -303,6 +352,76 @@ def test_flash_that_failed_in_its_first_run_lets_pro_be_asked(go) -> None:
     failed = go("1b-flash", Model(finds("Known one")))
     assert failed["passed"] is False and not failed["every_call_answered"]
     assert go("1b-pro", Model(finds(*ALL)), after=go.folder(failed))["passed"] is True
+
+
+def test_what_flash_may_have_cost_is_taken_from_pros_money(go, monkeypatch) -> None:
+    """A call without usage counts at its worst, and the ledger holds Pro to what is left."""
+    lost = Model(finds("Known one", "Known two"), odd={1: httpx.ReadTimeout("late")})
+    flash = go("1b-flash", lost)
+    spend = flash["spend"]
+    assert spend["committed_cost_bound"] > spend["measured_cost"] + 0.01
+    caps = []
+    real = fsp.ProbeLedger
+    monkeypatch.setattr(
+        fsp, "ProbeLedger", lambda **k: caps.append((k["max_spend"], k["cap"])) or real(**k)
+    )
+    said = go("1b-pro", Model(finds(*ALL)), after=go.folder(flash))
+    left = math.floor((1.20 - spend["committed_cost_bound"]) * 100) / 100
+    assert caps == [(left, 12 + 4)] and said["ceiling_usd"] == left
+
+
+def test_money_that_may_not_reach_sends_nothing(go, monkeypatch) -> None:
+    plan = script.PLANS["1b-flash"]
+    monkeypatch.setitem(script.PLANS, "1b-flash", replace(plan, usd=0.04))
+    with pytest.raises(script.Refused, match="may not reach"):
+        go("1b-flash", Model(finds(*ALL)))
+
+
+def test_the_money_reaches_for_lists_of_the_real_size() -> None:
+    """The five lists read in 1a hold 226 to 350 works, 272 on average."""
+    bodies = [b"x" * n for n in [110_000] * 29 + [145_000]]
+    flash, pro = script.PLANS["1b-flash"], script.PLANS["1b-pro"]
+    for plan, usd in ((flash, flash.usd), (pro, 1.20 - flash.expected(bodies))):
+        assert plan.expected(bodies) * 29 / 30 + 2 * plan.worst(bodies) < usd
+    assert flash.worst([b"x", b"xxx"]) == flash.worst([b"xxx"])
+
+
+def test_1b_waits_for_1a(ready, capsys) -> None:  # noqa: F811
+    assert ready("sheets", "--ideas", "D06") == 0
+    sheets = [r["sheet"] for r in json.loads(capsys.readouterr().out)["D06"]["sheets"]]
+    given = Namespace(saved=ready.saved, out=ready.out)
+    ideas = base.read_ideas(ready.args, ready.saved)
+    with pytest.raises(script.Refused):
+        script.prepared("1b-flash", given, ideas)
+    (ready.out / "answers").mkdir()
+    for name in sheets:
+        text = json.dumps({"sheet": name, "last": 51, "best": [1]})
+        (ready.out / "answers" / f"{name}.json").write_text(text)
+    passed = titles.score(Namespace(**vars(given), order=0), ideas[1:2])["test 1a"] == "passed"
+    assert script.passed_1a(given, ideas) is passed is False
+    with pytest.raises(script.Refused, match="after 1a has passed"):
+        script.prepared("1b-flash", given, ideas)
+
+
+def test_the_time_ends_it_and_the_answers_are_kept(go, monkeypatch) -> None:
+    monkeypatch.setattr(script, "DEADLINE_SECONDS", 2)
+    monkeypatch.setattr(fsp, "CALL_TIMEOUT", timedelta(seconds=1))
+    monkeypatch.setattr(live_smoke, "MIN_DEADLINE_SECONDS", 1)
+    real, done = script.Keeping.generate_structured, []
+
+    async def slow(self, **call):
+        kept = list(go.evidence.rglob("answers.json"))
+        done.append(len(json.loads(kept[0].read_text())) if kept else 0)
+        if len(done) == 4:
+            await asyncio.sleep(30)
+        return await real(self, **call)
+
+    model = Model(finds(*ALL))
+    monkeypatch.setattr(script, "requests", lambda plan, asks: [b"x" * 100] * plan.calls)
+    monkeypatch.setattr(script.Keeping, "generate_structured", slow)
+    said = go("1b-flash", model)
+    assert said["ended_early"] == "the time is up" and said["passed"] is None
+    assert done == [0, 1, 2, 3] and len(model.sent) == 3
 
 
 @pytest.mark.parametrize(
@@ -319,6 +438,7 @@ def test_flash_that_failed_in_its_first_run_lets_pro_be_asked(go) -> None:
         {"probe_max_spend_usd": 0.41},
         {"probe_max_spend_usd": 0.1},
         {"price_input_per_mtok": 0.01},
+        {"transport_resends": 0},
         {"prior_actual_calls": 6},
         {"more": 1},
     ],
@@ -398,29 +518,29 @@ def test_the_digest_follows_the_requests_and_the_code(monkeypatch) -> None:
 def test_a_worst_call_leaves_room_for_every_call_at_the_expected_size() -> None:
     for test, size, tokens in (
         ("1b-flash", 130_000, (33_000, 3_000)),
-        ("3", 8_000, (2_000, 4_000)),
+        ("3", 8_000, (2_000, 3_000)),
     ):
         plan = script.PLANS[test]
         price = live_smoke.MODEL_PRICES[plan.model]["off_peak"]
         each = (tokens[0] * price[0] + tokens[1] * price[1]) / 1_000_000
-        assert (plan.calls - 1) * each + plan.worst(size) < plan.usd
+        assert (plan.calls - 1) * each + 2 * plan.worst([b"x" * size]) < plan.usd
 
 
 # --- 3 ----------------------------------------------------------------------------------------
 
 
 def names(*given):
-    return Model(lambda _: answer({"titles": list(given)}, tokens=(2_000, 4_000)))
+    return Model(lambda _: answer({"titles": list(given)}, tokens=(2_000, 3_000)))
 
 
-def look(go, said, service, **more):
+def look(go, said, service, today=None):
     given = Namespace(
         **{k: getattr(go.ready.args, k) for k in ("test_dir", "gold", "out", "saved")},
         evidence=go.folder(said),
-        credentials=more.get("credentials"),
+        credentials=None,
     )
     transport = httpx.MockTransport(service)
-    return script.lookups(given, go.ideas, transport=transport, sleep=lambda _: None)
+    return script.lookups(given, go.ideas, transport=transport, sleep=lambda _: None, today=today)
 
 
 def catalogue(params):
@@ -471,14 +591,99 @@ def test_named_works_are_looked_up_once_and_counted(go) -> None:
     assert len(service.sent) == 3
 
 
-def test_a_lost_lookup_is_tried_again_and_a_refused_one_is_not(go) -> None:
-    said = go("3", names("A kettle that whistles", "Base and Glow in Pots"))
+HTML = httpx.Response(200, text="<html>busy</html>")
+
+
+@pytest.mark.parametrize("fault", [httpx.Response(400), HTML, httpx.Response(503)])
+def test_a_title_that_openalex_never_answers_lets_the_test_not_fail(go, fault) -> None:
+    said = go("3", names("Nothing of the kind", "Base and Glow in Pots"))
+    for day, left in ((3, 1), (3, 1), (4, 0)):
+        service = Service(catalogue)
+        service.broken = {n: fault for n in range(1, 4 if fault.status_code == 503 else 2)}
+        found = look(go, said, service, today=date(2027, 1, day))
+        assert found["left"] == left
+    assert found["test 3"] == "cannot tell" and found["lookups_without_an_answer"] == 1
+    assert found["runs"][0]["of_these_in_no_list"] == 0
     service = Service(catalogue)
-    service.broken = {1: httpx.Response(400)} | {n: httpx.Response(503) for n in (2, 3, 4)}
-    assert look(go, said, service)["left"] == 1
-    again = Service(catalogue)
-    found = look(go, said, again)
-    assert len(again.sent) == 1 and found["left"] == 0 and found["lookups_refused"] == 6
+    look(go, said, service, today=date(2027, 1, 5))
+    assert not service.sent
+
+
+def test_works_named_but_in_no_catalogue_fail(go) -> None:
+    said = go("3", names("Nothing of the kind", "Base and Glow in Pots"))
+    assert look(go, said, Service(catalogue))["test 3"] == "failed"
+
+
+def test_a_lost_connection_is_tried_again_for_ever_and_three_stop_the_day(go) -> None:
+    said = go("3", names(*(f"Title number {n}" for n in "abcde")))
+    sent = []
+
+    def offline(request):
+        sent.append(request)
+        raise httpx.ConnectError("no network")
+
+    for day in (3, 4, 5):
+        found = look(go, said, offline, today=date(2027, 1, day))
+        assert found == {"left": 5, "stopped": "three faults in a row"}
+    assert len(sent) == 3 * 3 * base.TRIES
+    assert look(go, said, Service(catalogue))["left"] == 0
+
+
+def test_twenty_titles_count_and_a_work_needs_a_text(go) -> None:
+    filler = [f"Title number {chr(97 + n)}" for n in range(19)]
+    said = go("3", names(7, *filler[:18], "A kettle that whistles", "Base and Glow in Pots"))
+    found = look(go, said, Service(catalogue))
+    assert found["runs"][0]["named"] == 3 * 19  # the number is no title; the 21st is not read
+    assert found["runs"][0]["found"] == 1
+
+    def without(params):
+        return [row | {"abstract_inverted_index": None} for row in catalogue(params)]
+
+    assert script.titles.LETTERS == 300
+    for path in (go.ready.out / "named" / "answers").iterdir():
+        path.unlink()
+    assert look(go, said, Service(without))["runs"][0]["found"] == 0
+
+
+def test_another_model_or_other_lists_make_test_3_no_result(go, monkeypatch) -> None:
+    reply = answer({"titles": ["x y"]}, tokens=(2_000, 3_000), model=FLASH)
+    said = go("3", Model(lambda _: reply))
+    assert said["every_call_answered"]
+    service = Service(catalogue)
+    assert look(go, said, service)["test 3"] == "cannot tell" and not service.sent
+    monkeypatch.setattr(script, "NOWHERE", 2)
+    with pytest.raises(script.Refused, match="not the ones of the marks"):
+        look(go, said, service)
+
+
+def test_the_follow_up_rounds_lists_count_as_lists(go) -> None:
+    idea = go.ideas[0]
+    assert len(script.in_no_list(go.ready.saved, idea)) == 2
+    request = idea.parts[0].later[0]
+    path = go.ready.saved / "answers" / f"{request.name}.json.gz"
+    path.write_bytes(gzip.compress(json.dumps({"answer": {"results": [work(11)]}}).encode()))
+    assert len(script.in_no_list(go.ready.saved, idea)) == 1
+
+
+def test_turns_to_36_and_the_best_three(go, monkeypatch) -> None:
+    """The fourth of a part is not among its best three, and what is beyond the limit is
+    named but not kept."""
+
+    def fourth(request):
+        row = json.loads(finds(*ALL)(request)("x").json()["choices"][0]["message"]["content"])
+        known = len(
+            re.findall(r"\] (?:Known one|Known two|Plain title) \|", shown(request.content)[1])
+        )
+        best = row["best"]
+        row["best"] = [*best[known : known + 3], *best[:known]]
+        return answer(row)
+
+    row = go("1b-flash", Model(fourth))["runs"][0]
+    assert row["named"] == row["kept"] == 3 and row["among_the_best_three"] == 0
+    monkeypatch.setattr(base, "MAX_KEPT", 4)
+    monkeypatch.setattr(script, "NOT_KEPT", -1)
+    row = go("1b-flash", Model(fourth), permission="again")["runs"][0]
+    assert row["named"] == 3 and row["kept"] == 0
 
 
 def test_a_naming_test_cut_short_is_cannot_tell(go) -> None:
@@ -496,6 +701,15 @@ def test_a_naming_test_cut_short_is_cannot_tell(go) -> None:
         ("Heart rate carts in large shops", "Heart rate carts in small shops", False),
         ("Carts in large shops: one", "Carts in large shops: two", False),
         ("", "", False),
+        ("Carts in Café Rooms", "Carts in Cafe Rooms", True),
+        ("Caf\u00e9 carts", "Cafe\u0301 carts", True),
+        ("The <i>fast</i> cart", "The fast cart", True),
+        ("Carts &amp; wheels", "Carts and Wheels", True),
+        ("Carts & wheels", "Carts and wheels", True),
+        ("E-mail by cart", "Email by cart", True),
+        ("Carts in large shops", "Carts in large shops - a study", True),
+        ("Carts in large shops", "Carts in large shops. A study", True),
+        ("Carts in shops", "Carts in shops: a study", False),
     ],
 )
 def test_the_same_title(one, other, same) -> None:
