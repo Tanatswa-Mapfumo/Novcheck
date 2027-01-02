@@ -123,7 +123,7 @@ class PlanPairsRecordV1(ReferenceContract):
     refusal: str | None = None
     decisions: tuple[PairDecisionV1, ...] = ()
     # The Mac's read A10-F2: for each joined group, the material bindings of the two
-    # groups that the joined group does not carry (one material per field), by group.
+    # groups that the joined group does not carry (each once), by group.
     not_carried: tuple[NotCarriedV1, ...] = ()
 
 
@@ -248,10 +248,12 @@ def not_carried(
             continue
         carried = {m.model_dump_json() for m in new[kept].materials}
         left = tuple(
-            m
-            for g in (pair.left_group_id, pair.right_group_id)
-            for m in old[g].materials
-            if m.model_dump_json() not in carried
+            {
+                m.model_dump_json(): m
+                for g in (pair.left_group_id, pair.right_group_id)
+                for m in old[g].materials
+                if m.model_dump_json() not in carried
+            }.values()
         )
         if left:
             found.append(NotCarriedV1(group_id=kept, materials=left))
