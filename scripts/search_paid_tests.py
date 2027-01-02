@@ -341,6 +341,8 @@ async def ask_all(
         else:
             answers[ask.name] = said.model_dump()
         keep()
+        if models - {plan.model}:
+            return "another model answered"  # the test can decide nothing any more
     return None
 
 
@@ -351,7 +353,7 @@ def requests(plan: Plan, asks: Sequence[Ask]) -> list[bytes]:
     def catch(request: httpx.Request) -> httpx.Response:
         caught.append(request.content)
         choice = {"finish_reason": "stop", "message": {"content": "{}"}}
-        return httpx.Response(200, json={"choices": [choice]})
+        return httpx.Response(200, json={"model": plan.model, "choices": [choice]})
 
     async def make() -> str | None:
         async with httpx.AsyncClient(transport=httpx.MockTransport(catch)) as client:
@@ -614,7 +616,6 @@ def run(
                     keep=lambda: live_smoke.dump(folder / "answers.json", answers),
                     settled=lambda: (
                         args.test != "3"
-                        and models == {plan.model}
                         and verdict_1b([one_run(args, ideas, asks, answers, RUNS[0])]) is False
                     ),
                     observed=LiveUsageJournal(journal),
@@ -679,9 +680,11 @@ def words(text: str) -> list[str]:
     return re.findall(r"[^\W_]+", re.sub(r"['\u2019]s\b", "", text))
 
 
-def main_part(title: str) -> str:
-    """Up to the sign that begins a subtitle."""
-    return re.split(r":|[.?!]\s|\s[-\u2013\u2014]\s", title.strip(), maxsplit=1)[0]
+def main_parts(title: str) -> list[str]:
+    """What may stand before a subtitle, if it has four words or more. A full stop may also
+    end an abbreviation, so every sign is tried."""
+    cuts = [m.start() for m in re.finditer(r":|[.?!]\s|\s[-\u2013\u2014]\s", title)]
+    return [title[:n] for n in cuts if len(words(title[:n])) >= 4]
 
 
 def same_title(one: str, other: str) -> bool:
@@ -695,21 +698,51 @@ def same_title(one: str, other: str) -> bool:
     a, b = plain(one), plain(other)
     if joined(a) == joined(b):
         return bool(joined(a))
-    return any(
-        len(words(main_part(x))) >= 4 and joined(main_part(x)) == joined(y)
-        for x, y in ((a, b), (b, a))
-    )
+    return joined(b) in map(joined, main_parts(a)) or joined(a) in map(joined, main_parts(b))
 
 
-def lookup(title: str, cutoff: date) -> base.Request | None:
-    """A title may hold any sign, so only its words are sent, in small letters."""
+def ways(title: str, cutoff: date) -> list[base.Request]:
+    """The whole title, then only what stands before its subtitle. A title may hold any sign,
+    so only its words are sent, in small letters."""
     title = plain(title)
-    found = words(main_part(title))
-    found = found if len(found) >= 4 else words(title)
-    if len(found) < 2:
-        return None
-    limits = (("filter", f"to_publication_date:{cutoff.isoformat()}"), ("per_page", "25"))
-    return base.Request("", (("search.title", " ".join(found[:40])), *limits))
+    colon = [t for t in main_parts(title) if title[len(t)] == ":"]
+    texts = [title, *(colon or main_parts(title))[:1]]
+    limits = (("filter", f"to_publication_date:{cutoff.isoformat()}"), ("per_page", "100"))
+    return [
+        base.Request("", (("search.title", " ".join(found[:40])), *limits))
+        for found in map(words, texts)
+        if len(found) >= 2
+    ]
+
+
+@dataclass(frozen=True)
+class Named:
+    """One title of an answer, and where its lookups are kept."""
+
+    place: Path
+    idea: base.Idea
+    title: str
+
+    def works(self, request: base.Request) -> list[base.Work]:
+        return [
+            work
+            for r in (base.saved(self.place, request) or {"results": []})["results"]
+            if same_title(self.title, r.get("title") or r.get("display_name") or "")
+            and (work := base.work_of(r, self.idea)).refused is None
+            and work.has_text
+        ]
+
+    def state(self) -> tuple[list[base.Work], base.Request | None, bool]:
+        """The works found, else what to ask next, and whether a lookup stays open."""
+        is_open = False
+        for request in ways(self.title, self.idea.cutoff):
+            if works := self.works(request):
+                return works, None, False
+            if base.saved(self.place, request) is None:
+                if not titles.given_up(self.place, request):
+                    return [], request, is_open
+                is_open = True
+        return [], None, is_open
 
 
 def lookups(
@@ -733,18 +766,14 @@ def lookups(
     place = args.out / "named"
     named = {
         (run, idea.name): [
-            (title, lookup(title, idea.cutoff))
+            Named(place, idea, title)
             for title in (answers[f"{run}-{idea.name}-all"] or {"titles": []})["titles"][:NAMES]
             if isinstance(title, str)
         ]
         for run in RUNS
         for idea in ideas
     }
-    every = list(dict.fromkeys(r for rows in named.values() for _, r in rows if r is not None))
-
-    def is_open(request: base.Request) -> bool:
-        return base.saved(place, request) is None and titles.given_up(place, request)
-
+    every = list({(n.idea.name, n.title): n for rows in named.values() for n in rows}.values())
     headers = {}
     if args.credentials is not None:
         headers["Authorization"] = "Bearer " + base.read_key(args.credentials)
@@ -753,8 +782,11 @@ def lookups(
     with httpx.Client(
         transport=transport, headers=headers, timeout=httpx.Timeout(60), follow_redirects=False
     ) as client:
-        for request in every:
-            if base.saved(place, request) is not None or is_open(request):
+        todo = list(every)
+        failed: set[base.Request] = set()  # not asked again today
+        while todo:
+            if (request := todo[0].state()[1]) is None or request in failed:
+                todo.pop(0)
                 continue
             try:
                 answer = base.ask(client, request, sleep)
@@ -771,6 +803,7 @@ def lookups(
                 if in_a_row == base.TRIES:
                     stop = "three faults in a row"
                     break
+                failed.add(request)
                 continue
             in_a_row = 0
             data = json.dumps({"params": request.params, "answer": answer}, ensure_ascii=False)
@@ -778,27 +811,18 @@ def lookups(
                 place / "answers" / f"{request.name}.json.gz",
                 gzip.compress(data.encode(), mtime=0),
             )
-    still = sum(is_open(r) for r in every)
-    left = sum(base.saved(place, r) is None for r in every) - still
+    left = len({n.state()[1] for n in every} - {None})
+    still = sum(n.state()[2] for n in every)
     if left:
         return {"left": left, "stopped": stop}
     runs: list[dict[str, int]] = []
     for run in RUNS:
         row = {"named": 0, "there": 0, "found": 0, "of_these_in_no_list": 0}
         for idea in ideas:
-            works: list[base.Work] = []
-            for title, request in named[run, idea.name]:
-                row["named"] += 1
-                answer = base.saved(place, request) if request is not None else None
-                same = [
-                    work
-                    for r in (answer or {"results": []})["results"]
-                    if same_title(title, r.get("title") or r.get("display_name") or "")
-                    and (work := base.work_of(r, idea)).refused is None
-                    and work.has_text
-                ]
-                row["there"] += bool(same)
-                works += same
+            each = [n.state()[0] for n in named[run, idea.name]]
+            works = [work for found in each for work in found]
+            row["named"] += len(each)
+            row["there"] += sum(map(bool, each))
             row["found"] += titles.hits(titles.known_works(args.saved, idea), works)
             row["of_these_in_no_list"] += titles.hits(nowhere[idea.name], works)
         runs.append(row)
@@ -808,7 +832,7 @@ def lookups(
     return {
         "left": 0,
         "runs": runs,
-        "lookups_without_an_answer": still,
+        "titles_without_an_answer": still,
         "test 3": titles.CANNOT if passed is None else "passed" if passed else "failed",
     }
 

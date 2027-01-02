@@ -299,19 +299,20 @@ def test_an_answer_that_the_service_broke_is_no_answer(go, finish) -> None:
 
 
 def test_another_model_decides_nothing(go) -> None:
-    def first_by_pro(request):
+    def last_by_pro(request):
         given = finds(*ALL)(request)
-        return lambda asked: given(PRO if len(model.sent) == 1 else asked)
+        return lambda asked: given(PRO if len(model.sent) == 12 else asked)
 
-    model = Model(first_by_pro)
+    model = Model(last_by_pro)
     said = go("1b-flash", model)
-    assert all(r["kept"] == 3 for r in said["runs"])
+    assert all(r["kept"] == 3 for r in said["runs"]) and said["every_call_answered"]
     assert said["passed"] is None and said["answered_by"] == [FLASH, PRO]
     with pytest.raises(script.Refused, match="another model answered"):
         go("1b-pro", Model(finds(*ALL)), after=go.folder(said))
     wrong = Model(lambda q: lambda _: finds("Known one")(q)(PRO))
     said = go("1b-flash", wrong, permission="again")
-    assert said["passed"] is None and len(wrong.sent) == 12  # nothing was settled
+    assert said["passed"] is None and len(wrong.sent) == 1
+    assert said["ended_early"] == "another model answered"
 
 
 def test_the_money_stops_it_before_the_ceiling(go, monkeypatch) -> None:
@@ -372,9 +373,17 @@ def test_what_flash_may_have_cost_is_taken_from_pros_money(go, monkeypatch) -> N
 
 def test_money_that_may_not_reach_sends_nothing(go, monkeypatch) -> None:
     plan = script.PLANS["1b-flash"]
-    monkeypatch.setitem(script.PLANS, "1b-flash", replace(plan, usd=0.04))
-    with pytest.raises(script.Refused, match="may not reach"):
-        go("1b-flash", Model(finds(*ALL)))
+    given = Namespace(saved=go.ready.saved, out=go.ready.out)
+    asks = script.prepared("1b-flash", given, go.ideas)
+    bodies = script.requests(plan, asks)
+    needed = plan.expected(bodies) * 11 / 12 + 2 * plan.worst(bodies)
+    for usd, enough in ((needed + 0.001, True), (needed - 0.001, False)):
+        monkeypatch.setitem(script.PLANS, "1b-flash", replace(plan, usd=usd))
+        if enough:
+            assert script.terms("1b-flash", None, asks, bodies).usd == usd
+        else:
+            with pytest.raises(script.Refused, match="may not reach"):
+                script.terms("1b-flash", None, asks, bodies)
 
 
 def test_the_money_reaches_for_lists_of_the_real_size() -> None:
@@ -401,6 +410,25 @@ def test_1b_waits_for_1a(ready, capsys) -> None:  # noqa: F811
     assert script.passed_1a(given, ideas) is passed is False
     with pytest.raises(script.Refused, match="after 1a has passed"):
         script.prepared("1b-flash", given, ideas)
+
+
+def test_1b_is_asked_after_1a_has_passed(ready, capsys) -> None:  # noqa: F811
+    assert ready("sheets", "--ideas", "D06") == 0
+    (ready.out / "answers").mkdir()
+    for row in json.loads(capsys.readouterr().out)["D06"]["sheets"]:
+        text = (ready.out / "sheets" / f"{row['sheet']}.txt").read_text()
+        best = [int(n) for n in re.findall(r"^\[(\d+)\] Known", text, re.M)]
+        said = json.dumps({"sheet": row["sheet"], "last": 51, "best": best})
+        (ready.out / "answers" / f"{row['sheet']}.json").write_text(said)
+    given = Namespace(saved=ready.saved, out=ready.out)
+    assert script.passed_1a(given, base.read_ideas(ready.args, ready.saved)) is True
+
+
+def test_pro_is_not_asked_after_flash_read_other_lists(go, monkeypatch) -> None:
+    flash = go("1b-flash", Model(finds("Known one", "Known two")))
+    monkeypatch.setattr(script, "lists_digest", lambda _: "other")
+    with pytest.raises(script.Refused, match="other lists"):
+        go("1b-pro", Model(finds(*ALL)), after=go.folder(flash))
 
 
 def test_the_time_ends_it_and_the_answers_are_kept(go, monkeypatch) -> None:
@@ -584,11 +612,18 @@ def test_named_works_are_looked_up_once_and_counted(go) -> None:
     assert sent[0] == {
         "search.title": "a kettle that whistles",
         "filter": "to_publication_date:2022-06-30",
-        "per_page": "25",
+        "per_page": "100",
     }
-    assert len(sent) == 3  # one word is no title; the ideas name the same
+    # One word is no title; the ideas name the same; "More" is asked without it as well.
+    asked = [s["search.title"] for s in sent]
+    assert asked == [
+        "a kettle that whistles",
+        "base and glow in pots more",
+        "base and glow in pots",
+        "lids of iron",
+    ]
     look(go, said, service)
-    assert len(service.sent) == 3
+    assert len(service.sent) == 4
 
 
 HTML = httpx.Response(200, text="<html>busy</html>")
@@ -602,11 +637,21 @@ def test_a_title_that_openalex_never_answers_lets_the_test_not_fail(go, fault) -
         service.broken = {n: fault for n in range(1, 4 if fault.status_code == 503 else 2)}
         found = look(go, said, service, today=date(2027, 1, day))
         assert found["left"] == left
-    assert found["test 3"] == "cannot tell" and found["lookups_without_an_answer"] == 1
+    assert found["test 3"] == "cannot tell" and found["titles_without_an_answer"] == 3
     assert found["runs"][0]["of_these_in_no_list"] == 0
     service = Service(catalogue)
     look(go, said, service, today=date(2027, 1, 5))
     assert not service.sent
+
+
+def test_an_open_title_does_not_keep_the_test_from_passing(go, monkeypatch) -> None:
+    monkeypatch.setattr(script, "FOUND", 2)
+    said = go("3", names("Nothing of the kind", "A kettle that whistles", "Base and Glow in Pots"))
+    for day in (3, 4):
+        service = Service(catalogue)
+        service.broken = {1: HTML}
+        found = look(go, said, service, today=date(2027, 1, day))
+    assert found["test 3"] == "passed" and found["titles_without_an_answer"] == 3
 
 
 def test_works_named_but_in_no_catalogue_fail(go) -> None:
@@ -647,7 +692,8 @@ def test_twenty_titles_count_and_a_work_needs_a_text(go) -> None:
 
 def test_another_model_or_other_lists_make_test_3_no_result(go, monkeypatch) -> None:
     reply = answer({"titles": ["x y"]}, tokens=(2_000, 3_000), model=FLASH)
-    said = go("3", Model(lambda _: reply))
+    usual = names("x y").reply
+    said = go("3", Model(usual, odd={6: reply}))
     assert said["every_call_answered"]
     service = Service(catalogue)
     assert look(go, said, service)["test 3"] == "cannot tell" and not service.sent
@@ -710,6 +756,12 @@ def test_a_naming_test_cut_short_is_cannot_tell(go) -> None:
         ("Carts in large shops", "Carts in large shops - a study", True),
         ("Carts in large shops", "Carts in large shops. A study", True),
         ("Carts in shops", "Carts in shops: a study", False),
+        ("Growth of E. coli in large shops: a study", "Growth of E. coli in large shops", True),
+        (
+            "Manual vs. automatic carts in shops - a study",
+            "Manual vs automatic carts in shops",
+            True,
+        ),
     ],
 )
 def test_the_same_title(one, other, same) -> None:
@@ -717,8 +769,23 @@ def test_the_same_title(one, other, same) -> None:
 
 
 def test_a_title_never_sends_an_operator() -> None:
-    request = script.lookup('Carts NOT "shops" OR (rates)*', SUNDAY.date())
-    assert dict(request.params)["search.title"] == "carts not shops or rates"
+    assert asked_for('Carts NOT "shops" OR (rates)*') == ["carts not shops or rates"]
+
+
+def asked_for(title):
+    return [dict(r.params)["search.title"] for r in script.ways(title, SUNDAY.date())]
+
+
+def test_a_title_is_asked_whole_before_its_main_part() -> None:
+    assert asked_for("Comparison of manual vs. automatic carts in shops: a study") == [
+        "comparison of manual vs automatic carts in shops a study",
+        "comparison of manual vs automatic carts in shops",
+    ]
+    assert asked_for("Design of the cart - wheels") == [
+        "design of the cart wheels",
+        "design of the cart",
+    ]
+    assert asked_for("Carts: a study") == ["carts a study"] and asked_for("Carts") == []
 
 
 def test_the_command_prints_no_title_and_hides_what_went_wrong(go, capsys, monkeypatch) -> None:
