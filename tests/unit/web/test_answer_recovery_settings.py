@@ -95,9 +95,10 @@ def test_the_kit_refuses_all_faults_without_the_baseline_before_any_file(tmp_pat
     assert not live_smoke._recovery_conflict(["reask-baseline-shown-v1"])
 
 
-def test_the_preflight_refuses_all_faults_alone(tmp_path):
-    with pytest.raises(ValueError, match="needs reask-baseline-shown-v1"):
-        live_smoke.preflight(namespace(tmp_path, answer_recovery=["reask-all-faults-v1"]))
+def test_the_preflight_fails_its_check_for_all_faults_alone(tmp_path):
+    checks, _ = live_smoke.preflight(namespace(tmp_path, answer_recovery=["reask-all-faults-v1"]))
+    check = by_name(checks)["answer_recovery"]
+    assert not check.ok and "needs reask-baseline-shown-v1" in check.detail
     both = ["reask-all-faults-v1", "reask-baseline-shown-v1"]
     checks, _ = live_smoke.preflight(namespace(tmp_path, answer_recovery=both))
     assert by_name(checks)["answer_recovery"].ok

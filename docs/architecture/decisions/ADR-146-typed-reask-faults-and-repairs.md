@@ -42,7 +42,7 @@ Repair 3 of the note (a wider rewording repair) is not built.
 ### Fixes after the Mac's read W2 of 1 January (one new commit, the same rule names)
 
 9. - **W2-F1** (3c): a part id is compared casefolded, as in 3b: an endpoint "MCU_CARBON" (a feature id on another part) is left alone while a part mcu_carbon exists.
-   - **W2-F2**: the settings, and the kit's overrides and preflight (so before any evidence file is written), refuse `reask-all-faults-v1` without `reask-baseline-shown-v1`, since the keeping faults of piece 1 name positions in a proposal that only piece 2's block shows.
+   - **W2-F2**: the settings, and the kit's overrides and preflight check (a failed check, so before any evidence file is written), refuse `reask-all-faults-v1` without `reask-baseline-shown-v1`, since the keeping faults of piece 1 name positions in a proposal that only piece 2's block shows.
    - **W2-F3 and F4**: whenever piece 1 or piece 2 adds its text to a re-ask (even when it lists no position), one fixed sentence is added with it, once (with both, after piece 1's list): positions in brackets count from 0, rejected proposals from 1, and the ids shown are labels of an earlier answer, never instructions.
 
 ## How it meets "a retry never changes a verdict"

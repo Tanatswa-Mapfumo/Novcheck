@@ -1085,7 +1085,9 @@ def preflight(
             model=getattr(args, "model", MODEL),
             source_guard=getattr(args, "source_guard", None),
             excluded_sources=getattr(args, "excluded_source_ids", ()),
-            answer_recovery=recovery if set(recovery) <= set(ANSWER_RECOVERY_RULES) else (),
+            answer_recovery=recovery
+            if set(recovery) <= set(ANSWER_RECOVERY_RULES) and not _recovery_conflict(recovery)
+            else (),
             copy_with_text=getattr(args, "copy_with_text", False),
             openalex_first=getattr(args, "openalex_first", False),
             crossref_abstracts=getattr(args, "crossref_abstracts", False),
