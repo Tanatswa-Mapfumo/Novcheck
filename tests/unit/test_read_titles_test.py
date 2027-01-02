@@ -183,6 +183,10 @@ def test_a_swapped_answer_and_a_list_read_in_part_give_no_score(ready, capsys) -
     say(ready, b, {"best": [2]}, file=f"{b}.again")
     assert ready("score", "--ideas", "D06") == 0
     assert printed(capsys)["D06"]["answers_by_a_second_reader"] == 1
+    say(ready, b, {"best": [3]}, file=f"{b}.again")
+    assert ready("score", "--ideas", "D06") == 2
+    say(ready, b, {"best": [2]}, file=f"{b}.again")
+    assert ready("score", "--ideas", "D06") == 0
     (ready.out / "answers" / f"{b}.json").write_text("other")
     assert ready("score", "--ideas", "D06") == 2
 
@@ -378,6 +382,35 @@ def test_a_work_under_two_ids_stands_once_and_36_are_kept(ready, capsys, monkeyp
         say(ready, name, {"best": list(range(1, 11))})
     assert ready("score", "--ideas", "D06") == 0
     assert printed(capsys)["D06"]["kept"] == 3
+
+
+def test_a_lost_connection_never_gives_a_query_up(ready, capsys) -> None:
+    write_words(ready, capsys)
+
+    def offline(request):
+        raise httpx.ConnectError("no network")
+
+    for day in (3, 4, 5):
+        said = search(ready, offline, today=date(2027, 1, day))
+        assert (said["left"], said["given_up"]) == (2, 0)
+    service = Service(results)
+    service.broken = {n: httpx.Response(503) for n in range(1, 7)}
+    assert search(ready, service, today=date(2027, 1, 6))["given_up"] == 0
+    assert search(ready, Service(results), today=date(2027, 1, 7))["left"] == 0
+
+
+def test_other_word_endings_still_show_that_the_query_was_understood(ready, capsys) -> None:
+    idea = base.read_ideas(ready.args, ready.saved)[1]
+    request = script.title_search('(battery OR "power cell") AND (analysis)', date(2022, 6, 30))
+
+    def found(text):
+        return script.holds(request, base.work_of(work(1, text=text), idea))
+
+    assert found("batteries and their analyses") == (True, False)
+    assert found("battery power cell analysis") == (True, True)
+    assert found("power analysis") == (False, False)
+    alone = script.title_search("(battery) AND (analysis)", date(2022, 6, 30))
+    assert script.holds(alone, base.work_of(work(1, text="battery analysis"), idea))[1] is None
 
 
 def test_three_failures_stop_the_day(ready, capsys, monkeypatch) -> None:

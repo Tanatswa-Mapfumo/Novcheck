@@ -49,7 +49,9 @@ BEST = 10
 LETTERS = 300
 PASS_1A, LEAST_2 = 2, 3  # 1a: 2 of D06's 5; 2: 3 more known works, and under 2 more is a no
 CANNOT = "cannot tell"
-DAYS = 2  # a query that fails on so many days counts as finding nothing
+DAYS = 2  # a query that OpenAlex refuses on so many days counts as finding nothing
+# Its own refusals and unusable answers; not a lost connection, a time-out or a 5xx.
+REFUSALS = ("HTTP 4", "NOT_SEARCHED", "HOLLOW", "OTHER_FORM", "NOT_JSON")
 GROUPS, TERMS, WORDS = (2, 4), (1, 6), (1, 4)
 EVERYTHING = 20_000_000  # a search that finds more than this was not understood
 
@@ -426,14 +428,16 @@ def given_up(out: Path, request: base.Request) -> bool:
 
 def holds(request: base.Request, work: base.Work) -> tuple[bool, bool | None]:
     """Whether a result has the words of some term of every group, and of every term (None
-    for a query without OR, where that says nothing)."""
+    for a query without OR, where that says nothing). The first goes by each word's first four
+    letters, since OpenAlex knows more word endings than ``words_of`` does."""
     groups = [
         [base.words_of(term) for term in re.split(r" OR ", group.strip("()"))]
         for group in dict(request.params)["search.title_and_abstract"].split(" AND ")
     ]
-    terms = [[words <= work.words for words in group] for group in groups]
-    wide = any(len(g) > 1 for g in groups)
-    return all(any(g) for g in terms), all(all(g) for g in terms) if wide else None
+    starts = {w[:4] for w in work.words}
+    some = all(any({w[:4] for w in words} <= starts for words in group) for group in groups)
+    every = all(words <= work.words for group in groups for words in group)
+    return some, every if any(len(group) > 1 for group in groups) else None
 
 
 def fetch(
@@ -468,8 +472,9 @@ def fetch(
                 answer = "NOT_SEARCHED"
             if isinstance(answer, str):
                 failed.append(answer)
-                days = sorted({*failed_days(args.out, request), day})
-                base.write(args.out / "failed" / f"{request.name}.json", json.dumps(days).encode())
+                if answer.startswith(REFUSALS):
+                    days = json.dumps(sorted({*failed_days(args.out, request), day})).encode()
+                    base.write(args.out / "failed" / f"{request.name}.json", days)
                 if len(failed) == base.TRIES:
                     stop = "three failures"
                     break
