@@ -137,6 +137,11 @@ TYPED_DECOMPOSITION = "typed-decomposition-v1"
 #   named for what it lists, and "passed" is derived from that list. Reference
 #   reconciliation profile only. Applied at the structure review.
 REVIEW_FAILED_PARTS = "review-failed-parts-v1"
+# - plan-named-subsumes-v1 (ADR-170): after the reference plan is accepted, the
+#   alignment's call-confirmed one-to-one SUBSUMES pairs whose parts the plan left in two
+#   single-reading groups are named in ONE plan re-ask (ONE_GROUP or KEPT_APART from a
+#   fixed list); the code never merges. Needs call-confirmed-v2. Applied at the plan.
+PLAN_NAMED_SUBSUMES = "plan-named-subsumes-v1"
 DIRECT_MATCH_THIN_LIMIT = "phase2_insufficient_direct_match_only"
 VERDICT_RULES = (
     ALIGN_CONTAINED,
@@ -147,6 +152,7 @@ VERDICT_RULES = (
     GENERAL_NOTE_NEW_ONLY,
     GENERAL_NOTE_NEW_ONLY_V2,
     LINKS_TO_COMBINATION,
+    PLAN_NAMED_SUBSUMES,
     REVIEW_FAILED_PARTS,
     SET_ASIDE_FEATURES,
     SETTLED_SEPARATE,
@@ -165,6 +171,7 @@ VerdictRule = Literal[
     "general-note-new-only-v1",
     "general-note-new-only-v2",
     "link-differences-to-combination-v1",
+    "plan-named-subsumes-v1",
     "review-failed-parts-v1",
     "set-aside-features-v1",
     "settled-partner-separate-v1",

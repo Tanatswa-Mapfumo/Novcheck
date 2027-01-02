@@ -47,6 +47,7 @@ from novelty_harness.runtime.semantic.fault_text import describe as describe_fau
 from novelty_harness.runtime.semantic.reask import FactsUnreadable, json_rows, json_text
 from novelty_harness.runtime.semantic.structured import (
     SemanticCallAudit,
+    SemanticOutputValidationError,
     SemanticRunner,
     SemanticTaskSpec,
 )
@@ -404,6 +405,7 @@ async def reconcile_reference_decompositions(
     on_artifact: Callable[[str, ContractModel], None] | None = None,
     combination_links_rule5: bool = False,
     review_lists: bool = False,
+    plan_pairs: bool = False,
 ) -> ReconciliationResultV2:
     """Build mechanically first, then independently review with no gate waiver.
 
@@ -429,21 +431,55 @@ async def reconcile_reference_decompositions(
 
         return sink
 
+    # ADR-170: with the rule, the accepted first plan is emitted only once it is known
+    # whether a second plan replaces it (a rejected first proposal is emitted as before).
+    plan_sink = emitter("mcu_reconciliation_plan_v1.json")
+
+    held: list[ReconciliationPlanV1] = []
+
+    def held_plan(value: ReconciliationPlanV1, final: bool) -> None:
+        if final:
+            held.append(value)
+        else:
+            plan_sink(value, final)
+
     # ADR-053: the constructor and validator stay the only judges; one re-ask each.
-    plan, construction = await run_with_reask(
-        runner,
-        _PLAN_SPEC,
-        REFERENCE_PLAN_INSTRUCTION,
-        reference_plan_context(inventory, alignment_json=alignment.model_dump_json()),
-        check=lambda proposal: construct_reconciliation(idea, inventory, proposal),
-        notes=PLAN_NOTES,
-        judge="constructor",
-        on_proposal=emitter("mcu_reconciliation_plan_v1.json"),
-        # ADR-074: the plan items at fault, by position or inventory reference ID.
-        detail=lambda proposal, message: describe_faults(
-            plan_faults(message, idea, inventory, proposal), PLAN_FAULT_RULE
-        ),
-    )
+    try:
+        plan, construction = await run_with_reask(
+            runner,
+            _PLAN_SPEC,
+            REFERENCE_PLAN_INSTRUCTION,
+            reference_plan_context(inventory, alignment_json=alignment.model_dump_json()),
+            check=lambda proposal: construct_reconciliation(idea, inventory, proposal),
+            notes=PLAN_NOTES,
+            judge="constructor",
+            on_proposal=held_plan if plan_pairs else plan_sink,
+            # ADR-074: the plan items at fault, by position or inventory reference ID.
+            detail=lambda proposal, message: describe_faults(
+                plan_faults(message, idea, inventory, proposal), PLAN_FAULT_RULE
+            ),
+        )
+    except Exception:
+        # ADR-170, review M1: a final proposal refused for good keeps its artifact
+        # (nothing is held with the rule off).
+        for value in held:
+            plan_sink(value, True)
+        raise
+    if plan_pairs:  # ADR-170 (research rule plan-named-subsumes-v1)
+        first = plan
+        try:
+            plan, construction = await _plan_pairs(
+                runner, idea, inventory, alignment, plan, construction, emit
+            )
+        except Exception:
+            # Review of the fixes: a step that ends on the re-ask (a provider failure)
+            # still leaves the first plan and its construction, as with the rule off.
+            emit("mcu_reconciliation_plan_v1.json", first)
+            emit("mcu_reconciliation_construction_v1.json", construction)
+            raise
+        if plan is not first:
+            emit("mcu_reconciliation_plan_v1.before-pairs.json", first)
+        emit("mcu_reconciliation_plan_v1.json", plan)
     emit("mcu_reconciliation_construction_v1.json", construction)
     if review_lists:  # ADR-148 (research rule review-failed-parts-v1)
         review, native = await _review_with_lists(
@@ -542,6 +578,68 @@ async def _review_with_lists(
         detail=lambda proposal, message: detail(listed_view(proposal), message),
     )
     return listed_view(answer), native
+
+
+async def _plan_pairs(
+    runner: SemanticRunner,
+    idea: CanonicalIdeaRepresentation,
+    inventory: MCUSourceInventoryV1,
+    alignment: DecompositionAlignment,
+    plan: ReconciliationPlanV1,
+    construction: ReconciliationConstructionV1,
+    emit: Callable[[str, ContractModel], None],
+) -> tuple[ReconciliationPlanV1, ReconciliationConstructionV1]:
+    """ADR-170: ONE plan re-ask naming the pairs; the first plan stands unless the
+    answer is read and passes ``check_pairs``. No pair named: no call, no record."""
+    from novelty_harness.mcu.plan_pairs import (
+        PLAN_PAIRS_ARTIFACT,
+        PLAN_PAIRS_INSTRUCTION,
+        PLAN_PAIRS_VERSION,
+        PairsRefused,
+        PlanPairsRecordV1,
+        ReconciliationPlanPairsV1,
+        check_pairs,
+        named_pairs,
+        pairs_context,
+    )
+
+    named = named_pairs(alignment, inventory, plan)
+    if not named:
+        return plan, construction
+    spec = SemanticTaskSpec(
+        "plan_mcu_reconciliation", PLAN_PAIRS_VERSION, ReconciliationPlanPairsV1
+    )
+    base = reference_plan_context(inventory, alignment_json=alignment.model_dump_json())
+    try:
+        answer = await runner.run(
+            spec,
+            REFERENCE_PLAN_INSTRUCTION + "\n" + PLAN_PAIRS_INSTRUCTION,
+            pairs_context(base, plan, named),
+        )
+    except SemanticOutputValidationError as error:
+        # Only an answer that could not be read leaves the first plan standing; a
+        # provider failure (budget, credential reflection, time limit, transport) ends
+        # the run as on every step (the separate review, H1).
+        if error.audit.validation_state != "INVALID":
+            raise
+        emit(PLAN_PAIRS_ARTIFACT, PlanPairsRecordV1(named=named, outcome="ANSWER_UNREADABLE"))
+        return plan, construction
+    try:
+        second = check_pairs(idea, inventory, plan, answer, named)
+    except PairsRefused as refused:
+        record = PlanPairsRecordV1(
+            named=named,
+            outcome="ANSWER_REFUSED",
+            refusal=str(refused),
+            decisions=answer.pair_decisions,
+        )
+        emit(PLAN_PAIRS_ARTIFACT, record)
+        return plan, construction
+    emit(
+        PLAN_PAIRS_ARTIFACT,
+        PlanPairsRecordV1(named=named, outcome="ACCEPTED", decisions=answer.pair_decisions),
+    )
+    return answer.plan, second
 
 
 def parse_reconciliation_result(document: str) -> ReconciliationResult:

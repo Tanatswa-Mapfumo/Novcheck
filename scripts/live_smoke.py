@@ -153,6 +153,7 @@ VERDICT_RULES = (
     "general-note-new-only-v1",
     "general-note-new-only-v2",
     "link-differences-to-combination-v1",
+    "plan-named-subsumes-v1",  # ADR-170
     "review-failed-parts-v1",  # ADR-148
     "set-aside-features-v1",
     "settled-partner-separate-v1",
@@ -172,6 +173,7 @@ THIN_RULE_NEEDS = ("direct-match-thin-description-v1", "typed-parts-v1")
 SEPARATE_RULE_NEEDS = ("settled-partner-separate-v1", "call-confirmed-v2")
 # ADR-149: the contained-quote alignment check needs the ADR-120 amendment's pairing.
 CONTAINED_RULE_NEEDS = ("align-contained-unmatched-v1", "call-confirmed-v2")
+PAIRS_RULE_NEEDS = ("plan-named-subsumes-v1", "call-confirmed-v2")  # ADR-170
 
 
 def _rules_conflict(rules: tuple[str, ...] | list[str]) -> bool:
@@ -183,6 +185,7 @@ def _rules_conflict(rules: tuple[str, ...] | list[str]) -> bool:
         or (THIN_RULE_NEEDS[0] in rules and THIN_RULE_NEEDS[1] not in rules)
         or (SEPARATE_RULE_NEEDS[0] in rules and SEPARATE_RULE_NEEDS[1] not in rules)
         or (CONTAINED_RULE_NEEDS[0] in rules and CONTAINED_RULE_NEEDS[1] not in rules)
+        or (PAIRS_RULE_NEEDS[0] in rules and PAIRS_RULE_NEEDS[1] not in rules)
     )
 
 
