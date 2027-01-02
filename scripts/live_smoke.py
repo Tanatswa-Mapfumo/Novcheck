@@ -145,6 +145,7 @@ DISAGREEMENT_SCOPE_KEY = "NOVCHECK_ALPHA_DISAGREEMENT_SCOPE"
 # ADR-125 onward (Proposed): research verdict rules sealed with the scoped rule. None by
 # default; each one must be named by the approval record under verdict_rules.
 VERDICT_RULES = (
+    "align-contained-unmatched-v1",  # ADR-149
     "call-confirmed-v2",
     "combination-statement-v1",
     "direct-match-thin-description-v1",
@@ -169,6 +170,8 @@ LINK_RULE_NEEDS = ("link-differences-to-combination-v1", "combination-statement-
 THIN_RULE_NEEDS = ("direct-match-thin-description-v1", "typed-parts-v1")
 # ADR-132: the settled-partner guard needs the ADR-120 amendment's pairing.
 SEPARATE_RULE_NEEDS = ("settled-partner-separate-v1", "call-confirmed-v2")
+# ADR-149: the contained-quote alignment check needs the ADR-120 amendment's pairing.
+CONTAINED_RULE_NEEDS = ("align-contained-unmatched-v1", "call-confirmed-v2")
 
 
 def _rules_conflict(rules: tuple[str, ...] | list[str]) -> bool:
@@ -179,6 +182,7 @@ def _rules_conflict(rules: tuple[str, ...] | list[str]) -> bool:
         or (LINK_RULE_NEEDS[0] in rules and LINK_RULE_NEEDS[1] not in rules)
         or (THIN_RULE_NEEDS[0] in rules and THIN_RULE_NEEDS[1] not in rules)
         or (SEPARATE_RULE_NEEDS[0] in rules and SEPARATE_RULE_NEEDS[1] not in rules)
+        or (CONTAINED_RULE_NEEDS[0] in rules and CONTAINED_RULE_NEEDS[1] not in rules)
     )
 
 

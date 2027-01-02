@@ -1,5 +1,6 @@
 import json
-from typing import Literal
+from collections.abc import Sequence
+from typing import Literal, cast
 
 from pydantic import (
     ConfigDict,
@@ -47,6 +48,19 @@ ALIGNMENT_V3_INSTRUCTION = (
     "topology alone; preserve directed predicates. prompt_version: " + ALIGNMENT_V3_VERSION
 )
 SEPARATE_RELATION = "SEPARATE_PARTS_SHARED_TEXT"
+# ADR-149 (research rule align-contained-unmatched-v1, call-confirmed alignment only): a
+# part of A and a part of B that no rule paired, whose quotes contain one another, are
+# shown to ONE more alignment call. Code never pairs them itself; a pair the call does
+# not settle is dropped again, so both parts stay unmatched exactly as without the rule.
+CONTAINED_NOTE = (
+    "Neither part matched any other part; their quotes contain one another, so a second "
+    "alignment call checked them"
+)
+# The relations an added pair can end with once the call settled it (an UNRESOLVED
+# pair reaches them only through the call): one part, as ADR-120 settles pairs.
+CONTAINED_KEPT = frozenset(
+    {"EQUIVALENT", "OVERLAPPING", "LEFT_SUBSUMES_RIGHT", "RIGHT_SUBSUMES_LEFT"}
+)
 CONFIRMED_NOTE = (
     "Paired by the alignment call one to one, among each part's best matches by "
     "excerpts and feature concepts"
@@ -157,6 +171,8 @@ ALIGNMENT_TERMINAL = frozenset(
         "moving link differences needs call-confirmed alignment",
         # ADR-132: a settings error, raised before any call.
         "the settled-partner guard needs call-confirmed-v2 alignment",
+        # ADR-149: a settings error, raised before any call.
+        "the contained-quote check needs call-confirmed-v2 alignment",
     }
 )
 # ADR-123: under call-confirmed-v1 these refusals of the call's answer leave the pairs as
@@ -858,6 +874,94 @@ def candidate_pairs(left: MCUDecomposition, right: MCUDecomposition) -> list[MCU
     return pairs
 
 
+def contained_unmatched_pairs(
+    left: MCUDecomposition, right: MCUDecomposition, pairs: list[MCUAlignmentPair]
+) -> list[MCUAlignmentPair]:
+    """ADR-149: every pair of a part of A and a part of B that are in no pair, whose
+    quotes contain one another (Rule 5's whole-word test, four words or more)."""
+    paired_left = {p.left_mcu_id for p in pairs}
+    paired_right = {p.right_mcu_id for p in pairs}
+    return [
+        MCUAlignmentPair(
+            left_mcu_id=a.mcu.mcu_id,
+            right_mcu_id=b.mcu.mcu_id,
+            relation="UNRESOLVED",
+            structural_reasons=(CONTAINED_NOTE,),
+            relationship_differences=(),
+        )
+        for a in left.candidates
+        if a.mcu.mcu_id not in paired_left
+        for b in right.candidates
+        if b.mcu.mcu_id not in paired_right and _quotes_overlap(a, b)
+    ]
+
+
+def guard_pairs(
+    left: MCUDecomposition, right: MCUDecomposition, listed: Sequence[tuple[str, str]]
+) -> list[MCUAlignmentPair]:
+    """ADR-149 (review finding 1): the pairs an alignment answer may map, for the runner's
+    step guard and its fault details. ``candidate_pairs`` as before; only when the
+    request listed exactly the contained-quote pairs (ADR-149's second call), those
+    pairs. Those pairs hold only parts in no candidate pair, so the first call's list
+    never equals them, and with the rule off nothing changes."""
+    pairs = candidate_pairs(left, right)
+    if listed:
+        contained = contained_unmatched_pairs(left, right, pairs)
+        if sorted(listed) == sorted((p.left_mcu_id, p.right_mcu_id) for p in contained):
+            return contained
+    return pairs
+
+
+def listed_pairs(text: str | None) -> list[tuple[str, str]]:
+    """The (left, right) ids of an application-written pairs_to_check block; [] when it
+    is absent or not that shape."""
+    if text is None:
+        return []
+    try:
+        value: object = json.loads(text)
+    except ValueError:
+        return []
+    found: list[tuple[str, str]] = []
+    items: list[object] = cast(list[object], value) if isinstance(value, list) else []
+    for item in items:
+        if not isinstance(item, dict):
+            return []
+        entry = cast(dict[str, object], item)
+        a, b = entry.get("left_mcu_id"), entry.get("right_mcu_id")
+        if not isinstance(a, str) or not isinstance(b, str):
+            return []
+        found.append((a, b))
+    return found
+
+
+def _settled_added_only(
+    pairs: list[MCUAlignmentPair], added: set[tuple[str, str]]
+) -> list[MCUAlignmentPair]:
+    """ADR-149: an added pair stays only when the call settled it as one part (as
+    ADR-120 settles a pair: the original upgrade to EQUIVALENT, or confirmed one to one
+    with a relation from features and links), marked with the note. A pair the call did
+    not settle, or settled but whose links differ (DISTINCT), is dropped, so its parts
+    stay unmatched exactly as without the rule."""
+    kept: list[MCUAlignmentPair] = []
+    for pair in pairs:
+        if (pair.left_mcu_id, pair.right_mcu_id) not in added:
+            kept.append(pair)
+        elif pair.relation in CONTAINED_KEPT and (
+            pair.relation == "EQUIVALENT" or CONFIRMED_NOTE in pair.structural_reasons
+        ):
+            reasons = pair.structural_reasons
+            kept.append(
+                pair.model_copy(
+                    update={
+                        "structural_reasons": reasons
+                        if CONTAINED_NOTE in reasons
+                        else (*reasons, CONTAINED_NOTE)
+                    }
+                )
+            )
+    return kept
+
+
 def listed_relations(prompt_version: str) -> frozenset[str]:
     """The pair relations the call is shown: UNRESOLVED only, or ADR-120's set."""
     return V3_CHECKED if prompt_version == ALIGNMENT_V3_VERSION else frozenset({"UNRESOLVED"})
@@ -912,6 +1016,7 @@ async def align_decompositions(
     rule: AlignmentRule = "exact-scope-v1",
     links_to_combination: bool = False,
     separate_settled: bool = False,
+    contained_unmatched: bool = False,
 ) -> DecompositionAlignment:
     if rule not in ALIGNMENT_RULES:
         raise ValueError("unsupported alignment rule")
@@ -919,7 +1024,10 @@ async def align_decompositions(
         raise ValueError("moving link differences needs call-confirmed alignment")
     if separate_settled and rule != "call-confirmed-v2":
         raise ValueError("the settled-partner guard needs call-confirmed-v2 alignment")
+    if contained_unmatched and rule != "call-confirmed-v2":
+        raise ValueError("the contained-quote check needs call-confirmed-v2 alignment")
     pairs = candidate_pairs(left, right)
+    added = contained_unmatched_pairs(left, right, pairs) if contained_unmatched else []
     mappings: dict[tuple[str, str], SemanticMapping] = {}
     a_by_id = {c.mcu.mcu_id: c for c in left.candidates}
     b_by_id = {c.mcu.mcu_id: c for c in right.candidates}
@@ -940,6 +1048,28 @@ async def align_decompositions(
             if not confirmed or str(error) not in CALL_REFUSALS:
                 raise
             refused = str(error)
+    if runner is not None and added:
+        # ADR-149: the second call sees only the added pairs; its answer may map only
+        # them. A refused answer settles none of them (they are dropped below).
+        try:
+            mappings.update(
+                await _call(
+                    runner,
+                    left,
+                    right,
+                    added,
+                    [(p.left_mcu_id, p.right_mcu_id) for p in added],
+                    version,
+                    confirmed,
+                )
+            )
+        except StepVerdictChanged:
+            pass
+        except ValueError as error:
+            if str(error) not in CALL_REFUSALS:
+                raise
+        pairs = [*pairs, *added]
+    if runner is not None and (unresolved or added):
         for index, pair in enumerate(pairs):
             mapping = mappings.get((pair.left_mcu_id, pair.right_mcu_id))
             if pair.relation != "UNRESOLVED":
@@ -980,6 +1110,8 @@ async def align_decompositions(
                     "relationship_differences": ("Ambiguous multiple matches",),
                 }
             )
+    if added:
+        pairs = _settled_added_only(pairs, {(p.left_mcu_id, p.right_mcu_id) for p in added})
     return DecompositionAlignment(
         prompt_version=version,
         call_refused=None if refused is None else CALL_REFUSED_NOTE.format(reason=refused),

@@ -23,6 +23,7 @@ from novelty_harness.adjudication.compact_display import (
     ROLE_PACKET_PROJECTION_KEY,
 )
 from novelty_harness.adjudication.disagreement_scope import (
+    ALIGN_CONTAINED,
     CALL_CONFIRMED_V2,
     COMBINATION_STATEMENT,
     LINKS_TO_COMBINATION,
@@ -1192,6 +1193,10 @@ async def _run_with_clients(
                 separate_settled=reference_profile
                 and settings.decomposition_scope == "part-scope-v3"
                 and SETTLED_SEPARATE in settings.verdict_rule_names,
+                # ADR-149 (research rule align-contained-unmatched-v1 only).
+                contained_unmatched=reference_profile
+                and settings.decomposition_scope == "part-scope-v3"
+                and ALIGN_CONTAINED in settings.verdict_rule_names,
                 # ADR-130 (research rule typed-parts-v1 only).
                 on_typed_attributes=understanding_runner.record_typed_attributes
                 if reference_profile
