@@ -16,7 +16,11 @@ from novelty_harness.domain.mcu import MCU
 from novelty_harness.mcu.models import MCUCandidate, MCUDecomposition
 from novelty_harness.ports.models import ContextBlock
 from novelty_harness.runtime.semantic.reask import StepVerdictChanged
-from novelty_harness.runtime.semantic.structured import SemanticRunner, SemanticTaskSpec
+from novelty_harness.runtime.semantic.structured import (
+    SemanticOutputValidationError,
+    SemanticRunner,
+    SemanticTaskSpec,
+)
 
 ALIGNMENT_VERSION = "alignment-v2"
 # ADR-118 (Proposed): how cross-reading pairs are judged. "exact-scope-v1" is the
@@ -186,6 +190,9 @@ CALL_REFUSALS = frozenset({"invalid semantic alignment references", "alignment v
 CALL_REFUSED_NOTE = (
     "The alignment call's answer was refused ({reason}); no pair was settled by the call"
 )
+# The Mac's read L-F1: an answer of the contained-quote call that could not be read
+# after the runner's tries adds no pair, as ADR-170 treats its re-ask.
+CONTAINED_CALL_UNREADABLE = "the answer could not be read"
 CONTAINED_CALL_REFUSED_NOTE = (
     "The contained-quote call's answer was refused ({reason}); none of its pairs was settled"
 )
@@ -1074,6 +1081,10 @@ async def align_decompositions(
             )
         except StepVerdictChanged as error:
             contained_refused = str(error)
+        except SemanticOutputValidationError as error:
+            if error.audit.validation_state != "INVALID":
+                raise  # a provider failure still ends the step
+            contained_refused = CONTAINED_CALL_UNREADABLE
         except ValueError as error:
             if str(error) not in CALL_REFUSALS:
                 raise

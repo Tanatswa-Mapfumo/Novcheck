@@ -9,6 +9,7 @@ from novelty_harness.adjudication.disagreement_scope import (
     ALIGN_CONTAINED,
     DisagreementScope,
 )
+from novelty_harness.domain.enums import TraceStatus
 from novelty_harness.mcu.alignment import (
     CONTAINED_CALL_REFUSED_NOTE,
     CONTAINED_KEPT,
@@ -191,3 +192,47 @@ def test_guard_pairs_are_candidate_pairs_unless_the_contained_pairs_are_listed()
     assert (only.left_mcu_id, only.right_mcu_id) == PAIR
     assert listed_pairs('[{"left_mcu_id": "a", "right_mcu_id": "b"}]') == [("a", "b")]
     assert listed_pairs("not json") == [] and listed_pairs("[1]") == [] and listed_pairs(None) == []
+
+
+class SecondFails(Answers):
+    """The first call answers; the contained-quote call's answer cannot be read, or the
+    provider fails on it."""
+
+    def __init__(self, first, mode):
+        super().__init__(first)
+        self.mode = mode
+
+    async def generate_structured(self, *, task, schema, context, config):
+        listed = "".join(b.text for b in context if b.label == "pairs_to_check")
+        if task == "align_mcus" and "mcu_hinge" in listed:  # the contained-quote call
+            self.requests.append((task, schema, tuple(context), config))
+            result = self.result({"not": "an alignment"})
+            if self.mode == "failure":
+                failed = result.call.model_copy(update={"status": TraceStatus.FAILURE})
+                result = result.model_copy(update={"call": failed})
+            return result
+        return await super().generate_structured(
+            task=task, schema=schema, context=context, config=config
+        )
+
+
+async def test_an_unreadable_second_answer_adds_no_pair_and_is_recorded():
+    # The Mac's read L-F1: the first call's alignment stands, as ADR-170 does.
+    from novelty_harness.mcu.alignment import CONTAINED_CALL_UNREADABLE
+
+    left, right = _readings()
+    found = await _align(left, right, SecondFails(call(), "unreadable"), on=True)
+    assert found.contained_call_refused == CONTAINED_CALL_REFUSED_NOTE.format(
+        reason=CONTAINED_CALL_UNREADABLE
+    )
+    off = await _align(left, right, Answers(), on=False)
+    assert found.model_copy(update={"contained_call_refused": None}) == off
+
+
+async def test_a_provider_failure_on_the_second_call_still_ends_the_step():
+    from novelty_harness.runtime.semantic.structured import SemanticOutputValidationError
+
+    left, right = _readings()
+    with pytest.raises(SemanticOutputValidationError) as caught:
+        await _align(left, right, SecondFails(call(), "failure"), on=True)
+    assert caught.value.audit.validation_state == "PROVIDER_FAILURE"
