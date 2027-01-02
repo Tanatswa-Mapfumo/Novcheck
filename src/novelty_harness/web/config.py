@@ -172,6 +172,13 @@ class AlphaSettings(BaseSettings):
             or self.execution_profile != "private-alpha-reference-batch-v1"
         ):
             raise ValueError("answer recovery rules need the reference profile and known names")
+        if (
+            "reask-all-faults-v1" in self.answer_recovery_names
+            and "reask-baseline-shown-v1" not in self.answer_recovery_names
+        ):
+            # ADR-146, the Mac's read W2, F2: the keeping faults name positions in earlier
+            # proposals, which only the baseline block shows.
+            raise ValueError("reask-all-faults-v1 needs reask-baseline-shown-v1")
         return self
 
     @model_validator(mode="after")

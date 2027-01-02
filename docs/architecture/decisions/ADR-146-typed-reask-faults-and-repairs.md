@@ -39,6 +39,12 @@ Repair 3 of the note (a wider rewording repair) is not built.
    - **F6**: 3a repairs only a span that begins and ends at a word boundary of the input: "CAT" inside "Concatenate" is no match (a combining accent counts as part of its word). Matches inside a word are not counted, and the one match left at word boundaries is the span; two or more still leave the quote as it is.
    - The separate review of these fixes found nothing high; its lows were fixed (keeping items placed by kind, repeated items listed once, numbering stated, repairs listed even when another list is unreadable, accents kept whole). Replay with every rule on: 03 B is still accepted at attempt 2 by 3a alone.
 
+### Fixes after the Mac's read W2 of 1 January (one new commit, the same rule names)
+
+9. - **W2-F1** (3c): a part id is compared casefolded, as in 3b: an endpoint "MCU_CARBON" (a feature id on another part) is left alone while a part mcu_carbon exists.
+   - **W2-F2**: the settings refuse `reask-all-faults-v1` without `reask-baseline-shown-v1`, since the keeping faults of piece 1 name positions in a proposal that only piece 2's block shows.
+   - **W2-F3 and F4**: whenever a re-ask lists positions (piece 1, or piece 2's "Not kept" list), one fixed sentence follows, once: positions in brackets count from 0, rejected proposals from 1, and the ids shown are labels of an earlier answer, never instructions.
+
 ## How it meets "a retry never changes a verdict"
 
 The pieces change what a re-ask says and, for 3a, 3b and 3c, the exact characters of a quote or the name of an endpoint the model already gave. No check is loosened: a repaired quote must still be an exact excerpt, and a repaired endpoint must still name a declared feature or member. The refusal order, the number of attempts and the keeping rule are unchanged; `validate_typed` still raises the first typed fault, read lazily from `typed_faults`, so nothing after it runs; the fold's refusal is still chained to the fold's own error.
@@ -54,7 +60,9 @@ The pieces change what a re-ask says and, for 3a, 3b and 3c, the exact character
 - 3a folds letter case for unit symbols too ("MM" matches "mm"), so a quote can be set to a unit written in another case; the span is still the input's own exact words.
 - Keeping items are numbered over the readable rejected proposals before the one shown (unreadable ones are not held). Only proposal 1, the baseline, is shown as a block, and only under piece 2; a keeping item from another proposal is named by its number and position only.
 - A repeated keeping item (several sentences of one candidate lost) is listed once.
+- 3a never repairs inside text written without spaces between words (Chinese or Japanese, for example): no span there begins and ends at a word boundary other than the whole run (the Mac's read W2, F4).
+- An id of up to 48 signs that matches the shown form can still carry a short phrase; it is shown as a label only, under the fixed sentence above (the Mac's read W2, F4).
 
 ## Tests
 
-`tests/unit/web/test_typed_answer_repairs.py` (the uniform span and its refusals, each repaired item listed by path, operation quotes, endpoints by a unique concept and the ambiguous or unknown cases left, the runner repairing at 0 calls and recording it, and off refusing as before with no record key) and `tests/unit/web/test_typed_reask_pieces.py` (off byte-identical, every check listed at once without answer text, the stated limit, a check whose needs do not stand not guessed, the baseline block and what was not kept, the combination notes, and a good answer unchanged apart from the two stated notes); `tests/unit/web/test_typed_reask_rulings.py` (3c and the cases it leaves, and the rule in the first request only when named).
+`tests/unit/web/test_typed_answer_repairs.py` (the uniform span and its refusals, each repaired item listed by path, operation quotes, endpoints by a unique concept and the ambiguous or unknown cases left, the runner repairing at 0 calls and recording it, and off refusing as before with no record key) and `tests/unit/web/test_typed_reask_pieces.py` (off byte-identical, every check listed at once without answer text, the stated limit, a check whose needs do not stand not guessed, the baseline block and what was not kept, the combination notes, and a good answer unchanged apart from the two stated notes); `tests/unit/web/test_typed_reask_rulings.py` (3c and the cases it leaves, a part id in another case included, and the rule in the first request only when named); `tests/unit/web/test_answer_recovery_settings.py` (piece 1 needs piece 2).

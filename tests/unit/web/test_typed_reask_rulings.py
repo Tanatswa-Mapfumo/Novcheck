@@ -159,3 +159,14 @@ def test_3c_a_value_equal_to_any_part_id_is_left_even_when_a_member_declares_it(
     relation = repaired.combinations[0].combination.relationships[0]
     assert (relation.subject, relation.object) == ("mcu_carbon", "mcu_filter")
     assert [r.path.rsplit(".", 1)[1] for r in done] == ["object"]
+
+
+def test_3c_a_value_equal_to_a_part_id_in_another_case_is_left_too():
+    # The Mac's read W2, F1: "MCU_CARBON" on mcu_pump while a part mcu_carbon exists.
+    data = _linked(subject="MCU_CARBON")
+    data["candidates"][0]["mcu"]["features"].append({"feature_id": "MCU_CARBON", "concept": "c"})
+    data["candidates"][1]["mcu"]["mcu_id"] = "mcu_carbon"
+    repaired, done = repair_answer(typed(data), TEXT, RULE_3C)
+    relation = repaired.combinations[0].combination.relationships[0]
+    assert relation.subject == "MCU_CARBON"
+    assert "subject" not in [r.path.rsplit(".", 1)[1] for r in done]

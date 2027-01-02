@@ -75,6 +75,7 @@ from novelty_harness.mcu.prompts import (
 from novelty_harness.mcu.reask_faults import (
     ALL_FAULTS,
     ITEM_LIMIT,
+    POSITIONS_NOTE,
     all_typed_faults,
     describe_all,
     kept_items,
@@ -917,6 +918,8 @@ class AlphaSemanticRunner(SemanticRunner):
                 + (f"; {len(kept) - ITEM_LIMIT} more not shown" if len(kept) > ITEM_LIMIT else "")
                 + "."
             )
+            if ALL_FAULTS not in rules:
+                text += " " + POSITIONS_NOTE
         return text, blocks
 
     def _repaired[R: BaseModel](

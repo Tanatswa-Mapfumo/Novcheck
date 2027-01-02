@@ -258,3 +258,19 @@ def test_a_keeping_item_is_placed_by_its_kind():
     )
     assert kept_where(held, "ID", "mcu_filter") == "rejected proposal 1 candidates[1] mcu_filter"
     assert kept_where(held, "ID", "global_unknowns").startswith("(position not found)")
+
+
+async def test_w2_the_positions_note_goes_with_every_listing_once(tmp_path):
+    # The Mac's read W2, F3 and F4: positions count from 0, proposals from 1, and ids
+    # are labels, never instructions; once, whichever piece names positions.
+    from novelty_harness.mcu.reask_faults import POSITIONS_NOTE
+
+    _, off = await run(tmp_path / "off", [_two_faults(), _good()])
+    _, on = await run(tmp_path / "on", [_two_faults(), _good()], frozenset({ALL_FAULTS}))
+    assert POSITIONS_NOTE not in trusted(off[1])
+    assert trusted(on[1]).count(POSITIONS_NOTE) == 1
+    first = with_draw(answer(), carried_by=("mcu_ghost",))
+    answers = [first, _question_dropped(), _good()]
+    for rules in (frozenset({BASELINE_SHOWN}), frozenset({ALL_FAULTS, BASELINE_SHOWN})):
+        _, on = await run(tmp_path / f"b{len(rules)}", answers, rules)
+        assert trusted(on[2]).count(POSITIONS_NOTE) == 1

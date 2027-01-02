@@ -72,3 +72,13 @@ def test_the_kit_checks_the_decoder_only_under_the_time_limit_rule(tmp_path, mon
     monkeypatch.delattr(httpx.Response, "_get_content_decoder")
     checks, _ = live_smoke.preflight(named)
     assert not by_name(checks)["call_time_limit_decoder"].ok
+
+
+def test_all_faults_needs_the_baseline_shown():
+    # ADR-146, the Mac's read W2, F2.
+    base = {**SECRETS, "_env_file": None, "execution_profile": "private-alpha-reference-batch-v1"}
+    with pytest.raises(ValidationError, match="needs reask-baseline-shown-v1"):
+        AlphaSettings(**base, answer_recovery="reask-all-faults-v1")
+    both = "reask-all-faults-v1,reask-baseline-shown-v1"
+    assert AlphaSettings(**base, answer_recovery=both).answer_recovery_names
+    assert AlphaSettings(**base, answer_recovery="reask-baseline-shown-v1").answer_recovery_names

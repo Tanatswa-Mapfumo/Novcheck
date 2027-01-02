@@ -227,7 +227,8 @@ def _repair_combination_endpoints(
 ) -> TypedDecomposition:
     # The Mac's read W, F1: a value equal to any part's id is left alone, even when it
     # is also one member's feature id.
-    part_ids = {c.mcu.mcu_id for c in answer.candidates}
+    # The Mac's read W2, F1: part ids compared casefolded, as repair 3b does.
+    part_ids = {c.mcu.mcu_id.casefold() for c in answer.candidates}
     owners: dict[str, set[str]] = {}
     for candidate in answer.candidates:
         for feature in candidate.mcu.features:
@@ -241,7 +242,7 @@ def _repair_combination_endpoints(
             update: dict[str, str] = {}
             for end in ("subject", "object"):
                 value: str = getattr(relationship, end)
-                if value in members or value in part_ids:
+                if value in members or value.strip().casefold() in part_ids:
                     continue
                 declared = owners.get(value, set())
                 if len(declared) == 1 and declared <= members:
