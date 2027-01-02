@@ -1,7 +1,9 @@
 """The two free tests of a better search. Every idea, work and id here is made up."""
 
+import gzip
 import json
 import re
+from datetime import date
 
 import httpx
 import pytest
@@ -24,8 +26,12 @@ def results(params):
     """Each list holds ten works of its own, and two known works stand in lists of D06."""
     text = params.get("search", params.get("search.semantic", ""))
     if "search.title_and_abstract" in params:
-        found = [work(31), work(11), work(12), work(21)] if "vessel" in text + str(params) else []
-        return found + [work(7000)]
+        found = (
+            [work(n, text="vessel sound kettle cap") for n in (31, 11, 12, 21)]
+            if "vessel" in text + str(params)
+            else []
+        )
+        return found + [work(7000, text="vessel sound kettle lid")]
     number = 1000 + sum(ord(c) * (n + 1) for n, c in enumerate(text)) % 5000
     rows = [work(number * 100 + n, title=f"Own {n}\nline", text="long " * 200) for n in range(10)]
     if text.startswith("first kettle D06 P1 0"):
@@ -35,7 +41,9 @@ def results(params):
             work(60, text=""),
             work(61, day="2023-01-01"),
         ]
-    if text.startswith("first kettle D06 P2 3"):
+    if text.startswith("first kettle D07 P2 1"):
+        rows += [work(32)]
+    if text.startswith("first kettle D06 P2 2"):
         rows += [work(22, title="Known two"), rows[0]]
     return nearest(params, rows)
 
@@ -66,9 +74,12 @@ def printed(capsys):
     return json.loads(capsys.readouterr().out)
 
 
-def say(ready, name, value):
-    path = ready.out / "answers" / f"{name}.json"
+def say(ready, name, value, *, last=51, file=None):
+    """What the reader of that sheet answered, with the sheet's name and the list's end."""
+    path = ready.out / "answers" / f"{file or name}.json"
     path.parent.mkdir(exist_ok=True)
+    if isinstance(value, dict):
+        value = {"sheet": name, "last": last} | value
     path.write_text(value if isinstance(value, str) else json.dumps(value))
 
 
@@ -96,7 +107,8 @@ def test_a_sheet_holds_what_a_run_could_fetch_and_names_no_idea(ready, capsys) -
         )
         head, _, rows = text.partition("\nWORKS\n")
         assert head.count("FEATURE\n") == 1
-        lines = rows.splitlines()
+        *lines, end = rows.splitlines()
+        assert end == "END OF LIST" and f'"sheet": "{name}"' in head
         assert [line.split("]")[0] for line in lines] == [f"[{n}" for n in range(1, 52)]
         assert not re.search(r"W\d+|later kettle|openalex", rows)
         longest = max(len(line.split(" | ")[1]) for line in lines)
@@ -110,7 +122,9 @@ def test_the_order_is_mixed_and_another_order_is_another_sheet(ready, capsys) ->
     assert one == again
     rows = [set(t.partition("\nWORKS\n")[2].split("\n")) for _, t in (one[0], other[0])]
     assert one[0][0] != other[0][0] and one[0][1] != other[0][1] and len(rows[0]) == len(rows[1])
-    own = [line.split("] ")[1][:5] for line in one[0][1].partition("\nWORKS\n")[2].splitlines()]
+    own = [
+        line.split("] ")[1][:5] for line in one[0][1].partition("\nWORKS\n")[2].splitlines()[:-1]
+    ]
     assert own != sorted(own)
 
 
@@ -119,10 +133,11 @@ def test_two_known_works_kept_pass_and_one_fails(ready, capsys) -> None:
     (a, one), (b, two) = sheets
     first, second = number_of(one, "Known one"), number_of(two, "Known two")
     others = [n for n in range(1, 52) if n not in (first, second)]
-    say(ready, a, {"best": [*others[:3], first, first, 0, 99, "4", True]})
+    say(ready, a, {"best": [*others[1:4], first, first, 0, 99, "4", True, 1.0]})
     assert ready("score", "--ideas", "D06") == 2  # one answer is still missing
     assert "REFUSED" in capsys.readouterr().out
-    say(ready, b, "```json\n" + json.dumps({"best": [second, *others[:12]]}) + "\n```")
+    row = {"sheet": b, "last": 51, "best": [second, *others[:12]]}
+    say(ready, b, "```json\n" + json.dumps(row) + "\n```")
     assert ready("score", "--ideas", "D06") == 0
     said = printed(capsys)
     assert said["test 1a"] == "passed"
@@ -132,23 +147,64 @@ def test_two_known_works_kept_pass_and_one_fails(ready, capsys) -> None:
         "known_works_kept": 2,
         "known_works_among_the_best_three_of_a_part": 1,
         "named_by_the_readers": 2,
-        "entries_refused_by_code": 5 + 3,
+        "entries_refused_by_code": 6 + 3,
+        "answers_by_a_second_reader": 0,
     }
     say(ready, b, {"best": others[:10]})
     assert ready("score", "--ideas", "D06") == 2  # the answers are fixed by now
     assert "not the same" in capsys.readouterr().out
-    (ready.out / "scored-D06-0.json").unlink()
+    assert ready("score", "--ideas", "D04", "D06") == 2  # nor beside another idea
+    capsys.readouterr()
+    (ready.out / f"fixed-{b}.json").unlink()
     assert ready("score", "--ideas", "D06") == 0
     assert printed(capsys)["test 1a"] == "failed: option 1 ends"
 
 
-@pytest.mark.parametrize("bad", ["no json", "[1]", '{"best": 3}', '{"best": [0, 99]}', "{}"])
+@pytest.mark.parametrize(
+    "bad", ["no json", "[1]", '{"best": 3}', '{"best": [0, 99]}', "{}", {"best": []}]
+)
 def test_an_answer_that_cannot_be_read_gives_no_score(ready, capsys, bad) -> None:
     _, sheets = made(ready, capsys)
     for name, _ in sheets:
         say(ready, name, bad)
     assert ready("score", "--ideas", "D06") == 2
-    assert not (ready.out / "scored-D06-0.json").exists()
+    assert not list(ready.out.glob("fixed-*"))
+
+
+def test_a_swapped_answer_and_a_list_read_in_part_give_no_score(ready, capsys) -> None:
+    _, [(a, _), (b, _)] = made(ready, capsys)
+    say(ready, a, {"best": [1]})
+    say(ready, a, {"best": [1]}, file=b)
+    assert ready("score", "--ideas", "D06") == 2
+    assert "does not name this sheet" in capsys.readouterr().out
+    say(ready, b, {"best": [1]}, last=34)
+    assert ready("score", "--ideas", "D06") == 2
+    assert "not read to its end" in capsys.readouterr().out
+    say(ready, b, {"best": [2]}, file=f"{b}.again")
+    assert ready("score", "--ideas", "D06") == 0
+    assert printed(capsys)["D06"]["answers_by_a_second_reader"] == 1
+    (ready.out / "answers" / f"{b}.json").write_text("other")
+    assert ready("score", "--ideas", "D06") == 2
+
+
+def test_a_second_answer_never_replaces_a_usable_first(ready, capsys) -> None:
+    _, sheets = made(ready, capsys)
+    for name, _ in sheets:
+        say(ready, name, {"best": [1]})
+        say(ready, name, {"best": [2]}, file=f"{name}.again")
+    assert ready("score", "--ideas", "D06") == 0
+    assert printed(capsys)["D06"]["answers_by_a_second_reader"] == 0
+
+
+def test_lists_that_hold_too_little_give_no_failure(ready, capsys, monkeypatch) -> None:
+    _, sheets = made(ready, capsys)
+    monkeypatch.setattr(script, "PASS_1A", 3)
+    assert ready("sheets", "--ideas", "D06") == 0
+    assert "start no reader" in printed(capsys)["test 1a"]
+    for name, _ in sheets:
+        say(ready, name, {"best": [1]})
+    assert ready("score", "--ideas", "D06") == 0
+    assert printed(capsys)["test 1a"] == "cannot tell"
 
 
 def test_a_score_needs_the_sheet_that_was_read(ready, capsys) -> None:
@@ -174,9 +230,11 @@ def test_it_writes_only_into_a_new_folder(ready, capsys, tmp_path) -> None:
     made(ready, capsys)
     assert sorted(p.name for p in ready.saved.rglob("*")) == before
     given = ["--test-dir", ready.args.test_dir, "--gold", ready.args.gold, "--ideas", "D06"]
-    for out in (ready.saved, tmp_path / "elsewhere"):
+    inside = ready.saved / "answers" / "x"
+    for out in (ready.saved, inside, ready.saved.parent, tmp_path / "elsewhere"):
         more = ["--saved", ready.saved, "--out", out]
         assert script.main(["sheets", *map(str, given + more)]) == 2
+    assert not inside.exists()
 
 
 # --- wider words -----------------------------------------------------------------------------
@@ -186,15 +244,15 @@ def write_words(ready, capsys, answer=ANSWER):
     assert ready("word-sheets") == 0
     names = printed(capsys)["sheets"]
     for name in names.values():
-        say(ready, name, {"P1": answer, "P2": answer})
+        say(ready, name, {"parts": {"P1": answer, "P2": answer}})
     return names
 
 
-def search(ready, service, credentials=None):
+def search(ready, service, credentials=None, today=None):
     ready.args.saved, ready.args.out, ready.args.credentials = ready.saved, ready.out, credentials
     ideas = base.read_ideas(ready.args, ready.saved)
     transport = httpx.MockTransport(service)
-    return script.fetch(ready.args, ideas, transport=transport, sleep=lambda _: None)
+    return script.fetch(ready.args, ideas, transport=transport, sleep=lambda _: None, today=today)
 
 
 def test_the_writer_sees_the_rules_and_the_parts_alone(ready, capsys) -> None:
@@ -211,7 +269,7 @@ def test_the_new_queries_are_built_by_code_and_fetched_once(ready, capsys) -> No
     service = Service(results)
     said = search(ready, service)
     # Both parts of an idea say the same here; ideas share the cut-off, so two requests in all.
-    assert said == {"queries": 2, "left": 0, "failed": [], "stopped": None}
+    assert said == {"queries": 2, "left": 0, "given_up": 0, "failed": [], "stopped": None}
     sent = [dict(r.url.params) for r in service.sent]
     assert sent == [
         {
@@ -234,14 +292,14 @@ def test_the_new_lists_take_the_place_of_the_last_two(ready, capsys) -> None:
     said = printed(capsys)
     keys = (
         "in_the_lists_before",
-        "without_the_two_old_queries",
+        "without_the_old_queries_replaced",
         "in_the_lists_after",
         "with_old_and_new_queries",
     )
     assert [[said[name][key] for key in keys] for name in NAMES] == [
         [0, 0, 2, 2],
-        [2, 1, 1, 2],  # the second known work stood in the fourth query's list
-        [0, 0, 1, 1],
+        [2, 1, 1, 2],  # the second known work stood in the third query's list
+        [1, 1, 2, 2],
     ]
     assert said["known_works_more"] == 2 and said["test 2"] == "cannot tell"
 
@@ -256,6 +314,80 @@ def test_the_marks_of_test_2(ready, capsys, monkeypatch, most, said) -> None:
     monkeypatch.setattr(script, "hits", lambda known, works: next(counted))
     assert ready("lists") == 0
     assert printed(capsys)["test 2"] == said
+
+
+def test_a_query_that_fails_on_two_days_counts_as_nothing_found(ready, capsys) -> None:
+    """Then the test can no longer fail."""
+    write_words(ready, capsys)
+    for day, left, gone in ((3, 1, 0), (3, 1, 0), (4, 0, 1)):
+        service = Service(results)
+        service.broken = {1: httpx.Response(400)}
+        said = search(ready, service, today=date(2027, 1, day))
+        assert (said["left"], said["given_up"]) == (left, gone)
+        assert ready("lists") == (2 if left else 0)
+        out = capsys.readouterr().out
+    said = json.loads(out)
+    assert said["queries_given_up"] == 6 and said["test 2"] == "cannot tell"
+    assert said["known_works_more"] < 2
+    service = Service(results)
+    search(ready, service, today=date(2027, 1, 5))
+    assert not service.sent
+
+
+@pytest.mark.parametrize("text", ["nothing of it", "vessel sound kettle tea pot lid cap"])
+def test_results_that_show_another_reading_of_the_query_decide_nothing(ready, capsys, text) -> None:
+    write_words(ready, capsys)
+    search(ready, Service(lambda p: [work(n, text=text) for n in (11, 12, 21, 22, 31, 32)]))
+    assert ready("lists") == 0
+    said = printed(capsys)
+    assert said["known_works_more"] >= 3 and said["test 2"] == "cannot tell"
+
+
+def test_a_part_with_three_old_queries_loses_its_third(ready, capsys) -> None:
+    idea = base.read_ideas(ready.args, ready.saved)[1]
+    short = base.Part("P2", "x", idea.parts[1].meaning, idea.parts[1].planned[1:], ())
+    lists = script.first_round(short)
+    assert len(lists) == 4 and lists[:3] == [short.meaning, *short.planned[:2]]
+    long = base.Part("P2", "x", short.meaning, (*short.planned, *idea.parts[0].planned), ())
+    assert script.first_round(long) == [long.meaning, *long.planned[:4]]
+
+
+def test_a_known_work_is_found_under_any_of_its_names(ready, capsys) -> None:
+    idea = base.read_ideas(ready.args, ready.saved)[1]
+    doi = "https://doi.org/10.1/one"
+    rows = {"w21": work(21, doi=doi), "w22": work(77, doi=doi)}
+    for source, row in rows.items():
+        path = ready.saved / "answers" / f"{base.lookup(source).name}.json.gz"
+        path.write_bytes(gzip.compress(json.dumps({"answer": row}).encode()))
+    known = script.known_works(ready.saved, idea)
+    assert len(known) == 1 and {"w21", "w22", "w77"} <= known[0]
+    for row in (work(77), work(5, doi=doi), work(22)):
+        assert script.hits(known, [base.work_of(row, idea)]) == 1
+    assert script.hits(known, [base.work_of(work(5), idea)]) == 0
+
+
+def test_a_work_under_two_ids_stands_once_and_36_are_kept(ready, capsys, monkeypatch) -> None:
+    idea = base.read_ideas(ready.args, ready.saved)[1]
+    rows = [work(1, doi="https://doi.org/10.1/a"), work(2, doi="https://doi.org/10.1/a"), work(3)]
+    with monkeypatch.context() as patch:
+        patch.setattr(base, "saved", lambda *_: {"results": rows})
+        assert list(script.pool(ready.saved, idea, [idea.parts[0].meaning])) == ["w1", "w3"]
+    monkeypatch.setattr(base, "MAX_KEPT", 3)
+    _, sheets = made(ready, capsys)
+    for name, _ in sheets:
+        say(ready, name, {"best": list(range(1, 11))})
+    assert ready("score", "--ideas", "D06") == 0
+    assert printed(capsys)["D06"]["kept"] == 3
+
+
+def test_three_failures_stop_the_day(ready, capsys, monkeypatch) -> None:
+    write_words(ready, capsys)
+    requests = [script.title_search(f"(a{n}) AND (b)", date(2022, 6, 30)) for n in range(5)]
+    monkeypatch.setattr(script, "wider", lambda *_: ({"D06": {"P1": requests}}, 0))
+    service = Service(results)
+    service.broken = {n: httpx.Response(400) for n in range(1, 6)}
+    said = search(ready, service)
+    assert len(service.sent) == 3 and said["stopped"] == "three failures"
 
 
 def test_no_query_is_changed_once_it_may_have_been_sent(ready, capsys) -> None:
@@ -326,7 +458,7 @@ def test_nothing_printed_holds_a_title_a_query_or_a_statement(ready, capsys) -> 
     _, sheets = made(ready, capsys)
     for name, _ in sheets:
         say(ready, name, {"best": [1, 2]})
-    write_words(ready, capsys, {"synonyms": [["secret words!"]], "broader": []})
+    write_words(ready, capsys, {"synonyms": [["secret words!"], ["x"]], "broader": []})
     outputs = []
     for step in (["score", "--ideas", "D06"], ["fetch"], ["lists"], ["word-sheets"]):
         ready(*step)
