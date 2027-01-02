@@ -31,9 +31,17 @@ The same batch failed mark 3 on its D10 clause (8 or fewer targets as run, no re
 - with `review-failed-parts-v1` selected in a sample's run settings (ADR-148), reads the saved structural review as ADR-148's native view (the scorer of 1 January would refuse that file). This works only on a tree with ADR-148 merged, which is the only tree where a run can name that rule; the unit test stands in a stub for ADR-148's class, and the real class was loaded from a saved view on ADR-148's tip at 0 calls;
 - changes nothing else; a label with no tag is read exactly as before. On the batch of 1 January's pack with WHOLE relabelled FRAMING, its output differs from the frozen scorer's only in the lines of marks 3 and 12 and the new 3L and 12m lines (the exit code can differ where marks 3 or 12 change).
 
+## Code and rules of the next batch
+
+The record values of the frozen page named the first batch's code and rules. For the next batch:
+- The code is main after the next card's merge.
+- The rules are the first batch's, plus those that the owner's card names out of: ADR-146's seven answer-recovery rules, `review-failed-parts-v1` (ADR-148), `align-contained-unmatched-v1` (ADR-149) and ADR-170's rule. Each sample's records list the rules it ran under.
+- The marks apply to whatever subset of these is merged.
+- The ideas, their hashes, the sample caps and the labelling are as before.
+
 ## Unchanged
 
-Marks 1, 2, 3b, 4 to 11 and 6b, the scoring rules and the record values stay as frozen. The process is the same: the same nine samples, two blind labellers each into its own file with hashes exchanged before either file is seen, and the third reader above for the tags of marks 12 and 12m only.
+Marks 1, 2, 3b, 4 to 11 and 6b and the scoring rules stay as frozen; the record values are as in the section above. The process is the same: the same nine samples, two blind labellers each into its own file with hashes exchanged before either file is seen, and the third reader above for the tags of marks 12 and 12m only.
 
 ## Tests
 
