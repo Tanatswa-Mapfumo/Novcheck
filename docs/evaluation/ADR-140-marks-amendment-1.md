@@ -37,7 +37,7 @@ The record values of the frozen page named the first batch's code and rules. For
 - The code is main after the next card's merge.
 - The rules are the first batch's, plus those that the owner's card names out of: ADR-146's seven answer-recovery rules, `review-failed-parts-v1` (ADR-148), `align-contained-unmatched-v1` (ADR-149) and ADR-170's rule. Each sample's records list the rules it ran under.
 - The marks apply to whatever subset of these is merged.
-- The sample cap is 20 calls and 0.80 dollars a sample (it was 15 calls). Reason: `align-contained-unmatched-v1` and ADR-170's rule can add up to four calls to a sample, and a sample cut off by its cap would count as an early end for a cause that is not the decomposition's. The batch's own limits are set on the owner's card.
+- The sample cap is 20 calls and 0.80 dollars a sample (it was 15 calls). Reason: `align-contained-unmatched-v1` and ADR-170's rule can add up to six calls to a sample (each of the two added calls can be tried three times; 12 measured at most before plus 6 is 18, under the cap), and a sample cut off by its cap would count as an early end for a cause that is not the decomposition's. The batch's own limits are set on the owner's card.
 - The ideas, their hashes and the labelling are as before.
 
 ## Unchanged
