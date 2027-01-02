@@ -453,7 +453,7 @@ async def test_a_provider_failure_on_the_re_ask_ends_the_step_as_on_every_step()
     from novelty_harness.runtime.semantic.structured import SemanticOutputValidationError
 
     idea, left, right = reference_inputs()
-    names = []
+    names, values = [], []
     with pytest.raises(SemanticOutputValidationError) as caught:
         await reconcile_reference_decompositions(
             idea,
@@ -461,13 +461,18 @@ async def test_a_provider_failure_on_the_re_ask_ends_the_step_as_on_every_step()
             right,
             CONTAINED,
             runner=SemanticRunner(PairsLLM(mode="failure")),
-            on_artifact=lambda name, _: names.append(name),
+            on_artifact=lambda name, value: (names.append(name), values.append(value)),
             plan_pairs=True,
         )
     assert caught.value.audit.validation_state == "PROVIDER_FAILURE"
+    record = values[names.index(PLAN_PAIRS_ARTIFACT)]
+    assert record.outcome == "PROVIDER_FAILURE" and len(record.named) == 1
+    assert record.decisions == ()
     # the first plan and its construction are still left, as with the rule off
     assert names.count("mcu_reconciliation_plan_v1.json") == 1
     assert names.count("mcu_reconciliation_construction_v1.json") == 1
+    # the Mac's read A10-F1: the record says the re-ask was made and what was named
+    assert names.count(PLAN_PAIRS_ARTIFACT) == 1
 
 
 @pytest.mark.asyncio
@@ -544,3 +549,41 @@ async def test_with_the_rule_a_plan_refused_for_good_keeps_its_artifact():
                 **rule,
             )
         assert "mcu_reconciliation_plan_v1.json" in names, rule
+
+
+@pytest.mark.parametrize("settled", [None, "DISTINCT", "SEPARATE_PARTS_SHARED_TEXT"])
+def test_a_part_with_an_unresolved_pair_is_not_named(settled):
+    # The Mac's read A10-F3: an unsettled pair keeps the part out; settled ones do not.
+    _, inventory, plan, _ = _setup()
+    alignment = _alignment(
+        _pair("mcu_control", "mcu_control", "RIGHT_SUBSUMES_LEFT"),
+        _pair(OTHER, "mcu_control", settled or "UNRESOLVED", confirmed=False),
+    )
+    assert len(named_pairs(alignment, inventory, plan)) == (0 if settled is None else 1)
+
+
+def test_a_joined_group_records_the_wording_it_does_not_carry():
+    # The Mac's read A10-F2: recorded beside the joined group; the check is unchanged.
+    from novelty_harness.mcu.plan_pairs import not_carried
+
+    idea, inventory, plan, data = _setup()
+    named = named_pairs(CONTAINED, inventory, plan)
+    answer = _answer(data, named)
+    check_pairs(idea, inventory, plan, answer, named)
+    (kept,) = [
+        g
+        for g in answer.plan.groups
+        if g.group_id in (named[0].left_group_id, named[0].right_group_id)
+    ]
+    dropped = {
+        m.model_dump_json()
+        for g in plan.groups
+        if g.group_id in (named[0].left_group_id, named[0].right_group_id)
+        for m in g.materials
+    } - {m.model_dump_json() for m in kept.materials}
+    assert dropped  # the right group's own wording
+    found = not_carried(plan, answer.plan, named)
+    assert {m.model_dump_json() for n in found for m in n.materials} == dropped
+    assert all(n.group_id == kept.group_id for n in found)
+    kept_apart = _answer(data, named, "KEPT_APART")
+    assert not_carried(plan, kept_apart.plan, named) == ()

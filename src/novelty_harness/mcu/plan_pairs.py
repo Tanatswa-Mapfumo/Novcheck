@@ -13,6 +13,7 @@ from novelty_harness.mcu.alignment import CONFIRMED_NOTE, DecompositionAlignment
 from novelty_harness.mcu.reference_models import (
     ContextRetentionBindingV1,
     FeatureAttachmentV1,
+    MaterialBindingV1,
     ReconciliationConstructionV1,
     ReconciliationPlanV1,
     ReferenceContract,
@@ -30,8 +31,9 @@ PLAN_PAIRS_ARTIFACT = "mcu_reconciliation_plan_pairs_v1.json"
 MAX_NAMED = 8
 SUBSUMES = ("LEFT_SUBSUMES_RIGHT", "RIGHT_SUBSUMES_LEFT")
 # Review L3: a part with any other EQUIVALENT, SUBSUMES or OVERLAPPING pair is not named
-# (the same 2 pairs are named on the measured data either way).
-_OTHER = (*SUBSUMES, "EQUIVALENT", "OVERLAPPING")
+# (the same 2 pairs are named on the measured data either way); the Mac's read A10-F3:
+# nor one with an UNRESOLVED pair (DISTINCT and SEPARATE_PARTS_SHARED_TEXT are settled).
+_OTHER = (*SUBSUMES, "EQUIVALENT", "OVERLAPPING", "UNRESOLVED")
 LEFT, RIGHT = "INDEPENDENCE_FOCUSED", "RELATIONSHIP_FOCUSED"
 
 Decision = Literal["ONE_GROUP", "KEPT_APART"]
@@ -103,15 +105,26 @@ class ReconciliationPlanPairsV1(ReferenceContract):
     pair_decisions: tuple[PairDecisionV1, ...]
 
 
+class NotCarriedV1(ReferenceContract):
+    """Material bindings (source reference or input span) of the two groups that a
+    joined group does not carry; recorded, not shown in the report."""
+
+    group_id: NonBlankText
+    materials: tuple[MaterialBindingV1, ...]
+
+
 class PlanPairsRecordV1(ReferenceContract):
     """What the rule did: the pairs named, and whether the second plan was accepted."""
 
     contract_kind: Literal["mcu-plan-pairs-v1"] = "mcu-plan-pairs-v1"
     rule: Literal["plan-named-subsumes-v1"] = RULE
     named: tuple[NamedPairV1, ...]
-    outcome: Literal["ACCEPTED", "ANSWER_REFUSED", "ANSWER_UNREADABLE"]
+    outcome: Literal["ACCEPTED", "ANSWER_REFUSED", "ANSWER_UNREADABLE", "PROVIDER_FAILURE"]
     refusal: str | None = None
     decisions: tuple[PairDecisionV1, ...] = ()
+    # The Mac's read A10-F2: for each joined group, the material bindings of the two
+    # groups that the joined group does not carry (each once), by group.
+    not_carried: tuple[NotCarriedV1, ...] = ()
 
 
 def named_pairs(
@@ -123,8 +136,8 @@ def named_pairs(
 
     A pair is named when: the alignment call confirmed it one to one; its relation is a
     SUBSUMES (never OVERLAPPING or anything else); neither part is in any other
-    EQUIVALENT, SUBSUMES or OVERLAPPING pair (so a part that holds another part, or
-    shares with one, is never named);
+    EQUIVALENT, SUBSUMES, OVERLAPPING or UNRESOLVED pair (so a part that holds another
+    part, shares with one, or is unsettled against one, is never named);
     each part's candidate is REPRESENTED in exactly one group; the two groups differ,
     each holds only its own reading's references, and no group is in two named pairs."""
     candidate = {
@@ -219,6 +232,32 @@ def pairs_context(
             text="[" + ",".join(p.model_dump_json() for p in shown) + "]",
         ),
     )
+
+
+def not_carried(
+    first: ReconciliationPlanV1, second: ReconciliationPlanV1, named: tuple[NamedPairV1, ...]
+) -> tuple[NotCarriedV1, ...]:
+    """For each joined group of an accepted second plan, the two groups' material
+    bindings it does not carry."""
+    old = {g.group_id: g for g in first.groups}
+    new = {g.group_id: g for g in second.groups}
+    found: list[NotCarriedV1] = []
+    for pair in named:
+        kept = next((g for g in (pair.left_group_id, pair.right_group_id) if g in new), None)
+        if kept is None or (pair.left_group_id in new and pair.right_group_id in new):
+            continue
+        carried = {m.model_dump_json() for m in new[kept].materials}
+        left = tuple(
+            {
+                m.model_dump_json(): m
+                for g in (pair.left_group_id, pair.right_group_id)
+                for m in old[g].materials
+                if m.model_dump_json() not in carried
+            }.values()
+        )
+        if left:
+            found.append(NotCarriedV1(group_id=kept, materials=left))
+    return tuple(found)
 
 
 def _renamed_resolution(

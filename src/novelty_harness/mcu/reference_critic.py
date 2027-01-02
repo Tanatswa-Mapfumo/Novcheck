@@ -600,6 +600,7 @@ async def _plan_pairs(
         ReconciliationPlanPairsV1,
         check_pairs,
         named_pairs,
+        not_carried,
         pairs_context,
     )
 
@@ -621,6 +622,9 @@ async def _plan_pairs(
         # provider failure (budget, credential reflection, time limit, transport) ends
         # the run as on every step (the separate review, H1).
         if error.audit.validation_state != "INVALID":
+            # The Mac's read A10-F1: the record says the re-ask was made and what was
+            # named, then the step ends as on every step.
+            emit(PLAN_PAIRS_ARTIFACT, PlanPairsRecordV1(named=named, outcome="PROVIDER_FAILURE"))
             raise
         emit(PLAN_PAIRS_ARTIFACT, PlanPairsRecordV1(named=named, outcome="ANSWER_UNREADABLE"))
         return plan, construction
@@ -637,7 +641,12 @@ async def _plan_pairs(
         return plan, construction
     emit(
         PLAN_PAIRS_ARTIFACT,
-        PlanPairsRecordV1(named=named, outcome="ACCEPTED", decisions=answer.pair_decisions),
+        PlanPairsRecordV1(
+            named=named,
+            outcome="ACCEPTED",
+            decisions=answer.pair_decisions,
+            not_carried=not_carried(plan, answer.plan, named),
+        ),
     )
     return answer.plan, second
 
