@@ -449,11 +449,25 @@ def test_the_rule_is_known_everywhere_and_needs_call_confirmed_v2():
 @pytest.mark.asyncio
 async def test_a_provider_failure_on_the_re_ask_ends_the_step_as_on_every_step():
     # Review H1: only an unreadable answer leaves the first plan standing.
+    from novelty_harness.mcu.reference_critic import reconcile_reference_decompositions
     from novelty_harness.runtime.semantic.structured import SemanticOutputValidationError
 
+    idea, left, right = reference_inputs()
+    names = []
     with pytest.raises(SemanticOutputValidationError) as caught:
-        await _reconcile(PairsLLM(mode="failure"), plan_pairs=True)
+        await reconcile_reference_decompositions(
+            idea,
+            left,
+            right,
+            CONTAINED,
+            runner=SemanticRunner(PairsLLM(mode="failure")),
+            on_artifact=lambda name, _: names.append(name),
+            plan_pairs=True,
+        )
     assert caught.value.audit.validation_state == "PROVIDER_FAILURE"
+    # the first plan and its construction are still left, as with the rule off
+    assert names.count("mcu_reconciliation_plan_v1.json") == 1
+    assert names.count("mcu_reconciliation_construction_v1.json") == 1
 
 
 @pytest.mark.asyncio

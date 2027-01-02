@@ -466,9 +466,16 @@ async def reconcile_reference_decompositions(
         raise
     if plan_pairs:  # ADR-170 (research rule plan-named-subsumes-v1)
         first = plan
-        plan, construction = await _plan_pairs(
-            runner, idea, inventory, alignment, plan, construction, emit
-        )
+        try:
+            plan, construction = await _plan_pairs(
+                runner, idea, inventory, alignment, plan, construction, emit
+            )
+        except Exception:
+            # Review of the fixes: a step that ends on the re-ask (a provider failure)
+            # still leaves the first plan and its construction, as with the rule off.
+            emit("mcu_reconciliation_plan_v1.json", first)
+            emit("mcu_reconciliation_construction_v1.json", construction)
+            raise
         if plan is not first:
             emit("mcu_reconciliation_plan_v1.before-pairs.json", first)
         emit("mcu_reconciliation_plan_v1.json", plan)
