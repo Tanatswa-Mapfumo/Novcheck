@@ -98,9 +98,17 @@ def test_verdict_facts_are_read_from_the_lists():
         ]
     }
     assert listed_verdict_facts(data) == [
-        ("REMOVAL", True, "MATERIAL"),
-        ("MERGE", False, "MATERIAL"),
-        ("SPECIFICITY", None, "MATERIAL"),
+        ("REMOVAL", True, "MATERIAL listing []"),
+        ("MERGE", False, 'MATERIAL listing ["mcu_a"]'),
+        ("SPECIFICITY", None, "MATERIAL listing []"),
+    ]
+    # the Mac's read A8: with the construction's parts known, only parts are pinned,
+    # and a lone id that is no part gets its own mark
+    known = frozenset({"mcu_b"})
+    assert [f[2] for f in listed_verdict_facts(data, known)] == [
+        "MATERIAL listing []",
+        "MATERIAL listing one id that is no part",
+        "MATERIAL listing []",
     ]
     assert listed_verdict_facts({"structural_tests": []}) is None
     for broken in (
@@ -312,3 +320,158 @@ async def test_a_lone_wrong_id_may_be_replaced_but_not_dropped(tmp_path):
     with pytest.raises(ValueError) as caught:  # failed to passed is a verdict change
         await _reconcile(provider, alpha(provider, tmp_path / "b"), review_lists=True)
     assert str(caught.value) == reask().VERDICT_CHANGED
+
+
+# ---- the Mac's read A8 ---------------------------------------------------------------
+
+
+def _guarded(provider, path):
+    from novelty_harness.web.semantic import AlphaSemanticRunner
+
+    return AlphaSemanticRunner(provider, recovery_dir=path, step_guards=True)
+
+
+def _schema_fault(listed_of):
+    """A lists answer with REMOVAL listing ``listed_of(parts)`` and a field the schema
+    refuses (a readable schema fault)."""
+
+    def change(data):
+        parts = sorted(data["structural_tests"][0]["mcu_ids"])
+        to_lists(data)
+        data["test_lists"][0]["removable_without_loss_mcu_ids"] = listed_of(parts)
+        data["not_a_field"] = True
+
+    return change
+
+
+def _answer(listed_of):
+    def change(data):
+        parts = sorted(data["structural_tests"][0]["mcu_ids"])
+        to_lists(data)
+        data["test_lists"][0]["removable_without_loss_mcu_ids"] = listed_of(parts)
+
+    return change
+
+
+@pytest.mark.asyncio
+async def test_a_schema_reask_may_not_move_a_failed_test_onto_other_parts(tmp_path):
+    # A8-F1 (the Mac's probe): a schema fault, then REMOVAL's part moved from A to B.
+    provider = ReferenceLLM(
+        review_change=review_sequence(_schema_fault(lambda p: [p[0]]), _answer(lambda p: [p[1]]))
+    )
+    with pytest.raises(ValueError):
+        await _reconcile(provider, _guarded(provider, tmp_path), review_lists=True)
+    assert len(calls(provider, "review_mcu_structure")) == 2
+    # the same part kept is accepted
+    provider = ReferenceLLM(
+        review_change=review_sequence(_schema_fault(lambda p: [p[0]]), _answer(lambda p: [p[0]]))
+    )
+    result, _ = await _reconcile(provider, _guarded(provider, tmp_path / "kept"), review_lists=True)
+    removal = next(t for t in result.structural_tests if t.test_name == "REMOVAL")
+    assert removal.passed is False and len(removal.mcu_ids) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_lone_wrong_id_is_replaced_by_one_part_only(tmp_path):
+    # A8-F2: exactly one listed id may be replaced by exactly one part.
+    one = _answer(lambda p: ["mcu_zz_no_part"])
+    provider = ReferenceLLM(review_change=review_sequence(one, _answer(lambda p: p[:2])))
+    with pytest.raises(ValueError) as caught:
+        await _reconcile(provider, alpha(provider, tmp_path / "a"), review_lists=True)
+    assert str(caught.value) == reask().VERDICT_CHANGED
+    two = _answer(lambda p: ["mcu_zz_no_part", "mcu_zy_no_part"])
+    provider = ReferenceLLM(review_change=review_sequence(two, _answer(lambda p: p[:2])))
+    with pytest.raises(ValueError) as caught:  # the Mac's probe
+        await _reconcile(provider, alpha(provider, tmp_path / "b"), review_lists=True)
+    assert str(caught.value) == reask().VERDICT_CHANGED
+    # across a schema re-ask too, one for one is accepted and two for two is not
+    provider = ReferenceLLM(
+        review_change=review_sequence(
+            _schema_fault(lambda p: ["mcu_zz_no_part"]), _answer(lambda p: [p[1]])
+        )
+    )
+    result, _ = await _reconcile(provider, _guarded(provider, tmp_path / "c"), review_lists=True)
+    removal = next(t for t in result.structural_tests if t.test_name == "REMOVAL")
+    assert removal.passed is False and len(removal.mcu_ids) == 1
+    provider = ReferenceLLM(
+        review_change=review_sequence(
+            _schema_fault(lambda p: ["mcu_zz_no_part", "mcu_zy_no_part"]),
+            _answer(lambda p: p[:2]),
+        )
+    )
+    with pytest.raises(ValueError):
+        await _reconcile(provider, _guarded(provider, tmp_path / "d"), review_lists=True)
+
+
+def test_the_lone_mark_matches_exactly_one_part_and_a_replacing_part_is_pinned():
+    from novelty_harness.mcu.review_lists import (
+        LONE_WRONG_ID,
+        listed_verdicts_kept,
+        merge_listed_verdicts,
+    )
+
+    lone = ("REMOVAL", False, "MATERIAL" + LONE_WRONG_ID)
+    one_a = ("REMOVAL", False, 'MATERIAL listing ["mcu_a"]')
+    one_b = ("REMOVAL", False, 'MATERIAL listing ["mcu_b"]')
+    two = ("REMOVAL", False, 'MATERIAL listing ["mcu_a", "mcu_b"]')
+    warned = ("REMOVAL", False, 'WARNING listing ["mcu_a"]')
+    assert listed_verdicts_kept([lone], [one_a])
+    assert not listed_verdicts_kept([lone], [two])
+    assert not listed_verdicts_kept([lone], [warned])
+    assert not listed_verdicts_kept([lone], [("REMOVAL", False, "MATERIAL listing []")])
+    pinned: dict = {}
+    assert merge_listed_verdicts(pinned, [lone]) and merge_listed_verdicts(pinned, [one_a])
+    assert not merge_listed_verdicts(pinned, [one_b])  # the replacing part is pinned
+    # never the reverse (review of the A8 fix): a listed part may not become a wrong id
+    assert not listed_verdicts_kept([one_a], [lone])
+    assert not merge_listed_verdicts(pinned, [lone]) and pinned["REMOVAL"] == one_a[1:]
+
+
+@pytest.mark.asyncio
+async def test_an_answer_whose_lists_cannot_be_read_is_recorded_as_unpinned(tmp_path):
+    def shapeless(data):
+        to_lists(data)
+        data["test_lists"] = "not a list"
+
+    provider = ReferenceLLM(review_change=review_sequence(shapeless, to_lists))
+    await _reconcile(provider, _guarded(provider, tmp_path), review_lists=True)
+    [first] = rows(tmp_path)
+    assert first["review_lists_unpinned"] is True
+    # off, the row is as before
+    plain = ReferenceLLM(review_change=review_sequence(lambda d: d.update(structural_tests=1)))
+    await _reconcile(plain, _guarded(plain, tmp_path / "off"))
+    assert all("review_lists_unpinned" not in r for r in rows(tmp_path / "off"))
+
+
+@pytest.mark.asyncio
+async def test_a_listed_part_may_not_be_swapped_for_a_wrong_id(tmp_path):
+    # Review of the A8 fix (high): the one-for-one exception works forwards only.
+    provider = ReferenceLLM(
+        review_change=review_sequence(
+            unsupported_one(),
+            _answer(lambda p: ["mcu_zz_no_part"]),
+        )
+    )
+    with pytest.raises(ValueError) as caught:
+        await _reconcile(provider, alpha(provider, tmp_path / "a"), review_lists=True)
+    assert str(caught.value) == reask().VERDICT_CHANGED
+    provider = ReferenceLLM(
+        review_change=review_sequence(
+            _schema_fault(lambda p: [p[0]]), _answer(lambda p: ["mcu_zz_no_part"])
+        )
+    )
+    with pytest.raises(ValueError):
+        await _reconcile(provider, _guarded(provider, tmp_path / "b"), review_lists=True)
+
+
+def unsupported_one():
+    """REMOVAL lists one part and every support is removed (a validator re-ask)."""
+
+    def change(data):
+        parts = sorted(data["structural_tests"][0]["mcu_ids"])
+        to_lists(data)
+        data["test_lists"][0]["removable_without_loss_mcu_ids"] = [parts[0]]
+        for t in data["test_lists"]:
+            t["source_support"] = []
+
+    return change
