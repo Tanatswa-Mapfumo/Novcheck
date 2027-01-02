@@ -82,3 +82,22 @@ def test_all_faults_needs_the_baseline_shown():
     both = "reask-all-faults-v1,reask-baseline-shown-v1"
     assert AlphaSettings(**base, answer_recovery=both).answer_recovery_names
     assert AlphaSettings(**base, answer_recovery="reask-baseline-shown-v1").answer_recovery_names
+
+
+def test_the_kit_refuses_all_faults_without_the_baseline_before_any_file(tmp_path):
+    # ADR-146, the Mac's read W2, F2, mirrored in the kit (the separate review).
+    with pytest.raises(ValueError, match="needs reask-baseline-shown-v1"):
+        live_smoke.overrides(33, 5400, answer_recovery=("reask-all-faults-v1",))
+    both = ("reask-all-faults-v1", "reask-baseline-shown-v1")
+    assert live_smoke.overrides(33, 5400, answer_recovery=both)[live_smoke.ANSWER_RECOVERY_KEY]
+    assert live_smoke._recovery_conflict(["reask-all-faults-v1"])
+    assert not live_smoke._recovery_conflict(list(both))
+    assert not live_smoke._recovery_conflict(["reask-baseline-shown-v1"])
+
+
+def test_the_preflight_refuses_all_faults_alone(tmp_path):
+    with pytest.raises(ValueError, match="needs reask-baseline-shown-v1"):
+        live_smoke.preflight(namespace(tmp_path, answer_recovery=["reask-all-faults-v1"]))
+    both = ["reask-all-faults-v1", "reask-baseline-shown-v1"]
+    checks, _ = live_smoke.preflight(namespace(tmp_path, answer_recovery=both))
+    assert by_name(checks)["answer_recovery"].ok

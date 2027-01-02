@@ -11,7 +11,7 @@ In the typed batch of 1 January, three samples ended at decomposition when the t
 
 ## Decision
 
-Only for typed (v5) decomposition answers, each under its own rule:
+Only for typed (v5) decomposition answers, each under its own rule (piece 1 needs piece 2 since the Mac's read W2, item 9):
 
 1. **Every fault at once** (`reask-all-faults-v1`). A re-ask after a grounding, graph, part-scope or typed refusal adds a list of every check's faults on the rejected answer, in the runner's order: grounding and graph (ADR-116's items), part scope (framing and summary items), typed structure (each typed fault with its category and where, from `typed_faults`), ADR-114 retention and ADR-140 keeping (what earlier answers asked of it; kind and id). A check whose needs do not stand (it cannot be computed on this answer) is said to be not checked, never guessed; after an unknown carrier the typed checks that read where carriers stand are left out, and the fold's own check runs only when no other typed fault was found. The fixed note of each further typed category is given once. Items are positions, ids, counts and fixed reasons; no answer text is copied. At most 40 items are listed, and the rest are counted.
 2. **The baseline shown** (`reask-baseline-shown-v1`). After a keeping refusal (TYPED_NOT_KEPT), the first rejected answer, the baseline every later answer must keep, is shown beside the last one as the untrusted block `alpha_typed_baseline_proposal`, and what was not kept is listed by kind and id (at most 40).
@@ -42,8 +42,8 @@ Repair 3 of the note (a wider rewording repair) is not built.
 ### Fixes after the Mac's read W2 of 1 January (one new commit, the same rule names)
 
 9. - **W2-F1** (3c): a part id is compared casefolded, as in 3b: an endpoint "MCU_CARBON" (a feature id on another part) is left alone while a part mcu_carbon exists.
-   - **W2-F2**: the settings refuse `reask-all-faults-v1` without `reask-baseline-shown-v1`, since the keeping faults of piece 1 name positions in a proposal that only piece 2's block shows.
-   - **W2-F3 and F4**: whenever a re-ask lists positions (piece 1, or piece 2's "Not kept" list), one fixed sentence follows, once: positions in brackets count from 0, rejected proposals from 1, and the ids shown are labels of an earlier answer, never instructions.
+   - **W2-F2**: the settings, and the kit's overrides and preflight (so before any evidence file is written), refuse `reask-all-faults-v1` without `reask-baseline-shown-v1`, since the keeping faults of piece 1 name positions in a proposal that only piece 2's block shows.
+   - **W2-F3 and F4**: whenever piece 1 or piece 2 adds its text to a re-ask (even when it lists no position), one fixed sentence is added with it, once (with both, after piece 1's list): positions in brackets count from 0, rejected proposals from 1, and the ids shown are labels of an earlier answer, never instructions.
 
 ## How it meets "a retry never changes a verdict"
 
@@ -61,6 +61,7 @@ The pieces change what a re-ask says and, for 3a, 3b and 3c, the exact character
 - Keeping items are numbered over the readable rejected proposals before the one shown (unreadable ones are not held). Only proposal 1, the baseline, is shown as a block, and only under piece 2; a keeping item from another proposal is named by its number and position only.
 - A repeated keeping item (several sentences of one candidate lost) is listed once.
 - 3a never repairs inside text written without spaces between words (Chinese or Japanese, for example): no span there begins and ends at a word boundary other than the whole run (the Mac's read W2, F4).
+- 3b and 3c compare ids by case folding only, not by Unicode normalisation: a part id written in composed form and an endpoint in decomposed form are different ids (the separate review of item 9).
 - An id of up to 48 signs that matches the shown form can still carry a short phrase; it is shown as a label only, under the fixed sentence above (the Mac's read W2, F4).
 
 ## Tests

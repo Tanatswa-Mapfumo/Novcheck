@@ -284,6 +284,12 @@ def validate_search_review_permission(value: str) -> None:
         raise ValueError(f"search review failure permission must match {PERMISSION_ID_PATTERN}")
 
 
+def _recovery_conflict(rules: tuple[str, ...] | list[str]) -> bool:
+    """ADR-146, the Mac's read W2, F2 (the settings' own check, mirrored before any file
+    is written): piece 1 names positions that only piece 2's block shows."""
+    return "reask-all-faults-v1" in rules and "reask-baseline-shown-v1" not in rules
+
+
 def overrides(
     cap: int,
     deadline: int,
@@ -385,6 +391,8 @@ def overrides(
     if answer_recovery:  # ADR-139
         if not set(answer_recovery) <= set(ANSWER_RECOVERY_RULES):
             raise ValueError(f"answer recovery rules must be in {ANSWER_RECOVERY_RULES}")
+        if _recovery_conflict(answer_recovery):
+            raise ValueError("answer recovery: reask-all-faults-v1 needs reask-baseline-shown-v1")
         values[ANSWER_RECOVERY_KEY] = ",".join(sorted(set(answer_recovery)))
     if copy_with_text:  # ADR-154; absent by default
         values["NOVCHECK_ALPHA_COPY_WITH_TEXT"] = "true"
@@ -997,8 +1005,14 @@ def preflight(
         checks.append(
             Check(
                 "answer_recovery",
-                set(recovery) <= set(ANSWER_RECOVERY_RULES),
-                "answer recovery rules: " + ", ".join(sorted(set(recovery))),
+                set(recovery) <= set(ANSWER_RECOVERY_RULES) and not _recovery_conflict(recovery),
+                "answer recovery rules: "
+                + ", ".join(sorted(set(recovery)))
+                + (
+                    " (reask-all-faults-v1 needs reask-baseline-shown-v1)"
+                    if _recovery_conflict(recovery)
+                    else ""
+                ),
             )
         )
         if "call-time-limit-v1" in recovery:  # ADR-145: checked before any paid call
