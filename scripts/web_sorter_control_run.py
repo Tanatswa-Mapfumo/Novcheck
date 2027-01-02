@@ -13,14 +13,17 @@ else: at most six model calls and 0.40 dollars. It goes through the code a run w
 Every gate of ``final_stage_probe.py`` applies: the record names the card, the calls, the
 dollars, the prices and the ledger state; a permission is used once; no peak hours; each
 call is in the live kit's ledger before it is sent; no call is sent that could pass the
-ceiling at its worst price. ``packet_digest`` in the record covers the frozen control, this
-file and the first request to the letter, with the model and its settings. If the control
-is not the frozen one, nothing is sent.
+ceiling at its worst price, for which the request's own size is taken and not the gates'
+180,000 tokens. ``packet_digest`` in the record covers the frozen control, this file, the
+code that reads the answers and guards the money, and the first request to the letter, with
+the model and its settings. If the control is not the frozen one, nothing is sent.
 
 The raw answers are kept as ``run-1.json`` to ``run-3.json``, in the form that
 ``web_sorter_control.py score`` reads, so anyone can score them again. The answer is
 ``passed``: true, false, or null for "cannot tell", when the service and not the sorter
-left a run without its answers. There are no resends, and it never starts a fourth run.
+left a run without its answers, or another model answered. The transport resends nothing; a
+run's second call repeats the whole request when the first gave nothing. There is never a
+fourth run.
 """
 
 from __future__ import annotations
@@ -31,6 +34,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import sys
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
@@ -43,9 +47,12 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:  # run as a file
     sys.path.insert(0, str(ROOT))
 
-from novelty_harness.ports.llm import LLMProvider  # noqa: E402
+from novelty_harness.ports.llm import UnreadableAnswer  # noqa: E402
 from novelty_harness.ports.models import LLMCallConfig, StructuredResult  # noqa: E402
-from novelty_harness.providers.deepseek import DeepSeekObservation, DeepSeekProvider  # noqa: E402
+from novelty_harness.providers.deepseek import (  # noqa: E402
+    DeepSeekObservation,
+    DeepSeekProvider,
+)
 from novelty_harness.research.web_sorting import Sorted, sort_pages  # noqa: E402
 from novelty_harness.runtime.semantic.structured import SemanticRunner  # noqa: E402
 from scripts import final_stage_probe as fsp  # noqa: E402
@@ -65,14 +72,24 @@ SETTINGS = LLMCallConfig(
     metadata={"deepseek_thinking": "enabled", "deepseek_reasoning_effort": "low"},
 )
 LIMITS = fsp.ApprovalLimits(KIND, MAX_CALLS, MAX_USD)
-# The model answered, but not in a readable form: that is the sorter's fault.
-THE_MODELS_OWN = "DEEPSEEK_INVALID_RESPONSE"
+# An answer that the model finished, or wrote too long, but that cannot be read is the
+# sorter's fault. With any other ending the same code speaks of the service.
+UNREADABLE = "DEEPSEEK_INVALID_RESPONSE"
+THE_MODELS_ENDINGS = frozenset({"stop", "length"})
+# What decides the result beside the frozen control and this file.
+READ_BY = (
+    "src/novelty_harness/providers/deepseek.py",
+    "src/novelty_harness/runtime/semantic/structured.py",
+    "scripts/final_stage_probe.py",
+    "scripts/live_smoke.py",
+)
 
 
 def provider_for(
     client: httpx.AsyncClient,
     key: str,
     on_observation: Callable[[DeepSeekObservation], None] | None = None,
+    on_unreadable: Callable[[UnreadableAnswer], None] | None = None,
 ) -> DeepSeekProvider:
     return DeepSeekProvider(
         client,
@@ -81,6 +98,7 @@ def provider_for(
         max_calls=MAX_CALLS,
         max_output_tokens=live_smoke.MAX_OUTPUT_TOKENS,
         on_observation=on_observation,
+        on_unreadable=on_unreadable,
     )
 
 
@@ -102,11 +120,12 @@ def first_request() -> bytes:
 
 
 def packet_digest() -> str:
-    """Of the frozen control, the first request, and this file."""
+    """Of the frozen control, the first request, this file and what reads the answers."""
     found = control.digest()
     if found != FROZEN:
         raise fsp.ProbeRefused(f"the control is not the frozen one: {found}")
-    parts = (found.encode(), first_request(), Path(__file__).read_bytes())
+    files = (Path(__file__), *(ROOT / name for name in READ_BY))
+    parts = (found.encode(), first_request(), *(f.read_bytes() for f in files))
     return hashlib.sha256(b"\0".join(hashlib.sha256(p).digest() for p in parts)).hexdigest()
 
 
@@ -137,10 +156,12 @@ def template(jobs_dir: Path, overall_cap: int) -> dict[str, Any]:
 class Keeping:
     """Passes every call on and keeps its answer, or null for one that gave none."""
 
-    def __init__(self, inner: LLMProvider, path: Path) -> None:
+    def __init__(self, inner: DeepSeekProvider, path: Path) -> None:
         self.inner, self.path = inner, path
         self.answers: list[Any] = []
         self.failures: list[str] = []
+        self.service: list[str] = []  # the failures that are not the sorter's
+        self.models: set[str] = set()  # who gave the answers that count
 
     @property
     def name(self) -> str:
@@ -150,34 +171,47 @@ class Keeping:
         result = await self.inner.generate_structured(**call)
         failed = result.call.failure_code
         self.answers.append(None if failed else result.data)
+        ending = self.inner.diagnostics[-1].finish_reason
         if failed:
             self.failures.append(failed)
+        if failed and (failed != UNREADABLE or ending not in THE_MODELS_ENDINGS):
+            self.service.append(failed)
+        else:
+            self.models.add(result.call.provider_version or "unknown")
         live_smoke.dump(self.path, self.answers)
         return result
 
 
-def judged(kept: Keeping, live: Sorted) -> dict[str, Any]:
-    """One run against the frozen marks. What was sorted live and what the kept answers give
-    must be the same, or the score would speak of something else."""
+def judged(kept: Keeping, live: Sorted | None) -> dict[str, Any]:
+    """One run against the frozen marks; ``live`` is None for a run that the time cut off.
+    What was sorted live and what the kept answers give must be the same, or the score would
+    speak of something else. "Cannot tell" only where the service's fault, or the time, left
+    open what could still have made it a pass."""
     replayed = control.replay(kept.answers)
     score = control.score(replayed)
-    service = [f for f in kept.failures if f != THE_MODELS_OWN]
-    if live.broke_off is not None:
-        service.append(live.broke_off)
-    passed: bool | None = score["passed"]
-    if live.pairs != replayed.pairs:
+    broke_off = live.broke_off if live is not None else "TimeoutError"
+    fits = {(p["address"], t) for p in control.control()["pages"] for t in p["fits"]}
+    address = {p.ref: p.address for p in replayed.pages}
+    still_open = sum(
+        p.relation == "UNANSWERED" and (address[p.page], p.target_id) in fits
+        for p in replayed.pairs
+    )
+    wrong = score["wrong_pages"] or score["wrong_names"] or score["wrong_makers"]
+    same = live is None or live.pairs == replayed.pairs
+    passed: bool | None = score["passed"] and live is not None
+    if not same or kept.models - {live_smoke.MODEL}:
         passed = None
-    elif (
-        not passed
-        and service
-        and not (score["wrong_pages"] or score["wrong_names"] or score["wrong_makers"])
-    ):
-        passed = None  # what is missing may be the service's fault
+    elif not passed and (kept.service or broke_off is not None):
+        if not wrong and score["right_pages"] + still_open >= control.LEAST_RIGHT:
+            passed = None
     return score | {
         "passed": passed,
-        "same_when_replayed": live.pairs == replayed.pairs,
+        "same_when_replayed": same,
+        "calls": live.calls if live is not None else len(kept.answers),
+        "answered_by": sorted(kept.models),
         "failed_calls": kept.failures,
-        "broke_off": live.broke_off,
+        "of_these_the_services": kept.service,
+        "broke_off": broke_off,
     }
 
 
@@ -196,7 +230,8 @@ async def three_runs(
     guard: Callable[[httpx.Request], None],
     observed: Callable[[DeepSeekObservation], None],
     transport: httpx.AsyncBaseTransport | None,
-    done: list[tuple[Keeping, Sorted]],
+    unreadable: Callable[[UnreadableAnswer], None],
+    done: list[tuple[Keeping, Sorted | None]],
 ) -> None:
     async def gate(request: httpx.Request) -> None:
         guard(request)  # the ceilings and the ledger's row, before anything is sent
@@ -207,11 +242,12 @@ async def three_runs(
         timeout=httpx.Timeout(fsp.CALL_TIMEOUT.total_seconds(), connect=30.0),
         event_hooks={"request": [gate]},
     ) as client:
-        provider = provider_for(client, key, observed)
+        provider = provider_for(client, key, observed, unreadable)
         for number in range(1, control.RUNS + 1):
             kept = Keeping(provider, folder / f"run-{number}.json")
+            done.append((kept, None))  # so that a run cut off by the time is judged too
             live = await sort_pages(SemanticRunner(kept, config=SETTINGS), *control.asked())
-            done.append((kept, live))
+            done[-1] = (kept, live)
             if live.broke_off is not None or not any(kept.answers):
                 break  # a ceiling, or a service that does not answer: the next would fail too
 
@@ -250,6 +286,8 @@ def run(
         if approved(locked=True) != first:
             raise fsp.ProbeRefused("the approval record changed")
         key = (read_key or fsp._read_key)(args.config)  # pyright: ignore[reportPrivateUsage]
+        if re.fullmatch(r"[!-~]+", key) is None:  # seen before the permission is used
+            raise fsp.ProbeRefused("the key is empty or not one plain word")
         started = now or datetime.now(UTC)
         folder = fsp.next_probe_dir(args.evidence_root, started.strftime("%Y%m%d"))
         folder.mkdir(parents=True, mode=0o700)
@@ -274,9 +312,9 @@ def run(
             ends_at=started + timedelta(seconds=DEADLINE_SECONDS),
             clock=(lambda: now) if now is not None else (lambda: datetime.now(UTC)),
         )
-        from novelty_harness.web.assessment import LiveUsageJournal
+        from novelty_harness.web.assessment import LiveUsageJournal, UnreadableAnswerJournal
 
-        done: list[tuple[Keeping, Sorted]] = []
+        done: list[tuple[Keeping, Sorted | None]] = []
         stop: str | None = None
         try:
             asyncio.run(
@@ -286,6 +324,7 @@ def run(
                         key=key,
                         guard=ledger,
                         observed=LiveUsageJournal(ledger_dir / "model-usage-live.jsonl"),
+                        unreadable=UnreadableAnswerJournal(folder / "unreadable.jsonl"),
                         transport=transport,
                         done=done,
                     ),
