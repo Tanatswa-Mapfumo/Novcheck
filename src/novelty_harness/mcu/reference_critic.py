@@ -434,25 +434,36 @@ async def reconcile_reference_decompositions(
     # whether a second plan replaces it (a rejected first proposal is emitted as before).
     plan_sink = emitter("mcu_reconciliation_plan_v1.json")
 
+    held: list[ReconciliationPlanV1] = []
+
     def held_plan(value: ReconciliationPlanV1, final: bool) -> None:
-        if not final:
+        if final:
+            held.append(value)
+        else:
             plan_sink(value, final)
 
     # ADR-053: the constructor and validator stay the only judges; one re-ask each.
-    plan, construction = await run_with_reask(
-        runner,
-        _PLAN_SPEC,
-        REFERENCE_PLAN_INSTRUCTION,
-        reference_plan_context(inventory, alignment_json=alignment.model_dump_json()),
-        check=lambda proposal: construct_reconciliation(idea, inventory, proposal),
-        notes=PLAN_NOTES,
-        judge="constructor",
-        on_proposal=held_plan if plan_pairs else emitter("mcu_reconciliation_plan_v1.json"),
-        # ADR-074: the plan items at fault, by position or inventory reference ID.
-        detail=lambda proposal, message: describe_faults(
-            plan_faults(message, idea, inventory, proposal), PLAN_FAULT_RULE
-        ),
-    )
+    try:
+        plan, construction = await run_with_reask(
+            runner,
+            _PLAN_SPEC,
+            REFERENCE_PLAN_INSTRUCTION,
+            reference_plan_context(inventory, alignment_json=alignment.model_dump_json()),
+            check=lambda proposal: construct_reconciliation(idea, inventory, proposal),
+            notes=PLAN_NOTES,
+            judge="constructor",
+            on_proposal=held_plan if plan_pairs else plan_sink,
+            # ADR-074: the plan items at fault, by position or inventory reference ID.
+            detail=lambda proposal, message: describe_faults(
+                plan_faults(message, idea, inventory, proposal), PLAN_FAULT_RULE
+            ),
+        )
+    except Exception:
+        # ADR-170, review M1: a final proposal refused for good keeps its artifact
+        # (nothing is held with the rule off).
+        for value in held:
+            plan_sink(value, True)
+        raise
     if plan_pairs:  # ADR-170 (research rule plan-named-subsumes-v1)
         first = plan
         plan, construction = await _plan_pairs(
@@ -532,7 +543,12 @@ async def _plan_pairs(
             REFERENCE_PLAN_INSTRUCTION + "\n" + PLAN_PAIRS_INSTRUCTION,
             pairs_context(base, plan, named),
         )
-    except SemanticOutputValidationError:
+    except SemanticOutputValidationError as error:
+        # Only an answer that could not be read leaves the first plan standing; a
+        # provider failure (budget, credential reflection, time limit, transport) ends
+        # the run as on every step (the separate review, H1).
+        if error.audit.validation_state != "INVALID":
+            raise
         emit(PLAN_PAIRS_ARTIFACT, PlanPairsRecordV1(named=named, outcome="ANSWER_UNREADABLE"))
         return plan, construction
     try:
@@ -542,15 +558,6 @@ async def _plan_pairs(
             named=named,
             outcome="ANSWER_REFUSED",
             refusal=str(refused),
-            decisions=answer.pair_decisions,
-        )
-        emit(PLAN_PAIRS_ARTIFACT, record)
-        return plan, construction
-    except ValueError:  # the constructor's own refusal of the second plan
-        record = PlanPairsRecordV1(
-            named=named,
-            outcome="ANSWER_REFUSED",
-            refusal="the constructor refuses the new plan",
             decisions=answer.pair_decisions,
         )
         emit(PLAN_PAIRS_ARTIFACT, record)

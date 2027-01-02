@@ -14,21 +14,22 @@ With the rule selected, once the reference plan is accepted and constructed, the
 
 - the alignment call confirmed one to one (ADR-120's confirmation note);
 - is LEFT_SUBSUMES_RIGHT or RIGHT_SUBSUMES_LEFT (never OVERLAPPING, EQUIVALENT or any other relation);
-- has no other EQUIVALENT or SUBSUMES pair on either part (so a part that holds another part is never named);
+- has no other EQUIVALENT, SUBSUMES or OVERLAPPING pair on either part (so a part that holds another part, or shares with one, is never named; on the measured data this names the same 2 pairs as without OVERLAPPING);
 - has each part's candidate REPRESENTED in exactly one group, the two groups different, each holding only its own reading's references, and neither group in another named pair.
 
-At most 8 pairs are named. A pair is named by the inventory reference ids (made by the code), the part and group ids in their shown form only (`^[a-z][a-z0-9_]{0,47}$`, else "(id not shown)", as ADR-146's W-F2), the relation and the two groups. No pair to name: no call, no record, and everything is as with the rule off.
+At most 8 pairs are named. A pair is named by the inventory reference ids (made by the code), the part and group ids in their shown form only (`^[a-z][a-z0-9_]{0,47}$`, else "(id not shown)", as ADR-146's W-F2), the relation and the two groups. The first plan itself is shown only as the untrusted block `accepted_plan`. No pair to name: no call, no record, and everything is as with the rule off.
 
 The re-ask is the plan task with its own answer version (`mcu-reference-plan-pairs-v1`): the first plan is shown as an untrusted block, and the plan returns the whole plan again plus one decision per named pair: ONE_GROUP (reason SAME_PART_ONE_READING_MORE_DETAILED) or KEPT_APART (DIFFERENT_ROLE_IN_THE_IDEA, ONE_HOLDS_A_FURTHER_PART or SUPPORT_NAMES_DIFFERENT_THINGS). The code never merges anything.
 
 The second plan is accepted only if:
 - it gives exactly one decision per named pair, with a reason of that decision's list;
 - each ONE_GROUP pair's two candidates resolve to one of the pair's two groups, and the other group is gone;
+- the groups and resolutions keep their order (the order of the targets), the removed group left out;
 - once each removed group id is read as the kept one, every other group, every resolution (the two named candidates' reason text aside), every feature, edge and material route, every context binding and attachment, and the disagreement texts are unchanged. So nothing routed to either group is lost;
 - the joined group's label and materials come only from the two groups and keep every material field either had;
 - the constructor accepts it, as any plan.
 
-Otherwise the first plan stands. The outcome is recorded in `mcu_reconciliation_plan_pairs_v1.json`: the pairs named, ACCEPTED, ANSWER_REFUSED (with a fixed reason) or ANSWER_UNREADABLE, and the decisions. When a second plan is accepted, the first is kept as `mcu_reconciliation_plan_v1.before-pairs.json` and the second is the plan of record. The structural review then reviews the plan of record as today.
+Otherwise the first plan stands. A provider failure on the re-ask (budget, credential reflection, time limit, transport) ends the step as on every step; only an answer that cannot be read, or one refused by these checks, leaves the first plan standing. If the first plan step itself fails, its proposals keep their artifacts as with the rule off. The outcome is recorded in `mcu_reconciliation_plan_pairs_v1.json`: the pairs named, ACCEPTED, ANSWER_REFUSED (with a fixed reason) or ANSWER_UNREADABLE, and the decisions. When a second plan is accepted, the first is kept as `mcu_reconciliation_plan_v1.before-pairs.json` and the second is the plan of record. The structural review then reviews the plan of record as today.
 
 ## Measure at 0 calls (gold runs 15 to 17, alignment replayed from the saved call under call-confirmed-v2 with the saved plan; the pack of 1 January, saved alignment and plan)
 
@@ -42,11 +43,12 @@ So on this data the rule can take at most one target off in two runs, and only b
 
 ## Limits
 
-- One more call when a pair is named. It is the plan task, so the runner's own schema recovery applies to it as to every step; a refused or unreadable answer costs that call and changes nothing.
+- ONE re-ask is one request to the plan, asked once; the web runner's own schema and grounding recovery applies to it as to every step, so it can spend up to 3 calls (typically 1). A refused or unreadable answer costs those calls and changes nothing. Its recovery rows carry the plan task's name; the pairs record tells the two plan requests apart.
 - The second plan is checked against the first exactly; an answer that joins the pair correctly but also rewords another resolution's reason is refused, and the first plan stands.
+- A joined group keeps one material per field (the constructor allows one), taken from either group; the other reading's wording for that field stays in the record (the first plan, kept as `before-pairs`, and both decompositions), not in the target. Every feature, edge and material route of both parts reaches the joined group.
 - The pair's confirmation is the alignment call's; the rule adds no judgment of its own beyond the one-to-one and single-reading tests.
 - A pair whose part ids are not in shown form is still named, by its reference ids, with "(id not shown)" in place of the part id.
 
 ## Tests
 
-`tests/unit/mcu/test_plan_pairs.py`: which pairs are named (both directions; never OVERLAPPING, unconfirmed, EQUIVALENT, one-to-many, already grouped or mixed groups); a ONE_GROUP answer joins the two parts and KEPT_APART keeps the plan; each refusal (missing or doubled decision, a reason of the other decision, ONE_GROUP still in two groups, KEPT_APART that joins anyway, a change to another group or resolution, a joined group's foreign label or lost field, a new disagreement text); the step off (no call), on with nothing to name (no call, same artifacts), on with a ONE_GROUP answer (one extra call, the record, the plan of record), on with a refused answer (the first plan stands, recorded); the rule known everywhere and refused without call-confirmed-v2.
+`tests/unit/mcu/test_plan_pairs.py`: which pairs are named (both directions; never OVERLAPPING, unconfirmed, EQUIVALENT, one-to-many, already grouped or mixed groups); a ONE_GROUP answer joins the two parts and KEPT_APART keeps the plan; each refusal (missing or doubled decision, a reason of the other decision, ONE_GROUP still in two groups, KEPT_APART that joins anyway, a change to another group or resolution, a joined group's foreign label or lost field, a new disagreement text); the step off (no call), on with nothing to name (no call, same artifacts), on with a ONE_GROUP answer (one extra call, the record, the plan of record), on with a refused answer (the first plan stands, recorded); the rule known everywhere and refused without call-confirmed-v2; after the separate review: a provider failure on the re-ask ends the step, an unreadable answer is recorded and changes nothing, group ids shown in shown form only, a reordered plan refused, a part with an OVERLAPPING sibling not named, and a first plan refused for good keeps its artifact with the rule on.

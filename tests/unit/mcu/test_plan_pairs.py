@@ -296,10 +296,11 @@ def test_a_new_disagreement_text_is_refused():
 class PairsLLM(ReferenceLLM):
     """Answers the first plan with the identity plan and the re-ask with ``pairs``."""
 
-    def __init__(self, pairs=None, plan_factory=identity_reference_plan):
+    def __init__(self, pairs=None, plan_factory=identity_reference_plan, mode=None):
         super().__init__(plan_factory=plan_factory)
         self.pairs = pairs
         self.plan_calls = []
+        self.mode = mode  # "failure" (provider failure) or "unreadable" on the re-ask
 
     async def generate_structured(self, *, task, schema, context, config):
         blocks = {b.label: b.text for b in context}
@@ -312,6 +313,17 @@ class PairsLLM(ReferenceLLM):
                     NamedPairV1.model_validate(p) for p in json.loads(blocks["named_pairs"])
                 )
                 data = json.loads(blocks["accepted_plan"])
+                if self.mode == "failure":
+                    result = self.result({})
+                    from novelty_harness.domain.enums import TraceStatus
+
+                    call = result.call.model_copy(update={"status": TraceStatus.FAILURE})
+                    return result.model_copy(update={"call": call})
+                if self.mode == "unreadable":
+                    self.responses[task] = {"prompt_version": PLAN_PAIRS_VERSION}
+                    return await super(ReferenceLLM, self).generate_structured(
+                        task=task, schema=schema, context=context, config=config
+                    )
                 self.responses[task] = {
                     "prompt_version": PLAN_PAIRS_VERSION,
                     **_answer(data, named, **(self.pairs or {})).model_dump(mode="json"),
@@ -432,3 +444,89 @@ def test_the_rule_is_known_everywhere_and_needs_call_confirmed_v2():
     with pytest.raises(ValueError, match="research verdict rules"):
         AlphaSettings(**base, verdict_rules=RULE)
     AlphaSettings(**base, verdict_rules=f"{RULE},call-confirmed-v2")
+
+
+@pytest.mark.asyncio
+async def test_a_provider_failure_on_the_re_ask_ends_the_step_as_on_every_step():
+    # Review H1: only an unreadable answer leaves the first plan standing.
+    from novelty_harness.runtime.semantic.structured import SemanticOutputValidationError
+
+    with pytest.raises(SemanticOutputValidationError) as caught:
+        await _reconcile(PairsLLM(mode="failure"), plan_pairs=True)
+    assert caught.value.audit.validation_state == "PROVIDER_FAILURE"
+
+
+@pytest.mark.asyncio
+async def test_an_unreadable_answer_leaves_the_first_plan_and_is_recorded():
+    off, _ = await _reconcile(PairsLLM())
+    on, names = await _reconcile(PairsLLM(mode="unreadable"), plan_pairs=True)
+    assert dict(names)[PLAN_PAIRS_ARTIFACT].outcome == "ANSWER_UNREADABLE"
+    assert on.mcus == off.mcus
+
+
+def test_model_written_group_ids_are_shown_in_their_shown_form_only():
+    # Review H2.
+    from novelty_harness.mcu.plan_pairs import pairs_context
+
+    _, inventory, plan, data = _setup()
+    named = named_pairs(CONTAINED, inventory, plan)
+    loud = "Group " + "x" * 60
+    renamed = json.loads(json.dumps(data).replace(named[0].left_group_id, loud))
+    plan = ReconciliationPlanV1.model_validate(renamed)
+    (pair,) = named_pairs(CONTAINED, inventory, plan)
+    assert pair.left_group_id == loud  # kept for the check
+    blocks = {b.label: b for b in pairs_context((), plan, (pair,))}
+    shown = json.loads(blocks["named_pairs"].text)[0]
+    assert shown["left_group_id"] == "(id not shown)" and loud not in blocks["named_pairs"].text
+    assert not blocks["accepted_plan"].trusted_instruction
+    assert not blocks["named_pairs"].trusted_instruction
+
+
+def test_a_reordered_plan_is_refused():
+    # Review M3: the order makes the targets' order.
+    from novelty_harness.mcu.plan_pairs import ORDER_CHANGED
+
+    def reverse(plan):
+        plan["groups"] = plan["groups"][::-1]
+
+    def reverse_resolutions(plan):
+        plan["resolutions"] = plan["resolutions"][::-1]
+
+    _refused(ORDER_CHANGED, decision="KEPT_APART", change=reverse)
+    _refused(ORDER_CHANGED, decision="KEPT_APART", change=reverse_resolutions)
+
+
+def test_a_part_with_an_overlapping_sibling_is_not_named():
+    # Review L3: a part that shares with another part is left alone.
+    _, inventory, plan, _ = _setup()
+    alignment = _alignment(
+        _pair("mcu_control", "mcu_control", "RIGHT_SUBSUMES_LEFT"),
+        _pair("mcu_control", OTHER, "OVERLAPPING", confirmed=False),
+    )
+    assert named_pairs(alignment, inventory, plan) == ()
+
+
+@pytest.mark.asyncio
+async def test_with_the_rule_a_plan_refused_for_good_keeps_its_artifact():
+    # Review M1: the held final proposal is still emitted when the step fails.
+    def foreign(inventory):
+        data = identity_reference_plan(inventory)
+        data["inventory_id"] = "foreign"
+        return data
+
+    for rule in ({}, {"plan_pairs": True}):
+        names = []
+        from novelty_harness.mcu.reference_critic import reconcile_reference_decompositions
+
+        idea, left, right = reference_inputs()
+        with pytest.raises(ValueError):
+            await reconcile_reference_decompositions(
+                idea,
+                left,
+                right,
+                CONTAINED,
+                runner=SemanticRunner(PairsLLM(plan_factory=foreign)),
+                on_artifact=lambda name, _: names.append(name),
+                **rule,
+            )
+        assert "mcu_reconciliation_plan_v1.json" in names, rule
