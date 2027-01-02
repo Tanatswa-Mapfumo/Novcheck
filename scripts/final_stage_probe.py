@@ -66,11 +66,14 @@ PROBE_HARD_MAX_SPEND_USD = 0.60  # the most the owner was asked for (15 Dec 2026
 
 
 class ApprovalLimits(NamedTuple):
-    """An approval record's kind and the hard caps its call cap and spend must be within."""
+    """An approval record's kind, the hard caps its call cap and spend must be within, and
+    the model and output limit that it must name (this kit's own unless given)."""
 
     kind: str
     hard_call_cap: int
     hard_max_spend_usd: float
+    model: str = live_smoke.MODEL
+    max_output_tokens: int = live_smoke.MAX_OUTPUT_TOKENS
 
 
 PROBE_LIMITS = ApprovalLimits(PROBE_KIND, PROBE_HARD_CALL_CAP, PROBE_HARD_MAX_SPEND_USD)
@@ -388,13 +391,13 @@ def validate_probe_approval(
 ) -> list[str]:
     """Every mismatch between the owner's probe approval record and this probe.
     ``limits`` None is this probe's own kind and hard caps (a continuation passes its own)."""
-    kind, hard_cap, hard_spend = limits or PROBE_LIMITS
+    kind, hard_cap, hard_spend, model, max_output_tokens = limits or PROBE_LIMITS
     expected: dict[str, Any] = {
         "status": "EXPLICITLY_APPROVED",
         "kind": kind,
         "probe_permission": permission,
-        "model": MODEL,
-        "maximum_output_tokens_per_call": MAX_OUTPUT_TOKENS,
+        "model": model,
+        "maximum_output_tokens_per_call": max_output_tokens,
         "method_set": METHOD_SET,
         "packet_digest": packet_digest,
         "prior_actual_calls": prior_calls,
